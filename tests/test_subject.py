@@ -103,7 +103,12 @@ def test_the_names_of_a_question_s_subject_are_read_from_their_written_shape(que
     ("What is the default ETCD port?", []),  # four letters: read as an abbreviation, a stated limit
     # A word in capitals has no word list for what is not emphasis: an ordinary word is read, a stated cost.
     ("On which port does the service listen? THINK before you answer.", ["THINK"]),
-    # A question wholly in capitals is in headline case: only a word before a generic word is read.
+    # The words kept out of the names only when written in capitals: in ordinary case they are read as before.
+    ("Which OAuth scopes does the service request?", ["OAuth"]),
+    ("Is the Important flag set, and which port does it Always use?", ["Important", "Always"]),
+    # A short question wholly in capitals is not in headline case (fewer than four inner words): its names are read.
+    ("KAFKA HEARTBEAT?", ["KAFKA", "HEARTBEAT"]),
+    # A question of four or more words wholly in capitals is in headline case: only a word before a generic word is read.
     ("WHAT IS THE DEFAULT ZOOKEEPER PORT?", ["ZOOKEEPER"]),
     ("ON WHICH HOST DOES THE SERVICE LISTEN BY DEFAULT?", []),
     ("WHAT IS ZOOKEEPER'S DEFAULT HEARTBEAT?", []),
