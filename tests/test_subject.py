@@ -72,15 +72,62 @@ REPOSITORY = Path(__file__).resolve().parents[1]
     ("How Much Java Heap Does The Database Engine Get?", []),
     ("Which Terraform Version Does Cairnmind Need?", ["Terraform"]),
     ("Which Terraform Version Does This Project Need, As Anna Asked?", ["Terraform"]),
-    # A lower-case product name without backticks has no shape to go by: a known limit. So is a
-    # name in capitals, which are an abbreviation or emphasis as often as a name.
+    # A lower-case product name without backticks has no shape to go by: a known limit. A name in capitals
+    # was one too, until a bare number could answer "the default ELASTICSEARCH port" (#452): now a word in
+    # capitals of five letters or more is a name, and the emphasis REALLY (an adverb in -LY) is not.
     ("What is the default haproxy port?", []),
-    ("What is the default ZOOKEEPER port, REALLY?", []),
+    ("What is the default ZOOKEEPER port, REALLY?", ["ZOOKEEPER"]),
     # Each name once, in order.
     ("Does Consul talk to Vault, and does Vault answer Consul?", ["Consul", "Vault"]),
 ])
 def test_the_names_of_a_question_s_subject_are_read_from_their_written_shape(question, terms):
     assert subject_terms(question) == terms
+
+
+@pytest.mark.parametrize("question, terms", [
+    # A name in capitals, anywhere in the sentence, of any length from five letters.
+    ("What is the default ELASTICSEARCH port?", ["ELASTICSEARCH"]),
+    ("ZOOKEEPER listens on which port by default?", ["ZOOKEEPER"]),
+    ("Which KAFKA version does the service need?", ["KAFKA"]),
+    ("On which port do CONSUL, VAULT and Zookeeper talk to each other?", ["CONSUL", "VAULT", "Zookeeper"]),
+    ("What is the default `ZOOKEEPER` port?", ["ZOOKEEPER"]),
+    # Emphasis is not a name: a word of the question's own kind (an opener or a stop word), an adverb in -LY, or a
+    # question that is only emphasis.
+    ("What is the default port of the local service, REALLY?", []),
+    ("EXACTLY which port does it ALWAYS use? PLEASE answer, NEVER guess: this is IMPORTANT, STRICTLY speaking.", []),
+    ("What is the CURRENT default port, and what is the EXACT timeout, ACTUALLY?", []),
+    ("What is the default port of the service, ABSOLUTELY?", []),
+    # Short abbreviations are not names, and neither are the abbreviations the project has everywhere.
+    ("What is the default SMTP port of the HTTP API, the JSON CLI and the MCP server?", []),
+    ("Does the GPU server use HTTPS and OAUTH, and what is the TTL of a cached row?", []),
+    ("What is the default ETCD port?", []),  # four letters: read as an abbreviation, a stated limit
+    # A word in capitals has no word list for what is not emphasis: an ordinary word is read, a stated cost.
+    ("On which port does the service listen? THINK before you answer.", ["THINK"]),
+    # A question wholly in capitals is in headline case: only a word before a generic word is read.
+    ("WHAT IS THE DEFAULT ZOOKEEPER PORT?", ["ZOOKEEPER"]),
+    ("ON WHICH HOST DOES THE SERVICE LISTEN BY DEFAULT?", []),
+    ("WHAT IS ZOOKEEPER'S DEFAULT HEARTBEAT?", []),
+    # Polish: the emphasis is not a name, the name is.
+    ("Jaki jest domyślny port lokalnej usługi, NAPRAWDĘ?", []),
+    ("Jaki jest domyślny port ZOOKEEPERA, zawsze?", ["ZOOKEEPERA"]),
+    ("NAPRAWDĘ, jaki port ma ZOOKEEPER?", ["ZOOKEEPER"]),
+    # An identifier in capitals was read before, and still is.
+    ("What does ZOOKEEPER_PORT default to?", ["ZOOKEEPER_PORT"]),
+])
+def test_a_name_in_capitals_is_read_when_it_is_long_enough_and_not_emphasis(question, terms):
+    assert subject_terms(question) == terms
+
+
+def test_a_name_in_capitals_is_looked_for_in_the_sources_like_any_name():
+    passages = ["class Settings:\n    port: int = 8765\n", "src/example/config.py"]
+    assert missing_subject("What is the default ZOOKEEPER port, REALLY?", passages) == ["ZOOKEEPER"]
+    assert missing_subject("What is the default ZOOKEEPER port, REALLY?", [*passages, "zookeeper_port = 2181"]) == []
+    assert missing_subject("What is the default ZOOKEEPER port, REALLY?", [*passages, "Zookeeper: 2181"]) == []
+    # The emphasis and the abbreviations never withhold a right answer.
+    assert missing_subject("What is the default port of the HTTP API, REALLY? PLEASE answer.", passages) == []
+    assert missing_subject("Jaki jest domyślny port usługi, NAPRAWDĘ?", passages) == []
+    assert missing_subject("Jaki jest domyślny port ZOOKEEPERA, zawsze?", passages) == ["ZOOKEEPERA"]
+    assert missing_subject("Jaki jest domyślny port ZOOKEEPERA, zawsze?", [*passages, "zookeeper_port = 2181"]) == []
 
 
 def test_the_project_s_own_names_are_not_a_subject():
@@ -197,10 +244,12 @@ def test_an_oversized_or_hostile_question_costs_bounded_work_and_never_raises():
     assert time.perf_counter() - started < 5
 
 
-def test_the_absent_questions_name_their_subject_except_the_three_that_are_marked_as_such():
+def test_the_absent_questions_name_their_subject_except_the_two_that_are_marked_as_such():
+    # The last three were unread until #452: the name in capitals (last) is read now; the lower-case name and the
+    # abbreviation (SMTP) still are not.
     cases = load_questions(REPOSITORY / "docs" / "evaluation" / "absent-questions.json", REPOSITORY)
     named = [bool(subject_terms(case["question"], ["cairnmind"])) for case in cases]
-    assert named == [True] * (len(cases) - 3) + [False, False, False] and len(cases) >= 16
+    assert named == [True] * (len(cases) - 3) + [False, False, True] and len(cases) >= 16
 
 
 CONFIG = "class Settings:\n    host: str = \"127.0.0.1\"\n    port: int = 8765\n    cockpit_port: int = 8766\n"
@@ -250,6 +299,19 @@ async def test_a_setting_asked_with_the_project_s_prefix_is_found_without_it(wor
     assert unnamed_subject(*asked) == []
     asked[2] = "What does ZOOKEEPER_PORT default to, and EXAMPLE_HEARTBEAT?"
     assert unnamed_subject(*asked) == ["ZOOKEEPER_PORT", "EXAMPLE_HEARTBEAT"]
+
+
+async def test_a_name_in_capitals_the_quoted_source_never_has_is_refused_whatever_the_answer_says(workspace):  # noqa: F811
+    # The finding of #452: a bare number answered a question about a product written in capitals, because no name
+    # was read from it, so the subject check did not run and the names call found no name in "8765".
+    store, project, settings = workspace
+    result, model = await _asked(store, project, settings, "What is the default ZOOKEEPER port?")
+    assert result["status"] == "partial" and result["diagnostics"]["support_check"] == "subject_missing"
+    assert result["unknowns"][-1] == SUBJECT_GAP + "ZOOKEEPER" and "8765" not in result["answer"]
+    assert not model.support_calls and model.names_calls == []
+    # Emphasis in capitals about a thing the source has goes to the judge as before.
+    result, model = await _asked(store, project, settings, "On which port does the local service ALWAYS listen, REALLY?")
+    assert result["status"] == "complete" and len(model.support_calls) == 1
 
 
 async def test_a_question_without_a_name_goes_to_the_judge_as_before(workspace):  # noqa: F811
@@ -371,6 +433,31 @@ def test_what_the_subject_check_withholds_on_the_question_set_built_for_it_is_co
     absent = {case["id"]: subject_terms(case["question"], ["cairnmind"]) for case in cases.values() if case.get("absent")}
     assert absent == {"lower-case-name": [], "headline-case-name": ["Zookeeper", "Local"],
                       "real-name-other-thing": ["Ollama"]}
+
+
+def test_what_the_rule_of_names_in_capitals_costs_is_counted_without_a_model():
+    # The question set of #452 (docs/evaluation/capitals-questions.json): thirty questions about things the project
+    # has, each with a word in capitals that is no product, and fourteen about products it does not have, in capitals.
+    # The check is run against what a model that quoted the right file would have: its text and its path.
+    cases = load_questions(REPOSITORY / "docs" / "evaluation" / "capitals-questions.json", REPOSITORY)
+    held, absent = [case for case in cases if not case.get("absent")], [case for case in cases if case.get("absent")]
+    assert len(held) >= 24 and len(absent) >= 12
+    withheld = {}
+    for case in held:
+        text = (REPOSITORY / case["file"]).read_text(encoding="utf-8")
+        missing = missing_subject(case["question"], [text, case["file"]], ["cairnmind"])
+        if missing:
+            withheld[case["id"]] = missing
+    # The cost: an ordinary word in capitals that is no emphasis of the check and that the file does not have.
+    assert withheld == {"careful-python-version": ["CAREFUL"], "truth-chat-model": ["TRUTH"],
+                        "think-service-port": ["THINK"]}
+    # The products: every one is read except the one of four letters, and the settings file that a wrong
+    # answer quotes does not have any of them.
+    config = (REPOSITORY / "src" / "cairnmind" / "config.py").read_text(encoding="utf-8")
+    read = {case["id"]: missing_subject(case["question"], [config, "src/cairnmind/config.py"], ["cairnmind"])
+            for case in absent}
+    assert read == {case["id"]: [] if case["id"].startswith("etcd-") else [case["id"].split("-")[0].upper()]
+                    for case in absent}
 
 
 async def test_a_lower_case_name_the_quotes_do_not_state_is_withheld_by_the_names_call(workspace):  # noqa: F811

@@ -20,18 +20,24 @@ What counts as a name is decided by the written shape of the word, never by a li
   capitalised by the language, so there it is a name only when it is not one of the words that
   open a question (OPENERS: question words, auxiliaries, prepositions, requests, the adjectives
   of a short question) and is not written in lower case elsewhere in the question;
-- one word alone between backticks (```consul```).
+- one word alone between backticks (```consul```);
+- a word in capitals of five letters or more (``ZOOKEEPER``, ``KAFKA``, issue #452), read like a
+  capitalised one but anywhere in the question. Shorter ones are abbreviations (API, SMTP, HTTP,
+  JSON, CLI) and are not read, nor is one that is an opener, a stop word or one that ends in LY
+  (REALLY, EXACTLY: the emphasis of a question). Capitals are emphasis as often as a name, so
+  the cost is stated: an ordinary word in capitals that no list here has (THINK, TRUTH) is read
+  as a name, and the answer is withheld when no quoted source has it; a name of four letters or
+  fewer (ETCD) is not read. A question wholly in capitals is read as one in headline case below.
 
 Left out: words of the language and words every project has (GENERIC: default, port, file,
-value, setting ...), words written in capitals only (URL, GPU, TTL are more often common words
-than names, and capitals are also emphasis), numbers and versions, pasted values (a token, a
+value, setting ...), numbers and versions, pasted values (a token, a
 hash, an id: a long unbroken run with a digit, or a word with single characters between its
 digits and capitals), and the project's own names, which the caller passes. A question without
 such a word is not checked at all: the gate then does not apply. A product name written in lower
 case without backticks has no shape to go by and is not read either; such a question rests on the
 support check alone. So does one asked with an answer schema, which is a caller's instruction full
 of field names (the caller of ``unnamed_subject`` leaves those out). In a question written in
-headline case (most words capitalised) a capital says nothing; there a capitalised word is read
+headline case (most words capitalised, or every word in capitals) a capital says nothing; there a capitalised word is read
 only when it stands directly before one of the GENERIC words ("Zookeeper Port", "Redis Version"),
 the place of the name of the thing whose port or version is asked: "Listen" and "Heap" are not
 names. A name elsewhere in such a question is not read, and an ordinary word before a generic one
@@ -81,6 +87,7 @@ of on or our should than that the their then there these this those to was were 
 which who whom whose why will with would you your e.g i.e etc ok yes
 monday tuesday wednesday thursday friday saturday sunday january february march april june july
 august september october november december
+always never important
 """.split())
 # Polish words no English question has: one of them, or a letter outside ASCII, marks a question
 # whose names may carry a case ending. They also open a sentence without naming anything.
@@ -92,7 +99,7 @@ znajdź wypisz proszę tego tej tym tych był była było będzie może można t
 że jest domyślny domyślna domyślne domyślnie największy największa najmniejszy najmniejsza
 najdłuższy najkrótszy maksymalny maksymalna minimalny minimalna aktualny aktualna obecny obecna
 adres wersja nazwa wartość liczba rozmiar czas ścieżka katalog plik baza usługa ustawienie
-ustawienia licencja hasło klucz
+ustawienia licencja hasło klucz naprawdę zawsze nigdy dokładnie koniecznie ważne
 """.split())
 # Words that begin a question or a request: capitalised there by the language, never a name.
 OPENERS = POLISH | frozenset("""
@@ -129,7 +136,7 @@ record records release repo repository request response result root row rows sch
 service session setting settings size source sources state status str string table task test tests
 text thread time timeout token tokens tool tools true type types uri url user users value values
 variable variables version versions window worker
-base64 http2 ipv4 ipv6 md5 oauth2 sha1 sha256 sha512 utf8 utf16 x64 x86 x86_64
+base64 http2 https oauth ipv4 ipv6 md5 oauth2 sha1 sha256 sha512 utf8 utf16 x64 x86 x86_64
 """.split())
 
 _WORD = re.compile(r"\w+(?:\.\w+)*")
@@ -140,6 +147,7 @@ _VALUE = re.compile(r"(?<![\w+=-])(?=[\w+=-]*\d)[\w+=-]{24,}(?![\w+=-])")
 _VOWELS = "aeiouyąęó"
 _LETTER = r"[^\W\d_]"
 _HUMP = "\x1f"  # stands where an identifier changes case: consulPort is read as consul, HUMP, port
+LOUD_LETTERS = 5  # a word in capitals this long is a name; a shorter one is an abbreviation (SMTP, HTTP)
 MAX_TERMS = 8
 MAX_TERM_CHARS = 64
 MAX_SPLIT_CHARS = 24  # a longer word is not looked for in two parts: one pattern per place to split
@@ -189,10 +197,11 @@ def subject_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
     alone = {match.start(1) for match in _CODE.finditer(question)
              if _WORD.fullmatch(match.group(1))}
     words = list(_WORD.finditer(question))
-    # In a question written in headline case (most words capitalised) a capital names nothing.
+    # In a question written in headline case (most words capitalised, or all in capitals) a capital names nothing.
     inner = [match.group() for match in words
              if _letters(match.group()) >= 2 and not _starts_sentence(question, match.start())]
-    headline = len(inner) >= 4 and sum(word[0].isupper() for word in inner) * 2 > len(inner)
+    headline = ((len(inner) >= 4 and sum(word[0].isupper() for word in inner) * 2 > len(inner))
+                or not any(character.islower() for character in question))
     lower = {match.group() for match in words if match.group().islower()}
     found: dict[str, str] = {}
     for index, match in enumerate(words):
@@ -201,7 +210,10 @@ def subject_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
         if (_letters(word) < 2 or len(word) > MAX_TERM_CHARS or folded in STOP or _generic(folded)
                 or _key(word) in own):
             continue
-        named = word[0].isupper() and not word.isupper()
+        # A word in capitals is a name when it is long enough not to be an abbreviation and is not emphasis (#452).
+        loud = (word.isupper() and word.isalpha() and len(word) >= LOUD_LETTERS and not word.endswith("LY")
+                and folded not in OPENERS)
+        named = word[0].isupper() and (not word.isupper() or loud)
         if named and (headline or _starts_sentence(question, match.start())):
             # The language capitalises this word: a name only when it is no opener of a question
             # and the question does not also write it as an ordinary word.

@@ -290,6 +290,14 @@ def test_a_question_about_an_absent_thing_is_right_only_when_it_is_refused(tmp_p
         assert case_result(cases[0], judged, tmp_path, 1, 1.0)["right"] is True
 
 
+def test_the_repository_s_questions_with_words_in_capitals_load_and_are_never_indexed():
+    path = REPOSITORY / "docs" / "evaluation" / "capitals-questions.json"
+    cases = load_questions(path, REPOSITORY)
+    held, absent = [case for case in cases if not case.get("absent")], [case for case in cases if case.get("absent")]
+    assert len(held) >= 24 and len(absent) >= 12 and all(case["accepted"] for case in held)
+    assert any(path.relative_to(REPOSITORY).as_posix().startswith(item) for item in NOT_INDEXED)
+
+
 def test_the_repository_s_absent_questions_load_and_are_never_indexed():
     path = REPOSITORY / "docs" / "evaluation" / "absent-questions.json"
     cases = load_questions(path, REPOSITORY)
