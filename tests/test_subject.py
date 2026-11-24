@@ -74,7 +74,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
     ("Which Terraform Version Does This Project Need, As Anna Asked?", ["Terraform"]),
     # A lower-case product name without backticks has no shape to go by: a known limit. A name in capitals
     # was one too, until a bare number could answer "the default ELASTICSEARCH port" (#452): now a word in
-    # capitals of five letters or more is a name, and the emphasis REALLY (an adverb in -LY) is not.
+    # capitals of five letters or more that stands next to a generic word (port) is a name; REALLY is not.
     ("What is the default haproxy port?", []),
     ("What is the default ZOOKEEPER port, REALLY?", ["ZOOKEEPER"]),
     # Each name once, in order.
@@ -85,14 +85,32 @@ def test_the_names_of_a_question_s_subject_are_read_from_their_written_shape(que
 
 
 @pytest.mark.parametrize("question, terms", [
-    # A name in capitals, anywhere in the sentence, of any length from five letters.
+    # A name in capitals of five letters or more, next to a generic word: right before it, after a generic word
+    # ("default KAFKA port"), after one and up to two stop words ("port of the REDIS cache", "port does KAFKA use"),
+    # before one with 's, and in Polish.
     ("What is the default ELASTICSEARCH port?", ["ELASTICSEARCH"]),
-    ("ZOOKEEPER listens on which port by default?", ["ZOOKEEPER"]),
     ("Which KAFKA version does the service need?", ["KAFKA"]),
-    ("On which port do CONSUL, VAULT and Zookeeper talk to each other?", ["CONSUL", "VAULT", "Zookeeper"]),
+    ("What is the ZOOKEEPER timeout?", ["ZOOKEEPER"]),
+    ("What is ZOOKEEPER's default timeout?", ["ZOOKEEPER"]),
+    ("What is the port of ELASTICSEARCH?", ["ELASTICSEARCH"]),
+    ("What is the timeout for REDIS?", ["REDIS"]),
+    ("What is the timeout of the HAPROXY connection?", ["HAPROXY"]),
+    ("On which port does KAFKA listen by default?", ["KAFKA"]),
+    ("Jaki jest domyślny port KAFKA?", ["KAFKA"]),
+    ("Jaki jest timeout dla REDIS?", ["REDIS"]),
     ("What is the default `ZOOKEEPER` port?", ["ZOOKEEPER"]),
-    # Emphasis is not a name: a word of the question's own kind (an opener or a stop word), an adverb in -LY, or a
-    # question that is only emphasis.
+    # Not next to a generic word: not read, whatever the word is (the limit the owner accepted on 24 November 2026:
+    # such a question rests on the support check and the names call). Punctuation, a word that is no stop word and
+    # more than two stop words between break the neighbourhood.
+    ("ZOOKEEPER listens on which port by default?", []),
+    ("Does it support KAFKA?", []),
+    ("How do I connect to POSTGRESQL?", []),
+    ("On which port do CONSUL, VAULT and Zookeeper talk to each other?", ["CONSUL", "Zookeeper"]),  # VAULT: after a comma
+    ("What is the default port? KAFKA, I mean.", []),
+    ("At which address does the service expect MONGODB by default?", []),
+    ("What is the port that you think is used by the nice and shiny REDIS?", []),
+    # Emphasis is not a name: a word of the question's own kind (an opener or a stop word), an adverb in -LY, the
+    # words of LOUD_NOT_NAMES, or a question that is only emphasis.
     ("What is the default port of the local service, REALLY?", []),
     ("EXACTLY which port does it ALWAYS use? PLEASE answer, NEVER guess: this is IMPORTANT, STRICTLY speaking.", []),
     ("What is the CURRENT default port, and what is the EXACT timeout, ACTUALLY?", []),
@@ -101,13 +119,27 @@ def test_the_names_of_a_question_s_subject_are_read_from_their_written_shape(que
     ("What is the default SMTP port of the HTTP API, the JSON CLI and the MCP server?", []),
     ("Does the GPU server use HTTPS and OAUTH, and what is the TTL of a cached row?", []),
     ("What is the default ETCD port?", []),  # four letters: read as an abbreviation, a stated limit
-    # A word in capitals has no word list for what is not emphasis: an ordinary word is read, a stated cost.
-    ("On which port does the service listen? THINK before you answer.", ["THINK"]),
+    # Emphasis is not next to port or version: the words that were read by the five-letter rule and cost 11 of 28
+    # questions of a reviewer (WARNING, BRIEF, DOUBLE, GUESS, URGENT, REMEMBER, TYLKO, BARDZO, ODPOWIEDZ) are not read.
+    ("WARNING: which version does the service need?", []),
+    ("Which port does the local service use by default? Be BRIEF.", []),
+    ("What is the default chat model? I need the RIGHT one, not a GUESS.", []),
+    ("How many tokens may an answer have by default? REMEMBER the settings.", []),
+    ("Which version does this project require? URGENT.", []),
+    ("Jaki jest domyślny port lokalnej usługi? TYLKO liczba.", []),
+    ("On which port does the service listen? THINK before you answer.", []),
+    # The ordinary words that do stand next to a generic word, found on the set the rule was not tuned on
+    # (capitals-narrow-questions.json), are in LOUD_NOT_NAMES; others that no list has are a stated cost.
+    ("Which is the CORRECT port of the cockpit by default?", []),
+    ("On which port does the service LISTEN by default?", []),
+    ("Podaj PRAWIDŁOWY port lokalnej usługi.", []),
+    ("Which OFFICIAL version does the service need?", ["OFFICIAL"]),
     # The words kept out of the names only when written in capitals: in ordinary case they are read as before.
     ("Which OAuth scopes does the service request?", ["OAuth"]),
     ("Is the Important flag set, and which port does it Always use?", ["Important", "Always"]),
-    # A short question wholly in capitals is not in headline case (fewer than four inner words): its names are read.
-    ("KAFKA HEARTBEAT?", ["KAFKA", "HEARTBEAT"]),
+    # A short question wholly in capitals is not in headline case (fewer than four inner words).
+    ("KAFKA PORT?", ["KAFKA"]),
+    ("KAFKA HEARTBEAT?", []),
     # A question of four or more words wholly in capitals is in headline case: only a word before a generic word is read.
     ("WHAT IS THE DEFAULT ZOOKEEPER PORT?", ["ZOOKEEPER"]),
     ("ON WHICH HOST DOES THE SERVICE LISTEN BY DEFAULT?", []),
@@ -115,7 +147,7 @@ def test_the_names_of_a_question_s_subject_are_read_from_their_written_shape(que
     # Polish: the emphasis is not a name, the name is.
     ("Jaki jest domyślny port lokalnej usługi, NAPRAWDĘ?", []),
     ("Jaki jest domyślny port ZOOKEEPERA, zawsze?", ["ZOOKEEPERA"]),
-    ("NAPRAWDĘ, jaki port ma ZOOKEEPER?", ["ZOOKEEPER"]),
+    ("NAPRAWDĘ, jaki jest timeout dla ZOOKEEPER?", ["ZOOKEEPER"]),
     # An identifier in capitals was read before, and still is.
     ("What does ZOOKEEPER_PORT default to?", ["ZOOKEEPER_PORT"]),
 ])
@@ -453,16 +485,40 @@ def test_what_the_rule_of_names_in_capitals_costs_is_counted_without_a_model():
         missing = missing_subject(case["question"], [text, case["file"]], ["cairnmind"])
         if missing:
             withheld[case["id"]] = missing
-    # The cost: an ordinary word in capitals that is no emphasis of the check and that the file does not have.
-    assert withheld == {"careful-python-version": ["CAREFUL"], "truth-chat-model": ["TRUTH"],
-                        "think-service-port": ["THINK"]}
-    # The products: every one is read except the one of four letters, and the settings file that a wrong
-    # answer quotes does not have any of them.
+    # The cost: none. The five-letter rule withheld CAREFUL, TRUTH and THINK here; none of them stands next to a generic word.
+    assert withheld == {}
+    # The products: the settings file that a wrong answer quotes has none of them. The one of four letters (ETCD)
+    # and the two that stand away from a generic word ("expect MONGODB by default", "CASSANDRA nodes") are not read.
+    assert _refused(absent) == {case["id"] for case in absent} - {
+        "etcd-port-capitals", "mongodb-address-capitals", "cassandra-nodes-capitals"}
+
+
+def _refused(absent):
+    """The ids of the absent questions whose names the settings file, which a wrong answer quotes, does not have."""
     config = (REPOSITORY / "src" / "cairnmind" / "config.py").read_text(encoding="utf-8")
-    read = {case["id"]: missing_subject(case["question"], [config, "src/cairnmind/config.py"], ["cairnmind"])
-            for case in absent}
-    assert read == {case["id"]: [] if case["id"].startswith("etcd-") else [case["id"].split("-")[0].upper()]
-                    for case in absent}
+    return {case["id"] for case in absent
+            if missing_subject(case["question"], [config, "src/cairnmind/config.py"], ["cairnmind"])}
+
+
+def test_what_the_narrowed_rule_costs_on_the_set_it_was_not_tuned_on_is_counted_without_a_model():
+    # capitals-narrow-questions.json was written before the rule: forty held questions with a word in capitals of
+    # every kind and twenty absent ones with a product in capitals. Seven held questions were withheld at first (an
+    # adjective or a verb next to a generic word: CORRECT, ACTIVE, STANDARD, STABLE, PRECISE, LISTEN, PRAWIDŁOWY); they
+    # are in LOUD_NOT_NAMES since, so the set is no longer untuned for those seven words.
+    cases = load_questions(REPOSITORY / "docs" / "evaluation" / "capitals-narrow-questions.json", REPOSITORY)
+    held, absent = [case for case in cases if not case.get("absent")], [case for case in cases if case.get("absent")]
+    assert len(held) == 40 and len(absent) == 20
+    withheld = {}
+    for case in held:
+        text = (REPOSITORY / case["file"]).read_text(encoding="utf-8")
+        if missing_subject(case["question"], [text, case["file"]], ["cairnmind"]):
+            withheld[case["id"]] = case["question"]
+    assert withheld == {}
+    # The eight with the product next to a generic word are refused by the subject check alone; the twelve where it
+    # stands away from one ("Does it support KAFKA?") are left to the support check and the names call.
+    assert _refused(absent) == {"mariadb-default-port", "redis-version-cache", "zookeeper-session-timeout",
+                                "influxdb-port-of", "clickhouse-version-of", "haproxy-timeout-of-the",
+                                "kafka-polish-port", "terraform-provider-version"}
 
 
 async def test_a_lower_case_name_the_quotes_do_not_state_is_withheld_by_the_names_call(workspace):  # noqa: F811

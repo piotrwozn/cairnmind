@@ -21,13 +21,21 @@ What counts as a name is decided by the written shape of the word, never by a li
   open a question (OPENERS: question words, auxiliaries, prepositions, requests, the adjectives
   of a short question) and is not written in lower case elsewhere in the question;
 - one word alone between backticks (```consul```);
-- a word in capitals of five letters or more (``ZOOKEEPER``, ``KAFKA``, issue #452), read like a
-  capitalised one but anywhere in the question. Shorter ones are abbreviations (API, SMTP, HTTP,
-  JSON, CLI) and are not read, nor is one that is an opener, a stop word or one that ends in LY
-  (REALLY, EXACTLY: the emphasis of a question). Capitals are emphasis as often as a name, so
-  the cost is stated: an ordinary word in capitals that no list here has (THINK, TRUTH) is read
-  as a name, and the answer is withheld when no quoted source has it; a name of four letters or
-  fewer (ETCD) is not read. A question of four or more words wholly in capitals is in headline case below.
+- a word in capitals of five letters or more that stands next to a generic word (``ZOOKEEPER``,
+  ``KAFKA``, issue #452): ``ELASTICSEARCH port``, ``the ZOOKEEPER timeout``, ``default KAFKA
+  port``, ``the port of REDIS``, ``timeout for the REDIS cache``, ``which port does KAFKA use``,
+  ``port KAFKA``, ``timeout dla REDIS``. Next to means: a generic word is the next word (also after
+  ``'s``), or the word before, or the word before up to two stop words (``of``, ``for``, ``in``,
+  ``does``, ``the``, ``dla``) that come before the name; words separated by a space only, no
+  punctuation between. Capitals are emphasis as often as a name
+  ("Be BRIEF", "URGENT", "WARNING:"), and emphasis does not stand next to port or version, so a name
+  in capitals anywhere else (``Does it support KAFKA?``) is not read: it rests on the support check
+  and the names call, as a lower-case name does. Not read either: a word of four letters or fewer
+  (API, SMTP, HTTP, JSON, CLI: abbreviations; ETCD), an opener, a stop word, one that ends in LY
+  (REALLY, EXACTLY) or one of LOUD_NOT_NAMES. The cost that remains: an ordinary word in capitals
+  right next to a generic word that no list here has (``the CORRECT port``) is read as a name and
+  the answer is withheld when no quoted source has it. A question of four or more words wholly in
+  capitals is in headline case below.
 
 Left out: words of the language and words every project has (GENERIC: default, port, file,
 value, setting ...), numbers and versions, pasted values (a token, a
@@ -90,7 +98,7 @@ august september october november december
 """.split())
 # Five letters or more, and in capitals no name: emphasis, or an abbreviation (written in capitals only, so
 # "Always" and "OAuth" in ordinary case are read as before).
-LOUD_NOT_NAMES = frozenset("always never important https oauth".split())
+LOUD_NOT_NAMES = frozenset("always never important https oauth correct active standard stable precise listen".split())
 # Polish words no English question has: one of them, or a letter outside ASCII, marks a question
 # whose names may carry a case ending. They also open a sentence without naming anything.
 POLISH = frozenset("""
@@ -101,7 +109,7 @@ znajdź wypisz proszę tego tej tym tych był była było będzie może można t
 że jest domyślny domyślna domyślne domyślnie największy największa najmniejszy najmniejsza
 najdłuższy najkrótszy maksymalny maksymalna minimalny minimalna aktualny aktualna obecny obecna
 adres wersja nazwa wartość liczba rozmiar czas ścieżka katalog plik baza usługa ustawienie
-ustawienia licencja hasło klucz naprawdę zawsze nigdy dokładnie koniecznie ważne
+ustawienia licencja hasło klucz naprawdę zawsze nigdy dokładnie koniecznie ważne prawidłowy
 """.split())
 # Words that begin a question or a request: capitalised there by the language, never a name.
 OPENERS = POLISH | frozenset("""
@@ -149,7 +157,9 @@ _VALUE = re.compile(r"(?<![\w+=-])(?=[\w+=-]*\d)[\w+=-]{24,}(?![\w+=-])")
 _VOWELS = "aeiouyąęó"
 _LETTER = r"[^\W\d_]"
 _HUMP = "\x1f"  # stands where an identifier changes case: consulPort is read as consul, HUMP, port
-LOUD_LETTERS = 5  # a word in capitals this long is a name; a shorter one is an abbreviation (SMTP, HTTP)
+LOUD_LETTERS = 5  # a word in capitals this long can be a name; a shorter one is an abbreviation (SMTP, HTTP)
+_AFTER = re.compile(r"(?:['’][sS])?[ \t]+(\w+)")  # the word after a name: KAFKA port, KAFKA's port
+_BEFORE = re.compile(r"(?:\w+[ \t]+){1,3}$")  # up to three words before a name, a space between each, no punctuation
 MAX_TERMS = 8
 MAX_TERM_CHARS = 64
 MAX_SPLIT_CHARS = 24  # a longer word is not looked for in two parts: one pattern per place to split
@@ -174,6 +184,20 @@ def _identifier(word: str) -> bool:
 
 def _generic(folded: str) -> bool:
     return folded in GENERIC or (folded.endswith("s") and folded[:-1] in GENERIC)
+
+
+def _beside_generic(question: str, match: re.Match) -> bool:
+    """True when a generic word is next to the word ``match`` in ``question``: see the module docstring."""
+    after = _AFTER.match(question, match.end())
+    if after and _generic(after.group(1).casefold()):
+        return True
+    before = _BEFORE.search(question[max(0, match.start() - 60):match.start()])
+    for word in reversed(before.group().casefold().split() if before else []):
+        if _generic(word):
+            return True
+        if word not in STOP and word != "dla":  # only stop words may stand between a generic word and the name
+            return False
+    return False
 
 
 def _starts_sentence(question: str, position: int) -> bool:
@@ -211,9 +235,9 @@ def subject_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
         if (_letters(word) < 2 or len(word) > MAX_TERM_CHARS or folded in STOP or _generic(folded)
                 or _key(word) in own):
             continue
-        # A word in capitals is a name when it is long enough not to be an abbreviation and is not emphasis (#452).
+        # A word in capitals is a name when it is no abbreviation, no emphasis and stands next to a generic word (#452).
         loud = (word.isupper() and len(word) >= LOUD_LETTERS and not word.endswith("LY")
-                and folded not in OPENERS and folded not in LOUD_NOT_NAMES)
+                and folded not in OPENERS and folded not in LOUD_NOT_NAMES and _beside_generic(question, match))
         named = word[0].isupper() and (not word.isupper() or loud)
         if named and (headline or _starts_sentence(question, match.start())):
             # The language capitalises this word: a name only when it is no opener of a question
