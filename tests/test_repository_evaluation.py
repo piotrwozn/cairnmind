@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -10,11 +11,20 @@ import pytest
 from cairnmind.config import Settings
 from cairnmind.ollama import OllamaUnavailable
 from cairnmind.repository_evaluation import (
-    NOT_INDEXED, answer_is_right, case_result, load_questions, run_repository_evaluation, summarize, tracked_files,
+    NOT_INDEXED, answer_is_right, case_result, load_questions, naming_files, run_repository_evaluation, summarize,
+    tracked_files,
 )
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 QUESTIONS = REPOSITORY / "docs" / "evaluation" / "repository-questions.json"
+# The files of this repository that name a product of docs/evaluation/absent-questions.json (see the last test).
+PINNED_LEFT_OUT = [
+    "CHANGELOG.md", "docs/CONTRACTS.md", "docs/EVALUATION.md", "docs/UPGRADING.md", "src/cairnmind/definitions.py",
+    "src/cairnmind/ingest.py", "src/cairnmind/subject.py", "src/cairnmind/support.py", "tests/test_api_agent.py",
+    "tests/test_memory_view.py", "tests/test_replay_subject_check.py", "tests/test_source_sensitivity.py",
+    "tests/test_stale_proposed.py", "tests/test_subject.py", "tests/test_terminal_proposed.py",
+    "tests/test_trial011_store.py",
+]
 
 
 def write(path, questions):
@@ -303,3 +313,107 @@ def test_the_repository_s_absent_questions_load_and_are_never_indexed():
     cases = load_questions(path, REPOSITORY)
     assert len(cases) >= 12 and all(case["absent"] and not case["accepted"] for case in cases)
     assert any(path.relative_to(REPOSITORY).as_posix().startswith(item) for item in NOT_INDEXED)
+
+
+def test_the_narrowed_questions_load_and_are_never_indexed():
+    path = REPOSITORY / "docs" / "evaluation" / "capitals-narrow-questions.json"
+    cases = load_questions(path, REPOSITORY)
+    held, absent = [case for case in cases if not case.get("absent")], [case for case in cases if case.get("absent")]
+    assert len(held) == 40 and len(absent) == 20 and all(case["accepted"] for case in held)
+    assert all(case["names"] for case in absent)
+    assert any(path.relative_to(REPOSITORY).as_posix().startswith(item) for item in NOT_INDEXED)
+
+
+def test_the_products_of_an_absent_question_are_names_the_question_itself_writes(tmp_path):
+    ok = write(tmp_path / "q.json", [{"id": "a", "question": "Does it support KAFKA?",
+                                      "answer": {"absent": True, "names": ["Kafka"]}}])
+    assert load_questions(ok, tmp_path)[0]["names"] == ["Kafka"]
+    for names in (["Redis"], "Kafka", [7]):
+        bad = write(tmp_path / "bad.json", [{"id": "a", "question": "Does it support KAFKA?",
+                                             "answer": {"absent": True, "names": names}}])
+        with pytest.raises(ValueError, match="a: names must be a list of products the question itself names"):
+            load_questions(bad, tmp_path)
+
+
+def test_a_file_names_a_product_by_its_path_or_its_text_as_a_whole_word_in_any_case(tmp_path):
+    for name, text in (("a.py", "LIMIT = 7\n"), ("redistribute.md", "Redistribute the load.\n"),
+                       ("notes.md", "The cache is REDIS, or kafka.\n"), ("kafka/readme.txt", "nothing\n"),
+                       ("c.py", "kafkaesque = 1\n")):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text)
+    cases = [{"id": "a", "absent": True, "names": ["Redis"]}, {"id": "b", "absent": True, "names": ["Kafka"]},
+             {"id": "c", "file": "a.py"}, {"id": "d", "absent": True}]
+    files = ["a.py", "c.py", "kafka/readme.txt", "notes.md", "redistribute.md"]
+    assert naming_files(tmp_path, files, cases) == (["Kafka", "Redis"], ["kafka/readme.txt", "notes.md"])
+    assert naming_files(tmp_path, files, cases[2:]) == ([], [])  # a held question leaves nothing out
+
+
+def test_the_copy_leaves_out_the_files_that_name_a_product_of_an_absent_question_and_says_so(tmp_path, monkeypatch):
+    import cairnmind.engine as engine
+    import cairnmind.repository_evaluation as evaluation
+    root = tmp_path / "repo"
+    (root / "tests").mkdir(parents=True)
+    (root / "a.py").write_text("LIMIT = 7\n")
+    (root / "notes.md").write_text("Run the Redis cache on 6379.\n")
+    (root / "tests" / "test_x.py").write_text("assert port('kafka') == 9092\n")
+    git_repository(root)
+    questions = write(tmp_path / "q.json", [
+        {"id": "l", "question": "?", "file": "a.py", "answer": {"accepted": ["7"]}},
+        {"id": "r", "question": "Which REDIS version is used?", "answer": {"absent": True, "names": ["Redis"]}},
+        {"id": "k", "question": "Does it support KAFKA?", "answer": {"absent": True, "names": ["Kafka"]}},
+        {"id": "o", "question": "What is the Ollama metrics port?", "answer": {"absent": True}}])
+    copied = []
+
+    class Models:
+        async def model_identity(self, name):
+            return name + "@digest"
+
+    async def nothing(settings, copy, cases, measured, report):
+        report["questions"] = []
+
+    monkeypatch.setattr(engine, "engine_status", lambda settings: {"available": True, "version_matches": True})
+    monkeypatch.setattr(evaluation, "_copy", lambda copy_root, copy, files: copied.append(files))
+    monkeypatch.setattr(evaluation, "_ask_all", nothing)
+    monkeypatch.setattr(evaluation, "_drop", lambda *args: None)
+    report = run_repository_evaluation(Settings(data_dir=tmp_path / "user-data"), root, questions,
+                                       report_dir=tmp_path / "reports", ollama=Models())
+    assert copied == [["a.py"]] and report["isolation"]["copied_files"] == 1
+    assert report["isolation"]["left_out_naming_absent_products"] == {
+        "names": ["Kafka", "Redis"], "files": ["notes.md", "tests/test_x.py"]}
+    saved = json.loads(Path(report["report_path"]).read_text())
+    assert saved["isolation"]["left_out_naming_absent_products"]["files"] == ["notes.md", "tests/test_x.py"]
+
+
+def repository_files():
+    """What the evaluation copies from this repository: the files Git tracks, or every file of a copy without .git."""
+    if (REPOSITORY / ".git").exists():
+        return tracked_files(REPOSITORY, list(NOT_INDEXED))
+    skipped = {"__pycache__", "build", "dist", "node_modules"}
+    names = sorted(path.relative_to(REPOSITORY).as_posix() for path in REPOSITORY.rglob("*") if path.is_file()
+                   and not any(part.startswith(".") or part.endswith(".egg-info") or part in skipped
+                               for part in path.relative_to(REPOSITORY).parts))
+    return [name for name in names if not any(name == item or (item.endswith("/") and name.startswith(item))
+                                              for item in NOT_INDEXED)]
+
+
+def test_no_file_of_the_evaluated_copy_of_this_repository_names_a_product_of_an_absent_question():
+    # Decision of 24 November 2026 (#452): a model cited the tests and documents of the clone, which name the products
+    # the absent questions are about, and a wrong answer passed. The list of the files left out is computed; this test
+    # recomputes the check with a plain pattern and fails when a file that names a product is not left out.
+    files = repository_files()
+    for path in sorted((REPOSITORY / "docs" / "evaluation").glob("*-questions.json")):
+        cases = load_questions(path, REPOSITORY)
+        names, named = naming_files(REPOSITORY, files, cases)
+        for name in names:
+            plain = re.compile(r"(?<![\w])" + re.escape(name) + r"(?![\w])", re.IGNORECASE)
+            holding = [file for file in files if file not in named
+                       and (plain.search(file) or plain.search((REPOSITORY / file).read_text(encoding="utf-8", errors="replace")))]
+            assert holding == [], f"{path.name}: {name} is named by {holding}"
+
+
+def test_the_files_left_out_of_the_copy_of_this_repository_for_the_absent_questions_are_these():
+    # The list grows when a file that names one of the products is added: add it here on purpose, or reword the file.
+    cases = load_questions(REPOSITORY / "docs" / "evaluation" / "absent-questions.json", REPOSITORY)
+    names, named = naming_files(REPOSITORY, repository_files(), cases)
+    assert "Redis" in names and "nginx" in names and "Ollama" not in names
+    assert named == PINNED_LEFT_OUT

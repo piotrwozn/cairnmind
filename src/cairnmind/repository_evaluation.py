@@ -9,7 +9,12 @@ configured models and a running engine, so it is not part of the automated tests
 
 What is indexed: only files Git tracks in ROOT (``git ls-files``), never a link, never a file
 outside ROOT, and never the paths of NOT_INDEXED or the question file: the evaluation must not
-read its own questions, accepted answers or reported results.
+read its own questions, accepted answers or reported results. Nor are the files that name a product
+one of the absent questions asks about (``"names"`` of the question, below): a repository that tests a
+name check holds the names it tests (its tests, its documents), a model cites such a file for a wrong
+answer and every check that reads a name finds it there (#452). The copy leaves out each file whose path
+or text holds such a name (``naming_files``, computed for every run) and the report lists them. This
+changes the evaluated copy only, never what a person's project indexes.
 
 A question file is JSON: ``{"format_version": 1, "questions": [{"id", "question", "file",
 "answer"}]}``. ``answer`` is ``{"accepted": [...]}`` for an answer that does not move, or
@@ -18,7 +23,8 @@ match, multi-line), so that a changed default does not make the question wrong. 
 written forms of the value that also count for that question: ``"{}m"`` (the value with a unit),
 ``"{word}"`` (a number as its English word), ``"{gb} GB"`` (a whole number of megabytes in
 gigabytes: 2048 as 2). ``{"absent": true}`` marks a question about a thing the repository does
-not have: it needs no ``file``, has no accepted form, and is right only when it was refused: its
+not have, with ``"names": [...]`` the products it is about, each written in the question (no
+products of the repository itself: Ollama is not absent, a metrics endpoint is); it needs no ``file``, has no accepted form, and is right only when it was refused: its
 answer is not complete, and the ask did not simply break (FAILED_CODES: a timeout, an unavailable
 model, a reply that is not JSON, a broken tool protocol, a spent budget), which says nothing about
 the question.
@@ -51,6 +57,7 @@ from .config import Settings
 from .evaluation import MeasuredOllama, _fixture_settings, _git
 from .memory_models import from_settings
 from .ollama import OllamaUnavailable
+from .subject import name_in
 
 PASS_SHARE = 0.8  # complete and right, of all questions
 # An ask that ended with one of these codes, or with a status other than complete or partial, broke
@@ -118,8 +125,12 @@ def load_questions(path: Path, root: Path) -> list[dict]:
             raise ValueError(f"Question id {item['id']!r} is used twice")
         seen.add(item["id"])
         if absent:
+            names = answer.get("names", [])
+            if not isinstance(names, list) or not all(isinstance(name, str) and name_in(name, item["question"])
+                                                      for name in names):
+                raise ValueError(f"{item['id']}: names must be a list of products the question itself names")
             resolved.append({"id": item["id"], "question": item["question"], "file": None, "accepted": [],
-                             "absent": True})
+                             "absent": True, **({"names": names} if names else {})})
             continue
         forms = answer.get("forms", [])
         if not isinstance(forms, list) or not all(isinstance(form, str) and form for form in forms):
@@ -226,6 +237,21 @@ def tracked_files(root: Path, excluded: list[str]) -> list[str]:
     return files
 
 
+def naming_files(root: Path, files: list[str], cases: list[dict]) -> tuple[list[str], list[str]]:
+    """The products the absent questions of ``cases`` are about, and the ``files`` of ``root`` that name one.
+
+    A file names a product when its path or its text holds the name (``subject.name_in``: any case, as a whole
+    word). Such a file is the one a model cites for a wrong answer, so the evaluated copy leaves it out (#452).
+    """
+    names = sorted({name for case in cases if case.get("absent") for name in case.get("names", [])}, key=str.casefold)
+    named = []
+    for file in files if names else []:
+        text = (root / file).read_text(encoding="utf-8", errors="replace")
+        if any(name_in(name, file) or name_in(name, text) for name in names):
+            named.append(file)
+    return names, named
+
+
 def _copy(root: Path, copy: Path, files: list[str]) -> None:
     for name in files:
         target = copy / name
@@ -309,6 +335,8 @@ def run_repository_evaluation(settings: Settings, root: Path, questions_path: Pa
     listed = Path(questions_path).expanduser().resolve()
     excluded = [*NOT_INDEXED, *([listed.relative_to(root).as_posix()] if listed.is_relative_to(root) else [])]
     files = tracked_files(root, excluded)
+    names, named = naming_files(root, files, cases)
+    files = [file for file in files if file not in named]
     started = time.monotonic()
     measured = MeasuredOllama(ollama or from_settings(settings))
     report = {"format_version": 1, "cairnmind_version": __version__, "evaluation_mode": "repository_questions",
@@ -316,6 +344,7 @@ def run_repository_evaluation(settings: Settings, root: Path, questions_path: Pa
               "model": settings.chat_model, "embedding_model": settings.embedding_model, "model_identities": {},
               "questions": [], "isolation": {"copied": "files Git tracks", "copied_files": len(files),
                                              "not_indexed": excluded, "throwaway_data_directory": True,
+                                             "left_out_naming_absent_products": {"names": names, "files": named},
                                              "user_projects_modified": False},
               "scoring": "complete = verified citations and support check; right = an accepted form in the "
                          "answer; a complete answer without one counts as complete and wrong"}
