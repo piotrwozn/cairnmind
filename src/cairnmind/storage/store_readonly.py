@@ -269,8 +269,7 @@ def open_readonly(store_class, settings: Settings):
         if str(db_target) != ":memory:" and not Path(db_target).is_file():
             raise StoreNotReady(f"The Cairnmind SQLite database does not exist yet at {db_target}; create it with `cairnmind init --backend sqlite`.")
         from cairnmind.storage.sqlite_backend import SQLiteBackend
-        from cairnmind.storage.sqlite_schema import SchemaTooNew
-        from cairnmind.store import SCHEMA_VERSION
+        from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION, SchemaTooNew
         store = store_class.__new__(store_class)
         backend = SQLiteBackend(db_target, read_only=True, store=store)
         try:
@@ -282,10 +281,14 @@ def open_readonly(store_class, settings: Settings):
                 raise StoreNotReady("The Cairnmind database has no schema yet; create it with `cairnmind init --backend sqlite`.")
             meta_row = backend.find_one("devbrain_meta", {"name": "schema_version"}, columns=("value",))
             version = meta_row.get("value") if meta_row else None
-            if version != SCHEMA_VERSION:
+            if type(version) is int and 0 < version < SQLITE_SCHEMA_VERSION:
+                # Only the writer's opening upgrades (it rebuilds the full-text tables), after a copy of the file (#581).
+                raise StoreNotReady(f"The Cairnmind database has schema version {version} and needs the upgrade to "
+                                    f"{SQLITE_SCHEMA_VERSION}; run `cairnmind init`, which writes a copy first.")
+            if version != SQLITE_SCHEMA_VERSION:
                 raise StoreNotReady(
                     f"Database schema version is incompatible: the database has version {version!r} "
-                    f"and this release reads version {SCHEMA_VERSION}."
+                    f"and this release reads version {SQLITE_SCHEMA_VERSION}."
                 )
             from cairnmind.storage.restore_staged import refuse_if_unfinished
             refuse_if_unfinished(backend)  # a restore that did not finish leaves part of a backup (#362)

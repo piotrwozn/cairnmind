@@ -9,7 +9,7 @@ from collections import deque
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from cairnmind.storage.sqlite_schema import quote_fts5_query
+from cairnmind.storage.sqlite_schema import fts_text, quote_fts5_query
 
 
 class _SQLiteGraphMixin:
@@ -53,7 +53,7 @@ class _SQLiteGraphMixin:
     ) -> list[dict[str, Any]]:
         if not words or not eligible_sources:
             return []
-        fts_query = quote_fts5_query(words)
+        fts_query = quote_fts5_query([fts_text(word) for word in words])
         if not fts_query:
             return []
         from cairnmind.storage.storage_query import sqlite_id_filter_sql
@@ -80,7 +80,7 @@ class _SQLiteGraphMixin:
     ) -> list[dict[str, Any]]:
         if not words or not eligible_records:
             return []
-        fts_query = quote_fts5_query(words)
+        fts_query = quote_fts5_query([fts_text(word) for word in words])
         if not fts_query:
             return []
         from cairnmind.storage.storage_query import sqlite_id_filter_sql

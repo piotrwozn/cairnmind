@@ -21,6 +21,7 @@ from cairnmind.cli_cmds import try_demo
 from cairnmind.config import Settings, resolved_backend, sqlite_db_path
 from cairnmind.scip import ingest
 from cairnmind.storage.sqlite_backend import (
+    SQLITE_SCHEMA_VERSION,
     SQLiteBackend,
     cosine_distance,
     pack_vector,
@@ -96,7 +97,7 @@ def test_sqlite_schema_upgrade_writes_pre_v_backup(tmp_path: Path):
         backend.init_schema()
         backup = tmp_path / "state.db.pre-v3.bak"
         assert backup.is_file()
-        assert int(backend._conn().execute("PRAGMA user_version").fetchone()[0]) == 4
+        assert int(backend._conn().execute("PRAGMA user_version").fetchone()[0]) == SQLITE_SCHEMA_VERSION
         for name in ALL_COLLECTIONS:
             assert name in backend.list_collections()
     finally:
