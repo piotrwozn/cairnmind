@@ -309,6 +309,8 @@ class ProcessJob:
 
     def _record_members(self) -> None:
         """Log the processes now in the job (the ones its termination or close ends), not the leader's pid."""
+        if sys.platform != "win32":
+            return
         buf = ctypes.create_string_buffer(8 + ctypes.sizeof(ctypes.c_size_t) * 64)
         returned = wintypes.DWORD(0)
         if not _kernel32.QueryInformationJobObject(self._handle, _JobObjectBasicProcessIdList, buf, len(buf), ctypes.byref(returned)):
