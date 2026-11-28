@@ -45,7 +45,14 @@ def test_a_process_the_test_killed_has_its_line(tmp_path, monkeypatch):
 
 def test_nothing_is_written_without_the_variable(tmp_path, monkeypatch):
     monkeypatch.delenv(kill_log.ENV, raising=False)
+    monkeypatch.delenv("DEVBRAIN_KILL_LOG", raising=False)
     monkeypatch.chdir(tmp_path)
+
+    def read(*_args):
+        raise AssertionError("the target was read although no log is named")
+
+    monkeypatch.setattr(process_identity, "start", read)
+    monkeypatch.setattr(process_identity, "command_line", read)
     with sleeper() as process:
         process_control.terminate_pid(process.pid, force=True)
         process.wait(timeout=10)
@@ -68,10 +75,25 @@ def test_a_log_that_cannot_be_written_never_raises(tmp_path, monkeypatch):
     kill_log.record(os.getpid())
 
 
-def test_a_known_secret_shape_in_the_kept_arguments_is_replaced(tmp_path, monkeypatch):
+def test_an_argument_that_could_hold_a_secret_is_dropped(tmp_path, monkeypatch):
     log = tmp_path / "kill.jsonl"
     monkeypatch.setenv(kill_log.ENV, str(log))
-    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
-    with sleeper(secret) as process:
-        kill_log.record(process.pid)
-    assert secret not in log.read_text(encoding="utf-8")
+    secrets = ["ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "https://bob:S3cretPw@example.com/r.git", "password=Sup3r", "-pSecret", "user:pw"]
+    for secret in secrets:
+        with sleeper(secret) as process:
+            kill_log.record(process.pid)
+    text = log.read_text(encoding="utf-8")
+    for secret in secrets:
+        assert secret not in text
+    # python -c <script> <secret>: the script and the secret are both replaced.
+    assert all(line["command"].endswith(" -c ? ?") for line in lines(log))
+
+
+def test_the_log_is_private_and_the_other_spelling_names_it_too(tmp_path, monkeypatch):
+    log = tmp_path / "kill.jsonl"
+    monkeypatch.delenv(kill_log.ENV, raising=False)
+    monkeypatch.setenv("DEVBRAIN_KILL_LOG", str(log))
+    kill_log.record(os.getpid())
+    assert len(lines(log)) == 1
+    if os.name == "posix":
+        assert log.stat().st_mode & 0o077 == 0
