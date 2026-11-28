@@ -260,15 +260,18 @@ class TerminalStack:
         rows = [json.loads(line) for line in self.trace_path.read_text().splitlines()] if self.trace_path.exists() else []
         return [row for row in rows if event is None or row["event"] == event]
 
-    def stop_brokers_the_product_started(self):
+    def stop_what_the_product_started(self):
         """While this stack's broker is stopped, a panel of an open workspace starts a broker of its own, detached
-        by design (BrokerClient.reconnect): it is nobody's child, and only `cockpit stop` or this stops it (#457)."""
-        brokers = [pid for pid, args in run_guard.processes_under(self.settings.data_dir)
-                   if args.endswith(" cockpit serve")]
+        by design (BrokerClient.reconnect): it is nobody's child, and only `cockpit stop` or this stops it (#457).
+        The same goes for the knowledge service a panel starts when a health probe of the stack's own, in-process
+        one is late (a slow run): it is detached too, and a panel ended while it started leaves it starting."""
+        def started(args):
+            return args.endswith((" serve", " serve --defer-background-inference"))
+        brokers = [pid for pid, args in run_guard.processes_under(self.settings.data_dir) if started(args)]
         for number in (signal.SIGTERM, signal.SIGKILL):
             # Its identity is read again before each signal, as the guard does.
             brokers = [pid for pid, args in run_guard.processes_under(self.settings.data_dir)
-                       if pid in brokers and args.endswith(" cockpit serve")]
+                       if pid in brokers and started(args)]
             for pid in brokers:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, number)
@@ -278,13 +281,12 @@ class TerminalStack:
                 if not brokers:
                     return
                 time.sleep(.05)
-
     def close(self):
         if self.http:
             self.http.close()
         if self.broker:
             self.broker.stop()
-        self.stop_brokers_the_product_started()
+        self.stop_what_the_product_started()
         for row in self.runtime.list_runs():
             if row["lifecycle"] in {"running", "starting", "stopping"}:
                 self.runtime.stop(row["id"], row["generation"])
