@@ -27,10 +27,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 NO_PROC = "cannot read the service's figures here: this system has no /proc (macOS)"

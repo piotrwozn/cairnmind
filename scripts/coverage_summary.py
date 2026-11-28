@@ -18,12 +18,12 @@ import argparse
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 MAX_FILES = 30  # uncovered changed lines are listed for at most this many files
 FAILED_RUN = "These numbers come from a test run with failures; a failed test may not have run in full."
@@ -39,7 +39,7 @@ def shown(value: float | None) -> str:
 
 
 def totals(xml_path: Path) -> dict:
-    root = ET.parse(xml_path).getroot()
+    root = ET.parse(xml_path).getroot()  # noqa: S314 - the XML is the one coverage.py wrote in this run
     numbers = {name: int(root.get(name, 0)) for name in
                ("lines-covered", "lines-valid", "branches-covered", "branches-valid")}
     return {"lines_covered": numbers["lines-covered"], "lines": numbers["lines-valid"],

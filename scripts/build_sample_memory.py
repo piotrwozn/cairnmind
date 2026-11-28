@@ -26,7 +26,7 @@ from pathlib import Path
 from uuid import uuid4
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample-project"
-NEUTRAL = Path("/tmp/cairnmind-sample/trail-notes")
+NEUTRAL = Path("/tmp/cairnmind-sample/trail-notes")  # noqa: S108 - a neutral label stored in the memory, never opened
 
 NOTES = {
     "note://trail-notes/2026-03-02-storage": (

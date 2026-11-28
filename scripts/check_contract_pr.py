@@ -9,11 +9,11 @@ A pull request that modifies ``docs/STABLE_CONTRACT.md`` or any file under
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable
 import json
-from pathlib import Path
 import re
 import sys
+from collections.abc import Iterable
+from pathlib import Path
 
 REQUIRED_LABEL = "contract-change"
 CONTRACT_EXACT_PATHS = frozenset({"docs/STABLE_CONTRACT.md"})
