@@ -46,6 +46,7 @@ def own_the_clock(monkeypatch, now):
 
     monkeypatch.setattr(BasePanel, "set_timer", without_the_hold_timer)
 
+
 class Told(list):
     posts = 0
 

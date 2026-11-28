@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -267,7 +268,14 @@ class TerminalStack:
         one is late (a slow run): it is detached too, and a panel ended while it started leaves it starting."""
         def started(args):
             return args.endswith((" serve", " serve --defer-background-inference"))
-        brokers = [pid for pid, args in run_guard.processes_under(self.settings.data_dir) if started(args)]
+        found = [(pid, args) for pid, args in run_guard.processes_under(self.settings.data_dir) if started(args)]
+        brokers = [pid for pid, _ in found]
+        # A broker is expected (#457); a second service is not: the stack's own runs in this process, so it is
+        # said, as the guard says what it stops.
+        services = [f"process {pid} ({args})" for pid, args in found if not args.endswith(" cockpit serve")]
+        if services:
+            warnings.warn(run_guard.LeftRunning("A panel started a second service for this stack, and it was stopped: "
+                                                + "; ".join(services)), stacklevel=2)
         for number in (signal.SIGTERM, signal.SIGKILL):
             # Its identity is read again before each signal, as the guard does.
             brokers = [pid for pid, args in run_guard.processes_under(self.settings.data_dir)
@@ -281,6 +289,7 @@ class TerminalStack:
                 if not brokers:
                     return
                 time.sleep(.05)
+
     def close(self):
         if self.http:
             self.http.close()
