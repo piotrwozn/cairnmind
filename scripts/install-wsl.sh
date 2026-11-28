@@ -606,13 +606,18 @@ fi
 # Whether the configuration of the installed version has a Copilot profile, read by that version itself (the SDK is an
 # optional extra, #573): yes, no (also with no installed version or no configuration), or unreadable (it cannot say).
 copilot_profile_state() {
-    local python
+    local python answer
+    uv tool list 2>/dev/null | grep '^cairnmind ' >/dev/null || { echo no; return; }
     python="$(uv tool dir)/cairnmind/bin/python"
-    [[ -x "$python" ]] || { echo no; return; }
-    "$python" -I -c '
+    [[ -x "$python" ]] || { echo unreadable; return; }
+    # CockpitState moved into cairnmind.terminal after 0.12.0, and the installed version may be that old.
+    answer="$("$python" -I -c '
+import importlib, importlib.util
 from cairnmind.config import Settings
-from cairnmind.terminal.cockpit_state import CockpitState
-print("yes" if any(p["client"] == "copilot" for p in CockpitState(Settings.load()).load()["profiles"]) else "no")' 2>/dev/null || echo unreadable
+module = "cairnmind.terminal.cockpit_state" if importlib.util.find_spec("cairnmind.terminal") else "cairnmind.cockpit_state"
+state = importlib.import_module(module).CockpitState(Settings.load())
+print("yes" if any(p["client"] == "copilot" for p in state.load()["profiles"]) else "no")' 2>/dev/null)" || answer=unreadable
+    case "$answer" in yes | no) echo "$answer" ;; *) echo unreadable ;; esac
 }
 package_spec="$package_dir"
 case "$(copilot_profile_state)" in

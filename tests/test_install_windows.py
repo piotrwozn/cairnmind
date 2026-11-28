@@ -72,15 +72,18 @@ def test_install_windows_adds_the_copilot_extra_only_when_the_installed_configur
         (home / "cockpit").mkdir(parents=True)
         if preferences is not None:
             (home / "cockpit" / "preferences.json").write_text(preferences)
-        res = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", function + f"\nGet-CopilotProfileState '{python}'"],
+        # As in the installer: a failed read writes to stderr, and under "Stop" that must not stop the upgrade.
+        prelude = "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest\n"
+        res = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", prelude + function + f"\nGet-CopilotProfileState '{python}'"],
                              env={**os.environ, "CAIRNMIND_HOME": str(home)}, capture_output=True, text=True, timeout=60)
         assert res.returncode == 0, res.stderr
         return res.stdout.strip()
     assert state(f'{{"version": 2, "profiles": [{codex}, {profile}]}}') == "yes"
     assert state(f'{{"version": 2, "profiles": [{codex}]}}') == "no"
     assert state(None) == "no"
-    assert state(f'{{"version": 2, "profiles": [{profile}]}}', python=str(tmp_path / "missing.exe")) == "no"
+    assert state(f'{{"version": 2, "profiles": [{profile}]}}', python=str(tmp_path / "missing.exe")) == "unreadable"
     assert state("{not json") == "unreadable"
+    assert "$toolList -match" in text  # a fresh install never asks: no installed version means no extra
     # The installer acts on the answer once, before it installs.
     assert text.index("Get-CopilotProfileState $installedPython") < text.index("$packageSpec *> $installLog")
     assert '"$packageDir[copilot]"' in text and "--extra copilot" in text

@@ -733,39 +733,58 @@ def test_an_upgrade_with_a_copilot_profile_installs_the_copilot_extra_and_says_s
     """#573: the installed version tells whether its configuration has a Copilot profile; only then the extra is added."""
     script = SCRIPT.read_text()
     start = script.index("copilot_profile_state() {")
-    function = script[start:script.index("\n}\n", start) + 3]
+    block = script[start:script.index("\nesac\n", start) + 6]  # the function and what the installer does with its answer
     tool_dir = tmp_path / "uvtool"
-    uv = tool(tmp_path / "bin" / "uv", f'echo "{tool_dir}"')
+    log = tmp_path / "uv.log"
     python = tool_dir / "cairnmind" / "bin" / "python"
+    old = tmp_path / "v0120"  # the 0.12.0 layout: CockpitState lives in cairnmind/cockpit_state.py, no cairnmind/terminal
+    (old / "cairnmind").mkdir(parents=True, exist_ok=True)
+    (old / "cairnmind" / "__init__.py").write_text("")
+    (old / "cairnmind" / "config.py").write_text("class Settings:\n    load = staticmethod(lambda: None)\n")
+    (old / "cairnmind" / "cockpit_state.py").write_text(
+        "class CockpitState:\n    def __init__(self, settings): pass\n"
+        "    def load(self): return {'profiles': [{'client': 'copilot'}]}\n")
 
-    def state(preferences: str | None, installed: bool = True) -> str:
+    def run(interpreter: str | None, preferences: str | None = None, listed: bool = True) -> tuple[str, str, str]:
+        """The installer's answer, the package it installs and what it exported, with a stand-in uv."""
         home = tmp_path / "home"
         shutil.rmtree(home, ignore_errors=True)
         (home / "cockpit").mkdir(parents=True)
         if preferences is not None:
             (home / "cockpit" / "preferences.json").write_text(preferences)
-        if installed:
-            tool(python, f'exec "{sys.executable}" "$@"')
-        elif python.exists():
+        log.write_text("")
+        tool(tmp_path / "bin" / "uv", f'case "$1" in tool) case "$2" in dir) echo "{tool_dir}" ;; '
+             f'list) {"echo cairnmind 0.12.0" if listed else "true"} ;; esac ;; export) echo "$*" >>"{log}" ;; esac')
+        if python.exists():
             python.unlink()
-        result = subprocess.run([BASH, "-c", "set -euo pipefail\n" + function + "\ncopilot_profile_state"],
-                                env={**os.environ, "PATH": f"{uv.parent}:{os.environ['PATH']}",
-                                     "CAIRNMIND_HOME": str(home)},
-                                capture_output=True, text=True, timeout=60)
+        if interpreter is not None:
+            tool(python, interpreter)
+        result = subprocess.run([BASH, "-c", f'set -euo pipefail\npackage_dir=/pkg constraints_file=/c\n{block}\necho "spec=$package_spec"'],
+                                env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+                                     "CAIRNMIND_HOME": str(home)}, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stderr
-        return result.stdout.strip()
+        *said, spec = result.stdout.strip().splitlines()
+        return "\n".join(said), spec, log.read_text()
+    here = f'exec "{sys.executable}" "$@"'
     profile = '{"id": "gh", "client": "copilot", "label": "Copilot"}'
     codex = '{"id": "codex", "client": "codex", "label": "Codex"}'
-    assert state(f'{{"version": 2, "profiles": [{codex}, {profile}]}}') == "yes"
-    assert state(f'{{"version": 2, "profiles": [{codex}]}}') == "no"
-    assert state(None) == "no"  # no configuration yet
-    assert state(f'{{"version": 2, "profiles": [{profile}]}}', installed=False) == "no"  # a fresh install
-    assert state("{not json") == "unreadable"
-    assert state('{"version": 9, "profiles": []}') == "unreadable"
-    # The installer acts on the answer once, before it installs, and names the way to add the extra when it cannot say.
+    said, spec, exported = run(here, f'{{"version": 2, "profiles": [{codex}, {profile}]}}')
+    assert spec == "spec=/pkg[copilot]" and "--extra copilot" in exported and "Copilot extra is installed" in said
+    # An installation of 0.12.0 is the one that lost the SDK: its own layout is read too.
+    said, spec, exported = run(f'shift; PYTHONPATH="{old}" exec "{sys.executable}" "$@"')
+    assert spec == "spec=/pkg[copilot]" and "--extra copilot" in exported and "Copilot extra is installed" in said
+    for no in (run(here, f'{{"version": 2, "profiles": [{codex}]}}'), run(here),  # no profile; no configuration yet
+               run(here, f'{{"version": 2, "profiles": [{profile}]}}', listed=False)):  # a fresh install
+        assert no == ("", "spec=/pkg", "")
+    advice = 'uv tool install --python 3.12 --reinstall "/pkg[copilot]"'
+    for unreadable in (run(here, "{not json"), run(here, '{"version": 9, "profiles": []}'),
+                       run("echo Note; echo yes"),  # more than the one word
+                       run("exit 0"),  # no word at all
+                       run(None)):  # listed, but the interpreter is not there
+        said, spec, exported = unreadable
+        assert spec == "spec=/pkg" and exported == "" and "could not be read" in said and advice in said
+    # The installer acts on the answer once, before it installs, and installs what it chose.
     assert script.index("copilot_profile_state)") < script.index('"$package_spec" >"$install_log"')
-    assert 'package_spec="$package_dir[copilot]"' in script and "--extra copilot" in script
-    assert "uv tool install --python 3.12 --reinstall \"%s[copilot]\"" in script
 
 
 def test_on_linux_java_home_does_not_replace_the_java_on_path(mac):

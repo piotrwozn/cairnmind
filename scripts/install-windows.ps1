@@ -106,10 +106,14 @@ function End-Upgrade {
 # optional extra, #573): yes, no (also with no installed version or no configuration), or unreadable (it cannot say).
 function Get-CopilotProfileState {
     param([string]$PythonExe)
-    if (-not (Test-Path -LiteralPath $PythonExe)) { return "no" }
-    $answer = & $PythonExe -I -c "from cairnmind.config import Settings; from cairnmind.terminal.cockpit_state import CockpitState; print('yes' if any(p['client'] == 'copilot' for p in CockpitState(Settings.load()).load()['profiles']) else 'no')" 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $answer) { return "unreadable" }
-    return "$answer".Trim()
+    if (-not (Test-Path -LiteralPath $PythonExe)) { return "unreadable" }
+    # A failed read writes to stderr, which would stop the whole upgrade under "Stop": here it only means "unreadable".
+    $ErrorActionPreference = "Continue"
+    # CockpitState moved into cairnmind.terminal after 0.12.0, and the installed version may be that old.
+    $answer = & $PythonExe -I -c "import importlib, importlib.util; from cairnmind.config import Settings; module = 'cairnmind.terminal.cockpit_state' if importlib.util.find_spec('cairnmind.terminal') else 'cairnmind.cockpit_state'; state = importlib.import_module(module).CockpitState(Settings.load()); print('yes' if any(p['client'] == 'copilot' for p in state.load()['profiles']) else 'no')" 2>$null
+    $answer = "$answer".Trim()
+    if ($LASTEXITCODE -ne 0 -or ($answer -ne "yes" -and $answer -ne "no")) { return "unreadable" }
+    return $answer
 }
 
 function Find-Java21 {
