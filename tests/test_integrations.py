@@ -1006,7 +1006,7 @@ def test_doctor_reports_arcadedb_without_lifecycle_work_or_credentials(settings,
     monkeypatch.setattr(settings, "java_executable", "")
     monkeypatch.setattr(store, "Store", lambda *a: pytest.fail("Doctor initialized a database"))
     monkeypatch.setattr(integrations, "_probe_cli", lambda *a: {"installed": False})
-    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: None)
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name, path=None: None)  # scip_status looks on a PATH
     real_client = httpx.Client
     calls = []
 
