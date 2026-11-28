@@ -205,8 +205,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 conn.execute("PRAGMA journal_mode=WAL")
                 # The store holds every source and record: owner-only whatever the umask or folder (#497). SQLite
                 # gives -wal and -shm the mode of the database file, so the file is made private before they exist.
-                for suffix in ("", "-wal", "-shm"):
-                    make_private_best_effort(str(self.db_path) + suffix)
+                make_private_best_effort(self.db_path)
             conn.execute("PRAGMA synchronous=NORMAL")
         # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
         try:
