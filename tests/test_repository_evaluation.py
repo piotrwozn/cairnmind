@@ -20,10 +20,12 @@ QUESTIONS = REPOSITORY / "docs" / "evaluation" / "repository-questions.json"
 # The files of this repository that name a product of docs/evaluation/absent-questions.json (see the last test).
 PINNED_LEFT_OUT = [
     "CHANGELOG.md", "docs/CONTRACTS.md", "docs/EVALUATION.md", "docs/UPGRADING.md", "src/cairnmind/definitions.py",
-    "src/cairnmind/ingest.py", "src/cairnmind/subject.py", "src/cairnmind/support.py", "tests/test_api_agent.py",
-    "tests/test_memory_view.py", "tests/test_replay_subject_check.py", "tests/test_source_sensitivity.py",
-    "tests/test_stale_proposed.py", "tests/test_subject.py", "tests/test_terminal_proposed.py",
-    "tests/test_trial011_store.py",
+    "src/cairnmind/ingest.py", "src/cairnmind/subject.py", "src/cairnmind/support.py", "src/cairnmind/ui_cockpit.py",
+    "tests/test_api_agent.py", "tests/test_memory_view.py", "tests/test_project_clone.py",
+    "tests/test_replay_subject_check.py", "tests/test_source_sensitivity.py", "tests/test_stale_proposed.py",
+    "tests/test_subject.py", "tests/test_terminal_inspector_edges.py", "tests/test_terminal_proposed.py",
+    "tests/test_trial011_store.py", "ui/src/mocks/mockAdapter.ts", "website/package-lock.json",
+    "website/src/data/benchmarks.json",
 ]
 
 
