@@ -33,6 +33,7 @@ from cairnmind.mcp.mcp_schema import MAX_BLOCKS, MAX_RESULT_BYTES, admit, conver
 from cairnmind.mcp.mcp_schema import canonical as _canonical
 from cairnmind.mcp.mcp_schema import clean as _clean
 from cairnmind.mcp.mcp_schema import sha as _sha
+from cairnmind.pal import kill_log
 from cairnmind.pal.process_control import IS_WINDOWS, ProcessJob, job_popen_kwargs
 from cairnmind.pal.process_identity import recorded
 from cairnmind.pal.process_identity import start as process_start
@@ -327,6 +328,7 @@ class McpServer:
                 job.terminate()
             elif recorded(process.pid, self.birth) is True:
                 with suppress(ProcessLookupError):
+                    kill_log.record(process.pid)
                     process.terminate()
             return
         if recorded(process.pid, self.birth) is not True:

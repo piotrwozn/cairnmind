@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from typing import Any
 
+from cairnmind.pal import kill_log
+
 IS_WINDOWS = sys.platform == "win32"
 
 if sys.platform == "win32":
@@ -141,6 +143,7 @@ def terminate_pid(pid: int, *, force: bool = False, verify: Callable[[], bool] |
     """
     if not IS_WINDOWS:
         sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
+        kill_log.record(pid)
         os.kill(pid, sig)
         return
     if sys.platform != "win32":
@@ -154,6 +157,7 @@ def terminate_pid(pid: int, *, force: bool = False, verify: Callable[[], bool] |
     try:
         if verify is not None and not verify():
             raise ProcessLookupError(pid)
+        kill_log.record(pid)
         if not _kernel32.TerminateProcess(handle, 1):
             err = ctypes.get_last_error()
             if err == 5:  # ERROR_ACCESS_DENIED can happen when process already exited
@@ -298,6 +302,8 @@ class ProcessJob:
         if sys.platform != "win32":
             return
         if self._handle:
+            if self._pid is not None:
+                kill_log.record(self._pid)  # the leader: its tree ends with the job
             _kernel32.TerminateJobObject(self._handle, 1)
         # A closed job holds nothing: closing it ended its tree (KILL_ON_JOB_CLOSE), and the leader's id may
         # name another process by now, so it is never signalled by number (#487).
