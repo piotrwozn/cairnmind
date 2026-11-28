@@ -344,7 +344,7 @@ def test_an_interrupted_start_ends_the_service_it_spawned(data_dir, isolated, mo
     ended = []
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
     own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(
-        poll=lambda: None, terminate=lambda: ended.append("terminate")))
+        pid=2**31 - 2, poll=lambda: None, terminate=lambda: ended.append("terminate")))  # a process has a pid
 
     def interrupt(seconds):
         raise KeyboardInterrupt

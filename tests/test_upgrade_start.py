@@ -132,7 +132,7 @@ def test_a_start_that_outlasts_the_wait_while_an_upgrade_began_is_ended_and_says
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
     own_time(monkeypatch, cli, sleep=lambda seconds: None)
     ended = []
-    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(poll=lambda: None, terminate=lambda: ended.append(1)))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(pid=2**31 - 2, poll=lambda: None, terminate=lambda: ended.append(1)))
     with pytest.raises(cli.UpgradeInProgress) as refused:
         cli.ensure_service(settings)
     assert str(refused.value) == upgrade_mark.NOTE_RUNNING.format(pid=4242)
