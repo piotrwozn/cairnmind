@@ -319,7 +319,15 @@ def _archive_sqlite_file(db_path: Path) -> Path | None:
                 conn.close()
         except sqlite3.Error as exc:
             log.debug("The WAL of the migrated database was not checkpointed: %s", exc)
-    os.replace(db_path, backup)
+    try:
+        os.replace(db_path, backup)
+    except PermissionError as exc:  # Windows: another process still has the file open
+        raise MigrationRefused(
+            f"The data are already in the new database, but {db_path.name} is still open in another process, so it "
+            "was not archived and nothing was lost. Close that process (stop the service), then run "
+            "`cairnmind migrate --resume` to finish the cleanup.",
+            code="source_in_use",
+        ) from exc
     # A checkpoint that failed or was busy leaves commits only in the WAL: it travels with the copy, under its name,
     # so the copy opens whole (#500).
     if wal.is_file() and wal.stat().st_size:

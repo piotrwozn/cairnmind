@@ -8,6 +8,7 @@ with any kind of error.
 import json
 import os
 import sqlite3
+import sys
 
 import pytest
 from test_store_writer import second_installation
@@ -234,6 +235,7 @@ def test_a_find_with_columns_distinct_and_limit_runs_them_in_sql_and_a_definitio
     assert len(found) == 3 and len(loaded) == 3  # 20 symbols match: three were read, not twenty
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot move a database a reader holds open, so no checkpoint is left busy at the move")
 def test_a_wal_the_checkpoint_could_not_empty_travels_with_the_archived_database(tmp_path):
     from cairnmind.storage.migration import _archive_sqlite_file
     store, folder = sqlite_in_open_folder(tmp_path)

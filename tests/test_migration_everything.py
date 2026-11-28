@@ -6,11 +6,13 @@ journal and the rows of devbrain_meta that belong to the data.
 """
 import json
 import sqlite3
+import sys
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 from test_phase5_migrate_e2e import _seed_rich_store, _sqlite_settings_with_arcade_env
 
 from cairnmind.config import Settings, resolved_backend
@@ -152,6 +154,41 @@ def a_stale_writer_during(stale, project_id, uri, run_migration):
     return told, result
 
 
+def test_a_database_another_process_holds_open_is_left_in_place_and_the_migration_says_so(tmp_path, monkeypatch):
+    db = tmp_path / "state.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE sources (id INTEGER)")
+    conn.execute("INSERT INTO sources VALUES (1)")
+    conn.commit()
+    conn.close()
+
+    def held(source, target):
+        raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+
+    own_module(monkeypatch, migration, "os", replace=held)
+    with pytest.raises(migration.MigrationRefused, match="still open in another process.*--resume") as refused:
+        migration._archive_sqlite_file(db)
+    assert refused.value.code == "source_in_use"
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT count(*) FROM sources").fetchone()[0] == 1
+    conn.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to move a file another handle has open")
+def test_on_windows_a_database_with_a_live_reader_is_refused_by_the_migration_not_by_the_system(tmp_path):
+    db = tmp_path / "state.db"
+    reader = sqlite3.connect(db)
+    reader.execute("CREATE TABLE sources (id INTEGER)")
+    reader.commit()
+    try:
+        with pytest.raises(migration.MigrationRefused, match="still open in another process"):
+            migration._archive_sqlite_file(db)
+    finally:
+        reader.close()
+    assert db.is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot archive a database a stale process still holds open: the migration refuses with its own sentence (test above), and --resume finishes it")
 def test_a_process_that_had_the_store_open_before_a_migration_is_refused_and_no_row_is_lost_silently(tmp_path, arcade_test_engine):
     settings, stale, seeded = store_with_one_of_everything(tmp_path, arcade_test_engine, "stale")
     before, counted = everything(stale), stale.count("sources")
