@@ -9,7 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from conftest import plain_words
+from conftest import plain_words, scrolled_to_end
 from consent_steps import consent_drawn, form_ready
 from test_terminal_panels import FakeBroker, settle, setup
 from test_terminal_ux080 import screen_text
@@ -286,8 +286,7 @@ async def test_the_consent_dialog_itself_holds_the_current_text_and_scrolls_it(t
         scroller = modal.query_one(".cm-dialog-body")
         assert scroller.max_scroll_y > 0
         assert "old line 1" in plain_words(screen_text(modal.app))  # the top of the old text is on screen
-        scroller.scroll_end(animate=False)
-        await pilot.pause()
+        await scrolled_to_end(pilot, scroller)
         assert plain_words(terminal_replace.EFFECT[:30]) in plain_words(screen_text(app))  # the end of the body is reached
         await pilot.click("#confirm-no")
         await settle(app, pilot)

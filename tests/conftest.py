@@ -315,6 +315,17 @@ def plain_words(text: str) -> str:
     return " ".join(_BOX.sub(" ", _ANSI.sub("", text)).split())
 
 
+async def scrolled_to_end(pilot, widget) -> None:
+    """Scroll a widget to its end and wait until it is there: one pause is not always enough on a slow runner (#570)."""
+    for _ in range(100):
+        widget.scroll_end(animate=False)
+        await pilot.pause(0.05)
+        if widget.scroll_y == widget.max_scroll_y:
+            break
+    await pilot.pause()
+    assert widget.scroll_y == widget.max_scroll_y
+
+
 @contextlib.contextmanager
 def person_proven():
     """The test-only door of a person's act (#214): the store counts an open act as the person's while it is set.
