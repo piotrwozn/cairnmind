@@ -63,6 +63,10 @@ def statements(store):
 
     def trace(sql):
         text = " ".join(sql.split())
+        if text.startswith('INSERT OR IGNORE INTO "_cm_in_'):  # one executemany of a temp table of ids: one call
+            text = text.split("(")[0]
+            if seen and seen[-1] == text.replace('"', ""):
+                return
         if not text.upper().startswith(("--", "PRAGMA", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE")):
             seen.append(text.replace('"', ""))
     opened = backend._open_connection
