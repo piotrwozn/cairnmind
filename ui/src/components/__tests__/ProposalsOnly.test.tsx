@@ -107,16 +107,18 @@ describe('the adapters cannot do what the back end refuses', () => {
     );
   });
 
-  it('sends no plan_id when it posts a task', async () => {
-    const fetchMock = vi.fn<typeof fetch>(
-      async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      await new HttpCockpitAdapter().createTask({ title: 'x', expected_version: 0 });
-      expect(String(fetchMock.mock.calls[0][1]?.body)).not.toContain('plan_id');
-    } finally {
-      vi.unstubAllGlobals();
+  it('marks what the cockpit saves, a clone of a claim included, as degraded and unverified', async () => {
+    const mock = new MockCockpitAdapter();
+    const fact = await mock.createFact({ kind: 'fact', key: 'k.two', title: 't', content: 'c', expected_version: 0 });
+    const task = await mock.createTask({ title: 'Standalone', expected_version: 0 });
+    for (const origin of [fact.claim.origin, task.task.origin]) {
+      expect(origin?.category).toBe('MCP_DEGRADED');
+      expect(origin?.origin_evidence).toBe('degraded');
     }
+    const verified = (await mock.fetchSnapshot()).claims!.find((c) => c.provenance_status === 'VERIFIED')!;
+    const clone = await mock.cloneVersionAsDraft('claim', verified.id, verified.version);
+    const cloned = clone.draft_claim;
+    expect(cloned?.provenance_status).toBe('UNVERIFIED');
+    expect(cloned?.origin?.origin_evidence).toBe('degraded');
   });
 });

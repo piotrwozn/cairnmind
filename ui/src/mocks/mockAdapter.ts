@@ -5,6 +5,7 @@ import {
   deterministicHash,
   ORIGIN_ENGINE_VERIFIED,
   ORIGIN_HUMAN_REPO,
+  ORIGIN_MCP_DEGRADED,
   type MockDatasetBundle,
 } from '@/mocks/fixtures';
 import type {
@@ -682,7 +683,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         .replace(/^-|-$/g, '')
         .slice(0, 48) ||
       taskId.toLowerCase();
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
+    const origin = ORIGIN_MCP_DEGRADED('cockpit');
     const task: PlanTask = {
       id: taskId,
       step_key: stepKey,
@@ -738,7 +739,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
     const sha = path && path in this.data.files ? this.fileSha(path) : deterministicHash(input.content);
     const quote = (input.verbatim_quote ?? '').trim();
     const quoteSurvives = path && path in this.data.files && quote ? this.data.files[path].includes(quote) : null;
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
+    const origin = ORIGIN_MCP_DEGRADED('cockpit');
 
     const claim: EvidenceClaim = {
       id: claimId,
@@ -848,13 +849,12 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
 
     const now = new Date().toISOString();
     const suffix = titleSuffix || `(restored from v${sourceVersion})`;
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
+    const origin = ORIGIN_MCP_DEGRADED('cockpit');
 
     if (entityKind === 'plan') {
       // The back end refuses to create a plan in the cockpit; the mock must not do what the product refuses.
       throw new ApiReadOnlyError(WORKSPACE_PLAN_NOTE);
     }
-
 
     if (entityKind === 'claim') {
       const snap = structuredClone(chosen.snapshot) as unknown as EvidenceClaim;
@@ -865,6 +865,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         key: `${snap.key ?? entityId}.v${sourceVersion}-draft`,
         title: `${snap.title ?? entityId} ${suffix}`,
         status: 'proposed',
+        provenance_status: 'UNVERIFIED',
         version: 1,
         origin,
         updated_at: now,

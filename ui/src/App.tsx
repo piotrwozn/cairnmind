@@ -516,7 +516,6 @@ export function App() {
     if (activeView === 'drift') {
       return (
         <PlanDriftMonitor
-          snapshot={snapshot}
           stalePulseIds={stalePulseIds}
           onJumpTo={handleJumpTo}
           onInspectBlastFile={handleInspectBlastFile}

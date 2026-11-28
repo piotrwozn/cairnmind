@@ -29,11 +29,9 @@ import type {
   DetectedDecisionStatus,
   DetectedSourceType,
   InspectorSelection,
-  UiSnapshot,
 } from '@/types/contracts';
 
 interface PlanDriftMonitorProps {
-  snapshot: UiSnapshot | undefined;
   stalePulseIds: ReadonlySet<string>;
   onJumpTo: (view: ActiveView, selection: InspectorSelection) => void;
   onInspectBlastFile: (filePath: string) => void;
