@@ -9,18 +9,21 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-from textual import _time as textual_time
-from textual.widgets import Button, Static
-
-from cairnmind import person_proof, project_removal, terminal_project_forget as view
-from cairnmind.terminal_client import BrokerError, BrokerUnreachable
-from cairnmind.terminal_i18n import CATALOG, tr
-from cairnmind.terminal_panels import ConfirmModal, SidebarApp
-from cairnmind.terminal_safe import safe_text
-from cairnmind.terminal_ui import ChoiceModal
+from conftest import scrolled_to_end
 from test_terminal_panels import settle
 from test_terminal_ux080 import UIBroker, screen_text, setup_ui
 from test_workspace_stage_scope import wait_until
+from textual import _time as textual_time
+from textual.widgets import Button, Static
+
+from cairnmind.memory import project_removal
+from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.terminal import person_proof
+from cairnmind.terminal import terminal_project_forget as view
+from cairnmind.terminal.terminal_client import BrokerError, BrokerUnreachable
+from cairnmind.terminal.terminal_i18n import CATALOG, tr
+from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+from cairnmind.terminal.terminal_ui import ChoiceModal
 
 OPEN = "project-keyboard"
 REMOVED_AT = "2026-11-22T10:30:00+00:00"
@@ -150,8 +153,7 @@ async def test_the_dialog_scrolls_to_its_last_line_at_80_by_24(tmp_path, monkeyp
             assert region.width > 0 and region.x >= 0 and region.right <= 80 and region.bottom <= 24, identifier
         body = app.screen.query_one(".cm-dialog-body")
         assert body.max_scroll_y > 0, (body.virtual_size, body.size, screen_text(app))
-        body.scroll_end(animate=False)
-        await pilot.pause()
+        await scrolled_to_end(pilot, body)
         assert body.scroll_y == body.max_scroll_y and "list." in screen_text(app)  # the open project's last sentence
         await pilot.click("#confirm-no")
         await wait_until(pilot, lambda: not isinstance(app.screen, ConfirmModal))

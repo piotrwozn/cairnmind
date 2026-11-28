@@ -16,23 +16,35 @@ import pytest
 from consent_steps import consent_drawn
 from test_person_acts_consent import ACTS
 from test_terminal_panels import setup
+from test_workspace_setup_screen import without_the_poll
 from test_workspace_stage_scope import wait_until
-
 from textual.widgets import Button
 
-from cairnmind import terminal_ui
-from cairnmind.terminal_client import BrokerError
-from cairnmind.terminal_i18n import tr
-from cairnmind.terminal_i18n_messages import broker_error_text
-from cairnmind.terminal_inspector import InspectorApp
-from cairnmind.terminal_panels import SidebarApp
-from cairnmind.terminal_ui import BACKGROUND, OUTCOME_HOLD
+from cairnmind.terminal import terminal_ui
+from cairnmind.terminal.terminal_client import BrokerError
+from cairnmind.terminal.terminal_i18n import tr
+from cairnmind.terminal.terminal_i18n_messages import broker_error_text
+from cairnmind.terminal.terminal_inspector import InspectorApp
+from cairnmind.terminal.terminal_panels import SidebarApp
+from cairnmind.terminal.terminal_ui import BACKGROUND, OUTCOME_HOLD, BasePanel
 
 DOWN = "refresh-is-down-marker"
 # act, language; the inspector acts get their refresh error from the journal, the first one also from a reload
 # The verdict is not here: it is sent by impact_request on a thread of its own, so it has its own test below.
 LANGUAGES = [(act.id, "en", "") for act in ACTS if act.id != "verdict"] + [("kind-accept", "pl", ""), ("review-confirm", "pl", ""),
                                                     ("review-confirm", "en", "reload")]
+
+
+def own_the_clock(monkeypatch, now):
+    """The hold reads `now[0]`, and its real 12 s timer cannot fire: on a slow run it would end the hold, or re-arm
+    itself, while the clock of the test says otherwise. A test that wants the timer calls `_hold_over` itself."""
+    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    set_timer = BasePanel.set_timer
+
+    def without_the_hold_timer(self, delay, callback=None, **kwargs):
+        return None if callback == self._hold_over else set_timer(self, delay, callback, **kwargs)
+
+    monkeypatch.setattr(BasePanel, "set_timer", without_the_hold_timer)
 
 
 class Told(list):
@@ -71,6 +83,13 @@ async def journal_down(*args, **kwargs):
     yield
 
 
+@pytest.fixture(autouse=True)
+def only_the_tests_own_refreshes(monkeypatch):
+    """The sidebar's own 3 s refresh starts paused: these tests count what their own refreshes tell, and on a
+    slow run a tick of the panel's timer was counted with them (#459 had the same cause)."""
+    without_the_poll(monkeypatch)
+
+
 def refresh(app, how):
     if isinstance(app, SidebarApp):
         app.refresh_sidebar()
@@ -104,7 +123,7 @@ async def test_the_outcome_stays_and_the_refresh_error_waits_in_the_history(tmp_
     act = next(a for a in ACTS if a.id == act_id)
     app, workspace, sent = act.make(tmp_path, monkeypatch, language)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     gate = asyncio.Event()
     told = spy_on_the_line(app, act.expected(workspace)[0][0], gate)
     async with app.run_test(size=(120, 40)) as pilot:
@@ -124,6 +143,9 @@ async def test_the_outcome_stays_and_the_refresh_error_waits_in_the_history(tmp_
 
 async def outcome_then_errors(app, pilot, now, how, order, told, outcome):
     """The act's outcome is on the line (or about to be); the refresh error comes after it, in the order given."""
+    # the panel has read the workspace the act left: a late read of it would show another folder, and the same error
+    # under another folder is an entry of its own
+    await wait_until(pilot, lambda: app.workspace_data.get("revision") == app.workspace.read().get("revision"))
     assert outcome != refresh_text(app, how)  # the act's sentence, not its own raw broker error
     if order == "refresh-error-first":
         assert line(app) == outcome  # an outcome replaces the refresh error at once
@@ -166,7 +188,7 @@ async def test_the_outcome_of_a_verdict_stays_too(tmp_path, monkeypatch, languag
     impact = app.broker.request.__self__
     release, now, told = threading.Event(), [0.0], Told()
     impact.post_gates.append(release)
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     notice = app.notice
 
     def spy(value, kind="info"):
@@ -197,7 +219,7 @@ async def test_the_outcome_of_a_verdict_stays_too(tmp_path, monkeypatch, languag
 @pytest.mark.parametrize("panel", ["sidebar", "inspector"])
 async def test_a_key_releases_the_hold_and_a_second_outcome_replaces_the_first(tmp_path, monkeypatch, panel):
     settings, broker, workspace = setup(tmp_path, monkeypatch)
-    monkeypatch.setattr("cairnmind.terminal_ui.language_for", lambda settings: "en")
+    monkeypatch.setattr("cairnmind.terminal.terminal_ui.language_for", lambda settings: "en")
     app = (SidebarApp if panel == "sidebar" else InspectorApp)(settings, broker=broker, workspace=workspace)
     async with app.run_test(size=(120, 40)) as pilot:
         await app.workers.wait_for_complete()
@@ -257,7 +279,7 @@ async def test_a_notice_that_waited_shows_when_the_hold_ends(tmp_path, monkeypat
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = (SidebarApp if panel == "sidebar" else InspectorApp)(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 40)):
         await app.workers.wait_for_complete()
         app.notice("outcome")
@@ -372,7 +394,7 @@ async def test_the_workspace_poll_and_a_dying_refresh_worker_yield_too(tmp_path,
 @pytest.mark.parametrize("language", ["en", "pl"])
 async def test_the_workspaces_own_unavailable_state_yields_to_the_outcome(tmp_path, monkeypatch, language, order):
     settings, broker, workspace = setup(tmp_path, monkeypatch)
-    monkeypatch.setattr("cairnmind.terminal_ui.language_for", lambda settings: language)
+    monkeypatch.setattr("cairnmind.terminal.terminal_ui.language_for", lambda settings: language)
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     down = {"broker_available": False, "last_error": "The client service is unavailable; running sessions are kept."}
     async with app.run_test(size=(120, 40)):
@@ -434,7 +456,7 @@ async def test_a_hint_that_replaced_the_outcome_holds_nothing_and_a_held_notice_
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 40)):
         await app.workers.wait_for_complete()
         published = []
@@ -461,7 +483,7 @@ async def test_the_sidebars_mcp_start_failure_is_told_once_and_shows_when_the_ho
     runs = []
     app, project = await sidebar_with(tmp_path, monkeypatch, lambda: runs, language)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 35)):
         await app.workers.wait_for_complete()
         app.notice("outcome")
@@ -483,8 +505,8 @@ async def test_the_sidebars_mcp_start_failure_is_told_once_and_shows_when_the_ho
 @pytest.mark.asyncio
 async def test_the_graphs_interrupted_connection_is_told_once_and_shows_when_the_hold_ends(tmp_path, monkeypatch):
     from cairnmind.config import Settings
-    from cairnmind.terminal_graph import GraphApp
-    from cairnmind.workspace_state import WorkspaceState
+    from cairnmind.terminal.terminal_graph import GraphApp
+    from cairnmind.terminal.workspace_state import WorkspaceState
     gate, down = asyncio.Event(), []
 
     class Broker:
@@ -507,10 +529,10 @@ async def test_the_graphs_interrupted_connection_is_told_once_and_shows_when_the
     workspace = WorkspaceState(settings, "outcome-graph")
     workspace.select_project({"id": "graph-project", "name": "Graph", "root": str(root)}, intent="inspect")
     workspace.update({"focus": "graph"})
-    monkeypatch.setattr("cairnmind.terminal_graph.tmux_visible", lambda *args: True)
-    monkeypatch.setattr("cairnmind.terminal_ui.language_for", lambda settings: "en")
+    monkeypatch.setattr("cairnmind.terminal.terminal_graph.tmux_visible", lambda *args: True)
+    monkeypatch.setattr("cairnmind.terminal.terminal_ui.language_for", lambda settings: "en")
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     app = GraphApp(settings, broker=Broker(), workspace=workspace, motion=False)
     async with app.run_test(size=(90, 30)) as pilot:
         await pilot.pause(0.2)
@@ -536,7 +558,7 @@ async def test_a_refresh_that_recovered_leaves_nothing_to_show_when_the_hold_end
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = (SidebarApp if panel == "sidebar" else InspectorApp)(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 40)):
         await app.workers.wait_for_complete()
         healthy, down = app.request, [True]
@@ -567,7 +589,7 @@ async def test_a_notice_that_waited_before_the_line_was_cleared_is_not_shown_aft
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 40)):
         await app.workers.wait_for_complete()
         app.notice("outcome")
@@ -584,7 +606,7 @@ async def test_an_older_waiting_notice_is_not_shown_after_a_newer_background_not
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 40)):
         await app.workers.wait_for_complete()
         app.notice("outcome")
@@ -600,11 +622,11 @@ async def test_an_older_waiting_notice_is_not_shown_after_a_newer_background_not
 
 @pytest.mark.asyncio
 async def test_the_record_kinds_check_run_by_the_poll_yields_to_the_outcome(tmp_path, monkeypatch):
-    from cairnmind.terminal_record_kinds import _announce
+    from cairnmind.terminal.terminal_record_kinds import _announce
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
     async with app.run_test(size=(120, 40)):
         await app.workers.wait_for_complete()
 
@@ -627,7 +649,7 @@ async def test_a_notice_is_counted_once_per_event_whatever_path_tells_it(tmp_pat
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     now = [0.0]
-    monkeypatch.setattr(terminal_ui, "_clock", lambda: now[0])
+    own_the_clock(monkeypatch, now)
 
     def count(text):
         return [e.count for e in app.notice_history.entries if e.text == text]
