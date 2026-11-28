@@ -16,6 +16,7 @@ import { cloneVersionAsDraft, fetchVersionHistory } from '@/api/client';
 import { GlassBadge } from '@/components/glass/GlassBadge';
 import { OriginBadge } from '@/components/glass/OriginBadge';
 import { cn, formatShortTime } from '@/lib/utils';
+import { WORKSPACE_PLAN_NOTE } from '@/lib/workspaceNote';
 import type { VersionEntityKind } from '@/types/contracts';
 
 export interface VersionModalTarget {
@@ -168,6 +169,9 @@ export function VersionHistoryModal({
                     </select>
                   </div>
 
+                  {target.kind === 'plan' ? (
+                    <span className="text-[11px] text-zinc-500">{WORKSPACE_PLAN_NOTE}</span>
+                  ) : (
                   <button
                     type="button"
                     disabled={!writable || cloning}
@@ -184,6 +188,7 @@ export function VersionHistoryModal({
                       {cloning ? 'Cloning…' : `Clone v${data.from_version} as Draft`}
                     </span>
                   </button>
+                  )}
                 </div>
 
                 {errorMsg && (

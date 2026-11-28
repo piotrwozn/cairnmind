@@ -1,4 +1,5 @@
-import { ApiConflictError, ApiReadOnlyError, type CockpitApiAdapter } from '@/api/adapter';
+import { ApiReadOnlyError, type CockpitApiAdapter } from '@/api/adapter';
+import { WORKSPACE_PLAN_NOTE } from '@/lib/workspaceNote';
 import {
   createInitialMockDataset,
   deterministicHash,
@@ -13,9 +14,7 @@ import type {
   AskResponse,
   CloneVersionResponse,
   CreateFactInput,
-  CreatePlanInput,
   CreateTaskInput,
-  DecideDecisionResponse,
   DependencyGraph,
   DoctorResponse,
   DriftItem,
@@ -27,16 +26,13 @@ import type {
   FileContextResponse,
   GraphEdgeData,
   GraphNodeData,
-  PlanSummary,
   PlanTask,
-  PromotePlanResponse,
   ReindexResponse,
   ReverifyResponse,
   TestFreshnessItem,
   UiEventType,
   UiSnapshot,
   UiSseEvent,
-  UpdatePlanInput,
   VersionDiffField,
   VersionEntityKind,
   VersionHistoryResponse,
@@ -672,351 +668,10 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
     });
   }
 
-  async decideDetectedDecision(
-    decisionId: string,
-    action: 'accept' | 'ignore',
-  ): Promise<DecideDecisionResponse> {
-    this.assertWritable();
-    const target = this.data.detectedDecisions.find((d) => d.id === decisionId);
-    if (!target) throw new Error(`Detected decision not found: ${decisionId}`);
-    const now = new Date().toISOString();
-    target.status = action === 'accept' ? 'accepted' : 'ignored';
-    this.data.stateRev += 1;
-    this.data.updatedAt = now;
-
-    let createdClaimId: string | null = null;
-    if (action === 'accept') {
-      createdClaimId = `clm-${decisionId}`;
-      if (!this.data.claims.some((c) => c.id === createdClaimId)) {
-        const sha = target.file_path ? this.fileSha(target.file_path) : deterministicHash(target.summary);
-        const newClaim: EvidenceClaim = {
-          id: createdClaimId,
-          kind: target.kind === 'constraint' ? 'constraint' : 'decision',
-          key: `detected.${decisionId}`,
-          title: target.title,
-          content: target.summary,
-          status: 'confirmed',
-          provenance_status: 'VERIFIED',
-          source_path: target.file_path,
-          line_start: target.line_start,
-          line_end: target.line_end,
-          verbatim_quote: target.verbatim_quote,
-          recorded_sha256: sha,
-          current_disk_sha256: sha,
-          quote_survives: true,
-          drift_kind: 'MATCH',
-          updated_at: now,
-          task_ids: [],
-          version: 1,
-          origin: structuredClone(target.origin),
-        };
-        this.data.claims.unshift(newClaim);
-        this.data.versionHistory[`claim:${createdClaimId}`] = [
-          {
-            version: 1,
-            timestamp: now,
-            reason: 'accepted_detected_decision',
-            actor_type: 'human',
-            actor_label: 'engineer (UI)',
-            origin: structuredClone(target.origin),
-            audit_entry_id: null,
-            summary: `Accepted detected decision from ${target.source_ref}.`,
-            snapshot: structuredClone(newClaim) as unknown as Record<string, unknown>,
-          },
-        ];
-      }
-    }
-
-    mockEventBus.publish('state.updated', {
-      state_rev: this.data.stateRev,
-      reason: `detected_decision_${action}`,
-      decision_id: decisionId,
-    });
-    return {
-      ok: true,
-      decision: structuredClone(target),
-      created_claim_id: createdClaimId,
-      state_rev: this.data.stateRev,
-    };
-  }
-
-  async createPlan(
-    input: CreatePlanInput,
-  ): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }> {
-    this.assertWritable();
-    const now = new Date().toISOString();
-    const planId = `plan-${input.status}-${Math.random().toString(36).slice(2, 8)}`;
-    const linked = Array.from(new Set((input.linked_files ?? []).map((f) => f.trim()).filter(Boolean)));
-    const fileFingerprints: Record<string, string> = {};
-    for (const path of linked) {
-      fileFingerprints[path] = this.fileSha(path);
-    }
-    if (input.status === 'active') {
-      for (const p of this.data.plans) {
-        if (p.status === 'active') p.status = 'archived';
-      }
-    }
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
-    const plan: PlanSummary = {
-      id: planId,
-      title: input.title.trim(),
-      goal: input.goal.trim(),
-      status: input.status,
-      version: 1,
-      external_ref: input.external_ref?.trim() || null,
-      constraints: (input.constraints ?? []).map((c) => c.trim()).filter(Boolean),
-      linked_files: linked,
-      file_fingerprints: fileFingerprints,
-      steps: (input.steps ?? []).map((s) => ({
-        key: s.key.trim(),
-        title: s.title.trim(),
-        depends_on: [...s.depends_on],
-        scope: [...s.scope],
-        acceptance_criteria: [...s.acceptance_criteria],
-      })),
-      origin,
-      created_at: now,
-      updated_at: now,
-    };
-    this.data.plans.unshift(plan);
-    this.data.versionHistory[`plan:${planId}`] = [
-      {
-        version: 1,
-        timestamp: now,
-        reason: input.status === 'draft' ? 'draft_created' : 'plan_created',
-        actor_type: 'human',
-        actor_label: 'engineer (UI)',
-        origin: structuredClone(origin),
-        audit_entry_id: null,
-        summary: `Created ${input.status} plan '${plan.title}'.`,
-        snapshot: structuredClone(plan) as unknown as Record<string, unknown>,
-      },
-    ];
-    this.data.stateRev += 1;
-    this.data.updatedAt = now;
-    mockEventBus.publish('state.updated', {
-      state_rev: this.data.stateRev,
-      reason: 'plan_created',
-      plan_id: planId,
-    });
-    return { ok: true, plan: structuredClone(plan), state_rev: this.data.stateRev };
-  }
-
-  async updatePlan(
-    planId: string,
-    input: UpdatePlanInput,
-  ): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }> {
-    this.assertWritable();
-    const target = this.data.plans.find((p) => p.id === planId);
-    if (!target) throw new Error(`Plan not found: ${planId}`);
-
-    if (input.expected_version !== target.version) {
-      const localProposed = {
-        ...structuredClone(target),
-        title: input.title?.trim() ?? target.title,
-        goal: input.goal?.trim() ?? target.goal,
-        external_ref: input.external_ref !== undefined ? input.external_ref : target.external_ref,
-        constraints: input.constraints ?? target.constraints,
-        linked_files: input.linked_files ?? target.linked_files,
-        steps: input.steps ?? target.steps,
-      };
-      throw new ApiConflictError({
-        code: 'stale_plan_version',
-        detail: `Plan ${planId} version conflict (409): expected v${input.expected_version}, but server is already at v${target.version}.`,
-        entity_kind: 'plan',
-        entity_id: planId,
-        expected_version: input.expected_version,
-        current_version: target.version,
-        modified_by: structuredClone(target.origin ?? null),
-        server_snapshot: structuredClone(target),
-        diff: computeDiff(
-          localProposed as unknown as Record<string, unknown>,
-          target as unknown as Record<string, unknown>,
-        ),
-      });
-    }
-
-    const now = new Date().toISOString();
-    if (input.title !== undefined) target.title = input.title.trim();
-    if (input.goal !== undefined) target.goal = input.goal.trim();
-    if (input.external_ref !== undefined) target.external_ref = input.external_ref?.trim() || null;
-    if (input.constraints !== undefined) target.constraints = input.constraints.map((c) => c.trim()).filter(Boolean);
-    if (input.linked_files !== undefined) {
-      target.linked_files = Array.from(new Set(input.linked_files.map((f) => f.trim()).filter(Boolean)));
-      target.file_fingerprints = Object.fromEntries(target.linked_files.map((p) => [p, this.fileSha(p)]));
-    }
-    if (input.steps !== undefined) target.steps = structuredClone(input.steps);
-    if (input.status !== undefined) target.status = input.status;
-    target.version += 1;
-    target.updated_at = now;
-    target.origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
-
-    const hist = this.data.versionHistory[`plan:${planId}`] ?? [];
-    hist.push({
-      version: target.version,
-      timestamp: now,
-      reason: 'draft_updated',
-      actor_type: 'human',
-      actor_label: 'engineer (UI)',
-      origin: structuredClone(target.origin),
-      audit_entry_id: null,
-      summary: `Updated '${target.title}' to v${target.version}.`,
-      snapshot: structuredClone(target) as unknown as Record<string, unknown>,
-    });
-    this.data.versionHistory[`plan:${planId}`] = hist;
-    this.data.stateRev += 1;
-    this.data.updatedAt = now;
-
-    mockEventBus.publish('state.updated', {
-      state_rev: this.data.stateRev,
-      reason: 'plan_updated',
-      plan_id: planId,
-      version: target.version,
-    });
-    return { ok: true, plan: structuredClone(target), state_rev: this.data.stateRev };
-  }
-
-  async promotePlan(
-    planId: string,
-    expectedVersion: number,
-    force = false,
-  ): Promise<PromotePlanResponse> {
-    this.assertWritable();
-    const target = this.data.plans.find((p) => p.id === planId);
-    if (!target) throw new Error(`Plan not found: ${planId}`);
-
-    if (expectedVersion !== target.version) {
-      throw new ApiConflictError({
-        code: 'stale_plan_version',
-        detail: `Plan ${planId} changed concurrently: expected v${expectedVersion}, current is v${target.version}.`,
-        entity_kind: 'plan',
-        entity_id: planId,
-        expected_version: expectedVersion,
-        current_version: target.version,
-        modified_by: structuredClone(target.origin ?? null),
-        server_snapshot: structuredClone(target),
-        diff: [],
-      });
-    }
-
-    const missingFiles: string[] = [];
-    const driftedFiles: Array<{ path: string; recorded_sha256: string; current_sha256: string }> = [];
-    const verifiedFiles: string[] = [];
-    const recordedFps = target.file_fingerprints ?? {};
-    for (const path of target.linked_files) {
-      if (!(path in this.data.files)) {
-        missingFiles.push(path);
-      } else {
-        const currentSha = this.fileSha(path);
-        const recSha = recordedFps[path];
-        if (recSha && recSha !== currentSha) {
-          driftedFiles.push({ path, recorded_sha256: recSha, current_sha256: currentSha });
-        } else {
-          verifiedFiles.push(path);
-        }
-      }
-    }
-
-    const precheck = { missing_files: missingFiles, drifted_files: driftedFiles, verified_files: verifiedFiles };
-    if ((missingFiles.length > 0 || driftedFiles.length > 0) && !force) {
-      return {
-        ok: false,
-        requires_confirmation: true,
-        precheck,
-        plan: structuredClone(target),
-        state_rev: this.data.stateRev,
-      };
-    }
-
-    const now = new Date().toISOString();
-    for (const p of this.data.plans) {
-      if (p.id !== planId && p.status === 'active') p.status = 'archived';
-    }
-    target.status = 'active';
-    target.version += 1;
-    target.updated_at = now;
-    target.origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
-    target.file_fingerprints = Object.fromEntries(
-      target.linked_files.filter((p) => p in this.data.files).map((p) => [p, this.fileSha(p)]),
-    );
-
-    target.steps.forEach((step, idx) => {
-      const exists = this.data.tasks.some((t) => t.plan_id === planId && t.step_key === step.key);
-      if (!exists) {
-        this.data.tasks.unshift({
-          id: `TSK-${200 + this.data.tasks.length + idx + 1}`,
-          step_key: step.key,
-          title: step.title,
-          plan_id: planId,
-          plan_title: target.title,
-          status: 'confirmed',
-          state: 'todo',
-          version: 1,
-          evidence_verified: 0,
-          evidence_total: Math.max(1, step.scope.length),
-          evidence_status: 'UNVERIFIED',
-          test_gate: { profile_name: 'default', status: 'MISSING', sha256_short: null, run_id: null, ran_at: null },
-          updated_at: now,
-          claim_ids: [],
-          source_paths: [...step.scope],
-          depends_on: [...step.depends_on],
-          acceptance_criteria: [...step.acceptance_criteria],
-          origin: structuredClone(target.origin),
-          external_ref: target.external_ref ?? null,
-        });
-      }
-    });
-
-    const hist = this.data.versionHistory[`plan:${planId}`] ?? [];
-    hist.push({
-      version: target.version,
-      timestamp: now,
-      reason: 'promoted_active',
-      actor_type: 'human',
-      actor_label: 'engineer (UI)',
-      origin: structuredClone(target.origin),
-      audit_entry_id: null,
-      summary: `Promoted draft '${target.title}' to Active Plan v${target.version}.`,
-      snapshot: structuredClone(target) as unknown as Record<string, unknown>,
-    });
-    this.data.versionHistory[`plan:${planId}`] = hist;
-    this.data.stateRev += 1;
-    this.data.updatedAt = now;
-
-    mockEventBus.publish('state.updated', {
-      state_rev: this.data.stateRev,
-      reason: 'plan_promoted',
-      plan_id: planId,
-      version: target.version,
-    });
-    return {
-      ok: true,
-      requires_confirmation: false,
-      precheck,
-      plan: structuredClone(target),
-      state_rev: this.data.stateRev,
-    };
-  }
-
   async createTask(
     input: CreateTaskInput,
   ): Promise<{ ok: boolean; task: PlanTask; state_rev: number }> {
     this.assertWritable();
-    const targetPlan = input.plan_id ? this.data.plans.find((p) => p.id === input.plan_id) : null;
-    if (input.plan_id && !targetPlan) throw new Error(`Plan not found: ${input.plan_id}`);
-    if (targetPlan && input.expected_version !== targetPlan.version) {
-      throw new ApiConflictError({
-        code: 'stale_plan_version',
-        detail: `Plan ${targetPlan.id} version conflict: expected v${input.expected_version}, current is v${targetPlan.version}.`,
-        entity_kind: 'plan',
-        entity_id: targetPlan.id,
-        expected_version: input.expected_version,
-        current_version: targetPlan.version,
-        modified_by: structuredClone(targetPlan.origin ?? null),
-        server_snapshot: structuredClone(targetPlan),
-        diff: [],
-      });
-    }
 
     const now = new Date().toISOString();
     const taskId = `TSK-${this.data.tasks.length + 101}`;
@@ -1028,13 +683,13 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         .replace(/^-|-$/g, '')
         .slice(0, 48) ||
       taskId.toLowerCase();
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
+    const origin = ORIGIN_MCP_DEGRADED('cockpit');
     const task: PlanTask = {
       id: taskId,
       step_key: stepKey,
       title: input.title.trim(),
-      plan_id: targetPlan?.id ?? 'standalone-drafts',
-      plan_title: targetPlan?.title ?? 'Standalone Quick Tasks',
+      plan_id: 'standalone-drafts',
+      plan_title: 'Standalone Quick Tasks',
       status: input.status ?? 'draft',
       state: (input.status ?? 'draft') === 'draft' ? 'draft' : 'todo',
       version: 1,
@@ -1051,17 +706,6 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
       external_ref: input.external_ref?.trim() || null,
     };
     this.data.tasks.unshift(task);
-    if (targetPlan) {
-      targetPlan.version += 1;
-      targetPlan.steps.push({
-        key: stepKey,
-        title: task.title,
-        depends_on: [],
-        scope: [...task.source_paths],
-        acceptance_criteria: [...task.acceptance_criteria],
-      });
-      targetPlan.updated_at = now;
-    }
     this.data.versionHistory[`task:${taskId}`] = [
       {
         version: 1,
@@ -1095,7 +739,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
     const sha = path && path in this.data.files ? this.fileSha(path) : deterministicHash(input.content);
     const quote = (input.verbatim_quote ?? '').trim();
     const quoteSurvives = path && path in this.data.files && quote ? this.data.files[path].includes(quote) : null;
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
+    const origin = ORIGIN_MCP_DEGRADED('cockpit');
 
     const claim: EvidenceClaim = {
       id: claimId,
@@ -1103,8 +747,8 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
       key: input.key.trim(),
       title: input.title.trim(),
       content: input.content.trim(),
-      status: 'confirmed',
-      provenance_status: quoteSurvives === false ? 'STALE' : 'VERIFIED',
+      status: 'proposed',
+      provenance_status: 'UNVERIFIED',
       source_path: path,
       line_start: input.line_start ?? 1,
       line_end: Math.max(input.line_start ?? 1, input.line_end ?? 20),
@@ -1205,39 +849,11 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
 
     const now = new Date().toISOString();
     const suffix = titleSuffix || `(restored from v${sourceVersion})`;
-    const origin = ORIGIN_HUMAN_REPO('human-ui', 'human', 'ui-human');
+    const origin = ORIGIN_MCP_DEGRADED('cockpit');
 
     if (entityKind === 'plan') {
-      const snap = structuredClone(chosen.snapshot) as unknown as PlanSummary;
-      const newId = `plan-draft-clone-${Math.random().toString(36).slice(2, 8)}`;
-      const draftPlan: PlanSummary = {
-        ...snap,
-        id: newId,
-        title: `${snap.title ?? entityId} ${suffix}`,
-        status: 'draft',
-        version: 1,
-        origin,
-        created_at: now,
-        updated_at: now,
-      };
-      this.data.plans.unshift(draftPlan);
-      this.data.versionHistory[`plan:${newId}`] = [
-        {
-          version: 1,
-          timestamp: now,
-          reason: `cloned_from_v${sourceVersion}`,
-          actor_type: 'human',
-          actor_label: 'engineer (UI)',
-          origin: structuredClone(origin),
-          audit_entry_id: null,
-          summary: `Safe rollback draft cloned from ${entityId} v${sourceVersion}.`,
-          snapshot: structuredClone(draftPlan) as unknown as Record<string, unknown>,
-        },
-      ];
-      this.data.stateRev += 1;
-      this.data.updatedAt = now;
-      mockEventBus.publish('state.updated', { state_rev: this.data.stateRev, reason: 'version_cloned_draft', plan_id: newId });
-      return { ok: true, source_version: sourceVersion, draft_plan: structuredClone(draftPlan), state_rev: this.data.stateRev };
+      // The back end refuses to create a plan in the cockpit; the mock must not do what the product refuses.
+      throw new ApiReadOnlyError(WORKSPACE_PLAN_NOTE);
     }
 
     if (entityKind === 'claim') {
@@ -1249,6 +865,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         key: `${snap.key ?? entityId}.v${sourceVersion}-draft`,
         title: `${snap.title ?? entityId} ${suffix}`,
         status: 'proposed',
+        provenance_status: 'UNVERIFIED',
         version: 1,
         origin,
         updated_at: now,
@@ -1409,46 +1026,6 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
   }
 
   readonly mockControls = {
-    simulateConflict: async (planId: string, client = 'codex-cli') => {
-      const target = this.data.plans.find((p) => p.id === planId);
-      if (!target) throw new Error(`Plan not found: ${planId}`);
-      const now = new Date().toISOString();
-      target.version += 1;
-      target.updated_at = now;
-      target.goal = `${target.goal.replace(/\.$/, '')} [concurrent MCP edit by ${client}].`;
-      target.origin =
-        client === 'external'
-          ? ORIGIN_MCP_DEGRADED('external')
-          : ORIGIN_ENGINE_VERIFIED(client);
-      const hist = this.data.versionHistory[`plan:${planId}`] ?? [];
-      hist.push({
-        version: target.version,
-        timestamp: now,
-        reason: 'mcp_concurrent_edit',
-        actor_type: 'agent',
-        actor_label: client,
-        origin: structuredClone(target.origin),
-        audit_entry_id: 'aud-9007',
-        summary: `Concurrent MCP save by ${client} bumped plan to v${target.version}.`,
-        snapshot: structuredClone(target) as unknown as Record<string, unknown>,
-      });
-      this.data.versionHistory[`plan:${planId}`] = hist;
-      this.data.stateRev += 1;
-      this.data.updatedAt = now;
-      mockEventBus.publish('plan.conflict', {
-        plan_id: planId,
-        current_version: target.version,
-        client,
-        message: `${client} updated ${planId} to v${target.version} via MCP while editor was open.`,
-      });
-      mockEventBus.publish('state.updated', {
-        state_rev: this.data.stateRev,
-        reason: 'mcp_concurrent_edit',
-        plan_id: planId,
-      });
-      return { current_version: target.version, state_rev: this.data.stateRev };
-    },
-
     simulateFileEdit: async (filePath: string) => {
       const normalized = filePath.replace(/\\/g, '/').trim();
       if (!(normalized in this.data.files)) {
