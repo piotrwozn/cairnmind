@@ -548,12 +548,16 @@ def _merge_toml_mcp(path: Path, settings: Settings) -> bool:
         # An unmarked own entry is kept; replacing an arbitrary TOML table by
         # regex could remove nested options. Explicitly report mismatched paths.
         desired_args = _command(settings, "mcp")[1:]
-        # The same entry under the earlier module name still works and is left alone.
+        # The earlier module `devbrain` no longer exists: only its `args` are rewritten, the rest stays.
         earlier_args = _earlier_command(settings, "mcp")[1:]
         if existing.get("command") == sys.executable and existing.get("args") in (desired_args, earlier_args):
             env_vars = existing.get("env_vars", [])
             # The launcher sets both spellings, so a complete pair of either one binds the server.
             if (_forwards_session(env_vars) and all(isinstance(name, str) for name in env_vars)):
+                if existing.get("args") == earlier_args:
+                    document["mcp_servers"][key]["args"] = desired_args
+                    text = tomlkit.dumps(document)
+                    tomllib.loads(text)
                 return text != original and _write_changed(path, text, new_mode=0o600)
             raise ValueError(f"Existing unmarked Cairnmind config in {path} must forward the launch environment: "
                              f"set env_vars = {json.dumps(CURRENT_SESSION_ENV_VARS)} in [mcp_servers.{key}] "
