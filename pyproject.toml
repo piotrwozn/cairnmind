@@ -87,11 +87,22 @@ source = [
     "*\\src\\cairnmind",
 ]
 
+# No omit list, and `exclude_lines` replaces the default `pragma: no cover` pattern: the only code left out of
+# the measure is the import block under TYPE_CHECKING, which never runs. A code line is never hidden by a marker.
 [tool.coverage.report]
-exclude_also = [
+exclude_lines = [
     "if TYPE_CHECKING:",
-    "if __name__ == .__main__.:",
 ]
+
+# Floors that CI enforces on the merged coverage of all of src/cairnmind (scripts/coverage_summary.py --enforce).
+# Measured on 28 November 2026 at the head of pull request 484 with the earlier report settings (which left out
+# `__main__` blocks and `pragma: no cover` lines): 92.8 % of lines, 85.2 % of branches (not the 95 % the changelog of
+# #463 claimed). The settings above also count those lines; on the same data that is about 85.0 % of branches in
+# CI, so the branch floor sits at 84.5 until the merged tree has been measured with them. Raise a floor to the
+# measure then; lower it never, only with a reason in the pull request.
+[tool.cairnmind.coverage_floor]
+lines = 92.0
+branches = 84.5
 
 [tool.ruff]
 target-version = "py312"

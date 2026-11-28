@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import source_walk
 from conftest import make_symlink_or_skip
 
 from cairnmind.pal import private_files
@@ -21,7 +22,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 def test_import_every_module_on_this_platform():
     """Every module under src/cairnmind/ must import cleanly on Windows, macOS, and Linux (#437)."""
     failures = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
+    for path in source_walk.modules(SRC_DIR):
         if path.name == "__main__.py":
             continue
         rel = path.relative_to(SRC_DIR)
@@ -40,24 +41,27 @@ def test_import_every_module_on_this_platform():
 
 def test_no_fcntl_flock_or_unapproved_fcntl_imports():
     """Only file_locks.py may call flock; fcntl imports are restricted to file_locks and POSIX PTY modules (#435)."""
+    # Paths under src/cairnmind, not file names: a module of the same name elsewhere is not exempt (#552).
     allowed_fcntl = {
-        "file_locks.py",
+        "pal/file_locks.py",
         # POSIX-only PTY/tmux modules (ioctl / F_GETFL, zero flock calls)
-        "client_runtime.py", "native_worker.py", "terminal_bridge.py", "terminal_preview.py",
+        "agents/client_runtime.py", "terminal/native_worker.py", "terminal/terminal_bridge.py",
+        "terminal/terminal_preview.py",
     }
     bad_imports = []
     bad_flocks = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
+    for path in source_walk.modules(SRC_DIR):
+        rel = path.relative_to(SRC_DIR).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name == "fcntl" and path.name not in allowed_fcntl:
+                    if alias.name == "fcntl" and rel not in allowed_fcntl:
                         bad_imports.append(f"{path.name}:{node.lineno}")
             elif isinstance(node, ast.ImportFrom) and node.module == "fcntl":
-                if path.name not in allowed_fcntl:
+                if rel not in allowed_fcntl:
                     bad_imports.append(f"{path.name}:{node.lineno}")
-            elif isinstance(node, ast.Attribute) and node.attr == "flock" and path.name != "file_locks.py":
+            elif isinstance(node, ast.Attribute) and node.attr == "flock" and rel != "pal/file_locks.py":
                 bad_flocks.append(f"{path.name}:{node.lineno}")
     assert not bad_imports, f"Unexpected fcntl imports: {bad_imports}"
     assert not bad_flocks, f"Direct flock() calls outside file_locks.py: {bad_flocks}"
@@ -66,15 +70,15 @@ def test_no_fcntl_flock_or_unapproved_fcntl_imports():
 def test_no_unapproved_chmod_or_getuid_calls():
     """Direct chmod/fchmod/getuid/st_uid must go through private_files.py outside the closed allowlist (#436)."""
     allowed = {
-        "private_files.py",
+        "pal/private_files.py",
         # POSIX-only PTY / tmux / Unix socket / kubelet / executable-bit preservation sites
-        "agent_tools.py", "client_runtime.py", "contract.py", "copilot_adapter.py",
-        "engine_docker.py", "integrations.py", "native_worker.py", "person_proof.py",
-        "runtime_sockets.py", "system_links.py", "terminal_preview.py", "workspace.py",
+        "agents/agent_tools.py", "agents/client_runtime.py", "memory/contract.py", "agents/copilot_adapter.py",
+        "storage/engine_docker.py", "memory/integrations.py", "terminal/native_worker.py", "terminal/person_proof.py",
+        "pal/runtime_sockets.py", "pal/system_links.py", "terminal/terminal_preview.py", "terminal/workspace.py",
     }
     violations = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
-        if path.name in allowed:
+    for path in source_walk.modules(SRC_DIR):
+        if path.relative_to(SRC_DIR).as_posix() in allowed:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
@@ -86,8 +90,8 @@ def test_no_unapproved_chmod_or_getuid_calls():
 def test_no_direct_os_pread_outside_private_files():
     """All offset reads must go through private_files.pread_at (#440)."""
     violations = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
-        if path.name == "private_files.py":
+    for path in source_walk.modules(SRC_DIR):
+        if path.relative_to(SRC_DIR).as_posix() == "pal/private_files.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
@@ -99,7 +103,7 @@ def test_no_direct_os_pread_outside_private_files():
 def test_explicit_utf8_encoding_on_all_text_file_io():
     """Every text-mode read_text/write_text/open in src/cairnmind/ must pass encoding= (#445)."""
     violations = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
+    for path in source_walk.modules(SRC_DIR):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):

@@ -1507,12 +1507,21 @@ def test_untouched_files_generated_under_the_earlier_name_still_count_as_ours(se
     assert _managed_empty_file(".mcp.json", b"not json", settings, project) is False
 
 
-def test_an_unmarked_codex_entry_under_the_earlier_name_is_left_working(settings, tmp_path):
+def test_an_unmarked_codex_entry_under_the_earlier_module_is_rewritten_to_start(settings, tmp_path):
+    # The module `devbrain` no longer exists (src/devbrain was removed), so `python -m devbrain` cannot start:
+    # install rewrites the args of such an entry and leaves its name, its env_vars and everything else.
     path = tmp_path / "project" / ".codex" / "config.toml"
     path.parent.mkdir(parents=True)
+    desired = integrations._command(settings, "mcp")[1:]
+    assert _earlier_args(desired) != desired
     original = ('model = "keep"\n[mcp_servers.devbrain]\ncommand = ' + json.dumps(sys.executable)
-                + "\nargs = " + json.dumps(_earlier_args(integrations._command(settings, "mcp")[1:]))
+                + "\nargs = " + json.dumps(_earlier_args(desired))
                 + '\nenv_vars = ["DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID"]\n')
     path.write_text(original)
+    assert integrations._merge_toml_mcp(path, settings) is True
+    written = tomllib.loads(path.read_text())
+    assert written["model"] == "keep"
+    assert written["mcp_servers"]["devbrain"]["args"] == desired
+    assert "devbrain" not in " ".join(written["mcp_servers"]["devbrain"]["args"][:2])
+    assert written["mcp_servers"]["devbrain"]["env_vars"] == ["DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID"]
     assert integrations._merge_toml_mcp(path, settings) is False
-    assert path.read_text() == original

@@ -7,6 +7,7 @@ import sys
 from types import ModuleType
 
 import pytest
+import source_walk
 from conftest import plain_words
 from typer.testing import CliRunner
 
@@ -106,50 +107,51 @@ def test_every_help_page_of_the_command_line_is_english(tmp_path):
 
 
 # Modules that intentionally carry Polish translation catalogs (`MESSAGES`/`CATALOG`/`_PL`),
-# Polish language-processing rules, locale-aware OS parsers, or bilingual demo fixtures (#60).
+# Polish language-processing rules, locale-aware OS parsers, or bilingual demo fixtures (#60). Paths under
+# src/cairnmind, not file names: a module of the same name in another subpackage is not exempt.
 POLISH_ALLOWED_MODULES = frozenset({
-    "check_profile_messages.py",
-    "engine_docker.py",
-    "first_start.py",
-    "graph_duplicates.py",
-    "mcp_failure_notice.py",
-    "memory_models.py",
-    "platform_hints.py",
-    "project_clone.py",
-    "project_folders.py",
-    "project_forget.py",
-    "project_removal.py",
-    "recorder_agent.py",
-    "restore_claims.py",
-    "restore_staged.py",
-    "retrieval.py",
-    "service_autostart.py",
-    "service_version.py",
-    "setup_change.py",
-    "setup_mark.py",
-    "setup_profiles.py",
-    "store_prune.py",
-    "subject.py",
-    "terminal_agent_i18n.py",
-    "terminal_connection_hints.py",
-    "terminal_i18n.py",
-    "terminal_i18n_messages.py",
-    "terminal_inspector.py",
-    "terminal_legacy_groups.py",
-    "terminal_person_act.py",
-    "terminal_plan_confirm.py",
-    "terminal_preview.py",
-    "terminal_project_forget.py",
-    "terminal_published_import.py",
-    "terminal_record_kinds.py",
-    "terminal_release.py",
-    "terminal_replace.py",
-    "terminal_setup.py",
-    "terminal_setup_change.py",
-    "terminal_ui.py",
-    "topology.py",
-    "mock_state.py",
-    "upgrade_mark.py",
+    "memory/check_profile_messages.py",
+    "storage/engine_docker.py",
+    "storage/graph_duplicates.py",
+    "cli_cmds/first_start.py",
+    "mcp/mcp_failure_notice.py",
+    "memory/memory_models.py",
+    "pal/platform_hints.py",
+    "memory/project_clone.py",
+    "memory/project_folders.py",
+    "memory/project_forget.py",
+    "memory/project_removal.py",
+    "agents/recorder_agent.py",
+    "storage/restore_claims.py",
+    "storage/restore_staged.py",
+    "agents/retrieval.py",
+    "pal/service_autostart.py",
+    "cli_cmds/service_version.py",
+    "terminal/setup_change.py",
+    "terminal/setup_mark.py",
+    "terminal/setup_profiles.py",
+    "storage/store_prune.py",
+    "agents/subject.py",
+    "terminal/terminal_agent_i18n.py",
+    "terminal/terminal_connection_hints.py",
+    "terminal/terminal_i18n.py",
+    "terminal/terminal_i18n_messages.py",
+    "terminal/terminal_inspector.py",
+    "terminal/terminal_legacy_groups.py",
+    "terminal/terminal_person_act.py",
+    "terminal/terminal_plan_confirm.py",
+    "terminal/terminal_preview.py",
+    "terminal/terminal_project_forget.py",
+    "terminal/terminal_published_import.py",
+    "terminal/terminal_record_kinds.py",
+    "terminal/terminal_release.py",
+    "terminal/terminal_replace.py",
+    "terminal/terminal_setup.py",
+    "terminal/terminal_setup_change.py",
+    "terminal/terminal_ui.py",
+    "cli_cmds/topology.py",
+    "ui/mock_state.py",
+    "cli_cmds/upgrade_mark.py",
 })
 
 # Core English modules explicitly translated and guarded by #37 and #60.
@@ -188,25 +190,22 @@ def test_no_message_in_the_command_line_module_is_polish():
 
 def test_no_message_in_non_i18n_modules_is_polish():
     """Guard cli.py, the 12 modules of #60, and all other non-i18n modules against Polish literals."""
-    from pathlib import Path
-    pkg_dir = Path(cli.__file__).parent
-    all_modules = {
-        p.name: p for p in sorted(pkg_dir.rglob("*.py")) if p.name != "__init__.py"
-    }
-    assert set(all_modules) >= ENGLISH_ONLY_GUARDED_MODULES
+    pkg_dir = source_walk.SRC  # all of src/cairnmind (tests/test_guards_see_subpackages.py: the folder of cli.py is that)
+    # Every module at any depth, each one read: two modules of one name in two subpackages are both scanned (#552).
+    files = [p for p in source_walk.modules(pkg_dir) if p.name != "__init__.py"]
+    names = {p.name for p in files}
+    paths = {p.relative_to(pkg_dir).as_posix() for p in files}
+    assert names >= ENGLISH_ONLY_GUARDED_MODULES
     assert ENGLISH_ONLY_GUARDED_MODULES.isdisjoint(POLISH_ALLOWED_MODULES)
 
-    unexpected: dict[str, list[tuple[int, str]]] = {}
-    stale_allowed: list[str] = []
-    for name, path in all_modules.items():
-        hits = _polish_literals(path)
-        if name in POLISH_ALLOWED_MODULES:
-            if not hits:
-                stale_allowed.append(name)
-        elif hits:
-            unexpected[name] = hits[:5]
+    found: dict[str, list[tuple[int, str]]] = {}
+    for path in files:
+        if hits := _polish_literals(path):
+            found.setdefault(path.relative_to(pkg_dir).as_posix(), []).extend(hits)
+    unexpected = {name: hits[:5] for name, hits in found.items() if name not in POLISH_ALLOWED_MODULES}
+    stale_allowed = sorted(name for name in POLISH_ALLOWED_MODULES if name in paths and name not in found)
 
-    missing_allowed = sorted(POLISH_ALLOWED_MODULES - set(all_modules))
+    missing_allowed = sorted(POLISH_ALLOWED_MODULES - paths)
     assert not missing_allowed, f"POLISH_ALLOWED_MODULES names missing files: {missing_allowed}"
     assert not stale_allowed, f"POLISH_ALLOWED_MODULES lists modules with no Polish literals: {stale_allowed}"
     assert not unexpected, (

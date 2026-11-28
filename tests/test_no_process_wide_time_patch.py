@@ -5,8 +5,11 @@ import ast
 import re
 from pathlib import Path
 
+import source_walk
+
 # ``monkeypatch.setattr(module.time, "sleep", ...)`` changes the one ``time`` module every thread and every module shares:
 # in server mode the other code of the process sleeps too, and each of those calls ends in the stand-in.
+TESTS = Path(__file__).parent
 TARGET = re.compile(r"(?:^|\.)time\.\w+$")
 PATCHERS = {"setattr", "patch", "object"}  # monkeypatch.setattr, mock.patch, patch.object
 
@@ -43,7 +46,7 @@ def process_wide_patches(source):
 
 
 def test_no_test_patches_an_attribute_of_a_modules_time():
-    found = [f"{path.name}:{number}" for path in sorted(Path(__file__).parent.rglob("*.py")) if path != Path(__file__)
+    found = [f"{path.name}:{number}" for path in source_walk.modules(TESTS) if path != Path(__file__)
              for number in process_wide_patches(path.read_text(encoding="utf-8"))]
     assert not found, (
         f"{', '.join(found)} patch an attribute of a module's `time`, which is the shared `time` module: it changes every "

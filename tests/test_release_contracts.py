@@ -30,6 +30,13 @@ RELEASES_DIR = FIXTURES_ROOT / "releases"
 CONTRACTS_DIR = FIXTURES_ROOT / "contracts"
 
 
+# Fields of an expected row that an upgrade is allowed to rewrite, by collection, each with the reason. A real upgrade step that rewrites one belongs here only with its reason.
+UPGRADE_MAY_REWRITE: dict[str, tuple[str, ...]] = {
+    # This file's own loader makes an edge from its two endpoint vertices and keeps no `from_id`/`to_id` property on it.
+    "edges": ("from_id", "to_id"),
+}
+
+
 def _release_dirs() -> list[Path]:
     return sorted(p for p in RELEASES_DIR.iterdir() if p.is_dir() and (p / "manifest.json").is_file())
 
@@ -167,6 +174,14 @@ def test_upgrade_from_published_release_preserves_every_row_and_records_backup(t
                 act_row = act_by_table[collection][rid]
                 for field in ("id", "project_id", "kind", "key", "content", "status", "source_ids", "version"):
                     assert act_row[field] == exp_row[field], (release_dir.name, rid, field)
+        # Every field of every row, not the ids alone and not eight fields of records: an upgrade step that empties or
+        # rewrites a source's content, a chunk's text, `metadata`, a plan revision or a journal event fails here (#556).
+        # A field an upgrade may add is allowed (it is not in the expected row); one it may rewrite is listed below.
+        for rid, exp_row in exp_by_table[collection].items():
+            act_row = act_by_table[collection][rid]
+            changed = {f: (exp_row[f], act_row.get(f)) for f in exp_row
+                       if f not in UPGRADE_MAY_REWRITE.get(collection, ()) and act_row.get(f) != exp_row[f]}
+            assert not changed, (release_dir.name, collection, rid, changed)
 
     # Opening a second time upgrades nothing again and creates no duplicate safety backup.
     store2 = Store(data_dir)

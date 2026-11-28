@@ -380,7 +380,7 @@ What you do not change:
 
 - The files `cairnmind install` writes never call the `devbrain` command; they start Cairnmind's own Python. It still rewrites the entries and blocks that DevBrain 0.8.0 wrote under the `devbrain` name.
 - Your data keeps its names: the data directory `~/.local/share/devbrain` (if your installation started there), the database `devbrain_<hash>` (a new installation, from 0.13.0, names its database `cairnmind_<hash>`; one that has a config.json or database files keeps the earlier name, and `devbrain_meta` and the other type names inside the database are not renamed), `.memory/devbrain`, `.devbrain/checks.toml`, backups ending in `.devbrain.json.gz` and the `DEVBRAIN_*` variables are still read.
-- `python -m devbrain` still works for project files of DevBrain 0.8.0.
+- `python -m devbrain` does not exist any more (the module alias was removed in 0.13.0). A project file that DevBrain 0.8.0 wrote and that still starts it (a hook, an MCP entry) stops working until you run `cairnmind install <project>` once: it rewrites such JSON entries and hooks, and the `args` of an unmarked `[mcp_servers.devbrain]` Codex entry, to `-m cairnmind`, and leaves their other fields as they are.
 
 Going back to 0.12.0 with its installer brings the `devbrain` alias back.
 

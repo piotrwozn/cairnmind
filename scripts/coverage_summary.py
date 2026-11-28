@@ -9,8 +9,8 @@ Total: line and branch coverage of src/cairnmind. Patch: the lines added or chan
 base with the compare branch (diff-cover) that the tests executed. Printed as plain lines; when
 GITHUB_STEP_SUMMARY is set, also written there as a Markdown table, and when GITHUB_OUTPUT is set,
 the total and a shields.io endpoint badge are written as step outputs. --tests-failed marks the
-numbers as coming from a test run with failures. Nothing is sent anywhere, and no threshold fails
-the run.
+numbers as coming from a test run with failures. Nothing is sent anywhere. Only --enforce PYPROJECT
+fails the run, when the total is under the floors of [tool.cairnmind.coverage_floor] there.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import xml.etree.ElementTree as ET
 
 MAX_FILES = 30  # uncovered changed lines are listed for at most this many files
@@ -139,6 +140,21 @@ def markdown(total: dict, change: dict | None) -> str:
     return "\n".join(rows) + "\n"
 
 
+def floors(pyproject: Path) -> dict:
+    """The floors of pyproject.toml, [tool.cairnmind.coverage_floor]: the figures that were true when they were set."""
+    return tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["cairnmind"]["coverage_floor"]
+
+
+def below_floor(total: dict, floor: dict) -> list[str]:
+    """One sentence for each measure under its floor; a measure that could not be computed is under it."""
+    failed = []
+    for name, key, limit_key in (("line", "line_percent", "lines"), ("branch", "branch_percent", "branches")):
+        value, limit = total[key], float(floor[limit_key])
+        if value is None or value < limit:
+            failed.append(f"Total {name} coverage {shown(value)} is below its floor of {limit:.1f}%.")
+    return failed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--xml", type=Path, default=Path("coverage.xml"))
@@ -147,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--badge", type=Path, help="also write a shields.io endpoint JSON file here")
     parser.add_argument("--tests-failed", action="store_true",
                         help="say that the numbers come from a test run with failures")
+    parser.add_argument("--enforce", type=Path, metavar="PYPROJECT",
+                        help="exit 1 when the total is under the floors in this pyproject.toml")
     args = parser.parse_args(argv)
     if not args.xml.is_file():
         print(f"No coverage report at {args.xml}; run the tests with --cov --cov-report=xml first.", file=sys.stderr)
@@ -166,6 +184,9 @@ def main(argv: list[str] | None = None) -> int:
         with open(output, "a") as handle:
             handle.write(f"line_percent={shown(total['line_percent'])}\n")
             handle.write(f"badge={json.dumps(endpoint)}\n")
+    if args.enforce and (failed := below_floor(total, floors(args.enforce))):
+        print("\n".join(failed), file=sys.stderr)
+        return 1
     return 0
 
 

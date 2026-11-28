@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 from typer.testing import CliRunner
@@ -10,6 +11,11 @@ from cairnmind import cli
 from cairnmind.scip.scip_manager import ScipError
 
 runner = CliRunner()
+
+
+def _said(result, text):
+    """Whether the command said this, whatever way the terminal box wrapped it."""
+    return text in " ".join(re.sub(r"[│╭╰╮╯─]+", " ", result.output).split())
 
 
 def _init_data_dir(tmp_path):
@@ -30,16 +36,18 @@ def test_cli_autostart_benchmark_forget_and_export_markdown(tmp_path, monkeypatc
     monkeypatch.setattr("cairnmind.pal.service_autostart.install", lambda s: {"installed": True})
     assert runner.invoke(cli.app, ["--data-dir", str(data), "service", "autostart", "install"]).exit_code == 0
     monkeypatch.setattr("cairnmind.pal.service_autostart.install", lambda s: (_ for _ in ()).throw(ValueError("not windows")))
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "service", "autostart", "install"]).exit_code != 0
+    refused = runner.invoke(cli.app, ["--data-dir", str(data), "service", "autostart", "install"])
+    assert refused.exit_code != 0 and _said(refused, "not windows")
 
     monkeypatch.setattr("cairnmind.pal.service_autostart.remove", lambda s: {"removed": True})
     assert runner.invoke(cli.app, ["--data-dir", str(data), "service", "autostart", "remove"]).exit_code == 0
     monkeypatch.setattr("cairnmind.pal.service_autostart.remove", lambda s: (_ for _ in ()).throw(ValueError("not windows")))
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "service", "autostart", "remove"]).exit_code != 0
+    refused = runner.invoke(cli.app, ["--data-dir", str(data), "service", "autostart", "remove"])
+    assert refused.exit_code != 0 and _said(refused, "not windows")
 
     # forget is explicitly refused on CLI
     res_forget = runner.invoke(cli.app, ["--data-dir", str(data), "forget", "proj-a", "--delete-project"])
-    assert res_forget.exit_code != 0
+    assert res_forget.exit_code != 0 and _said(res_forget, "delete")
 
     # benchmark with mocked request & nvidia-smi fallback
     monkeypatch.setattr(cli, "request", lambda *a, **k: {"status": "answered", "cached": False, "sources": ["s1"]})
@@ -67,7 +75,7 @@ def test_cli_scip_install_and_index_error_branches(tmp_path, monkeypatch):
 
     # Unknown SCIP target refused
     res_bad = runner.invoke(cli.app, ["--data-dir", str(data), "scip", "install", "brainfuck"])
-    assert res_bad.exit_code != 0
+    assert res_bad.exit_code != 0 and _said(res_bad, "brainfuck")
 
     # Install all indexers with one ScipError -> exit 1
     def fake_ensure(settings, indexer_id, allow_download=True):
@@ -94,7 +102,8 @@ def test_cli_eval_answers_sessions_and_memory_edges(tmp_path, monkeypatch):
 
     # eval extraction, repository, injection, replay error & exit-code paths
     monkeypatch.setattr("cairnmind.agents.extraction_evaluation.run_extraction_evaluation", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad file")))
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "eval", "extraction"]).exit_code != 0
+    bad_file = runner.invoke(cli.app, ["--data-dir", str(data), "eval", "extraction"])
+    assert bad_file.exit_code != 0 and _said(bad_file, "bad file")
     monkeypatch.setattr("cairnmind.agents.extraction_evaluation.run_extraction_evaluation", lambda *a, **k: {"status": "failed", "runs": [{"run": 1, "summary": {}, "failures": []}]})
     assert runner.invoke(cli.app, ["--data-dir", str(data), "eval", "extraction"]).exit_code == 1
 
@@ -104,20 +113,27 @@ def test_cli_eval_answers_sessions_and_memory_edges(tmp_path, monkeypatch):
     assert runner.invoke(cli.app, ["--data-dir", str(data), "eval", "repository", str(repo_dir)]).exit_code == 3
 
     monkeypatch.setattr("cairnmind.agents.injection_evaluation.run_injection_evaluation", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad fixture")))
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "eval", "injection"]).exit_code != 0
+    bad_fixture = runner.invoke(cli.app, ["--data-dir", str(data), "eval", "injection"])
+    assert bad_fixture.exit_code != 0 and _said(bad_fixture, "bad fixture")
 
     monkeypatch.setattr("cairnmind.agents.answer_log.replay", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad limit")))
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "eval", "replay", "p1"]).exit_code != 0
+    bad_replay = runner.invoke(cli.app, ["--data-dir", str(data), "eval", "replay", "p1"])
+    assert bad_replay.exit_code != 0 and _said(bad_replay, "bad limit")
 
     # answers list ValueError
     monkeypatch.setattr("cairnmind.agents.answer_log.listing", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad limit")))
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "answers", "list", "p1"]).exit_code != 0
+    bad_list = runner.invoke(cli.app, ["--data-dir", str(data), "answers", "list", "p1"])
+    assert bad_list.exit_code != 0 and _said(bad_list, "bad limit")
 
     # sessions prepare (not ready -> exit 2) and sessions ack (foreign session -> BadParameter)
-    monkeypatch.setattr(cli, "request", lambda *a, **k: {"status": "partial"})
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "sessions", "prepare", "p1", "codex"]).exit_code == 2
+    # The group is `session` (`sessions` is not a command: Typer answers it with exit code 2 and says so, which
+    # these two lines once passed on). What is asserted is the outcome: the result, and the refusal's own words.
+    monkeypatch.setattr("cairnmind.cli_cmds.io.request", lambda *a, **k: {"status": "partial"})
+    prepared = runner.invoke(cli.app, ["--data-dir", str(data), "session", "prepare", "p1", "codex"])
+    assert prepared.exit_code == 2 and '"status": "partial"' in prepared.stdout and "No such command" not in prepared.output
     monkeypatch.setenv("CAIRNMIND_SESSION_ID", "other-sess")
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "sessions", "ack", "sess-1", "pkt", "hash", "{}"]).exit_code != 0
+    foreign = runner.invoke(cli.app, ["--data-dir", str(data), "session", "ack", "sess-1", "pkt", "hash", "{}"])
+    assert foreign.exit_code == 2 and "Another session cannot be acknowledged" in " ".join(foreign.output.split())
 
     # memory inspect inside session -> routes through request()
     monkeypatch.setattr(cli, "request", lambda *a, **k: {"snapshot_id": "snap-1"})
@@ -127,7 +143,8 @@ def test_cli_eval_answers_sessions_and_memory_edges(tmp_path, monkeypatch):
     assert res_insp.exit_code == 0 and "snap-1" in res_insp.stdout
 
     # memory reextract inside session refused
-    assert runner.invoke(cli.app, ["--data-dir", str(data), "memory", "reextract", "p1"]).exit_code != 0
+    inside_session = runner.invoke(cli.app, ["--data-dir", str(data), "memory", "reextract", "p1"])
+    assert inside_session.exit_code != 0 and _said(inside_session, "A model session cannot queue extraction")
     monkeypatch.delenv("CAIRNMIND_SESSION_ID", raising=False)
 
     # memory status with --worktree & memory import with --replace-confirmed --name

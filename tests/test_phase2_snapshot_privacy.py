@@ -370,7 +370,7 @@ def test_secrets_gate_blocks_fail_closed_and_redact_masks_snapshot_only(tmp_path
 
     # ADR-08: memory publish NEVER accepts --redact (neither CLI nor HTTP schema)
     pub_cli = runner.invoke(cli.app, ["memory", "publish", "demo", "--redact"])
-    assert pub_cli.exit_code == 2
+    assert pub_cli.exit_code == 2 and "No such option" in pub_cli.output and "--redact" in pub_cli.output
     with pytest.raises(Exception):
         MemoryPublishBody(project="demo", redact=True)
 

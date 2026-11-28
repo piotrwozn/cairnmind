@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import source_walk
 from conftest import plain_words
 from consent_steps import consent_drawn, early_enter_sends_nothing
 from test_inspector_plan_confirm import plan_app
@@ -451,7 +452,8 @@ async def test_apply_is_refused_when_the_import_check_changed_while_the_dialog_w
 
 # The quick finding form sends without a dialog by the owner's decision of 22 November 2026: the person typed the
 # text and sends it, so the form is the consent. It stays; this is not an open item.
-EXCEPTIONS = {("workspace_finding.py", "/api/findings")}
+# Keyed by the path under src/cairnmind: a module of the same name in another subpackage is not exempt.
+EXCEPTIONS = {("terminal/workspace_finding.py", "/api/findings")}
 
 
 def _strings(node, names):
@@ -544,9 +546,11 @@ def unguarded_person_acts(source, filename):
 
 def test_no_panel_sends_a_persons_act_without_its_consent_dialog():
     package = Path(terminal_person_act.__file__).parent
-    found = [hit for file in sorted(package.glob("*.py"))
-             for hit in unguarded_person_acts(file.read_text(encoding="utf-8"), file.name)]
+    # Every module of src/cairnmind, not terminal/ alone: a sender added in ui/, cli_cmds/ or memory/ is read too (#552).
+    files = source_walk.modules()
+    found = [hit for file in files for hit in unguarded_person_acts(file.read_text(encoding="utf-8"), file.relative_to(source_walk.SRC).as_posix())]
     assert found == []
+    source_walk.assert_saw(len(files))
     # The exception stays by the owner's decision of 22 November 2026; this pins that the form still sends it.
     assert '"POST", "/api/findings"' in (package / "workspace_finding.py").read_text(encoding="utf-8")
 
