@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import random
 import sqlite3
 import threading
@@ -24,7 +23,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Any, cast
 
-from cairnmind.pal.private_files import make_private_best_effort
+from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import sqlite_vectors as _vec
 from cairnmind.storage.domain_types import (
     BackendKind,
@@ -207,11 +206,8 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 # The store holds every source and record: owner-only whatever the umask or folder (#497). SQLite
                 # gives -wal and -shm the mode of the database file. By path, never by opening the file: closing any
                 # descriptor of a database file drops the POSIX locks this process holds on it, and writes are lost.
-                if os.name == "nt":
-                    make_private_best_effort(self.db_path)
-                else:
-                    with suppress(OSError):
-                        os.chmod(self.db_path, 0o600)
+                with suppress(OSError):
+                    make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
             conn.execute("PRAGMA synchronous=NORMAL")
         # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
         try:
