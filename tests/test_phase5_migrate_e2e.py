@@ -5,6 +5,7 @@ Uses the real pinned ArcadeDB engine and embedded SQLite backend.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from cairnmind.config import Settings, resolved_backend, sqlite_db_path
 from cairnmind.memory import confirmation, record_kinds
 from cairnmind.service import create_app
 from cairnmind.storage import migration, sqlite_telemetry
+from cairnmind.storage.arcade import ArcadeClient
 from cairnmind.store import Store
 
 
@@ -452,13 +454,15 @@ def test_a_target_that_differs_from_the_source_stops_the_migration_before_the_cu
 
     def tamper_with_the_target(collection: str, copied: int) -> None:
         # A real second connection to the target database changes a row that was copied: the way a bad copy would look.
+        # It is the engine's own client, not a Store: the migration holds the installation's writer lock, and a Store
+        # of the same data directory would wait for it (#490).
         if collection == "records" and not tampered["done"]:
             tampered["done"] = True
-            target, _ = migration._open_store_for_backend(settings, backend="arcade")
+            client = ArcadeClient(replace(settings, storage_backend="arcade", db_path=""))
             try:
-                target.command("UPDATE records SET content = 'tampered after the copy'")
+                client.command("UPDATE records SET content = 'tampered after the copy'")
             finally:
-                target.close()
+                client.close()
 
     with pytest.raises(migration.MigrationParityError) as refused:
         migration.migrate(settings, to="server", batch_size=2, on_batch_written=tamper_with_the_target)
