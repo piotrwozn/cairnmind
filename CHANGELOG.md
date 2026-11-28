@@ -399,6 +399,7 @@ The SQLite schema is now version 5: the first time the writer opens an older SQL
 - On native Windows the gate-script tests run the bash of Git for Windows, and the tests of the PATH indexer, the archived database and the migration with a stale process run there (#454).
 - Tests no longer fail on a slow run: the notice tests pause the sidebar's own refresh and own the hold timer, a test that scrolls a dialog to its end waits until it is there, and the store-change test compares the birth of the service process, waits for the service to index the project it was given and asserts that the birth could be read (#485, #567, #570, #571).
 - The cockpit's test runner moves to vitest 4.1.12, clearing five npm advisories (#572). The release-fixture builder runs against the published 0.10.0 to 0.12.0 code again by finding both the old flat modules and the new subpackages (#566).
+The test that kills a real engine no longer calls `os.waitpid` on Windows, where its argument is a handle of the calling process and not a process id: a process id that happened to equal a live handle blocked the test until its time limit ended the test worker, and closed that handle. The kill log of the Windows jobs showed that the product had ended only the engine (#487).
 
 ## 0.12.0
 
