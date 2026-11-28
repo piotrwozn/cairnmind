@@ -108,13 +108,21 @@ def run_gate(event="push", code="true", heavy="true", changes="success", **resul
     env = {**os.environ, "EVENT": event, "CHANGES": changes, "CODE": code, "HEAVY": heavy,
            "WHEN_CODE": " ".join(f"{n}={states[n]}" for n in GATED),
            "WHEN_HEAVY": " ".join(f"{n}={states[n]}" for n in HEAVY_JOBS), }
-    # The path `which` found, not the name: on Windows CreateProcess finds System32's bash (the WSL launcher, which
-    # does not pass the environment on) before PATH, whatever `which` says.
     return subprocess.run([BASH, "-c", gate_script()], env=env, capture_output=True, text=True).returncode
 
 
-BASH = shutil.which("bash")
-posix_only = pytest.mark.skipif(BASH is None or "system32" in BASH.lower(), reason="runs the gate's bash script")
+def _bash():
+    """A path, not the name: on Windows CreateProcess finds System32's bash (the WSL launcher, which does not pass
+    the environment on) before PATH, so there it is the bash of Git for Windows, next to the git on PATH."""
+    found = shutil.which("bash")
+    if os.name == "nt" and (found is None or "system32" in found.lower()):
+        git = shutil.which("git")
+        found = str(Path(git).resolve().parent.parent / "bin" / "bash.exe") if git else None
+    return found
+
+
+BASH = _bash()
+posix_only = pytest.mark.skipif(BASH is None, reason="runs the gate's bash script")
 
 
 @posix_only
