@@ -182,18 +182,29 @@ def named_by_a_restore(settings) -> set[str] | str:
 
     The same reader the refusal of every opening uses (``restore_staged.unfinished``), on a client, because a marked
     store cannot be opened."""
+    import sqlite3
+
+    from cairnmind.config import resolved_backend, sqlite_db_path
     from cairnmind.storage.arcade import ArcadeClient, ArcadeError
     from cairnmind.storage.restore_staged import unfinished
     from cairnmind.storage.storage_query import db_list_collections
+    sqlite = resolved_backend(settings) == "sqlite"
     try:
-        client = ArcadeClient(settings)
+        if sqlite:  # the file is read as it is: the store of a SQLite installation has no engine to start
+            from cairnmind.storage.sqlite_backend import SQLiteBackend
+            target = sqlite_db_path(settings)
+            if not Path(target).is_file():
+                return set()  # no store here, so no restore of it
+            client = SQLiteBackend(target, read_only=True)
+        else:
+            client = ArcadeClient(settings)
         try:
-            if not client.database_exists() or "devbrain_meta" not in db_list_collections(client):
+            if not (sqlite or client.database_exists()) or "devbrain_meta" not in db_list_collections(client):
                 return set()  # no store here, so no restore of it
             mark = unfinished(client)
         finally:
             client.close()
-    except (ArcadeError, ValueError) as exc:
+    except (ArcadeError, ValueError, sqlite3.Error) as exc:
         return type(exc).__name__
     if mark is None:
         return set()
