@@ -20,6 +20,7 @@ from cairnmind.agents.retrieval import (
 from cairnmind.cli import app
 from cairnmind.scip.ingest import _write_chunks
 from cairnmind.storage.restore_claims import VECTORS_REBUILT, VECTORS_UNDECIDED, VECTORS_WAIT, checked_restore
+from cairnmind.storage.storage_query import eq, ne
 from cairnmind.store import Store
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.terminal_i18n import tr
@@ -163,7 +164,7 @@ def test_a_rebuild_whose_jobs_failed_still_says_vectors_are_missing(embedded):
     job = target.claim_job("test", kinds=["embed"])
     asyncio.run(retriever.embed_pending(job))
     target.finish_job(job["id"], worker=job["worker"], expected_attempts=job["attempts"])
-    target.command("UPDATE jobs SET state='failed' WHERE kind='embed' AND state<>'completed'")
+    target.update_where("jobs", set_fields={"state": "failed"}, where=[eq("kind", "embed"), ne("state", "completed")])
     missing = len(target.missing_embeddings(NAMESPACE))
     assert missing > 0 and target.job_summary()["indexing"]["pending"] == 0
     search = Retriever(target, target.settings)
@@ -201,15 +202,16 @@ def test_a_backup_that_carries_vectors_is_restored_with_them_and_nothing_is_requ
     import gzip
     import hashlib
 
-    from cairnmind.storage.sql import clean_row, json_text, quote_name
+    from cairnmind.storage.sql import clean_row, json_text
     envelope = json.loads(gzip.decompress(embedded.backup.read_bytes()))
     payload = envelope["payload"]
     assert payload["embeddings"] == [] and payload["vector_indexes"] == [] and payload["vector_data"] == {}
     store = embedded.store
     payload["embeddings"] = [clean_row(row) for row in store.find("embeddings")]
     payload["vector_indexes"] = [clean_row(row) for row in store.find("vector_indexes")]
-    payload["vector_data"] = {row["type_name"]: [clean_row(v) for v in store.find(quote_name(row['type_name']))]
-                              for row in payload["vector_indexes"]}
+    # The vector types are ArcadeDB's own second copy of the embeddings: SQLite has none, and a file brings none for it.
+    payload["vector_data"] = {} if store.backend.backend_kind == "sqlite" else {
+        row["type_name"]: [clean_row(v) for v in store.find(row["type_name"])] for row in payload["vector_indexes"]}
     envelope["sha256"] = hashlib.sha256(json_text(payload).encode()).hexdigest()
     older = embedded.tmp / "older.cairnmind.json.gz"
     older.write_bytes(gzip.compress(json_text(envelope).encode()))

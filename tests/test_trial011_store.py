@@ -121,6 +121,8 @@ def test_engine_status_of_a_slow_engine_keeps_the_cause_and_does_not_call_it_sto
 
 def test_store_size_names_an_empty_leftover_vector_type_for_what_it_is(store):
     from cairnmind.storage.store_size import measure
+    if store.backend.backend_kind == "sqlite":
+        pytest.skip("leaves a CREATE DOCUMENT TYPE of ArcadeDB behind: SQLite has no vector types")
     # What a restore leaves: an emptied vector type whose registry entry the backup did not bring.
     store.client.command("CREATE DOCUMENT TYPE vector_leftover0 IF NOT EXISTS")
     report = measure(store)
