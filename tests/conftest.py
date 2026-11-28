@@ -34,6 +34,7 @@ import threading
 import time
 import types
 import uuid
+import warnings
 import zlib
 from dataclasses import replace
 from pathlib import Path
@@ -1007,8 +1008,8 @@ def explained_when_unavailable(settings: Settings, original, slow_log: Path | No
         try:
             return original(client, method, path, **kwargs)
         except ArcadeError as exc:
-            if "unavailable" in str(exc) and time.monotonic() - started > 5:  # a stall: not a refused connection
-                waited = time.monotonic() - started
+            waited = time.monotonic() - started
+            if "unavailable" in str(exc) and waited > 5:  # a stall: not a refused connection
                 try:  # a sick engine may answer badly too: nothing here may replace the error being raised
                     statement = str((kwargs.get("json") or {}).get("command", ""))[:200]
                     try:
@@ -1026,6 +1027,15 @@ def explained_when_unavailable(settings: Settings, original, slow_log: Path | No
                 except Exception as problem:
                     print(f"ENGINE UNAVAILABLE after {waited:.1f}s: {method} {path}; the report failed: {problem!r}",
                           file=sys.stderr)
+            # The engine's HTTP server sometimes never reads a request that waits in its socket (#558): the next request,
+            # on a new connection, is answered at once. A read is safe to send twice, so it is, once, and the run says so.
+            # Never a write (the engine may have applied it), never in the product, which a person's wait would not hide.
+            if (waited > stall_watch.STALL_AFTER and "(ReadTimeout)" in str(exc)
+                    and (method == "GET" or path.startswith("/api/v1/query/"))):
+                warnings.warn(f"ENGINE LOST A READ: no answer for {waited:.0f}s, so it was sent again once: "
+                              f"{method} {path} {stall_watch.statement((kwargs.get('json') or {}).get('command', ''), path)!r}",
+                              stacklevel=2)
+                return original(client, method, path, **kwargs)
             raise
     return request
 

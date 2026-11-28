@@ -183,3 +183,58 @@ def test_the_controller_prints_the_slow_requests_of_the_run(tmp_path):
     quiet = Reporter()
     conftest.pytest_terminal_summary(quiet, Config())
     assert quiet.written == []
+
+
+def lost_read_client(tmp_path, monkeypatch, stalls_on):
+    """A stand-in engine that never answers the first request to a path ending in `stalls_on`, then answers."""
+    import conftest
+    monkeypatch.setattr(stall_watch, "STALL_AFTER", 0.2)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith(stalls_on) and calls.count(request.url.path) == 1:
+            time.sleep(0.4)
+            raise httpx.ReadTimeout("no answer")
+        return httpx.Response(200, json={"result": []})
+
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
+    return calls, client, conftest.explained_when_unavailable(settings, ArcadeClient._request)
+
+
+def test_a_read_the_engine_never_answered_is_sent_once_more_and_the_run_says_so(tmp_path, monkeypatch):
+    calls, client, request = lost_read_client(tmp_path, monkeypatch, "/query/stall_test")
+    sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
+    with pytest.warns(UserWarning, match="ENGINE LOST A READ: no answer for") as seen:
+        assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200
+    assert "SELECT FROM t WHERE a = ?" in str(seen[0].message) and "SECRET-VALUE" not in str(seen[0].message)
+    assert calls.count("/api/v1/query/stall_test") == 2  # sent once more, not twice more
+
+
+def test_a_write_or_a_quick_failure_is_never_sent_again(tmp_path, monkeypatch):
+    calls, client, request = lost_read_client(tmp_path, monkeypatch, "/command/stall_test")
+    with pytest.raises(ArcadeError, match="ReadTimeout"):
+        request(client, "POST", "/api/v1/command/stall_test", json={"language": "sql", "command": "INSERT INTO t"})
+    assert calls.count("/api/v1/command/stall_test") == 1  # the engine may have applied it
+    monkeypatch.setattr(stall_watch, "STALL_AFTER", 5)  # a failure that came at once says nothing about a lost read
+    calls.clear()
+    with pytest.raises(ArcadeError, match="ReadTimeout"):
+        request(client, "GET", "/api/v1/command/stall_test")
+    assert calls.count("/api/v1/command/stall_test") == 1
+
+
+def test_a_read_that_stalls_again_fails_after_one_more_try(tmp_path, monkeypatch):
+    import conftest
+    monkeypatch.setattr(stall_watch, "STALL_AFTER", 0.2)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        time.sleep(0.4)
+        raise httpx.ReadTimeout("no answer")
+
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
+    request = conftest.explained_when_unavailable(settings, ArcadeClient._request)
+    with pytest.warns(UserWarning, match="ENGINE LOST A READ"), pytest.raises(ArcadeError, match="ReadTimeout"):
+        request(client, "GET", "/api/v1/databases")
+    assert calls.count("/api/v1/databases") == 2  # the first try and one more, not a third

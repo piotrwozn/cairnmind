@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from cairnmind.pal import file_locks, process_identity
+from cairnmind.storage.arcade import ArcadeError
 
 STALL_AFTER = 20.0
 SLOW_AFTER = 10.0  # a request that takes longer is named in the run's summary, answered or not (#558)
@@ -185,6 +186,9 @@ def watch(settings, original, after: float = STALL_AFTER, slow_log: Path | None 
         try:
             response = original(client, method, path, **kwargs)
             outcome = "answered"
+        except ArcadeError as exc:
+            outcome = "no answer" if "(ReadTimeout)" in str(exc) else "failed"
+            raise
         finally:
             timer.cancel()
             timer.join()
