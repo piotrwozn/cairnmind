@@ -18,7 +18,7 @@ from cairnmind.storage import restore_groups, restore_staged
 from cairnmind.storage.restore_staged import RestoreFailed, RestoreUnfinished
 from cairnmind.storage.sql import utc_now
 from cairnmind.storage.storage_query import col, is_in
-from cairnmind.storage.store_writer import StoreNotWriter
+from cairnmind.storage.store_writer import StoreNotWriter, StoreWriterLost, read_writer, take_over
 from cairnmind.store import Store
 
 COLLECTIONS = ("projects", "sources", "chunks")  # a backup carries no vectors, and a restore resets the journal
@@ -118,6 +118,27 @@ def test_a_reader_installation_backs_up_exports_and_refuses_a_write_by_name(tmp_
     with pytest.raises(StoreNotWriter, match="cairnmind store takeover --yes"), reader.transaction() as tx:
         tx.insert_document("projects", {"id": "never", "name": "never", "root": str(tmp_path)})
     assert first.count("projects") == 1
+
+
+def test_a_takeover_moves_writing_and_the_previous_writer_stops_at_its_next_write(tmp_path, kind):
+    first = open_store(tmp_path, kind)
+    pid = seeded(first, tmp_path, vector=False)
+    second = Store(other_installation(tmp_path, kind, first))
+    assert second.read_only
+    result = take_over(second, "first laptop retired")
+    assert result["taken_over"] is True and result["previous"] == first.installation.id
+    row = read_writer(second.client)
+    assert row["installation_id"] == second.installation.id and row["history"][-1]["how"] == "takeover"
+    before = counts(first)
+    with pytest.raises(StoreWriterLost, match=second.installation.id[:8]):
+        first.snapshot(pid, "note://late", "Written after the takeover.", "note")
+    with pytest.raises(StoreWriterLost):
+        first.add_project("other", tmp_path)
+    assert counts(first) == before and first.writer_state()["role"] == "lost"
+    assert Store(first.data_dir, settings=first.settings).read_only
+    writer = Store(second.data_dir)
+    assert not writer.read_only
+    writer.snapshot(pid, "note://new-writer", "Written by the new writer.", "note")
 
 
 def test_a_read_only_store_filters_by_more_than_400_ids(tmp_path, kind):
