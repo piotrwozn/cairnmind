@@ -124,11 +124,11 @@ class UiSessionAuth:
             return False
         if time.monotonic() - self._life["start"] > SESSION_SECONDS:
             return False
-        return hmac.compare_digest(candidate, self.session_token)
+        return hmac.compare_digest(candidate.encode(), self.session_token.encode())
 
     def redeem_ticket(self, candidate: str | None) -> bool:
         """True once, within TICKET_SECONDS of the launch, for the printed ticket."""
-        if not candidate or not isinstance(candidate, str) or not hmac.compare_digest(candidate, self.ticket):
+        if not candidate or not isinstance(candidate, str) or not hmac.compare_digest(candidate.encode(), self.ticket.encode()):
             return False
         if self._life["used"] or time.monotonic() - self._life["start"] > TICKET_SECONDS:
             return False
@@ -138,7 +138,7 @@ class UiSessionAuth:
     def verify_csrf_token(self, candidate: str | None) -> bool:
         if not candidate or not isinstance(candidate, str):
             return False
-        return hmac.compare_digest(candidate, self.csrf_token)
+        return hmac.compare_digest(candidate.encode(), self.csrf_token.encode())
 
     def is_allowed_host(self, host_header: str | None) -> bool:
         if not host_header:

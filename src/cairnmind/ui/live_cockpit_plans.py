@@ -138,13 +138,29 @@ class _LivePlansMixin:
 
     def _remember_proposed(self, pid: str, record: dict[str, Any]) -> dict[str, Any]:
         """Store a record through the Store, as proposed (a person confirms it in the workspace), on a note of its text."""
-        note = self.store.snapshot(pid, f"ui://record/{uuid4()}", record["content"], "manual", {"origin": "cockpit"})
-        return self.store.remember(pid, record, [note["id"]])
+        from cairnmind.memory.secret_mask import (
+            note_metadata,  # known secrets replaced in the note's indexed view (#182)
+        )
+        try:
+            note_meta = note_metadata(self.store.settings, record["content"], {"origin": "cockpit"})
+        except ValueError:
+            raise HTTPException(503, "The saved secrets cannot be read, so nothing is stored.") from None
+        record = {**record, "metadata": {**record["metadata"], "origin": "cockpit"}}
+        # One transaction: a refused record leaves no note behind.
+        with self.store.transaction() as tx:
+            note = self.store.new_source(tx, pid, f"ui://record/{uuid4()}", record["content"], "manual", note_meta)
+            return self.store._remember(tx, pid, record, [note["id"]])
 
     def create_task(self, req: CreateTaskRequest, project_arg: str | None = None) -> dict[str, Any]:
         self._require_writable()
         if req.status == "confirmed":
             raise person_act_refused()
+        if req.plan_id:
+            raise HTTPException(
+                403,
+                "A task of a plan is saved by an agent with save_plan and confirmed in the workspace; "
+                "the cockpit stores only a standalone proposed task.",
+            )
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
         step_key = (req.step_key or re.sub(r"[^a-z0-9]+", "-", req.title.lower()).strip("-") or uuid4().hex[:8])[:64]

@@ -857,7 +857,6 @@ def test_cockpit_read_only_mode_and_redaction_gate(monkeypatch):
     class FakeServer:
         def __init__(self, config):
             started["app"] = config.app
-            started["access_log"] = config.access_log
 
         def run(self):
             started["ran"] = True

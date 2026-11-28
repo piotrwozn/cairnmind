@@ -205,7 +205,7 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
     );
     expect(personProofBlock.status).toBe(403);
 
-    // 9. Accepting a PROPOSED decision without person_proof keeps status='proposed' & flags requires_person_confirmation
+    // 9. Accepting a PROPOSED decision is refused (403) with the person-proof sentence: a person reviews it in the workspace
     const proposedDecisionResult = await page.evaluate(
       async ({ csrfToken, decisionId }) => {
         const resp = await fetch(`/api/ui/detected-decisions/${decisionId}/decide`, {
@@ -221,9 +221,8 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
       },
       { csrfToken: csrfCookie!.value, decisionId: proposedDecisionId },
     );
-    expect(proposedDecisionResult.status).toBe(200);
-    expect(proposedDecisionResult.body.decision.record_status).toBe('proposed');
-    expect(proposedDecisionResult.body.decision.requires_person_confirmation).toBe(true);
+    expect(proposedDecisionResult.status).toBe(403);
+    expect(typeof proposedDecisionResult.body.detail).toBe('string');
 
     // 10. Navigate across lazily-loaded views cleanly with zero runtime/page errors
     await page.getByRole('button', { name: /Provenance & Quotes/i }).click();

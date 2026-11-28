@@ -87,6 +87,16 @@ def classify_record_origin(
             source_label=f"{origin_client or 'external'} (degraded)",
         )
 
+    if origin_source == "cockpit":
+        # Anyone who holds the cockpit's token can post it: an unreviewed proposal, not repository or CI evidence.
+        return make_origin(
+            "MCP_DEGRADED",
+            "degraded",
+            origin_client="cockpit",
+            source_label="cockpit (unreviewed proposal)",
+            detail="origin_evidence=degraded: proposed in the web cockpit and not reviewed by a person yet.",
+        )
+
     if origin_source in {
         "workspace_form",
         "ui_human",
