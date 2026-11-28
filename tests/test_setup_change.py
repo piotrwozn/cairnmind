@@ -17,7 +17,7 @@ import types
 
 import httpx
 import pytest
-from conftest import assert_private
+from conftest import assert_private, own_module
 from test_setup_profiles import (
     DB,
     MODELS,
@@ -797,8 +797,7 @@ def test_no_secret_reaches_the_command_line_the_input_or_the_progress(rig, monke
 
     class Process:
         stdin = types.SimpleNamespace(write=lambda data: captured.setdefault("input", data), close=lambda: None)
-    monkeypatch.setattr(setup_change.subprocess, "Popen",
-                        lambda command, **kwargs: captured.update(command=command, kwargs=kwargs) or Process())
+    own_module(monkeypatch, setup_change, "subprocess", Popen=lambda command, **kwargs: captured.update(command=command, kwargs=kwargs) or Process())
     setup_change.begin(settings, request, rig.agreed(request), "en")
     state, text = rig.go(request)
     assert state == "changed", text
@@ -820,8 +819,7 @@ def test_begin_starts_a_detached_helper_with_a_clean_environment(rig, monkeypatc
 
     class Process:
         stdin = types.SimpleNamespace(write=written.append, close=lambda: written.append("closed"))
-    monkeypatch.setattr(setup_change.subprocess, "Popen",
-                        lambda command, **kwargs: seen.update(command=command, kwargs=kwargs) or Process())
+    own_module(monkeypatch, setup_change, "subprocess", Popen=lambda command, **kwargs: seen.update(command=command, kwargs=kwargs) or Process())
     request = rig.request()
     setup_change.begin(Settings.load(rig.data), request, {"plan": ["a"], "writer": []}, "pl")
     assert seen["command"] == [sys.executable, "-I", "-m", "cairnmind.terminal.setup_change", "--data-dir", str(rig.data)]

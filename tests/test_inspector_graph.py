@@ -14,6 +14,7 @@ import pytest
 from cairnmind.memory.plans import PlanManager
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
 from cairnmind.storage.sql import json_text
+from cairnmind.storage.storage_query import db_find, db_find_one
 from cairnmind.terminal.inspector import (
     EDGE_LIMIT,
     NODE_LIMIT,
@@ -31,6 +32,8 @@ class WholeRead(Inspector):
         scope = self._scope(project, worktree)
         pid = scope[0]["id"]
         result = {}
+        from cairnmind.storage.inspector_graph import _columns
+        from cairnmind.storage.storage_query import asc, db_find
         fields = {
             "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
             "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path",
@@ -41,7 +44,7 @@ class WholeRead(Inspector):
             "edges": "id,from_id,to_id,kind,source_id,is_current,status",
         }
         for table, selected in fields.items():
-            rows = self.store.query(f"SELECT {selected} FROM {table} WHERE project_id=:project ORDER BY id", {"project": pid})
+            rows = db_find(self.store, table, {"project_id": pid}, columns=_columns(selected), order_by=[asc("id")])
             result[table] = [row for row in rows if self._matches(scope, {"kind": row.get("kind"),
                 "metadata": {key: row.get(key) for key in ("root", "worktree", "path")}}, source=table == "sources")]
         if scope[1] is not None:
@@ -232,13 +235,29 @@ def populate(store, project, root):
     return decision
 
 
-@pytest.fixture
-def stores(tmp_path):
+def open_store(tmp_path, kind):
+    """A store of either backend: the pages and their answers are the same on both."""
+    from cairnmind.config import Settings
     from cairnmind.store import Store
+    if kind == "arcade":
+        return Store(tmp_path / "database")
+    settings = Settings.load(tmp_path / "database", create=True)
+    settings.storage_backend, settings.knowledge_agent = "sqlite", "disabled"
+    settings.save()
+    return Store(settings.data_dir, settings=Settings.load(settings.data_dir, create=False))
+
+
+@pytest.fixture(params=["arcade", "sqlite"])
+def kind(request):
+    return request.param
+
+
+@pytest.fixture
+def stores(tmp_path, kind):
     root, other = tmp_path / "project", tmp_path / "other"
     root.mkdir()
     other.mkdir()
-    store = Store(tmp_path / "database")
+    store = open_store(tmp_path, kind)
     project = store.add_project("graph-reference", root)
     populate(store, project, root)
     return store, project, root, other
@@ -318,7 +337,8 @@ def add_roots(stores, tmp_path):
     edges += [{"id": "edge:cross:o-to-root", "project_id": pid, "from_id": "file:o:x.py", "to_id": "file:a.py", "kind": "imports",
                "source_id": code["ox.py"]["id"]},
               {"id": "edge:cross:root-to-o", "project_id": pid, "from_id": "file:a.py", "to_id": "file:o:x.py", "kind": "imports",
-               "source_id": store.query("SELECT id FROM sources WHERE project_id=:p AND uri=:u AND is_current=true", {"p": pid, "u": str(root / "a.py")})[0]["id"]},
+               "source_id": db_find_one(store, "sources", {"project_id": pid, "uri": str(root / "a.py"), "is_current": True},
+                                        columns=("id",), required=True)["id"]},
               {"id": "edge:cross:t-to-o", "project_id": pid, "from_id": "file:t:x.py", "to_id": "file:o:x.py", "kind": "imports",
                "source_id": code["tx.py"]["id"]}]
     with store.transaction() as tx:
@@ -361,16 +381,18 @@ def test_the_scope_is_remembered_at_a_watermark_found_again_after_a_write_and_bo
     store, project, root, other = stores
     add_roots(stores, tmp_path)
     pid, inspector, asked = project["id"], Inspector(store), []
-    real = store.query
+    real = store.find
 
-    def counting(sql, params=None):
-        asked.append(sql)
-        return real(sql, params)
+    def counting(collection, where=(), **kwargs):
+        asked.append(kwargs)
+        return real(collection, where, **kwargs)
 
-    store.query = counting
+    store.find = counting
 
     def scans():
-        found = [sql for sql in asked if "GROUP BY" in sql and "metadata.root" in sql and "count(*)" not in sql]
+        # a scan finds what the scope holds back: the distinct roots and worktrees of a table's rows
+        found = [kwargs for kwargs in asked if kwargs.get("distinct")
+                 and "root" in {getattr(column, "alias", None) for column in kwargs.get("columns") or ()}]
         asked.clear()
         return len(found)
 
@@ -471,11 +493,10 @@ def test_the_guards_of_a_request_hold_on_the_paged_read(stores, tmp_path):
 
 # ---- the rows one request reads ----
 
-def test_a_request_reads_the_rows_of_its_page_not_the_project(tmp_path):
-    from cairnmind.store import Store
+def test_a_request_reads_the_rows_of_its_page_not_the_project(tmp_path, kind):
     root = tmp_path / "project"
     root.mkdir()
-    store = Store(tmp_path / "database")
+    store = open_store(tmp_path, kind)
     project = store.add_project("large-graph", root)
     pid = project["id"]
     source = store.snapshot(pid, str(root / "big.py"), "x = 1", "code", {"path": str(root / "big.py"), "root": str(root)})
@@ -495,14 +516,23 @@ def test_a_request_reads_the_rows_of_its_page_not_the_project(tmp_path):
         store.write_graph(tx, pid, nodes, edges)
     inspector = Inspector(store)
     seen = []
-    real = store.query
+    real_find, real_groups, real_count = store.find, store.group_counts, store.count
 
-    def counting(sql, params=None):
-        rows = real(sql, params)
-        seen.append((sql, len(rows)))
+    def finding(collection, where=(), **kwargs):
+        rows = real_find(collection, where, **kwargs)
+        seen.append((f"find {collection}", len(rows)))
         return rows
 
-    store.query = counting
+    def grouping(collection, group_by, where=(), **kwargs):
+        rows = real_groups(collection, group_by, where, **kwargs)
+        seen.append((f"GROUP BY {collection}", len(rows)))
+        return rows
+
+    def counting(collection, where=()):
+        seen.append((f"count {collection}", 1))
+        return real_count(collection, where)
+
+    store.find, store.group_counts, store.count = finding, grouping, counting
     limit = 20
     for call in (lambda: inspector.graph(pid, limit=limit), lambda: inspector.graph(pid, worktree=root, limit=limit),
                  lambda: inspector.graph(pid, worktree=root, limit=limit, group="group:native:function"),
@@ -516,22 +546,21 @@ def test_a_request_reads_the_rows_of_its_page_not_the_project(tmp_path):
         assert all(count <= 2 * (limit + 1) or "GROUP BY" in sql for sql, count in seen), [(sql[:80], count) for sql, count in seen if count > limit + 1]
 
 
-def test_the_project_row_counts_the_code_graph_only_so_the_counts_come_from_the_tables(tmp_path):
+def test_the_project_row_counts_the_code_graph_only_so_the_counts_come_from_the_tables(tmp_path, kind):
     """graph_nodes and graph_edges are what the indexer wrote (its vertices, its six kinds of edge): a record, a plan and
     the vertices kept for them are in the tables and not in the row, so the totals of the whole graph cannot come from it."""
     from cairnmind.scip import ingest
     from cairnmind.storage import inspector_graph
-    from cairnmind.store import Store
     root = tmp_path / "project"
     root.mkdir()
     (root / "a.py").write_text("def a():\n    return 1\n")
     (root / "b.py").write_text("import a\n\n\ndef b():\n    return a.a()\n")
-    store = Store(tmp_path / "database")
+    store = open_store(tmp_path, kind)
     pid = store.add_project("counts", root)["id"]
     ingest.index_project(store, pid)
 
     def read():
-        row = store.query("SELECT graph_fingerprint,graph_nodes,graph_edges FROM projects WHERE id=:project", {"project": pid})[0]
+        row = db_find_one(store, "projects", {"id": pid}, columns=("graph_fingerprint", "graph_nodes", "graph_edges"), required=True)
         return row, inspector_graph.totals(store, pid)[0]
 
     row, counts = read()
@@ -557,33 +586,28 @@ def test_no_path_leaves_a_vertex_of_a_record_plan_or_source_without_its_row(stor
     (root / "z.py").write_text("def z():\n    return 1\n")
     ingest.index_project(store, pid)  # the indexer's own source vertices
     owners = {"record:": "records", "plan:": "plans", "source:": "sources"}
-    vertices = store.query("SELECT id FROM nodes WHERE project_id=:project", {"project": pid})
+    vertices = db_find(store, "nodes", {"project_id": pid}, columns=("id",))
     assert any(row["id"].startswith(prefix) for row in vertices for prefix in owners)
     for row in vertices:
         for prefix, table in owners.items():
             if row["id"].startswith(prefix):
-                assert store.query(f"SELECT id FROM {table} WHERE id=:id AND project_id=:project", {"id": row["id"][len(prefix):], "project": pid}), row["id"]
+                assert db_find(store, table, {"id": row["id"][len(prefix):], "project_id": pid}, columns=("id",)), row["id"]
     payload = {table: [] for table in TABLES}
     for prefix in owners:
         with pytest.raises(ValueError, match="without its record, plan or source"):
             _validate({**payload, "nodes": [{"id": prefix + "ghost", "project_id": pid, "kind": "plan", "label": "x", "metadata": {}}]}, pid)
 
 
-def test_a_store_that_runs_no_raw_sql_is_read_whole(tmp_path):
-    """The page reads are ArcadeDB queries. On the SQLite backend the three routes answer from the whole read."""
-    from cairnmind.config import Settings
+def test_the_sqlite_backend_reads_pages_as_arcadedb_does(tmp_path):
+    """The page reads go through the backend-neutral query: SQLite pages the three routes too (it used to read whole)."""
     from cairnmind.storage import inspector_graph
-    from cairnmind.store import Store
-    settings = Settings.load(tmp_path / "data", create=True)
-    settings.storage_backend = "sqlite"
-    settings.save()
-    store = Store(tmp_path / "data", settings=settings, backend="sqlite")
+    store = open_store(tmp_path, "sqlite")
     try:
         (tmp_path / "repo").mkdir()
         project = store.add_project("demo", tmp_path / "repo")
         source = store.snapshot(project["id"], "note://one", "A note.", "manual", {})
         inspector = Inspector(store)
-        assert inspector_graph.held(inspector, inspector._scope(project["id"], None)) is None
+        assert inspector_graph.held(inspector, inspector._scope(project["id"], None)).empty
         graph = inspector.graph(project["id"])
         assert "source:" + source["id"] in {row["id"] for row in graph["nodes"]}
         groups = inspector.groups(project["id"])["items"]

@@ -9,15 +9,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from fastapi import HTTPException
-
 from cairnmind.storage.arcade import ArcadeError
-from cairnmind.storage.storage_query import db_find_one, db_update_where
 from cairnmind.ui.schemas import (
     DecisionActionRequest,
     ExportSnapshotRequest,
     UiAskRequest,
     make_origin,
+    person_act_refused,
     safe_file_fingerprint,
     scan_and_redact_payload,
     sha256_text,
@@ -50,8 +48,9 @@ class _LiveOpsMixin:
         root_path = Path(proj["root"]).expanduser().resolve()
         now = utc_now()
         snap = self.snapshot(pid)
-        llm_ok = self._llm_configured()
-        fallback_mode = req.verifier_mode == "fts_fallback" or not llm_ok
+        # The cockpit lists the records whose words match. It calls no model and has no support gate, so it never
+        # answers VERIFIED: that status is the verified answer of `cairnmind ask`.
+        fallback_mode = True
 
         q_lower = req.query.strip().lower()
         terms = [t for t in re.findall(r"[a-z0-9_]{3,}", q_lower)]
@@ -102,29 +101,25 @@ class _LiveOpsMixin:
                 "cached": False,
                 "fallback_mode": fallback_mode,
                 "fallback_reason": (
-                    "LLM not configured — searched Tier 0 FTS evidence only." if fallback_mode else None
+                    "No model was run — the cockpit searched Tier 0 FTS evidence only. Use `cairnmind ask` for a verified answer."
                 ),
                 "unknowns": ["No indexed claims or verbatim quotes matched the query terms."],
                 "timestamp": now,
             }
 
         summary_items = "; ".join(f"{c['key']} ({c['source_path'] or 'memory'})" for _, c in scored[:3])
-        prefix = "[Tier 0 FTS Evidence Mode] " if fallback_mode else ""
+        prefix = "[Tier 0 FTS Evidence Mode] "
         return {
             "id": f"ask-{uuid4().hex[:8]}",
             "query": req.query,
-            "status": "PARTIAL" if fallback_mode else "VERIFIED",
+            "status": "PARTIAL",
             "answer": f"{prefix}Matched {len(citations)} evidence-backed record(s): {summary_items}.",
             "citations": citations,
-            "tier_used": "tier_0_fts_evidence" if fallback_mode else "tier_1_evidence_synthesis",
+            "tier_used": "tier_0_fts_evidence",
             "latency_ms": latency_ms,
             "cached": False,
             "fallback_mode": fallback_mode,
-            "fallback_reason": (
-                "No LLM configured / offline — showing direct verbatim evidence matches (Tier 0 FTS)."
-                if fallback_mode
-                else None
-            ),
+            "fallback_reason": "No model was run — showing keyword matches of stored records (Tier 0 FTS); nothing here was checked for support.",
             "unknowns": [],
             "timestamp": now,
         }
@@ -271,52 +266,8 @@ class _LiveOpsMixin:
         req: DecisionActionRequest,
         project_arg: str | None = None,
     ) -> dict[str, Any]:
-        from cairnmind.terminal import person_proof
-
-        self._require_writable()
-        proj = self._resolve_project(project_arg)
-        pid = proj["id"]
-        current = db_find_one(self.store, "records", {"id": decision_id, "project_id": pid})
-        if not current:
-            raise HTTPException(404, f"Detected decision not found: {decision_id}")
-        cur_status = str(current.get("status") or "proposed")
-        proven = person_proof.present()
-        if cur_status in {"confirmed", "disputed"} and not proven:
-            raise HTTPException(403, person_proof.PROOF_MISSING)
-        now = utc_now()
-        meta = dict(current.get("metadata") or {}) if isinstance(current.get("metadata"), dict) else {}
-        if req.action == "accept":
-            # Only a workspace person_proof may transition a record to confirmed (STABLE_CONTRACT §5).
-            next_status = "confirmed" if proven else "proposed"
-            meta["ui_triaged"] = "confirmed" if proven else "accepted_proposed"
-        else:
-            next_status = "superseded"
-            meta["ui_triaged"] = "ignored"
-        with self.store.transaction() as tx:
-            updated = {
-                **{k: v for k, v in current.items() if not k.startswith("@")},
-                "status": next_status,
-                "metadata": meta,
-                "version": int(current.get("version") or 1) + 1,
-                "updated_at": now,
-            }
-            db_update_where(tx, "records", set_fields=updated, where={"id": decision_id})
-        rev = self._state_rev(pid)
-        self.bus.publish(
-            "state.updated",
-            {"state_rev": rev, "reason": f"detected_decision_{req.action}", "decision_id": decision_id},
-        )
-        return {
-            "ok": True,
-            "decision": {
-                "id": decision_id,
-                "status": "accepted" if req.action == "accept" else "ignored",
-                "record_status": next_status,
-                "requires_person_confirmation": req.action == "accept" and not proven,
-            },
-            "created_claim_id": decision_id if req.action == "accept" else None,
-            "state_rev": rev,
-        }
+        # Accepting or ignoring what an agent proposed is a person's review, made in the workspace with its proof.
+        raise person_act_refused()
 
     def reindex(self, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.scip.ingest import index_project_if_changed

@@ -215,7 +215,7 @@ Each check shows the line of client output that proved it. A client that fails a
 
 `cairnmind doctor --contract --format text` prints the client compatibility checks as one line per client and check, with the output line that confirmed each one or, for a failed check, what was needed and what was found. A check that needs no output shows its requirement in parentheses. Each installed client ends with a `verified_resume` line; the command exits with 1 only when that line is `failed`. A client that is not installed gets a single `installed  missing` line and does not change the exit code. JSON stays the default.
 
-API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md).
+API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall ".[copilot]"`, run in the folder of the unpacked release (or of the source checkout). The other extra is `cairnmind[vec]` (vectors for the SQLite store); `cairnmind[all]` has both. `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
 
 ## 7. Open your first project
 
@@ -247,7 +247,7 @@ See [EVALUATION.md](EVALUATION.md) for what they measure.
 ## Upgrading
 
 - From DevBrain 0.8.0, or from 0.7.2 with existing data: follow [UPGRADING.md](UPGRADING.md).
-- For later releases, read the release notes first, then run the installer from the new source directory. If an editor has `cairnmind mcp --client external` open, the installer names that process and stops: close the server in the editor, or end the process, run the installer again, and start the server again afterwards.
+- For later releases, read the release notes first, then run the installer from the new source directory. If an editor has `cairnmind mcp --client external` open, the installer names that process and stops: close the server in the editor, or end the process, run the installer again, and start the server again afterwards. When the installed version's configuration has a Copilot profile, the installer adds the Copilot extra and says so in one line; a fresh install, or an upgrade without such a profile, installs no extra (and when the configuration cannot be read, the installer says so and names the command that adds the extra).
 
 ## Uninstalling
 

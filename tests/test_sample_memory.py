@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import typer.main
+from conftest import own_package
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -119,7 +120,7 @@ def test_every_command_of_the_walkthrough_runs_with_nothing_installed_but_python
     for name in ("CAIRNMIND_SESSION_ID", "DEVBRAIN_SESSION_ID"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: pytest.fail("the walkthrough made an HTTP call"))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: pytest.fail("the walkthrough started a process"))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *a, **k: pytest.fail("the walkthrough started a process"))
     monkeypatch.chdir(REPOSITORY)
     before = {path: path.read_bytes() for path in PACKAGE.rglob("*") if path.is_file()}
     for line in commands:

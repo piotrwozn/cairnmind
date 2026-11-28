@@ -17,6 +17,7 @@ from cairnmind.agents.api_agent import AgentEngine
 from cairnmind.agents.api_providers import ProviderError
 from cairnmind.config import Settings
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
 
@@ -725,7 +726,7 @@ async def test_production_memory_transport_and_model_orchestration_on_real_arcad
                                transport=httpx.ASGITransport(app=create_app(store.settings, start_worker=False)))
 
     def ack_from_actual_tool_result(messages, tools):
-        assert not store.query("SELECT FROM resume_acks")
+        assert not store.find("resume_acks")
         packet = json.loads(messages[-1]["content"])["packet"]
         assert packet["status"] == "ready"
         return reply(call("ack_resume", {"packet_id": packet["id"], "packet_hash": packet["hash"],
@@ -741,12 +742,12 @@ async def test_production_memory_transport_and_model_orchestration_on_real_arcad
     result = await agent.turn("Zmień wartość na dwa")
     assert result["status"] == "completed", result
     assert root.joinpath("app.py").read_text() == "VALUE = 2\n"
-    acks = store.query("SELECT FROM resume_acks")
+    acks = store.find("resume_acks")
     assert len(acks) == 1 and acks[0]["session_id"] == sid
-    sources = store.query("SELECT FROM sources WHERE kind='agent_transcript'")
+    sources = store.find("sources", {"kind": "agent_transcript"})
     assert any("Zmień wartość na dwa" in row["content"] for row in sources)
     assert any("VALUE = 2" in row["content"] for row in sources)
-    assert not store.query("SELECT FROM check_runs")
+    assert not store.find("check_runs")
     await agent.close()
 
 
@@ -856,8 +857,8 @@ async def test_a_refused_confirmation_reaches_the_model_with_what_to_do_on_real_
         assert exists["error_code"] == "key_exists"
         assert "record.id and record.expected_version" in exists["message"]
         assert "inside the record argument" in exists["message"] and "Changed" not in exists["message"]
-        assert not store.query("SELECT FROM records WHERE `key`='new-one'")
-        assert store.query("SELECT FROM records WHERE id=:id", {"id": confirmed["id"]})[0]["content"] == "ArcadeDB"
+        assert not store.find("records", {"key": "new-one"})
+        assert store.find("records", {"id": confirmed["id"]})[0]["content"] == "ArcadeDB"
     finally:
         await agent.close()
 
@@ -948,7 +949,7 @@ async def test_a_wrong_record_field_and_an_unknown_source_reach_the_model_with_w
             assert refused["error_code"] == "unknown_source", refused
             assert "memory_records" in refused["message"] and "passwd" not in refused["message"]
         assert "error_code" not in found and "ArcadeDB" in json.dumps(found)
-        assert not store.query("SELECT FROM records WHERE content='Two'")
+        assert not store.find("records", {"content": "Two"})
     finally:
         await agent.close()
 
@@ -1043,7 +1044,7 @@ async def test_a_record_the_store_does_not_save_reaches_the_model_with_what_to_d
                                   (metadata, "Record metadata must be an object")):
             assert refused["error_code"] == "invalid_record", refused
             assert refused["message"].startswith(sentence) and "Nothing was saved" in refused["message"]
-        assert not store.query("SELECT FROM records WHERE content='Kind' OR content='Meta'")
+        assert not store.find("records", is_in("content", ["Kind", "Meta"]))
     finally:
         await agent.close()
 

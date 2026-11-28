@@ -138,7 +138,7 @@ def main() -> int:
         if stdout_pipe is None:
             raise RuntimeError("cairnmind ui subprocess missing stdout pipe")
         bootstrap_url = ""
-        url_rx = re.compile(r"(http://127\.0\.0\.1:\d+/auth/bootstrap\?token=[^\s]+)")
+        url_rx = re.compile(r"(http://127\.0\.0\.1:\d+/auth/bootstrap\?ticket=[^\s]+)")
         deadline = time.monotonic() + 25.0
         output_lines: list[str] = []
         while time.monotonic() < deadline:

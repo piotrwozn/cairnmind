@@ -516,7 +516,6 @@ export function App() {
     if (activeView === 'drift') {
       return (
         <PlanDriftMonitor
-          snapshot={snapshot}
           stalePulseIds={stalePulseIds}
           onJumpTo={handleJumpTo}
           onInspectBlastFile={handleInspectBlastFile}
@@ -546,7 +545,6 @@ export function App() {
           reindexing={reindexMutation.isPending}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenAskDrawer={() => setAskDrawerOpen(true)}
-          onNewDraft={() => setDraftModal({ kind: 'plan', editingPlan: null })}
           onReindex={() => reindexMutation.mutate()}
           onOpenDoctor={() => setDoctorOpen(true)}
           onOpenExport={() => setExportOpen(true)}

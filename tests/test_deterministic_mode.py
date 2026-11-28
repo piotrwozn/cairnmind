@@ -36,6 +36,7 @@ from cairnmind.config import Settings
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip.ingest import index_project_if_changed
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import eq, is_in
 from cairnmind.store import Store
 
 TRANSCRIPT = "User: we chose Postgres for the ledger.\nAssistant: noted, Postgres for the ledger."
@@ -123,7 +124,7 @@ def status_of(client, settings):
 
 def jobs(store):
     return sorted((row["id"], row["kind"], row["state"], row.get("attempts") or 0)
-                  for row in store.query("SELECT id, kind, state, attempts FROM jobs"))
+                  for row in store.find("jobs", columns=["id", "kind", "state", "attempts"]))
 
 
 def test_serve_indexes_files_holds_jobs_and_logs_nothing_without_models(workspace, caplog):
@@ -133,13 +134,13 @@ def test_serve_indexes_files_holds_jobs_and_logs_nothing_without_models(workspac
         wait_for(lambda: status_of(client, settings)["background"].get("last_scan_at"), "the first scan")
         time.sleep(0.6)  # a few more passes of the scanner, which index nothing new
         report = status_of(client, settings)
-        pending = store.query("SELECT count(*) AS n FROM jobs WHERE state='pending' AND (kind='embed' OR kind='extract')")
+        pending = store.count("jobs", [eq("state", "pending"), is_in("kind", ["embed", "extract"])])
     assert report["models"] == "not configured (deterministic-only mode)" and report["get_models"] == first_start.GET_MODELS
-    assert report["jobs_held"] == pending[0]["n"] > 0
+    assert report["jobs_held"] == pending > 0
     background = report["background"]
     assert background["model_error"] is None and background["scanner_error"] is None
     assert background["inference"]["worker_running"] is False and background["inference"]["mode"] == "disabled"
-    assert store.query("SELECT count(*) AS n FROM chunks WHERE project_id=:p", {"p": project["id"]})[0]["n"] > 0
+    assert store.count("chunks", {"project_id": project["id"]}) > 0
     assert {row[2] for row in jobs(store) if row[1] == "embed"} == {"pending"}  # held: not failed, not tried
     assert model.touched == []
     noisy = [record.getMessage() for record in caplog.records
@@ -182,16 +183,15 @@ def test_held_jobs_run_once_after_models_are_configured_and_a_restart_changes_no
     assert knowledge_mode.turn_on(settings) is not None  # `models pull` or `models set`: the agent is on
     models = Counting()
     with TestClient(create_app(settings, ollama=models)) as client:
-        wait_for(lambda: not store.query("SELECT id FROM jobs WHERE state IN ['pending','running'] "
-                                         "AND (kind='embed' OR kind='extract')"), "the held jobs to run")
+        wait_for(lambda: not store.count("jobs", [is_in("state", ["pending", "running"]), is_in("kind", ["embed", "extract"])]),
+                 "the held jobs to run")
         report = status_of(client, settings)
     done = jobs(store)
     assert {row[2] for row in done if row[1] in ("embed", "extract")} == {"completed"}
     assert {row[3] for row in done if row[1] in ("embed", "extract")} == {1}  # each job ran once
-    texts = sorted(row["text"] for row in store.query("SELECT text FROM chunks WHERE project_id=:p",
-                                                      {"p": project["id"]}))
+    texts = sorted(row["text"] for row in store.find("chunks", {"project_id": project["id"]}, columns=["text"]))
     assert texts and sorted(models.embedded) == texts  # the model was asked once for each chunk
-    assert store.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == len(texts)
+    assert store.count("embeddings") == len(texts)
     assert source["id"] in models.extracted and len(models.extracted) == len(set(models.extracted))  # once each
     assert "models" not in report and report["background"]["inference"]["worker_running"] is True
 
@@ -321,9 +321,10 @@ async def test_full_text_matches_leave_out_what_ask_would_hold_back(tmp_path):
 
     def chunked(text, kind, uri, metadata=None):
         source = store.snapshot(pid, uri, text, kind, metadata=metadata)
-        store.command("INSERT INTO chunks CONTENT :doc", {"doc": {
+        with store.transaction() as tx:
+            tx.insert_document("chunks", {
             "id": str(uuid4()), "project_id": pid, "source_id": source["id"], "text": text, "line_start": 1,
-            "line_end": len(text.splitlines()), "metadata": {}, "is_current": True}})
+            "line_end": len(text.splitlines()), "metadata": {}, "is_current": True})
         return source
 
     chat = chunked(TRANSCRIPT, "transcript", "conversation://1")
@@ -422,7 +423,7 @@ async def test_the_ack_gate_and_plans_work_over_mcp_without_models(workspace):
             tool_result(await client.call_tool("checkpoint", {"project": project["id"],
                                                               "state": {"summary": "without models"}}))
             tool_result(await client.call_tool("check_status", {"project": project["id"]}))
-    stored = store.query("SELECT FROM records WHERE id=:id", {"id": kept["id"]})[0]
+    stored = store.find("records", {"id": kept["id"]})[0]
     assert stored["status"] == "proposed" and stored["metadata"]["origin_evidence"] == "degraded"
 
 

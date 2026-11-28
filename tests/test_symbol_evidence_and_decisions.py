@@ -1,4 +1,4 @@
-"""End-to-end ArcadeDB integration tests for #411 (symbol anchoring), #412 (code decisions) and #413 (scan CLI)."""
+"""End-to-end integration tests, on ArcadeDB and on SQLite, for #411 (symbol anchoring), #412 (code decisions) and #413 (scan CLI)."""
 from __future__ import annotations
 
 import json
@@ -53,11 +53,13 @@ def make_repo(root: Path) -> Path:
     return root
 
 
+def stored_files(root: Path) -> dict:
+    """Every file of the data folder with its bytes and time; a SQLite reader updates the WAL index (-shm), no data."""
+    return {name: item for name, item in files(root).items() if not name.endswith("-shm")}
+
+
 def code_source(store: Store, project_id: str, path: Path) -> dict:
-    rows = store.query(
-        "SELECT FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-        {"project": project_id, "uri": str(path)},
-    )
+    rows = store.find("sources", {"project_id": project_id, "uri": str(path), "is_current": True})
     assert len(rows) == 1
     return rows[0]
 
@@ -111,7 +113,7 @@ def test_symbol_anchor_ignores_formatting_and_other_functions_and_never_mutates_
     git(root, "commit", "-qam", "format refresh_token and change revoke_token")
     index_project(store, pid)
 
-    refreshed = store.query("SELECT FROM records WHERE id=:id", {"id": record["id"]})[0]
+    refreshed = store.find("records", {"id": record["id"]})[0]
     st = evidence_states(store, pid, [refreshed])[record["id"]]
     assert st["symbol_state"] == "unchanged"
     assert st["evidence_state"] == "anchored"
@@ -132,7 +134,7 @@ def test_symbol_anchor_ignores_formatting_and_other_functions_and_never_mutates_
     new_commit = git(root, "rev-parse", "HEAD")
     index_project(store, pid)
 
-    refreshed = store.query("SELECT FROM records WHERE id=:id", {"id": record["id"]})[0]
+    refreshed = store.find("records", {"id": record["id"]})[0]
     st = evidence_states(store, pid, [refreshed])[record["id"]]
     assert st["symbol_state"] == "symbol_changed"
     assert st["evidence_state"] == "evidence_replaced"
@@ -153,7 +155,7 @@ def test_symbol_anchor_ignores_formatting_and_other_functions_and_never_mutates_
     git(root, "commit", "-qam", "remove refresh_token")
     index_project(store, pid)
 
-    refreshed = store.query("SELECT FROM records WHERE id=:id", {"id": record["id"]})[0]
+    refreshed = store.find("records", {"id": record["id"]})[0]
     st = evidence_states(store, pid, [refreshed])[record["id"]]
     assert st["symbol_state"] == "symbol_gone"
     assert st["evidence_state"] == "orphaned"
@@ -228,7 +230,7 @@ def test_code_decisions_comments_adr_and_trailers_are_opt_in_proposed_idempotent
     assert out2["code_decisions"]["created"] == 0
     assert out2["code_decisions"]["existing"] == 2
     assert len(store.list_records(pid)) == 2
-    assert store.query("SELECT status FROM records WHERE id=:id", {"id": target_rec["id"]})[0]["status"] == "confirmed"
+    assert store.find("records", {"id": target_rec["id"]}, columns=["status"])[0]["status"] == "confirmed"
 
     # Remove the DECISION comment only -> tag_removed reported, record NOT deleted and status untouched!
     (root / "src" / "auth.py").write_text(
@@ -241,7 +243,7 @@ def test_code_decisions_comments_adr_and_trailers_are_opt_in_proposed_idempotent
     )
     index_project(store, pid)
     assert len(store.list_records(pid)) == 2
-    after_tag_del = store.query("SELECT FROM records WHERE id=:id", {"id": target_rec["id"]})[0]
+    after_tag_del = store.find("records", {"id": target_rec["id"]})[0]
     st = evidence_states(store, pid, [after_tag_del])[target_rec["id"]]
     assert st["symbol_state"] == "unchanged"
     assert st["comment_state"] == "tag_removed"
@@ -330,12 +332,11 @@ def test_code_decisions_respect_all_write_guards(tmp_path, monkeypatch):
         before_copy.unlink(missing_ok=True)
 
     # Unfinished restore mark refuses both opening a writable store and running read-only scan (exit 2).
-    store.command(
-        "INSERT INTO devbrain_meta CONTENT :row",
-        {"row": {"name": "restore_unfinished", "value": {"backup": "b.tar.gz", "before": "before-restore-1.tar.gz",
-                                                         "started_at": "2026-11-26T00:00:00+00:00",
-                                                         "installation": "inst-1", "before_installation": "inst-1"}}},
-    )
+    with store.transaction() as tx:
+        tx.insert_document("devbrain_meta", {
+            "name": "restore_unfinished", "value": {"backup": "b.tar.gz", "before": "before-restore-1.tar.gz",
+                                                    "started_at": "2026-11-26T00:00:00+00:00",
+                                                    "installation": "inst-1", "before_installation": "inst-1"}})
     try:
         from cairnmind.storage.restore_staged import RestoreUnfinished
         with pytest.raises(RestoreUnfinished):
@@ -343,7 +344,7 @@ def test_code_decisions_respect_all_write_guards(tmp_path, monkeypatch):
         res = CliRunner().invoke(cli.app, ["--data-dir", str(store.data_dir), "scan", "demo", "--diff", "HEAD"])
         assert res.exit_code == 2
     finally:
-        store.command("DELETE FROM devbrain_meta WHERE name='restore_unfinished'")
+        store.delete_where("devbrain_meta", {"name": "restore_unfinished"})
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +382,7 @@ def test_cli_scan_diff_is_strictly_readonly_and_enforces_exit_codes(tmp_path, mo
         newline="",
     )
 
-    before = files(store.data_dir)
+    before = stored_files(store.data_dir)
     for name in ("cairnmind.storage.engine.start_engine", "cairnmind.storage.engine.ensure_engine", "cairnmind.cli.ensure_service"):
         monkeypatch.setattr(name, lambda *a, **k: pytest.fail("scan started engine or service"))
     monkeypatch.setattr(Store, "__init__", lambda *a, **k: pytest.fail("scan opened writable Store"))
@@ -395,17 +396,20 @@ def test_cli_scan_diff_is_strictly_readonly_and_enforces_exit_codes(tmp_path, mo
     payload = json.loads(clean.output)
     assert payload["counts"]["total"] == 0
     assert payload["counts"]["unchanged"] == 2
-    assert changes(sent) == []
-    assert files(store.data_dir) == before
+    assert stored_files(store.data_dir) == before  # on SQLite this byte-and-time comparison is the read-only proof
 
-    # Verify every queried table belongs to READ_KINDS["scan"].
-    queried = {
-        table
-        for _, path, command in sent
-        if path.startswith("/api/v1/query/")
-        for table in re.findall(r"\bFROM\s+`?([a-z_]+)", command or "")
-    } - BOOKKEEPING
-    assert {TABLE_TYPES[t] for t in queried} <= cli.READ_KINDS["scan"]
+    # Engine only: the requests sent to ArcadeDB are recorded, and SQLite sends none. Nothing is sent but reads, and
+    # every queried table belongs to READ_KINDS["scan"] (a scan that read nothing would pass, so it must read).
+    if store.backend.backend_kind != "sqlite":
+        assert changes(sent) == []
+        queried = {
+            table
+            for _, path, command in sent
+            if path.startswith("/api/v1/query/")
+            for table in re.findall(r"\bFROM\s+`?([a-z_]+)", command or "")
+        } - BOOKKEEPING
+        assert queried
+        assert {TABLE_TYPES[t] for t in queried} <= cli.READ_KINDS["scan"]
 
     # Mutate refresh_token body and delete revoke_token -> exit code 1 with both findings.
     (root / "src" / "auth.py").write_text(
@@ -421,7 +425,7 @@ def test_cli_scan_diff_is_strictly_readonly_and_enforces_exit_codes(tmp_path, mo
     by_id = {row["id"]: row for row in drift_payload["records"]}
     assert by_id[rec_refresh["id"]]["state"] == "symbol_changed"
     assert by_id[rec_revoke["id"]]["state"] == "symbol_gone"
-    assert changes(sent) == []
+    assert store.backend.backend_kind == "sqlite" or changes(sent) == []  # engine only, as above
 
     # Also test range diff syntax (`main...HEAD` after committing on a branch).
     base_sha = git(root, "rev-parse", "HEAD")

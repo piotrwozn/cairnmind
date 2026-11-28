@@ -2,6 +2,7 @@
 import types
 
 import pytest
+from conftest import own_module, own_package
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -47,7 +48,7 @@ def test_a_taken_name_names_its_folder_and_a_taken_folder_names_its_project(tmp_
 def test_run_without_the_client_names_where_to_get_it_and_what_works_without_one(tmp_path, monkeypatch):
     store, root, _ = project_store(tmp_path)
     monkeypatch.setattr(cli, "_ensure_service_or_refuse", lambda settings: None)
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: None)
 
     def refuse(*args, **kwargs):
         raise ValueError("codex is not installed in this WSL distribution")
@@ -58,10 +59,10 @@ def test_run_without_the_client_names_where_to_get_it_and_what_works_without_one
                        + first_start.RUN_NO_CLIENT.format(url="https://developers.openai.com/codex/cli"))
     assert "cairnmind remember" in message
     # Any other refusal, and a client that is installed, are left as they were.
-    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/" + name)
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: "/bin/" + name)
     result = CliRunner().invoke(cli.app, ["--data-dir", str(store.data_dir), "run", "demo", "claude"])
     assert str(result.exception) == "codex is not installed in this WSL distribution"
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: None)
     monkeypatch.setattr(integrations, "run_client", lambda *a, **k: (_ for _ in ()).throw(ValueError("Other")))
     assert str(CliRunner().invoke(cli.app, ["--data-dir", str(store.data_dir), "run", "demo", "claude"]).exception) == (
         "Other. " + first_start.RUN_NO_CLIENT.format(url="https://code.claude.com/docs/en/setup"))
@@ -70,7 +71,7 @@ def test_run_without_the_client_names_where_to_get_it_and_what_works_without_one
 def test_a_refused_verified_launch_names_the_parts_not_in_place_and_doctor_contract(tmp_path, monkeypatch):
     store, root, project = project_store(tmp_path)
     settings = Settings.load(store.data_dir, create=True)
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: "/bin/" + name)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: "/bin/" + name)
 
     def launch(**in_place):
         info = {"verified_resume": False, "mcp_configured": False, "hooks_configured": False,
@@ -110,7 +111,7 @@ def test_an_engine_that_is_not_installed_or_exits_names_its_cause_and_the_next_c
     monkeypatch.setattr(engine, "resolve_java", lambda s: "/usr/bin/java")
     monkeypatch.setattr(engine, "java_major", lambda java: 21)
     monkeypatch.setattr(engine, "write_root_password", lambda s: tmp_path / "pw")
-    monkeypatch.setattr(engine.subprocess, "Popen", lambda *a, **k: types.SimpleNamespace(
+    own_module(monkeypatch, engine, "subprocess", Popen=lambda *a, **k: types.SimpleNamespace(
         pid=1, poll=lambda: 1))
     with pytest.raises(ArcadeError) as exited:
         engine.start_engine(settings)

@@ -99,7 +99,20 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def cockpit_stop(ctx: typer.Context, clients: bool = False):
         """Stop the cockpit; --clients explicitly stops the managed terminals too."""
         from cairnmind.terminal.cockpit import stop_cockpit
-        _io.output(stop_cockpit(ctx.obj, stop_clients=clients))
+        result = stop_cockpit(ctx.obj, stop_clients=clients)
+        from cairnmind.cli_cmds.first_start import WORKSPACE_RESTARTS_BROKER
+        from cairnmind.pal.process_control import format_command
+        from cairnmind.terminal.terminal_i18n import language_for, tr
+        from cairnmind.terminal.workspace import workspace_status
+        with suppress(OSError, ValueError):  # the same check as `workspace status`; the stop itself is done either way
+            if workspace_status(ctx.obj)["available"]:
+                # The workspace's panel reconnects the broker (BrokerClient.reconnect): the stop looks like nothing happened (#483).
+                note = tr(WORKSPACE_RESTARTS_BROKER, language_for(ctx.obj), command=format_command(
+                    ["cairnmind", *_io._data_dir_arguments(ctx.obj.data_dir), "workspace", "stop"]))
+                result = {**result, "workspace_open": True, "note": note}
+                if _io._stdout_is_terminal():
+                    typer.echo(note, err=True)
+        _io.output(result)
 
     @app.command("try")
     def try_command(
@@ -258,6 +271,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["store_writer"] = writer_role(ctx.obj)
         from cairnmind.agents.api_runtime import coding_profiles_status
         result["coding_profiles"] = coding_profiles_status(ctx.obj)
+        from cairnmind.agents.copilot_adapter import SDK_MISSING, runtime_status
+        if (any(row.get("client") == "copilot" for row in (result["coding_profiles"] or {}).get("profiles", []))
+                and runtime_status(ctx.obj)["code"] == "copilot_sdk_missing"):
+            # A Copilot connection that worked before the SDK became an extra (#474): the installer's last check shows it too.
+            result["environment_notes"].append(SDK_MISSING)
         from cairnmind.memory.record_kinds import doctor_view
         result["projects"] = None  # how many are registered; None when the store cannot be read
         result["restore_unfinished"] = None  # the mark of a restore that did not finish (#362); never None when unknown
@@ -265,6 +283,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["project_folders"] = None  # the folders this machine cannot read, by project (#371); None likewise
         result["vertices_stored_twice"] = result["edges_stored_twice"] = None  # rows that share an id with another (#456); None likewise
         result["graphs_stored_twice"] = []  # the projects that hold such rows, each with its counts
+        result["scip_stale"] = None  # files edited since an indexer described them, by project; None likewise
         store = None
         try:
             # What a person accepted as technical, per project, and how to withdraw it (#210).
@@ -277,6 +296,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
             result["vertices_stored_twice"], result["edges_stored_twice"] = surplus(store), surplus(store, None, "edges")
             if result["vertices_stored_twice"] or result["edges_stored_twice"]:
                 result["graphs_stored_twice"] = by_project(store)
+            from cairnmind.cli_cmds.first_start import SCIP_STALE
+            from cairnmind.scip.scip_ingest import stale_scip_files
+            try:
+                stale = stale_scip_files(store)  # edited since an indexer described them (#9005)
+            except Exception as exc:  # noqa: BLE001 - only this answer is unavailable, not the store
+                _log.debug("Doctor stale SCIP query failed: %s", exc)
+                result["scip_stale"] = {"unavailable": type(exc).__name__}
+            else:
+                result["scip_stale"] = stale
+                if stale:
+                    result["environment_notes"].append(SCIP_STALE.format(count=sum(stale.values())))
         except RestoreUnfinished as exc:
             # A required thing is missing: the store holds part of a backup. The sentence names the way out.
             result["restore_unfinished"] = exc.mark or {"unreadable": True}
@@ -535,7 +565,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         typer.echo(f"Cairnmind UI serving on {url}{mode_tag}")
         if not no_open:
             threading.Timer(0.6, lambda: webbrowser.open(url)).start()
-        server = uvicorn.Server(uvicorn.Config(api, host=host, port=port, log_level="info"))
+        server = uvicorn.Server(uvicorn.Config(api, host=host, port=port, log_level="info", access_log=False))
         server.run()
 
     @app.command()

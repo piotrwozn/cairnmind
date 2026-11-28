@@ -29,7 +29,7 @@ def cockpit_stub(monkeypatch, calls):
 
 def test_browser_open_command_was_removed(tmp_path):
     result = CliRunner().invoke(app, ["--data-dir", str(tmp_path / "data"), "cockpit", "open"])
-    assert result.exit_code != 0
+    assert result.exit_code == 2 and "No such command" in result.output and "open" in result.output
 
 
 def test_readonly_control_does_not_initialize_missing_data(tmp_path, monkeypatch):

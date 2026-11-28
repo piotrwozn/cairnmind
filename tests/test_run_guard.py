@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import run_guard
+from conftest import own_module
 
 from cairnmind.pal import file_locks
 from cairnmind.storage.arcade import ArcadeError
@@ -385,10 +386,10 @@ def test_a_guard_that_cannot_list_processes_says_so_instead_of_finding_none(tmp_
             if isinstance(_broken, Exception):
                 raise _broken
             return _broken
-        monkeypatch.setattr(subprocess, "run", fake)
+        own_module(monkeypatch, run_guard, "subprocess", run=fake)
         with pytest.raises(RuntimeError, match="cannot list processes"):
             run_guard.processes_under(tmp_path)
-    monkeypatch.setattr(subprocess, "run", real)
+    own_module(monkeypatch, run_guard, "subprocess", run=real)
     assert run_guard.processes_under(tmp_path) == []
 
 
@@ -482,7 +483,7 @@ def test_the_socket_directories_a_run_left_are_removed_and_nothing_else(short_tm
 
     from cairnmind.pal import runtime_sockets
     monkeypatch.setattr(runtime_sockets, "SYSTEM_TEMP", str(short_tmp_path))  # macOS: <it>/cairnmind-UID
-    monkeypatch.setattr(tempfile, "tempdir", str(short_tmp_path))  # Linux: the temporary folder itself
+    monkeypatch.setattr(tempfile, "tempdir", str(short_tmp_path))  # Linux: the temporary folder itself  # process-wide on purpose: tempfile keeps its folder in one cache of its own
     monkeypatch.setattr(sys, "platform", platform)
     named = lambda kind, letter: runtime_sockets.socket_directory(kind, letter * 16)  # noqa: E731
     named("ui", "a").parent.mkdir(mode=0o700, exist_ok=True)

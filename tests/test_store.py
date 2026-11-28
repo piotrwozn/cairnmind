@@ -11,6 +11,7 @@ from conftest import as_person, person_edit
 
 from cairnmind.memory.verification import run_check, verification_status
 from cairnmind.storage.embed_jobs import repair_embed_jobs
+from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
 
@@ -26,6 +27,20 @@ def project(store, tmp_path):
 
 def source(store, project, text="User chose token authentication"):
     return store.snapshot(project["id"], "conversation://one", text, "transcript")
+
+
+def insert(store, collection, row):
+    with store.transaction() as tx:
+        tx.insert_document(collection, row)
+
+
+def native_ann(store):
+    """True where ArcadeDB keeps a vector type of its own besides the embeddings (engine only)."""
+    return store.backend.backend_kind != "sqlite"
+
+
+def fts_ids(store, project, source_id, word):
+    return [hit["id"] for hit in store.backend.search_chunks_fts(project["id"], [word], [source_id], 10)]
 
 
 def configure_real_check(project):
@@ -73,20 +88,20 @@ def test_snapshot_dedup_preserves_historical_content(store, project):
 
 def test_native_fulltext_update_delete_and_transaction_rollback(store, project):
     s = source(store, project)
-    store.command("INSERT INTO chunks CONTENT :data", {"data": {
+    insert(store, "chunks", {
         "id": "chunk-one", "project_id": project["id"], "source_id": s["id"],
         "text": "authentication refresh", "is_current": True,
-    }})
-    assert store.query("SELECT id FROM chunks WHERE text CONTAINSTEXT :q", {"q": "refresh"})[0]["id"] == "chunk-one"
-    store.command("UPDATE chunks SET text='login session' WHERE id='chunk-one'")
-    assert not store.query("SELECT id FROM chunks WHERE text CONTAINSTEXT :q", {"q": "refresh"})
-    assert len(store.query("SELECT id FROM chunks WHERE text CONTAINSTEXT :q", {"q": "session"})) == 1
+    })
+    assert fts_ids(store, project, s["id"], "refresh")[0] == "chunk-one"
+    store.update_where("chunks", set_fields={"text": "login session"}, where={"id": "chunk-one"})
+    assert not fts_ids(store, project, s["id"], "refresh")
+    assert len(fts_ids(store, project, s["id"], "session")) == 1
     with pytest.raises(RuntimeError), store.transaction() as tx:
-        tx.command("DELETE FROM chunks WHERE id='chunk-one'")
+        tx.delete_where("chunks", {"id": "chunk-one"})
         raise RuntimeError("rollback")
-    assert store.query("SELECT count(*) AS total FROM chunks")[0]["total"] == 1
+    assert store.count("chunks") == 1
     store.forget_project(project["id"])
-    assert not store.query("SELECT id FROM chunks WHERE text CONTAINSTEXT :q", {"q": "session"})
+    assert not fts_ids(store, project, s["id"], "session")
 
 
 def test_record_version_conflict_and_supersede_history(store, project):
@@ -181,7 +196,7 @@ def test_jobs_deduplicate_and_claim_once_across_process_like_connections(store, 
     claimed = [job for job in jobs if job]
     assert len(claimed) == 1
     assert claimed[0]["payload"] == {"source_id": "example"}
-    store.command("UPDATE jobs SET lease_until=:lease WHERE id=:id", {"lease": time.time() - 1, "id": job_id})
+    store.update_where("jobs", set_fields={"lease_until": time.time() - 1}, where={"id": job_id})
     reclaimed = store.claim_job("replacement")
     assert reclaimed["id"] == job_id
     assert reclaimed["attempts"] == 2
@@ -195,10 +210,10 @@ def test_backup_restore_sources_queue_cursors_and_revisions(store, project, tmp_
     s = source(store, project)
     store.checkpoint(project["id"], {"goal": "Finish login", "next_step": "test"})
     store.enqueue("extract", project["id"], {"source_id": s["id"]}, "persist")
-    store.command("INSERT INTO import_cursors CONTENT :cursor", {"cursor": {
+    insert(store, "import_cursors", {
         "id": "cursor-one", "path": "/history.jsonl", "project_id": project["id"], "client": "codex",
         "offset": 125, "fingerprint": "fingerprint", "updated_at": "now",
-    }})
+    })
     backup = store.backup(tmp_path / "backup.devbrain.json.gz")
     before = store.export(project["id"])
     store.forget_project(project["id"])
@@ -210,7 +225,8 @@ def test_backup_restore_sources_queue_cursors_and_revisions(store, project, tmp_
     assert store.get_source(s["id"])["content"] == s["content"]
     assert store.claim_job("after-restart")["payload"] == {"source_id": s["id"]}
     checkpoint = next(record for record in restored["records"] if record["kind"] == "checkpoint")
-    neighbors = store.query("SELECT expand(out('edges')) FROM nodes WHERE id=:id", {"id": f"record:{checkpoint['id']}"})
+    out = {row["to_id"] for row in store.find("edges", {"from_id": f"record:{checkpoint['id']}"})}
+    neighbors = store.find("nodes", is_in("id", out), columns=["id"])
     assert {row["id"] for row in neighbors} == {f"source:{checkpoint['source_ids'][0]}"}
     assert "config" not in restored
 
@@ -268,7 +284,7 @@ def test_machine_checks_round_trip_without_accepting_forged_links(store, project
     restored = next(row for row in store.list_records(project["id"]) if row["id"] == task["id"])
     assert restored == done
     assert verification_status(store, restored)["status"] == "fresh"
-    restored_run = store.query("SELECT FROM check_runs WHERE id=:id", {"id": run["id"]})[0]
+    restored_run = store.find("check_runs", {"id": run["id"]})[0]
     assert {key: value for key, value in restored_run.items() if not key.startswith("@")} == run
     assert store.get_source(run["source_ids"]["stdout"])["content"].strip() == "actual named check passed"
 
@@ -302,12 +318,14 @@ def test_record_graph_has_evidence_dependencies_and_replacements(store, project)
     new = store.remember(project["id"], {"kind": "decision", "key": "auth", "content": "New choice", "supersedes": old["id"]}, [s["id"]])
     dep = store.remember(project["id"], {"kind": "task", "content": "A"}, [s["id"]])
     task = store.remember(project["id"], {"kind": "task", "content": "B", "metadata": {"depends_on": [dep["id"]]}}, [s["id"]])
-    edges = {(r["from_id"], r["to_id"], r["kind"]) for r in store.query("SELECT FROM edges")}
+    edges = {(r["from_id"], r["to_id"], r["kind"]) for r in store.find("edges")}
     assert (f"record:{new['id']}", f"record:{old['id']}", "supersedes") in edges
     assert (f"record:{task['id']}", f"record:{dep['id']}", "depends_on") in edges
     assert (f"record:{new['id']}", f"source:{s['id']}", "supported_by") in edges
-    reachable = store.query("TRAVERSE both('edges') FROM (SELECT FROM nodes WHERE id=:id) "
-                            "WHILE $depth<=2 LIMIT 20 STRATEGY BREADTH_FIRST", {"id": f"record:{task['id']}"})
+    reachable = store.backend.traverse_graph(project["id"], [f"record:{task['id']}"],
+                                             [row["id"] for row in store.find("nodes", {"project_id": project["id"]}, columns=["id"])],
+                                             [row["id"] for row in store.find("edges", {"project_id": project["id"]}, columns=["id"])],
+                                             max_depth=2, limit=20)
     assert f"record:{dep['id']}" in {row.get("id") for row in reachable}
 
 
@@ -337,9 +355,10 @@ def test_portable_backup_carries_no_vectors_and_search_says_so_after_restore(sto
     vector = {"id": "semantic-vector", "chunk_id": chunk["id"], "source_id": s["id"],
               "project_id": project["id"], "model": store.settings.embedding_model,
               "namespace": namespace, "dimension": 3, "vector": [1.0, 0.0, 0.0]}
-    store.command("INSERT INTO chunks CONTENT :row", {"row": chunk})
-    store.command("INSERT INTO embeddings CONTENT :row", {"row": vector})
-    store.command(f"INSERT INTO {index['type_name']} CONTENT :row", {"row": {**vector, "is_current": True}})
+    insert(store, "chunks", chunk)
+    insert(store, "embeddings", vector)
+    if native_ann(store):
+        insert(store, index["type_name"], {**vector, "is_current": True})
     assert retriever.search(project["id"], "unrelated", query_vector=[1, 0, 0], embedding_key=namespace)[0]["id"] == chunk["id"]
     backup = store.backup(tmp_path / "native-ann.devbrain.json.gz")
     store.forget_project(project["id"])
@@ -347,8 +366,9 @@ def test_portable_backup_carries_no_vectors_and_search_says_so_after_restore(sto
     restored = Retriever(store, store.settings)
     # The backup brought no vectors (#187): none are restored, the search that wanted one says so, and the
     # text search finds the chunk at once.
-    assert store.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == 0
-    assert store.query(f"SELECT count(*) AS n FROM {index['type_name']}")[0]["n"] == 0
+    assert store.count("embeddings") == 0
+    if native_ann(store):
+        assert store.count(index["type_name"]) == 0
     assert restored.search(project["id"], "unrelated", query_vector=[1, 0, 0], embedding_key=namespace) == []
     assert any("not ready" in warning and "text only" in warning for warning in restored.warnings)
     assert restored.search(project["id"], "Authentication tokens")[0]["id"] == chunk["id"]
@@ -361,16 +381,18 @@ def test_snapshot_invalidates_native_ann_and_lexical_current_flags(store, projec
     retriever = Retriever(store, store.settings)
     namespace = "test-model@digest"
     index = retriever._ensure_vector_index(project["id"], namespace, 3)
-    store.command("INSERT INTO chunks CONTENT :row", {"row": {"id": "old-chunk", "project_id": project["id"],
-        "source_id": s["id"], "text": "old authentication", "is_current": True}})
+    insert(store, "chunks", {"id": "old-chunk", "project_id": project["id"],
+        "source_id": s["id"], "text": "old authentication", "is_current": True})
     row = {"id": "old-vector", "chunk_id": "old-chunk", "project_id": project["id"], "source_id": s["id"],
            "model": "test-model", "namespace": namespace, "dimension": 3, "vector": [1.0, 0.0, 0.0], "is_current": True}
-    store.command("INSERT INTO embeddings CONTENT :row", {"row": row})
-    store.command(f"INSERT INTO {index['type_name']} CONTENT :row", {"row": row})
+    insert(store, "embeddings", row)
+    if native_ann(store):
+        insert(store, index["type_name"], row)
     source(store, project, "Replacement authentication design")
-    assert not store.query("SELECT id FROM chunks WHERE id='old-chunk'")  # deleted with its source's version (#186)
-    assert store.query("SELECT count(*) AS total FROM embeddings")[0]["total"] == 0
-    assert store.query(f"SELECT count(*) AS total FROM {index['type_name']}")[0]["total"] == 0
+    assert not store.find("chunks", {"id": "old-chunk"}, columns=["id"])  # deleted with its source's version (#186)
+    assert store.count("embeddings") == 0
+    if native_ann(store):
+        assert store.count(index["type_name"]) == 0
 
 
 def test_backup_checksum_rejected_before_any_database_mutation(store, project, tmp_path):
@@ -388,15 +410,15 @@ def test_backup_checksum_rejected_before_any_database_mutation(store, project, t
 
 def test_embedding_repair_uses_digest_namespace_not_configured_model_name(store, project):
     s = source(store, project)
-    store.command("INSERT INTO chunks CONTENT :row", {"row": {
+    insert(store, "chunks", {
         "id": "digest-chunk", "project_id": project["id"], "source_id": s["id"],
         "text": "example", "is_current": True,
-    }})
-    store.command("INSERT INTO embeddings CONTENT :row", {"row": {
+    })
+    insert(store, "embeddings", {
         "id": "old-digest-vector", "chunk_id": "digest-chunk", "project_id": project["id"],
         "source_id": s["id"], "model": "embedding-model", "namespace": "embedding-model@old",
         "dimension": 3, "vector": [1.0, 0.0, 0.0],
-    }})
+    })
     assert store.missing_embeddings("embedding-model@old", project["id"]) == []
     assert store.missing_embeddings("embedding-model@new", project["id"]) == [
         {"id": "digest-chunk", "project_id": project["id"]}
@@ -404,7 +426,7 @@ def test_embedding_repair_uses_digest_namespace_not_configured_model_name(store,
     job_id = store.enqueue("embed", project["id"], {"chunk_id": "digest-chunk"}, "embed:digest-chunk")
     store.finish_job(job_id)
     repair_embed_jobs(store, [{"id": "digest-chunk", "project_id": project["id"]}], "embedding-model@new")
-    assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": job_id})[0]["state"] == "pending"
+    assert store.find("jobs", {"id": job_id})[0]["state"] == "pending"
 
 
 def _transcript(store, project, uri, text, stamp):

@@ -23,6 +23,7 @@ from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa:
 from cairnmind.pal import memory_release
 from cairnmind.pal.file_locks import lock_exclusive, unlock  # noqa: F401
 from cairnmind.pal.path_spelling import has_alias, lies_in, path_identity, same_or_below
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip import ingest_batch as _ingest_batch
 from cairnmind.scip import ingest_graph as _ingest_graph
@@ -455,10 +456,17 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         store,
         "sources",
         {"project_id": project_id, "is_current": True},
-        columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"), col("metadata.root", "root")),
+        columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"), col("metadata.root", "root"),
+                 col("metadata.analysis_version", "analysis_version"), col("metadata.scip_stale", "scip_stale")),
     )
     rows = [row for row in every if row.get("kind") in ("code", "document")]
+    # Sources an indexer described, or that are still marked stale since it did: when one of them is replaced by an
+    # edit, what the indexer knew of it is stale (#9005).
+    scip_sources = {row["id"] for row in every
+                    if str(row.get("analysis_version") or "").startswith("scip-v1:") or row.get("scip_stale")}
+    stale: list[str] = []
     current = {row["uri"]: row["id"] for row in rows}
+    stored_versions = {row["uri"]: row.get("analysis_version") for row in rows}
     # A path with no current source of any kind needs no lookup of its own, and its source, chunks
     # and jobs can be written together with those of its neighbours. So does a path whose current
     # source has other content: it is replaced in a group, which checks that this source is still current.
@@ -557,7 +565,10 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 if entry is None:  # not indexable when it was read: too large, binary or not UTF-8
                     files[name] = remembered
                     continue
-                if current.get(name) == entry["source"]["id"]:
+                # Reused only while the stored analysis is the one remembered: an indexer run by another process
+                # rewrites it on the same source, and the graph must follow it, not this process's memory (#9005).
+                held = (entry["analysis"] or {}).get("scip_version", parser_identity())
+                if current.get(name) == entry["source"]["id"] and stored_versions.get(name) == held:
                     write_waiting()
                     files[name] = remembered
                     counts["files"] += 1
@@ -616,6 +627,9 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     "git_commit": commit, "content_hash": digest, "analysis": analysis,
                     "analysis_version": parser_identity(), "language": analysis["language"], "snapshot": "working_tree",
                 }
+                if replaces in scip_sources:
+                    metadata["scip_stale"] = True  # said below and by doctor; cleared when an indexer describes it again
+                    stale.append(name)
                 counts["changed"] += 1
                 item = {"uri": str(path), "content": content, "metadata": metadata, "analysis": analysis,
                         "kind": "code" if analysis["language"] != "text" else "document",
@@ -648,6 +662,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                    path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"})
         write_waiting()
 
+    if stale:
+        counts["scip_stale"] = len(stale)
     counts["errors"].extend(f"Cannot list {error.filename}: {error.strerror or error}" for error in walk_errors)
     seen = {str(p) for p in indexed}
     # A directory that could not be listed says nothing about its files: do not deactivate anything.
@@ -745,7 +761,7 @@ def current_source(store, source_id: str) -> dict:
     in_excluded = any(excluded_directory(part) for root in allowed_roots for part in path.relative_to(root).parts[:-1])
     # A short 8.3 alias (`SSH~1`) and a data directory spelled with other letter case are not seen by the
     # name checks; they are refused by spelling and by identity (#230).
-    if (path.is_symlink() or not allowed_roots or _is_secret(path) or in_excluded
+    if (is_link(path) or not allowed_roots or _is_secret(path) or in_excluded
             or any(has_alias(path, root) for root in allowed_roots)
             or any(is_memory_path(path, root) for root in roots)
             or any(_NestedMemory(store, root).covers(path) for root in allowed_roots)

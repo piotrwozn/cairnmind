@@ -55,8 +55,7 @@ def monorepo(root):
 
 def reviewed(store, project_id, text, key):
     """A decision quoting the project's indexed guide, confirmed by a person."""
-    guide = next(row for row in store.query(
-        "SELECT id,metadata FROM sources WHERE project_id=:project AND is_current=true", {"project": project_id})
+    guide = next(row for row in store.find("sources", {"project_id": project_id, "is_current": True}, columns=["id", "metadata"])
         if row["metadata"].get("relative_path") == "docs/GUIDE.md")
     note = store.snapshot(project_id, f"note://{key}", text, "note")
     record = store.remember(project_id, {"kind": "decision", "key": key, "content": text,
@@ -133,7 +132,7 @@ def test_each_project_imports_only_its_own_directory(teams):
     with pytest.raises(MemoryConflict, match="each project imports only its own"):
         PublishedImporter(other).import_published(b_folder, a2["id"])
     assert other.list_records(a2["id"]) == []
-    assert other.query("SELECT publication_id FROM projects WHERE id=:id", {"id": a2["id"]})[0].get("publication_id") is None
+    assert other.find("projects", {"id": a2["id"]}, columns=["publication_id"])[0].get("publication_id") is None
     imported = PublishedImporter(other).import_published(a_folder, a2["id"])
     assert imported["inserted"] == [f"decision/{mine['id']}.md"]
     b2 = other.add_project("team-b", clone / "services" / "b")
@@ -203,8 +202,7 @@ def test_one_project_s_memory_stales_no_other_project_s_checks_or_acknowledgemen
         manager.require_ack(session_id)
     assert path_states(store, whole["id"])["paths"].keys() == scope_before["paths"].keys()
     index_project(store, whole["id"])
-    indexed = {row["metadata"].get("relative_path") for row in store.query(
-        "SELECT metadata FROM sources WHERE project_id=:project AND is_current=true", {"project": whole["id"]})}
+    indexed = {row["metadata"].get("relative_path") for row in store.find("sources", {"project_id": whole["id"], "is_current": True}, columns=["metadata"])}
     assert "services/a/app.py" in indexed
     assert not any(".memory/" in str(path) for path in indexed)
     assert build_impact(store, whole["id"], "HEAD")["changed_files"] == impact_before
@@ -320,8 +318,7 @@ def test_an_existing_project_at_the_repository_root_keeps_its_directory(teams):
     store, root = teams["store"], teams["root"]
     whole = store.add_project("monorepo", root)
     index_project(store, whole["id"])
-    readme = next(row for row in store.query(
-        "SELECT id,metadata FROM sources WHERE project_id=:project AND is_current=true", {"project": whole["id"]})
+    readme = next(row for row in store.find("sources", {"project_id": whole["id"], "is_current": True}, columns=["id", "metadata"])
         if row["metadata"].get("relative_path") == "README.md")
     record = store.remember(whole["id"], {"kind": "decision", "key": "layout", "content": "One repository."},
                             [readme["id"]])

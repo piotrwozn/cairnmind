@@ -101,6 +101,13 @@ three-phase deterministic self-healing pass (`cairnmind.quote_healing`) without 
    - If multiple identical blocks exist in the file without unique AST or surrounding context,
      Cairnmind reports `ambiguous_context` with all candidate line ranges rather than risking a
      wrong match.
+   - A quote is moved by itself only when the text is the same byte for byte and there is one copy
+     at the place the diff maps to or one copy in the same enclosing symbol (several copies only
+     when exactly one is in that symbol). Outside any function or class (Markdown, plain text,
+     configuration, top-level code) the line directly above or below the old quote must also still
+     be directly above or below the new copy; a blank neighbour is no evidence and a common line
+     elsewhere does not count. Anything else is `stale_ref`, `ambiguous_context` or
+     `validation_failed` and a person decides, also for a confirmed record.
 3. **Reference rewrite, CAS and audit (Phase 3):** inside a single store transaction, each updated
    record is checked and written under optimistic concurrency CAS (`expected_version` and
    `WHERE id=:id AND version=:version`, plus optional `expected_snapshot_id`). Concurrent
@@ -429,6 +436,9 @@ around Cairnmind:
   native Windows, create `\\.\pipe\cairnmind-person-<namespace>` itself when no
   workspace is open and answer with a key of its choosing (while a workspace is
   open, `FILE_FLAG_FIRST_PIPE_INSTANCE` blocks a second server on that pipe);
+  that process also keeps the real workspace from opening for as long as it
+  runs, and a record of the workspace's process id would not help, because the
+  same user can write it too;
 - use Cairnmind's library code, or the database engine with the password the
   user can read, and write any row, marks and audit notes included;
 - restore a backup while a key answers at this installation's workspace socket: `cairnmind restore` keeps the

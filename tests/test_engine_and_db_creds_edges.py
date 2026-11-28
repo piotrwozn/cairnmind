@@ -9,6 +9,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import repository_evaluation as repeval
 from cairnmind.config import Settings
@@ -57,29 +58,32 @@ def test_engine_install_status_and_managed_java_edges(tmp_path, monkeypatch):
             return False
 
     tar_no_lib = make_tar(False)
-    monkeypatch.setattr(
-        engine.urllib.request,
-        "urlopen",
-        lambda url, timeout=30: _Resp(b"0000badhash  file\n" if url.endswith(".sha256") else tar_no_lib),
+    own_module(
+        monkeypatch,
+        engine,
+        "urllib.request",
+        urlopen=lambda url, timeout=30: _Resp(b"0000badhash  file\n" if url.endswith(".sha256") else tar_no_lib),
     )
     with pytest.raises(ArcadeError, match="checksum mismatch"):
         engine.install_engine(settings)
 
     no_lib_hash = hashlib.sha256(tar_no_lib).hexdigest().encode()
-    monkeypatch.setattr(
-        engine.urllib.request,
-        "urlopen",
-        lambda url, timeout=30: _Resp(no_lib_hash + b"  file\n" if url.endswith(".sha256") else tar_no_lib),
+    own_module(
+        monkeypatch,
+        engine,
+        "urllib.request",
+        urlopen=lambda url, timeout=30: _Resp(no_lib_hash + b"  file\n" if url.endswith(".sha256") else tar_no_lib),
     )
     with pytest.raises(ArcadeError, match="no server libraries"):
         engine.install_engine(settings)
 
     tar_ok = make_tar(True)
     ok_hash = hashlib.sha256(tar_ok).hexdigest().encode()
-    monkeypatch.setattr(
-        engine.urllib.request,
-        "urlopen",
-        lambda url, timeout=30: _Resp(ok_hash + b"  file\n" if url.endswith(".sha256") else tar_ok),
+    own_module(
+        monkeypatch,
+        engine,
+        "urllib.request",
+        urlopen=lambda url, timeout=30: _Resp(ok_hash + b"  file\n" if url.endswith(".sha256") else tar_ok),
     )
     dest = engine.install_engine(settings)
     assert (dest / "lib" / "server.jar").exists()
@@ -286,7 +290,7 @@ def test_person_pipe_fail_closed_branches(tmp_path, monkeypatch):
 
     # Busy pipe + WaitNamedPipeW False
     monkeypatch.setattr(person_pipe, "_kernel32", _FakeK32(busy=True, wait_ok=False))
-    monkeypatch.setattr(person_pipe.ctypes, "get_last_error", lambda: person_pipe._ERROR_PIPE_BUSY)
+    own_module(monkeypatch, person_pipe, "ctypes", get_last_error=lambda: person_pipe._ERROR_PIPE_BUSY)
     assert person_pipe.read_pipe_key(settings, pname) == ("unavailable", None)
 
     # GetNamedPipeServerProcessId fails

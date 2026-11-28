@@ -105,7 +105,7 @@ describe('HttpCockpitAdapter security & contract handling', () => {
       ),
     );
     await expect(
-      adapter.updatePlan('p1', { expected_version: 1, goal: 'x' }),
+      adapter.createTask({ title: 'x', expected_version: 1 }),
     ).rejects.toBeInstanceOf(ApiConflictError);
   });
 

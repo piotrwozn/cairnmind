@@ -26,12 +26,13 @@ from cairnmind.cli_cmds.first_start import (
     JAVA_NEEDED,
 )
 from cairnmind.config import Settings
-from cairnmind.pal import process_identity
+from cairnmind.pal import kill_log, process_identity
 from cairnmind.pal.file_locks import locked_path
 from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
     ensure_private_dir,
+    is_link,
     is_reparse_point,
     make_private,
     make_private_best_effort,
@@ -84,7 +85,7 @@ def rotate_log(path: Path, limit, copies) -> bool:
         info = os.lstat(path)
     except FileNotFoundError:
         return False
-    if info.st_size < limit and not path.is_symlink() and not is_reparse_point(path):
+    if info.st_size < limit and not is_link(path) and not is_reparse_point(path):
         return False
     numbered = [path.with_name(f"{path.name}.{number}") for number in range(1, max(copies, MAX_LOG_COPIES) + 1)]
     for old in numbered[max(copies, 1) - 1:]:
@@ -428,10 +429,12 @@ def start_engine(settings: Settings) -> dict:
         # Wait until the process is really gone: a second start right after must not meet a JVM that
         # is still shutting down on the same port and files. The record goes too, so that
         # stop_engine does not look for a process that no longer exists.
+        kill_log.record(process.pid)
         process.terminate()
         try:
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
+            kill_log.record(process.pid)
             process.kill()
             process.wait()
         pid_file.unlink(missing_ok=True)
@@ -514,6 +517,41 @@ def local_process_recorded(settings: Settings) -> bool:
     return (settings.data_dir / "arcade" / "process.json").exists()
 
 
+WINDOWS_STOP_SECONDS = 30  # how long a server asked to shut down may take to close its databases
+
+
+def _stop_windows(settings: Settings, pid: int, state: Path) -> None:
+    """Where POSIX sends SIGTERM and the JVM closes its databases, a Windows engine has no console to signal:
+    the server is asked to shut down through its own command, and ended by force only if it is still running
+    after a bounded wait (#517). The kill re-reads the identity once the process is held by a handle."""
+    asked = False
+    # In connect-only mode arcade_url names the server this installation only connects to, not the recorded
+    # process: it is never asked to shut down, the recorded process is ended after the identity check below.
+    if not connect_only(settings):
+        try:
+            client = ArcadeClient(settings)
+            try:
+                client.server_command("shutdown")
+                asked = True
+            finally:
+                client.close()
+        except (ArcadeError, OSError, ValueError):
+            pass  # a server that does not take the command is ended below, without waiting for it
+    deadline = time.monotonic() + (WINDOWS_STOP_SECONDS if asked else 0)
+    while process_identity.alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+    def verify() -> bool:
+        argv = process_identity.command_line(pid)
+        if argv is None and process_identity.alive(pid):
+            from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
+            raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))  # unreadable now: not stopped, not "already gone"
+        return argv is not None and _matches_engine_state(argv, state)
+
+    if process_identity.alive(pid):
+        terminate_pid(pid, force=True, verify=verify)
+
+
 def stop_engine(settings: Settings) -> dict:
     """Stop only the process launched for this data directory, after its service stops.
 
@@ -543,7 +581,7 @@ def stop_engine(settings: Settings) -> dict:
         if not _matches_engine_state(argv, state):
             raise ArcadeError("Managed ArcadeDB PID no longer belongs to this environment")
         if IS_WINDOWS:
-            terminate_pid(pid, force=True)
+            _stop_windows(settings, pid, state)
         else:
             os.kill(pid, signal.SIGTERM)
         for _ in range(100):

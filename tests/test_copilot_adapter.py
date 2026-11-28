@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace as NS
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import copilot_adapter as module
 from cairnmind.agents.copilot_adapter import CopilotAdapter, CopilotError
@@ -448,7 +449,7 @@ def make_receipt(settings):
 
 
 def test_status_and_login_command_are_nonmutating_and_do_not_download(tmp_path, monkeypatch):
-    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: module.SDK_VERSION)
+    own_module(monkeypatch, module, "importlib.metadata", version=lambda name: module.SDK_VERSION)
     settings = Settings(data_dir=tmp_path / "data")
     assert module.runtime_status(settings)["code"] == "copilot_runtime_missing"
     assert not settings.data_dir.exists()
@@ -466,7 +467,7 @@ def test_status_and_login_command_are_nonmutating_and_do_not_download(tmp_path, 
 
 def test_runtime_receipt_rejects_symlinks_and_escaping_paths(tmp_path, monkeypatch):
     from conftest import make_symlink_or_skip
-    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: module.SDK_VERSION)
+    own_module(monkeypatch, module, "importlib.metadata", version=lambda name: module.SDK_VERSION)
     settings = Settings(data_dir=tmp_path / "data")
     binary, receipt = make_receipt(settings)
     outside = tmp_path / "outside"
@@ -485,7 +486,7 @@ def test_runtime_receipt_rejects_symlinks_and_escaping_paths(tmp_path, monkeypat
 
 
 def test_runtime_verification_detects_changed_bytes_even_when_metadata_collides(tmp_path, monkeypatch):
-    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: module.SDK_VERSION)
+    own_module(monkeypatch, module, "importlib.metadata", version=lambda name: module.SDK_VERSION)
     settings = Settings(data_dir=tmp_path / "data")
     binary, _ = make_receipt(settings)
     assert module.runtime_status(settings)["available"] is True
@@ -508,7 +509,7 @@ def test_runtime_verification_detects_changed_bytes_even_when_metadata_collides(
 def test_preparation_is_explicit_pinned_and_child_cannot_override_download_host(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / "data")
     monkeypatch.setattr(module, "_sdk", lambda: SDK)
-    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: module.SDK_VERSION)
+    own_module(monkeypatch, module, "importlib.metadata", version=lambda name: module.SDK_VERSION)
     monkeypatch.setenv("COPILOT_CLI_DOWNLOAD_BASE_URL", "https://untrusted.invalid")
     monkeypatch.setenv("COPILOT_CLI_PATH", "/untrusted/runtime")
     observed = []
@@ -522,7 +523,7 @@ def test_preparation_is_explicit_pinned_and_child_cannot_override_download_host(
         make_receipt(settings)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(module.subprocess, "run", run)
+    own_module(monkeypatch, module, "subprocess", run=run)
     assert module.prepare_runtime(settings)["prepared"] is True
     assert module.prepare_runtime(settings)["prepared"] is False
     assert len(observed) == 1
@@ -531,7 +532,7 @@ def test_preparation_is_explicit_pinned_and_child_cannot_override_download_host(
 def test_concurrent_prepare_returns_already_preparing_without_second_download(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / "data")
     monkeypatch.setattr(module, "_sdk", lambda: SDK)
-    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: module.SDK_VERSION)
+    own_module(monkeypatch, module, "importlib.metadata", version=lambda name: module.SDK_VERSION)
     began, release = threading.Event(), threading.Event()
     downloads = []
 
@@ -542,7 +543,7 @@ def test_concurrent_prepare_returns_already_preparing_without_second_download(tm
         make_receipt(settings)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(module.subprocess, "run", run)
+    own_module(monkeypatch, module, "subprocess", run=run)
     with ThreadPoolExecutor(max_workers=1) as pool:
         first = pool.submit(module.prepare_runtime, settings)
         assert began.wait(5)

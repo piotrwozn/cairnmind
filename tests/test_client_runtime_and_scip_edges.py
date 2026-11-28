@@ -5,12 +5,12 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import client_runtime as cr
 from cairnmind.config import Settings
 from cairnmind.pal.private_files import ensure_private_dir
 from cairnmind.scip import scip_manager as sm
-from cairnmind.scip.scip_registry import INDEXERS
 
 
 def test_native_runtime_validation_memory_status_and_start_edges(tmp_path, monkeypatch):
@@ -99,7 +99,7 @@ async def test_native_runtime_subscribe_validation(tmp_path, monkeypatch):
         await rt.subscribe("run1", 1, "../bad")
 
 
-def test_scip_manager_java_redirect_process_and_ecosystem_error_paths(tmp_path, monkeypatch):
+def test_scip_manager_java_redirect_and_process_error_paths(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / "data")
     fake_java = tmp_path / "java.exe"
     fake_java.write_text("bin", encoding="utf-8")
@@ -111,12 +111,10 @@ def test_scip_manager_java_redirect_process_and_ecosystem_error_paths(tmp_path, 
     monkeypatch.setattr("cairnmind.storage.engine.resolve_java", lambda s: "/usr/bin/java")
     assert sm._resolve_java_for_scip(settings) == "/usr/bin/java"
     monkeypatch.setattr("cairnmind.storage.engine.resolve_java", lambda s: (_ for _ in ()).throw(RuntimeError("no java")))
-    monkeypatch.setattr(sm.shutil, "which", lambda name: "/fallback/java" if name == "java" else None)
+    own_module(monkeypatch, sm, "shutil", which=lambda name: "/fallback/java" if name == "java" else None)
     assert sm._find_host_tool(settings, "java", passive=False) == "/fallback/java"
 
-    # _ecosystem_binary_path fallback for unknown installer & _SafeRedirectHandler validation
-    unknown_spec = SimpleNamespace(indexer_id="custom", ecosystem_installer="custom")
-    assert sm._ecosystem_binary_path(tmp_path, unknown_spec, "linux") == tmp_path / "custom"
+    # _SafeRedirectHandler validation
     handler = sm._SafeRedirectHandler()
     with pytest.raises(sm.ScipError, match="non-HTTPS"):
         handler.redirect_request(None, None, 302, "Found", {}, "http://evil.example.com/bin")
@@ -137,22 +135,7 @@ def test_scip_manager_java_redirect_process_and_ecosystem_error_paths(tmp_path, 
         def kill(self):
             pass
 
-    monkeypatch.setattr(sm.subprocess, "Popen", lambda *a, **k: _TimeoutProc())
-    monkeypatch.setattr(sm, "ProcessJob", lambda: SimpleNamespace(attach=lambda p: True, terminate=lambda: None, close=lambda: None))
+    own_module(monkeypatch, sm, "subprocess", Popen=lambda *a, **k: _TimeoutProc())
+    monkeypatch.setattr(sm, "ProcessJob", lambda: SimpleNamespace(adopt=lambda p: None, terminate=lambda: None, close=lambda: None))
     with pytest.raises(sm.ScipRunError, match="timed out"):
         sm._run_managed_process(["slow"], timeout=1)
-
-    # _install_ecosystem error branches for go, dotnet, composer, and unsupported installer
-    monkeypatch.setattr(sm.shutil, "which", lambda name: None)
-    for idx_id, expected in [("scip-go", "go executable"), ("scip-dotnet", "dotnet executable"), ("scip-php", "composer executable")]:
-        with pytest.raises(sm.ScipError, match=expected):
-            sm._install_ecosystem(settings, INDEXERS[idx_id], tmp_path, "linux", 10)
-
-    monkeypatch.setattr(sm.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(sm, "_run_managed_process", lambda *a, **k: (1, "out", "err"))
-    for idx_id in ("scip-go", "scip-dotnet", "scip-php"):
-        with pytest.raises(sm.ScipError, match="failed"):
-            sm._install_ecosystem(settings, INDEXERS[idx_id], tmp_path, "linux", 10)
-
-    with pytest.raises(sm.ScipError, match="Unsupported ecosystem installer"):
-        sm._install_ecosystem(settings, unknown_spec, tmp_path, "linux", 10)

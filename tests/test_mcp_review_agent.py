@@ -209,7 +209,7 @@ def journal_of(store, manager, project, lines):
 
 
 def chunks_of(store, source_id):
-    return store.query("SELECT id FROM chunks WHERE source_id=:source", {"source": source_id})
+    return store.find("chunks", {"source_id": source_id}, columns=["id"])
 
 
 MAIN_METADATA = {"client", "role", "session_id", "agent_session_id", "agent_sequence", "agent_event_hash",
@@ -238,14 +238,14 @@ async def test_after_a_third_party_result_the_sessions_own_words_and_writes_are_
         assert source["metadata"]["origin_client"] == "mcp:tracker" and chunks_of(store, source["id"]) == []
     assert "origin_evidence" not in before["metadata"] and chunks_of(store, before["id"])
     assert "origin_evidence" not in user["metadata"] and chunks_of(store, user["id"])
-    extract = {row["payload"]["source_id"] for row in store.query("SELECT payload FROM jobs WHERE kind='extract'")}
+    extract = {row["payload"]["source_id"] for row in store.find("jobs", {"kind": "extract"}, columns=["payload"])}
     assert {before["id"], user["id"]} <= extract and not extract & {restated["id"], later["id"]}
     retriever = Retriever(store, store.settings)
     for word in ("quetzalbanner", "zebrafinch"):
         assert retriever.search(project["id"], word) == []
     assert retriever.search(project["id"], "pelicanlantern")
     record = store.remember(project["id"], {"kind": "fact", "content": "It is fixed"}, [restated["id"]])
-    row = store.query("SELECT FROM records WHERE id=:id", {"id": record["id"]})[0]
+    row = store.find("records", {"id": record["id"]})[0]
     assert evidence_states(store, project["id"], [row])[record["id"]]["evidence_state"] == "degraded"
     # What the session remembers afterwards through the service carries the mark of its server.
     app = create_app(store.settings, start_worker=False)
@@ -280,7 +280,7 @@ def test_a_session_without_third_party_results_is_archived_as_on_main(tmp_path):
     for source in sources:
         assert set(source["metadata"]) == MAIN_METADATA
         assert chunks_of(store, source["id"])
-    extract = {row["payload"]["source_id"] for row in store.query("SELECT payload FROM jobs WHERE kind='extract'")}
+    extract = {row["payload"]["source_id"] for row in store.find("jobs", {"kind": "extract"}, columns=["payload"])}
     assert extract == {sources[0]["id"], sources[3]["id"]}
 
 

@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from cairnmind.pal.path_spelling import relative_on_disk
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.storage.storage_query import db_find
 
@@ -125,7 +126,7 @@ def snapshot_directory(root: str | Path) -> Path | None:
     """The directory of a worktree that holds a snapshot to read: the current one, else the earlier one."""
     for directory in MEMORY_DIRECTORIES:
         manifest = Path(root) / directory / "manifest.json"
-        if manifest.exists() or manifest.is_symlink():
+        if manifest.exists() or is_link(manifest):
             return Path(root) / directory
     return None
 

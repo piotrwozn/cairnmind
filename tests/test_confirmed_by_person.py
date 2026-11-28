@@ -69,13 +69,13 @@ class Fixture:
         return {"session_id": result["session_id"], "packet_id": packet["id"]}
 
     def record(self, record_id):
-        return self.store.query("SELECT FROM records WHERE id=:id", {"id": record_id})[0]
+        return self.store.find("records", {"id": record_id})[0]
 
     def proposed(self, content="A proposed decision", **fields):
         return self.store.remember(self.pid, {"kind": "decision", "content": content, **fields}, [self.note["id"]])
 
     def count(self):
-        return self.store.query("SELECT count(*) AS n FROM records WHERE project_id=:p", {"p": self.pid})[0]["n"]
+        return self.store.count("records", {"project_id": self.pid})
 
 
 @pytest.fixture
@@ -210,18 +210,18 @@ def test_a_session_finding_is_refused_and_the_persons_form_confirms(fixture):
     bound = fixture.session("codex")
     body = {"project": fixture.pid, "content": "Use WAL", "kind": "constraint", "status": "confirmed"}
     key = str(uuid4())
-    sources = fixture.store.query("SELECT count(*) AS n FROM sources")[0]["n"]
+    sources = fixture.store.count("sources")
     refused(fixture, "/findings", {**body, "key": key, **bound})
-    assert fixture.store.query("SELECT count(*) AS n FROM sources")[0]["n"] == sources
-    assert not fixture.store.query("SELECT id FROM records WHERE `key`=:key", {"key": key})
+    assert fixture.store.count("sources") == sources
+    assert not fixture.store.find("records", {"key": key}, columns=["id"])
     proposed = fixture.client.post("/findings", json={**body, "status": "proposed", "key": key, **bound})
     assert proposed.status_code == 200 and proposed.json()["record"]["status"] == "proposed"
     # The form is the person's: without the open workspace's key the same request writes nothing, not even a proposed one.
-    sources = fixture.store.query("SELECT count(*) AS n FROM sources")[0]["n"]
+    sources = fixture.store.count("sources")
     for status in ("confirmed", "proposed"):
         token_only = fixture.client.post("/findings", json={**body, "status": status, "key": str(uuid4())})
         assert token_only.status_code == 403, token_only.text
-    assert fixture.store.query("SELECT count(*) AS n FROM sources")[0]["n"] == sources
+    assert fixture.store.count("sources") == sources
     form = fixture.client.post("/findings", json={**body, "key": str(uuid4())}, headers=fixture.person)
     assert form.status_code == 200, form.text
     record = form.json()["record"]
@@ -357,7 +357,7 @@ def test_remember_confirmed_is_refused_in_a_person_terminal(tmp_path, monkeypatc
     assert result.exit_code == 2 and confirmation.CLI_CONFIRM_REFUSED in plain_words(result.output)
     store = Store(data)
     assert json.loads(run("records", "demo").output) == []
-    assert not [row for row in store.query("SELECT uri FROM sources") if row["uri"].startswith("person://")]
+    assert not [row for row in store.find("sources", columns=["uri"]) if row["uri"].startswith("person://")]
 
 
 def test_task_add_in_a_person_terminal_stores_a_proposed_task(tmp_path, monkeypatch, person_terminal):
@@ -369,7 +369,7 @@ def test_task_add_in_a_person_terminal_stores_a_proposed_task(tmp_path, monkeypa
     task = json.loads(added.stdout)
     assert task["status"] == "proposed" and "confirmation" not in task["metadata"]
     assert confirmation.CLI_TASK_PROPOSED in plain_words(added.stderr)
-    assert not [row for row in Store(data).query("SELECT uri FROM sources") if row["uri"].startswith("person://")]
+    assert not [row for row in Store(data).find("sources", columns=["uri"]) if row["uri"].startswith("person://")]
 
 
 # Records confirmed before the rule existed.

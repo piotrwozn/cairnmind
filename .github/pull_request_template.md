@@ -4,7 +4,7 @@
 
 ## How it was verified
 
-- [ ] `uv run ruff check src tests`
+- [ ] `uv run ruff check src tests scripts hatch_build.py`
 - [ ] `uv run pytest -m "not arcade and not tmux"`
 - [ ] Full suite, or CI
 - [ ] Evaluations (`cairnmind eval run` / `cairnmind eval memory`), if the knowledge agent, retrieval or extraction changed

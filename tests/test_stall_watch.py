@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 import stall_watch
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
@@ -53,7 +54,7 @@ def test_statements_are_printed_without_values():
 
 @pytest.mark.skipif(not Path("/proc/net/tcp").exists(), reason="the kernel's socket table is a Linux file")
 def test_without_ss_the_proc_table_is_printed(monkeypatch, tmp_path):
-    monkeypatch.setattr(stall_watch.shutil, "which", lambda name: None)
+    own_module(monkeypatch, stall_watch, "shutil", which=lambda name: None)
     monkeypatch.setattr(stall_watch.sys, "platform", "linux")
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))

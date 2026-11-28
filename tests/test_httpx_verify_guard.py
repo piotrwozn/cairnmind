@@ -2,6 +2,8 @@
 import ast
 from pathlib import Path
 
+import source_walk
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "cairnmind"
 CALLS = {"Client", "AsyncClient", "HTTPTransport", "AsyncHTTPTransport", "get", "post", "request", "stream", "put", "delete", "patch", "head"}
 # (module, function) -> reason a call without `verify=` is right. Only calls that must always verify belong here.
@@ -60,7 +62,8 @@ def _calls(path: Path):
 
 def test_every_httpx_client_states_verify_and_none_turns_it_off_by_a_literal():
     missing, literal, unlisted, redirected = [], [], [], []
-    for path in sorted(SRC.rglob("*.py")):
+    files = source_walk.modules(SRC)
+    for path in files:
         for function, call in _calls(path):
             where = f"{path.name}:{call.lineno} {function}"
             keywords = {k.arg: k.value for k in call.keywords}
@@ -73,6 +76,7 @@ def test_every_httpx_client_states_verify_and_none_turns_it_off_by_a_literal():
                 literal.append(where)
             elif ast.unparse(keywords["verify"]) != VERIFY.get((path.name, function)):
                 unlisted.append(f"{where}: verify={ast.unparse(keywords['verify'])}")
+    source_walk.assert_saw(len(files), SRC)
     assert not literal, "verify=False written out; use config.tls_verify(url):\n" + "\n".join(literal)
     assert not missing, "httpx call without verify= (use verify=tls_verify(url)):\n" + "\n".join(missing)
     assert not unlisted, "verify= is not tls_verify(<its own address>), doctor_verify(settings) or listed:\n" + "\n".join(unlisted)
@@ -81,14 +85,14 @@ def test_every_httpx_client_states_verify_and_none_turns_it_off_by_a_literal():
 
 def test_every_listed_verify_expression_is_still_used():
     used = {((path.name, function), ast.unparse({k.arg: k.value for k in call.keywords}["verify"]))
-            for path in SRC.rglob("*.py") for function, call in _calls(path) if any(k.arg == "verify" for k in call.keywords)}
+            for path in source_walk.modules(SRC) for function, call in _calls(path) if any(k.arg == "verify" for k in call.keywords)}
     stale = set(VERIFY.items()) - used
     assert not stale, f"listed but not used, remove: {sorted(stale)}"
 
 
 def test_no_httpx_client_is_made_through_a_name_imported_from_httpx():
     # `from httpx import Client` or `import httpx as hx` would make a client the checks above cannot see.
-    for path in SRC.rglob("*.py"):
+    for path in source_walk.modules(SRC):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom) and node.module == "httpx":
                 assert not {a.name for a in node.names} & CALLS, path.name

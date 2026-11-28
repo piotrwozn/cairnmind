@@ -346,8 +346,8 @@ def test_acceptance_converter_end_to_end_marks_degraded_preserves_native_resume_
         refused_inside(store, settings, inside_data, "acme", "acme-proj")
 
     # Converted history creates no import_cursors and no extract jobs; search finds the masked text.
-    assert store.query("SELECT FROM import_cursors") == []
-    assert store.query("SELECT FROM jobs WHERE kind='extract'") == []
+    assert store.find("import_cursors") == []
+    assert store.find("jobs", {"kind": "extract"}) == []
 
     hits = Retriever(store, settings).search(project["id"], "webhook auth")
     assert hits and any(h["source_id"] in summary["source_ids"] for h in hits)
@@ -411,7 +411,7 @@ def test_acceptance_converter_end_to_end_marks_degraded_preserves_native_resume_
     assert inbox_res.exit_code == 0, inbox_res.output
     inbox_data = json.loads(inbox_res.output)
     assert inbox_data["inbox"] == 2
-    assert len(store.query("SELECT FROM ingestion_inbox WHERE client='importer:acme2'")) == 2
+    assert len(store.find("ingestion_inbox", {"client": "importer:acme2"})) == 2
 
 
 def test_importer_edge_errors_and_sigkill_escalation(tmp_path):

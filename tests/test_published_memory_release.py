@@ -22,6 +22,7 @@ from cairnmind.memory.memory_published_release import (
     release,
 )
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import like
 from cairnmind.store import Store
 
 
@@ -122,7 +123,7 @@ def test_the_release_route_needs_the_key_and_the_command_releases_nothing(ada, m
             monkeypatch.setenv("CAIRNMIND_SESSION_ID", "session-1")
         refused = CliRunner().invoke(cli.app, command)
         assert refused.exit_code == 2 and CLI_REFUSED in " ".join(refused.output.split()), refused.output
-    assert len(store.query("SELECT id FROM sources WHERE uri LIKE 'release://%'")) == 1  # the route's, no other
+    assert len(store.find("sources", like("uri", "release://%"), columns=["id"])) == 1  # the route's, no other
 
 
 def test_a_rule_turned_on_after_publishing_never_deadlocks_and_a_teammates_file_is_reported_not_blocking(ada):

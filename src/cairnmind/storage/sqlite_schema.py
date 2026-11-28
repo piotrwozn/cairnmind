@@ -196,6 +196,21 @@ def _table_column_names(table: str) -> set[str]:
     return cols
 
 
+class SchemaTooNew(ValueError):
+    """The database was written by a release with a newer schema than this one reads."""
+
+
+def refuse_newer_schema(conn: sqlite3.Connection) -> None:
+    """Fail closed on a store of a newer schema; every open calls it before any pragma or write, so none stamps it back."""
+    row = conn.execute("PRAGMA user_version").fetchone()
+    found = int(row[0]) if row is not None else 0
+    if found > SQLITE_SCHEMA_VERSION:
+        raise SchemaTooNew(
+            f"The SQLite store has schema version {found} and this release reads version {SQLITE_SCHEMA_VERSION}; "
+            "open it with the release that wrote it. Nothing was changed."
+        )
+
+
 def init_sqlite_schema(backend: Any, conn: sqlite3.Connection) -> None:
     """Create or migrate all 28 collections, FTS5 tables, and indexes."""
     ver_row = conn.execute("PRAGMA user_version").fetchone()
@@ -522,7 +537,7 @@ class _SQLiteClientProxy:
         return self._backend.delete_where(self._backend, collection, where, limit=limit)
 
     def transaction(self, commit_timeout: float = 30.0, *, commit: bool = True):
-        return self._backend.raw_transaction(commit_timeout=commit_timeout)
+        return self._backend.raw_transaction(commit_timeout=commit_timeout, commit=commit)
 
     def close(self) -> None:
         self._backend.close()

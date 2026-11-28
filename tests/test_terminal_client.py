@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.terminal import cockpit
@@ -159,7 +160,7 @@ def test_new_broker_daemon_drops_parent_tmux_and_native_invocation_markers(tmp_p
         monkeypatch.setenv(key, "parent-invocation")
     monkeypatch.setenv("CODEX_HOME", "/fixture/native-home")
     calls = []
-    monkeypatch.setattr(cockpit.subprocess, "Popen", lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(pid=42))
+    own_module(monkeypatch, cockpit, "subprocess", Popen=lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(pid=42))
     assert cockpit.ensure_cockpit(settings) == ready
     argv = calls[0][0][0]
     environment = calls[0][1]["env"]

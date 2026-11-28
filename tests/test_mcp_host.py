@@ -83,7 +83,7 @@ async def test_a_missing_program_is_told_apart_from_one_that_exits_at_once(tmp_p
     plain = tmp_path / "not-executable"
     plain.write_text("#!/bin/sh\nexit 0\n")
     plain.chmod(0o644)
-    host, events = await started(tmp_path, {"id": "gone", "command": "/nonexistent/server"},
+    host, events = await started(tmp_path, {"id": "gone", "command": str(tmp_path / "nonexistent" / "server")},
                                  {"id": "plain", "command": str(plain)},
                                  {"id": "exits", "command": sys.executable, "args": ["-c", "raise SystemExit(1)"]})
     assert sorted(events, key=lambda event: event[1]["server_id"]) == [("mcp_server_failed", {"server_id": "exits", "code": "start_failed"}),

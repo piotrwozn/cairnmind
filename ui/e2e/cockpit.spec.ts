@@ -129,7 +129,7 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   try {
-    // 3. Visit /auth/bootstrap?token=... -> redirects to / and sets HttpOnly session + Strict CSRF cookies
+    // 3. Visit /auth/bootstrap?ticket=... -> redirects to / and sets HttpOnly session + Strict CSRF cookies
     await page.goto(bootstrapUrl, { waitUntil: 'domcontentloaded' });
     expect(page.url()).toBe(`${baseUrl}/`);
 
@@ -205,7 +205,7 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
     );
     expect(personProofBlock.status).toBe(403);
 
-    // 9. Accepting a PROPOSED decision without person_proof keeps status='proposed' & flags requires_person_confirmation
+    // 9. Accepting a PROPOSED decision is refused (403) with the person-proof sentence: a person reviews it in the workspace
     const proposedDecisionResult = await page.evaluate(
       async ({ csrfToken, decisionId }) => {
         const resp = await fetch(`/api/ui/detected-decisions/${decisionId}/decide`, {
@@ -221,16 +221,20 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
       },
       { csrfToken: csrfCookie!.value, decisionId: proposedDecisionId },
     );
-    expect(proposedDecisionResult.status).toBe(200);
-    expect(proposedDecisionResult.body.decision.record_status).toBe('proposed');
-    expect(proposedDecisionResult.body.decision.requires_person_confirmation).toBe(true);
+    expect(proposedDecisionResult.status).toBe(403);
+    expect(typeof proposedDecisionResult.body.detail).toBe('string');
 
     // 10. Navigate across lazily-loaded views cleanly with zero runtime/page errors
     await page.getByRole('button', { name: /Provenance & Quotes/i }).click();
     await expect(page.getByText(/Default request timeout is 30 seconds|e2e\.proposed/i).first()).toBeVisible();
     await page.getByRole('button', { name: /Blast-Radius Graph/i }).click();
     await page.getByRole('button', { name: /Guardrail Audit/i }).click();
+    await page.getByRole('button', { name: /Plan & Drift Monitor/i }).click();
+    await expect(page.getByText(/confirms, accepts, ignores or supersedes a record in the workspace/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Accept|Ignore|Zaakceptuj|Ignoruj/i })).toHaveCount(0);
     await page.getByRole('button', { name: /Draft State Manager/i }).click();
+    await expect(page.getByText(/creates, edits and promotes a plan in the workspace/).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Draft Plan|Promote|^Edit/i })).toHaveCount(0);
 
     expect(pageErrors).toEqual([]);
   } finally {

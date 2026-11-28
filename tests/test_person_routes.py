@@ -29,12 +29,12 @@ KIND = {"client": "claude", "kind": "future-claude-record"}
 
 def state(fixture):  # noqa: F811
     """What a refused person's route must leave exactly as it was."""
-    query = fixture.store.query
-    return {"records": sorted((row["id"], row["status"], row["version"]) for row in query(
-                "SELECT id,status,version FROM records WHERE project_id=:p", {"p": fixture.pid})),
-            "sources": query("SELECT count(*) AS n FROM sources")[0]["n"],
-            "kinds": query("SELECT accepted_record_kinds AS a, withdrawn_record_kinds AS w FROM projects "
-                           "WHERE id=:p", {"p": fixture.pid})}
+    store = fixture.store
+    return {"records": sorted((row["id"], row["status"], row["version"]) for row in store.find(
+                "records", {"project_id": fixture.pid}, columns=["id", "status", "version"])),
+            "sources": store.count("sources"),
+            "kinds": store.find("projects", {"id": fixture.pid},
+                                columns=["accepted_record_kinds", "withdrawn_record_kinds"])}
 
 
 def conflict_pair(fixture):  # noqa: F811
@@ -103,7 +103,7 @@ def test_every_person_route_refuses_the_service_token_alone(fixture, name):  # n
                 else person_proof.FORGET_REFUSED if path.endswith("/projects/forget") else person_proof.PROOF_MISSING)
     assert response.status_code == 403 and response.json()["detail"] == expected, (name, response.text)
     assert state(fixture) == before, name  # nothing written: no record, no audit note, no acceptance
-    assert fixture.store.query("SELECT id FROM projects WHERE id=:p", {"p": fixture.pid}), name
+    assert fixture.store.find("projects", {"id": fixture.pid}, columns=["id"]), name
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -184,7 +184,7 @@ def test_the_workspace_key_lets_the_person_delete_a_project(fixture):  # noqa: F
     response = fixture.client.post(path, json=body, headers=fixture.person)
     assert response.status_code == 200, response.text
     assert response.json()["deleted"] == fixture.pid and response.json()["backups_unchanged"] is True
-    assert not fixture.store.query("SELECT id FROM projects WHERE id=:p", {"p": fixture.pid})
+    assert not fixture.store.find("projects", {"id": fixture.pid}, columns=["id"])
     assert fixture.store._count("records", fixture.pid) == 0
     entries = fixture.client.get("/status").json()["deleted_projects"]
     assert [entry["project_id"] for entry in entries] == [fixture.pid]
@@ -216,8 +216,7 @@ def test_the_proof_reaches_the_store_thread_and_no_other_request(fixture):  # no
         "project": fixture.pid, "sources": [fixture.note["id"]],
         "record": {"kind": "constraint", "status": "confirmed", "content": "Asked after a proven request"}})
     assert asked.status_code == 400 and confirmation.REFUSED in asked.json()["detail"], asked.text
-    assert not fixture.store.query("SELECT id FROM records WHERE content=:c",
-                                   {"c": "Asked after a proven request"})
+    assert not fixture.store.find("records", {"content": "Asked after a proven request"}, columns=["id"])
 
 
 @pytest.mark.unproven  # the door of the tests is shut: only `require` can give the store the proof
@@ -328,7 +327,7 @@ def test_a_record_kind_acceptance_needs_the_proof_too(fixture):  # noqa: F811
     with pytest.raises(AcceptanceRefused):
         act_as_person(fixture.store, fixture.pid, "claude", "future-claude-record", "Because",
                       route="inspector_review")
-    assert state(fixture)["kinds"][0]["a"] in (None, [], "[]")
+    assert state(fixture)["kinds"][0]["accepted_record_kinds"] in (None, [], "[]")
 
 
 @pytest.mark.unproven

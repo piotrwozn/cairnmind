@@ -22,11 +22,11 @@ from cairnmind.terminal.inspector_api import attach_inspector_routes
 
 
 def chunks_of(store, source_id):
-    return store.query("SELECT id FROM chunks WHERE source_id=:source", {"source": source_id})
+    return store.find("chunks", {"source_id": source_id}, columns=["id"])
 
 
 def jobs(store):
-    return len(store.query("SELECT id FROM jobs"))
+    return len(store.find("jobs", columns=["id"]))
 
 
 def test_a_verdict_is_never_chunked_or_found_while_a_review_note_still_is(changed):

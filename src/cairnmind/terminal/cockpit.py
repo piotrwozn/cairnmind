@@ -19,6 +19,7 @@ from fastapi import FastAPI, HTTPException
 
 from cairnmind import __version__
 from cairnmind.config import BROKER_NAMES, SESSION_NAMES, drop_env, tls_verify
+from cairnmind.pal.private_files import is_link
 from cairnmind.terminal.cockpit_handlers import (
     MAX_BODY as MAX_BODY,
 )
@@ -201,7 +202,7 @@ def cockpit_status(settings):
     path = _runtime_file(settings)
     result = {"available": False, "version": __version__, "instance": instance_id(settings)}
     try:
-        if path.is_symlink():
+        if is_link(path):
             return result
         info = json.loads(path.read_text(encoding="utf-8"))
         if (info.get("instance") != result["instance"] or not info.get("birth")

@@ -9,10 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from conftest import own_module
 
 from cairnmind.cli_cmds import cli_entry
 from cairnmind.config import Settings
@@ -100,16 +100,17 @@ def test_memory_write_objects_batch_paths_and_error_cleanup(tmp_path, monkeypatc
     fsync_calls = []
     real_open = os.open
     no_follow = getattr(os, "O_NOFOLLOW", 0)
-    monkeypatch.setattr(memory.os, "O_NOFOLLOW", no_follow, raising=False)
+    own_module(monkeypatch, memory, "os", O_NOFOLLOW=no_follow)
 
     def compat_open(p, flags, *a):
         if flags == (os.O_RDONLY | no_follow) and os.name == "nt":
             return real_open(p, os.O_RDWR)
         return real_open(p, flags, *a)
 
-    monkeypatch.setattr(memory.os, "open", compat_open)
-    with patch.object(memory.os, "fsync", side_effect=lambda fd: fsync_calls.append(fd)):
-        monkeypatch.setattr(memory, "_REAL_OS_FSYNC", memory.os.fsync)
+    own_module(monkeypatch, memory, "os", open=compat_open)
+    with monkeypatch.context() as scoped:
+        own_module(scoped, memory, "os", fsync=lambda fd: fsync_calls.append(fd))
+        scoped.setattr(memory, "_REAL_OS_FSYNC", memory.os.fsync)
         memory._write_objects_batch(many_dir, items2)
     assert len(fsync_calls) == 6
     assert (many_dir / "g4.json").read_bytes() == b'{"g":4}'
@@ -426,7 +427,7 @@ def test_memory_and_store_optimization_edge_branches(tmp_path, monkeypatch):
     monkeypatch.setattr(memory.sys, "platform", "linux")
     monkeypatch.setattr(memory, "_LIBC_SYNCFS_LOADED", False)
     monkeypatch.setattr(memory, "_LIBC_SYNCFS", None)
-    monkeypatch.setattr(memory.ctypes, "CDLL", lambda *a, **k: (_ for _ in ()).throw(OSError("no libc")))
+    own_module(monkeypatch, memory, "ctypes", CDLL=lambda *a, **k: (_ for _ in ()).throw(OSError("no libc")))
     assert memory._try_syncfs(tmp_path) is False
 
     # _write_objects_batch per-target symlink guards and staging failure cleanup

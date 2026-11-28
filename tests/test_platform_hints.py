@@ -12,6 +12,7 @@ import types
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.agents.client_runtime import NativeRuntime
 from cairnmind.config import Settings
@@ -45,9 +46,9 @@ def quiet_doctor(settings, monkeypatch, system):
     monkeypatch.setattr(settings, "java_executable", "")
     monkeypatch.setattr(platform_hints, "host_system", lambda *a, **k: system)
     monkeypatch.setattr(integrations, "_probe_cli", lambda client, *a, **k: integrations_probe(client))
-    monkeypatch.setattr(integrations.shutil, "which", lambda *a, **k: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda *a, **k: None)
     from cairnmind.terminal import runtime_selection
-    monkeypatch.setattr(runtime_selection.shutil, "which", lambda *a, **k: None)
+    own_module(monkeypatch, runtime_selection, "shutil", which=lambda *a, **k: None)
     real_client = httpx.Client
     monkeypatch.setattr(integrations.httpx, "Client", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(503))))
@@ -91,16 +92,16 @@ def test_sysctl_is_run_without_a_shell_from_its_fixed_path(monkeypatch):
     def run(argv, **kwargs):
         calls.append((argv, kwargs))
         return types.SimpleNamespace(returncode=0, stdout="Apple M3 Pro\n")
-    monkeypatch.setattr(platform_hints.subprocess, "run", run)
+    own_module(monkeypatch, platform_hints, "subprocess", run=run)
     assert platform_hints._sysctl("machdep.cpu.brand_string") == "Apple M3 Pro"
     assert calls[0][0] == ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]
     assert calls[0][1]["timeout"] and not calls[0][1].get("shell")
-    monkeypatch.setattr(platform_hints.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="x"))
+    own_module(monkeypatch, platform_hints, "subprocess", run=lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="x"))
     assert platform_hints._sysctl("hw.memsize") is None
 
     def boom(*a, **k):
         raise subprocess.TimeoutExpired("sysctl", 3)
-    monkeypatch.setattr(platform_hints.subprocess, "run", boom)
+    own_module(monkeypatch, platform_hints, "subprocess", run=boom)
     assert platform_hints._sysctl("hw.memsize") is None
 
 
@@ -141,9 +142,9 @@ def test_doctor_reads_nvidia_smi_as_before_on_linux(settings, monkeypatch):
     monkeypatch.setattr(settings, "java_executable", "")
     monkeypatch.setattr(platform_hints, "host_system", lambda *a, **k: "linux")
     monkeypatch.setattr(integrations, "_probe_cli", lambda *a, **k: {"installed": False})
-    monkeypatch.setattr(integrations.shutil, "which", lambda name, **k: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name, **k: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
     real_run = subprocess.run
-    monkeypatch.setattr(integrations.subprocess, "run", lambda argv, **k: types.SimpleNamespace(
+    own_module(monkeypatch, integrations, "subprocess", run=lambda argv, **k: types.SimpleNamespace(
         returncode=0, stdout="RTX 4090, 24564 MiB, 555.42\n", stderr="") if "nvidia-smi" in argv[0] else real_run(argv, **k))
     real_client = httpx.Client
     monkeypatch.setattr(integrations.httpx, "Client", lambda **kwargs: real_client(
@@ -192,8 +193,8 @@ def test_only_the_wsl_texts_mention_wsl_and_only_the_mac_ones_brew(topic):
 def test_the_places_that_print_a_hint_ask_for_the_system_they_run_on(settings, monkeypatch, tmp_path, name):
     from cairnmind.terminal import runtime_selection
     monkeypatch.setattr(platform_hints, "host_system", lambda *a, **k: name)
-    monkeypatch.setattr(integrations.shutil, "which", lambda *a, **k: None)
-    monkeypatch.setattr(runtime_selection.shutil, "which", lambda *a, **k: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda *a, **k: None)
+    own_module(monkeypatch, runtime_selection, "shutil", which=lambda *a, **k: None)
     assert NativeRuntime(settings).diagnostics()["action"] == platform_hints.hint("tmux_action", name)
     with pytest.raises(ValueError) as caught:
         NativeRuntime(settings)._tmux("list-sessions")

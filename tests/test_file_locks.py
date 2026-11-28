@@ -136,11 +136,13 @@ def test_killing_lock_holder_releases_lock_for_next_process(tmp_path):
     )
     holder = subprocess.Popen([sys.executable, "-c", code, str(target)],
                               stdout=subprocess.PIPE, text=True)
-    real_pid = None
+    real_pid, birth = None, None
     try:
         line = holder.stdout.readline().strip()
         assert line.startswith("LOCKED ")
         real_pid = int(line.split()[1])
+        from cairnmind.pal import process_identity as identity
+        birth = identity.start(real_pid)
         with pytest.raises(BlockingIOError), file_locks.locked_path(target, blocking=False):
             pass
         process_control.terminate_pid(real_pid, force=True)
@@ -153,9 +155,11 @@ def test_killing_lock_holder_releases_lock_for_next_process(tmp_path):
         while process_identity.alive(real_pid) and time.monotonic() < deadline:
             time.sleep(0.01)
     finally:
-        if real_pid is not None:
+        # Only the process that was started: its number may name another process by now (#487).
+        if real_pid is not None and birth is not None:
             with contextlib.suppress(ProcessLookupError):
-                process_control.terminate_pid(real_pid, force=True)
+                process_control.terminate_pid(real_pid, force=True,
+                                              verify=lambda: identity.start(real_pid) == birth)
         if holder.poll() is None:
             holder.kill()
             holder.wait(timeout=15)

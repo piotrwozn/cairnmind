@@ -7,6 +7,7 @@ import json
 
 import httpx
 import pytest
+from conftest import own_module
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -53,7 +54,7 @@ SOURCES = ["config.json", "environment"]
 def test_doctor_probes_send_nothing_to_the_other_computer_and_name_the_setting(tmp_path, monkeypatch, seen, source):
     settings = remote_settings(tmp_path, monkeypatch, source)
     monkeypatch.setattr(integrations, "_probe_cli", lambda *a: {"installed": False})
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: None)
     result = integrations.doctor(settings)
     assert all(host != "models.lan" for host, _ in seen), seen
     for found in (result["ollama"]["error"], result["memory_models"]["chat"]["error"],
@@ -131,7 +132,7 @@ def test_an_https_address_of_this_computer_works_the_same_everywhere(tmp_path, m
     assert memory_models.from_settings(settings).base_url == url  # ask, extraction, embedding, the service start
     REAL_PROBE(settings)  # init: the probe does not refuse
     monkeypatch.setattr(integrations, "_probe_cli", lambda *a: {"installed": False})
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: None)
     result = integrations.doctor(settings)  # doctor
     assert result["ollama"].get("error") is None and result["memory_models"]["chat"].get("error") is None
     data = tmp_path / "memory"

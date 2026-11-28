@@ -2,7 +2,12 @@
 
 On Windows, locks a single byte at offset 2**62 (OffsetHigh = 0x40000000) so mandatory
 byte-range locking never blocks reads or writes to real file content at offset 0.
-Handles opened via locked_path are marked non-inheritable.
+Handles opened via locked_path are marked non-inheritable. Each handle also locks bytes of its own (see
+_own_byte), the record of what that handle holds.
+
+A lock descriptor must not be duplicated (os.dup): on Windows a lock belongs to the file object, so a duplicate keeps
+it after the original closes, and a later open that is given the same handle value would take it for its own. flock
+treats a second open as another holder; no product code duplicates a lock descriptor.
 """
 from __future__ import annotations
 
@@ -70,37 +75,49 @@ else:
     def _overlapped() -> _OVERLAPPED:
         return _OVERLAPPED(Offset=_LOCK_OFFSET_LOW, OffsetHigh=_LOCK_OFFSET_HIGH)
 
-    def _win_lock(handle: int, *, exclusive: bool, blocking: bool) -> None:
-        base_flags = _LOCKFILE_EXCLUSIVE_LOCK if exclusive else 0
-        # Fast path: non-blocking attempt hits the OS kernel directly with zero stale state.
-        ov = _overlapped()
-        if _kernel32.LockFileEx(handle, base_flags | _LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ctypes.byref(ov)):
-            return
+    # flock keeps what a descriptor holds: taking the same lock again does nothing, and a change of mode removes
+    # the lock and makes the new one. LockFileEx cannot say which handle holds a byte, so each handle also locks
+    # a byte of its own, one per mode and named by the process and the handle: a lock the kernel drops when the
+    # handle closes, and one no other process or handle can hold. That byte is the record of what this handle
+    # holds, so a waiter is never let in between a release and a lock the holder never meant to give up (#519).
+    def _own_byte(handle: int, exclusive: bool) -> _OVERLAPPED:
+        position = (1 << 62) + 2 + (os.getpid() << 33) + ((handle & 0xFFFFFFFF) << 1) + (1 if exclusive else 0)
+        return _OVERLAPPED(Offset=position & 0xFFFFFFFF, OffsetHigh=position >> 32)
+
+    def _take_own_byte(handle: int, exclusive: bool) -> bool:
+        """True when this handle did not hold the mode and now does; False when it already did."""
+        if _kernel32.LockFileEx(handle, _LOCKFILE_EXCLUSIVE_LOCK | _LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0,
+                                ctypes.byref(_own_byte(handle, exclusive))):
+            return True
         error = ctypes.get_last_error()
         if error != _ERROR_LOCK_VIOLATION:
             raise ctypes.WinError(error)
-        # If THIS exact handle already held one or more locks (re-lock or shared<->exclusive conversion),
-        # UnlockFileEx releases only this handle's own locks (returns ERROR_NOT_LOCKED otherwise).
-        unlocked = False
-        while _kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(_overlapped())):
-            unlocked = True
-        if unlocked:
-            ov_retry = _overlapped()
-            flags = base_flags | (0 if blocking else _LOCKFILE_FAIL_IMMEDIATELY)
-            if _kernel32.LockFileEx(handle, flags, 0, 1, 0, ctypes.byref(ov_retry)):
-                return
+        return False
+
+    def _drop(handle: int, overlapped: _OVERLAPPED) -> None:
+        if not _kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped)):
             error = ctypes.get_last_error()
-            if error == _ERROR_LOCK_VIOLATION:
-                raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
-            raise ctypes.WinError(error)
-        if not blocking:
-            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
-        ov_block = _overlapped()
-        if not _kernel32.LockFileEx(handle, base_flags, 0, 1, 0, ctypes.byref(ov_block)):
-            error = ctypes.get_last_error()
-            if error == _ERROR_LOCK_VIOLATION:
-                raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
-            raise ctypes.WinError(error)
+            if error not in (0, _ERROR_NOT_LOCKED):
+                raise ctypes.WinError(error)
+
+    def _win_lock(handle: int, *, exclusive: bool, blocking: bool) -> None:
+        if not _take_own_byte(handle, exclusive):
+            return  # this handle already holds this lock
+        try:
+            if _take_own_byte(handle, not exclusive):
+                _drop(handle, _own_byte(handle, not exclusive))  # it did not hold the other mode
+            else:  # a change of mode: the old lock goes first, as flock does it
+                _drop(handle, _overlapped())
+                _drop(handle, _own_byte(handle, not exclusive))
+            flags = (_LOCKFILE_EXCLUSIVE_LOCK if exclusive else 0) | (0 if blocking else _LOCKFILE_FAIL_IMMEDIATELY)
+            if not _kernel32.LockFileEx(handle, flags, 0, 1, 0, ctypes.byref(_overlapped())):
+                error = ctypes.get_last_error()
+                if error == _ERROR_LOCK_VIOLATION:
+                    raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+                raise ctypes.WinError(error)
+        except BaseException:
+            _drop(handle, _own_byte(handle, exclusive))
+            raise
 
     def _lock_exclusive_fd(fd: int, *, blocking: bool) -> None:
         _win_lock(msvcrt.get_osfhandle(fd), exclusive=True, blocking=blocking)
@@ -110,11 +127,8 @@ else:
 
     def _unlock_fd(fd: int) -> None:
         handle = msvcrt.get_osfhandle(fd)
-        while _kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(_overlapped())):
-            pass
-        error = ctypes.get_last_error()
-        if error not in (0, _ERROR_NOT_LOCKED):
-            raise ctypes.WinError(error)
+        for overlapped in (_overlapped(), _own_byte(handle, True), _own_byte(handle, False)):
+            _drop(handle, overlapped)
 
 
 def _fileno(file_or_fd: int | _HasFileno) -> int:

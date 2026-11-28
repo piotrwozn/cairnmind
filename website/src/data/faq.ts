@@ -94,7 +94,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'stable-contract-1x',
     category: 'Core & Architecture',
     question: 'What does the 1.0 stable contract promise not to break?',
-    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, NLI/VCR verifier, \`cairnmind ui\`) are clearly separated and explicitly documented.`,
+    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, \`cairnmind ui\`) are clearly separated and explicitly documented.`,
     docHref: '/docs/stable-contract/',
     docLabel: 'Read the full 1.0 Stable Contract',
   },

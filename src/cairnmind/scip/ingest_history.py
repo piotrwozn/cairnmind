@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata
+from cairnmind.pal.private_files import is_link
 from cairnmind.scip.ingest_batch import _ingestion_lock, _write_chunks
 from cairnmind.scip.ingest_walk import MAX_FILE_BYTES, _chunks, _identifier, _json, _metadata, _now, _roots
 from cairnmind.storage.storage_query import (
@@ -433,7 +434,7 @@ def _import_history_locked(
                               "errors": []}
     if path.is_dir():
         for candidate in sorted(path.rglob("*.jsonl")):
-            if candidate.is_symlink():
+            if is_link(candidate):
                 continue
             result = import_hist(store, candidate, project_id, client)
             for key in counts:
@@ -652,7 +653,7 @@ def register_default_histories(store, project_id: str, root: Path, *, import_his
         except OSError:
             continue
         for path in candidates:
-            if path.is_symlink():
+            if is_link(path):
                 continue
             result["discovered"] += 1
             declared = None

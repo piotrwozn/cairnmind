@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import client_runtime
 from cairnmind.agents.client_runtime import NativeRuntime
@@ -61,8 +62,8 @@ def pane_runtime(tmp_path, monkeypatch, request):
 
     monkeypatch.setattr(runtime, '_tmux', tmux)
     monkeypatch.setattr(client_runtime, 'process_start', forbidden)
-    monkeypatch.setattr(client_runtime.os, 'getpgid', forbidden)
-    monkeypatch.setattr(client_runtime.os, 'killpg', forbidden)
+    own_module(monkeypatch, client_runtime, "os", getpgid=forbidden)
+    own_module(monkeypatch, client_runtime, "os", killpg=forbidden)
     with runtime._locked():
         runtime._save([row])
     yield runtime, row, metadata, calls

@@ -16,6 +16,7 @@ import httpx
 import typer
 
 from cairnmind.config import SERVICE_NAMES, Settings, drop_env, session_value, tls_verify
+from cairnmind.pal import kill_log
 from cairnmind.pal.file_locks import lock_exclusive, unlock
 from cairnmind.pal.process_control import detached_popen_kwargs
 from cairnmind.pal.service_token import (
@@ -334,6 +335,7 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
     except KeyboardInterrupt:
         # An interrupted start does not leave behind the service it spawned: nobody would know it runs (#339).
         with suppress(OSError):
+            kill_log.record(process.pid)
             process.terminate()
         raise
 
@@ -367,6 +369,7 @@ def _wait_for_start(settings: Settings, process, log: Path, started_at: int) -> 
         # Still starting when the installer began: its stop found nothing to stop. This start's own process goes.
         if process is not None:
             with suppress(OSError):
+                kill_log.record(process.pid)
                 process.terminate()
         raise UpgradeInProgress(upgrade_mark.refusal() or upgrade_mark.UPGRADE_ENDED)
     reason = setup_mark.refusal(settings.data_dir)

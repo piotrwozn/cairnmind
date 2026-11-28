@@ -29,14 +29,15 @@ dependencies = [
 
 [project.optional-dependencies]
 copilot = ["github-copilot-sdk==1.0.29"]
-nli = ["onnxruntime>=1.19,<2", "tokenizers>=0.20,<1"]
 vec = ["sqlite-vec>=0.1.6,<1"]
-all = ["github-copilot-sdk==1.0.29", "onnxruntime>=1.19,<2", "tokenizers>=0.20,<1", "sqlite-vec>=0.1.6,<1"]
+all = ["github-copilot-sdk==1.0.29", "sqlite-vec>=0.1.6,<1"]
 dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "pytest-xdist>=3.6,<4", "pytest-cov>=7,<8",
        "coverage>=7.10,<8", "diff-cover>=9.3.2,<11", "ruff>=0.11,<1", "pyright>=1.1.390,<2",
        "github-copilot-sdk==1.0.29",
        # The test client of FastAPI/Starlette; plain httpx with it is deprecated (#61).
-       "httpx2>=2,<3"]
+       "httpx2>=2,<3",
+       # Reads .github/workflows in tests/test_workflows_parse.py (#568).
+       "pyyaml>=6,<7"]
 
 [project.urls]
 Homepage = "https://github.com/piotrwozn/cairnmind"
@@ -87,11 +88,23 @@ source = [
     "*\\src\\cairnmind",
 ]
 
+# No omit list, and `exclude_lines` replaces the default `pragma: no cover` pattern: the only code left out of
+# the measure is the import block under TYPE_CHECKING, which never runs. A code line is never hidden by a marker.
 [tool.coverage.report]
-exclude_also = [
+exclude_lines = [
     "if TYPE_CHECKING:",
-    "if __name__ == .__main__.:",
 ]
+
+# Floors that CI enforces on the merged coverage of all of src/cairnmind (scripts/coverage_summary.py --enforce).
+# Measured on 28 November 2026 at the head of pull request 484 with the earlier report settings (which left out
+# `__main__` blocks and `pragma: no cover` lines): 92.8 % of lines, 85.2 % of branches (not the 95 % the changelog of
+# #463 claimed). The settings above also count those lines; on the same data that is about 85.0 % of branches in
+# CI. With them CI measured 93.1 % of lines and 85.7 % of branches before the merge of 0.13.0; the floors stay
+# about a point below that, as room for run-to-run variance, until a run of main confirms the figures. Raise a
+# floor to the measure then; lower it never, only with a reason in the pull request.
+[tool.cairnmind.coverage_floor]
+lines = 92.0
+branches = 84.5
 
 [tool.ruff]
 target-version = "py312"

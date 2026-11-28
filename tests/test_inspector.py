@@ -147,8 +147,9 @@ def test_worktree_filters_and_imported_bindings_preserve_raw_provenance(workspac
                                       {"root": str(foreign), "worktree": str(foreign), "role": "user"})
     imported_record = store.remember(project["id"], {"kind": "fact", "content": "Portable visible fact",
         "metadata": {"worktree": str(foreign)}}, [imported_source["id"]])
-    store.command("INSERT INTO memory_bindings CONTENT :row", {"row": {
-        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(foreign), "local_root": str(root)}})
+    with store.transaction() as tx:
+        tx.insert_document("memory_bindings", {
+        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(foreign), "local_root": str(root)})
     inspector = Inspector(store)
     graph = inspector.graph(project["id"], worktree=root)
     assert "private_other_worktree" not in json.dumps(graph)
@@ -196,7 +197,7 @@ def test_managed_review_requires_both_record_and_plan_versions(workspace):
                                expected_plan_version=saved["plan"]["version"])["record"]
     assert updated["metadata"]["state"] == "todo"
     assert updated["metadata"]["requires_test"] is True
-    assert not store.query("SELECT FROM check_runs")
+    assert not store.find("check_runs")
     assert PlanManager(store).get(project["id"], saved["plan"]["id"])["plan"]["version"] == saved["plan"]["version"] + 1
 
 
@@ -230,9 +231,10 @@ def test_plan_task_check_and_job_read_routes_are_paged_and_side_effect_free(work
     task = saved["tasks"][0]
     job_id = store.enqueue("extract", project["id"], {"source_id": source["id"]}, "inspect-job")
     check_id = str(uuid4())
-    store.command("INSERT INTO check_runs CONTENT :row", {"row": {"id": check_id, "project_id": project["id"],
+    with store.transaction() as tx:
+        tx.insert_document("check_runs", {"id": check_id, "project_id": project["id"],
         "task_id": task["id"], "worktree": str(root), "origin": "reported_fixture", "outcome": "completed",
-        "profile_id": "unit", "passed": True, "returncode": 0, "source_ids": {"stdout": source["id"]}}})
+        "profile_id": "unit", "passed": True, "returncode": 0, "source_ids": {"stdout": source["id"]}})
     before = normalized_export(store)
     for collection in ("plans", "tasks", "checks", "jobs"):
         result = client.get("/inspector/" + collection, params={"project": project["id"], "worktree": str(root)}, headers=headers)
@@ -252,9 +254,10 @@ def test_unassigned_inbox_is_visible_only_in_global_views_without_assignment(wor
     store, project, root, private, private_record, source, record, client, headers = workspace
     identifier = str(uuid4())
     raw = '{"unknown_conversation":"UNASSIGNED_LITERAL"}\n'
-    store.command("INSERT INTO ingestion_inbox CONTENT :row", {"row": {"id": identifier, "raw": raw,
+    with store.transaction() as tx:
+        tx.insert_document("ingestion_inbox", {"id": identifier, "raw": raw,
         "path": "/foreign/transcript.jsonl", "source_offset": 0, "sha256": "fixture-hash",
-        "client": "codex", "cwd": "/unregistered", "reason": "No registered project matches working directory"}})
+        "client": "codex", "cwd": "/unregistered", "reason": "No registered project matches working directory"})
     before = normalized_export(store)
     page = client.get("/inspector/inbox", headers=headers).json()
     assert page["total"] == 1 and page["items"][0]["project_id"] is None

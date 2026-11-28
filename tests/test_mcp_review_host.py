@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import MCP_FIXTURE, mcp_fixture_processes
+from conftest import MCP_FIXTURE, absolute, mcp_fixture_processes
 
 from cairnmind.config import Settings
 from cairnmind.mcp import mcp_host, mcp_schema
@@ -222,10 +222,10 @@ def test_variables_that_change_loaded_code_are_refused():
     """Finding 6."""
     for name in (*LOADER_ENV, "LD_DEBUG_OUTPUT", "DYLD_INSERT_LIBRARIES", "pythonpath"):
         with pytest.raises(ValueError, match="changes which code"):
-            validate_server({"id": "x", "command": "/bin/x", "env": {name: "/opt/lib"}})
-    assert validate_server({"id": "x", "command": "/bin/x", "env": {"LOG_LEVEL": "warn"}})["env"] == {"LOG_LEVEL": "warn"}
+            validate_server({"id": "x", "command": absolute("/bin/x"), "env": {name: "/opt/lib"}})
+    assert validate_server({"id": "x", "command": absolute("/bin/x"), "env": {"LOG_LEVEL": "warn"}})["env"] == {"LOG_LEVEL": "warn"}
     with pytest.raises(ValueError):
-        validate_server({"id": "x", "command": "/bin/x", "args": ["\ud800"]})
+        validate_server({"id": "x", "command": absolute("/bin/x"), "args": ["\ud800"]})
 
 
 def test_paths_into_the_worktree_are_compared_resolved_and_by_component(tmp_path):
@@ -236,7 +236,7 @@ def test_paths_into_the_worktree_are_compared_resolved_and_by_component(tmp_path
     alias.symlink_to(worktree, target_is_directory=True)
 
     def refused(**definition):
-        return inside_worktree({"id": "x", "command": "/usr/bin/python3", "args": [], "env": {}, **definition},
+        return inside_worktree({"id": "x", "command": absolute("/usr/bin/python3"), "args": [], "env": {}, **definition},
                                worktree)
     assert refused(env={"DATA_DIR": str(worktree / "tools")})
     assert refused(args=["--directory=" + str(alias) + "/tools", "server.py"])
@@ -264,9 +264,9 @@ async def test_the_host_refuses_an_environment_value_into_the_worktree(tmp_path)
 def test_an_edit_replaces_only_its_project_and_only_the_list_it_showed(tmp_path):
     """Finding 13."""
     state = CockpitState(Settings.load(tmp_path / "data"))
-    one = {"id": "one", "command": "/bin/one", "args": [], "env": {}}
-    two = {"id": "two", "command": "/bin/two", "args": [], "env": {}}
-    other = {"id": "x", "command": "/bin/x", "args": [], "env": {}}
+    one = {"id": "one", "command": absolute("/bin/one"), "args": [], "env": {}}
+    two = {"id": "two", "command": absolute("/bin/two"), "args": [], "env": {}}
+    other = {"id": "x", "command": absolute("/bin/x"), "args": [], "env": {}}
     state.update({"project_mcp_servers": {"a": [one], "b": [other]}})
     shown_b = [other]
     # Elsewhere, meanwhile: x is removed from project b.
@@ -281,6 +281,6 @@ def test_an_edit_replaces_only_its_project_and_only_the_list_it_showed(tmp_path)
                                                                              "servers": []}})
     with pytest.raises(ValueError):
         state.update({"project_mcp_server_edit": {"project": "a", "expected": [one, two],
-                                                  "servers": [{"id": "y", "command": "/bin/y", "env": {"PATH": "/x"}}]}})
+                                                  "servers": [{"id": "y", "command": absolute("/bin/y"), "env": {"PATH": "/x"}}]}})
     assert state.path.read_bytes() == before
     assert Path(state.path).exists()

@@ -14,7 +14,7 @@ Every item below names where it is specified and the automated test(s) that guar
 
 ### 1. Command-line interface and `--json` outputs
 
-- **Scope:** documented `cairnmind` commands, subcommands, positional arguments, options, exit codes (`0` success, `1` operational/check failure, `2` usage or policy refusal, `3` evaluation `not_run`), and the exact keys and shapes of `--json` outputs, including core workflow, memory, storage, importer (`importer add|remove|list`, `import --via`), `pulse`, `scan`, `scip status`, `memory heal-audit`, and `mcp generate` commands.
+- **Scope:** documented `cairnmind` commands, subcommands, positional arguments, options, exit codes (`0` success, `1` operational/check failure, `2` usage or policy refusal, and for `pulse` also broken integrity or an unavailable store, `3` evaluation `not_run`, `130` an interrupted `cairnmind try`), and the exact keys and shapes of `--json` outputs, including core workflow, memory, storage, importer (`importer add|remove|list`, `import --via`), `pulse`, `scan`, `scip status`, `memory heal-audit`, and `mcp generate` commands.
 - **Defined in:** [WORKFLOW.md](WORKFLOW.md), [MEMORY.md](MEMORY.md), [STORAGE_AND_MAINTENANCE.md](STORAGE_AND_MAINTENANCE.md), [EXTERNAL_CLIENTS.md](EXTERNAL_CLIENTS.md), [CONTRACTS.md](CONTRACTS.md), and `tests/fixtures/contracts/cli_json/*.json`.
 - **Guarded by:** `tests/test_release_contracts.py` (frozen `--json` examples and field-removal self-test), `tests/test_workspace_cli.py`, `tests/test_importers.py`, `tests/test_pulse.py`, `tests/test_pulse_arcade.py`, `tests/test_mcp_presets.py`, `tests/test_quote_healing.py`, `tests/test_scip_manager.py`.
 
@@ -57,7 +57,6 @@ Every item below names where it is specified and the automated test(s) that guar
 The following features ship on `main` and are tested in CI, but their storage schemas, flags, and JSON/HTTP response shapes are **not** locked by the `1.x` stability promise until explicitly promoted in a release note and moved into [Stable in 1.x](#stable-in-1x):
 
 - **Embedded SQLite storage backend and migration:** `cairnmind try`, `cairnmind init --backend sqlite`, the local `state.db` SQLite schema, and `cairnmind migrate` (`tests/test_phase4b_sqlite_try.py`).
-- **NLI / VCR verification layer:** optional `cairnmind[nli]` extras and `--verifier-mode` diagnostics (`tests/test_phase3b_nli_cascade.py`).
 - **Local web Engineer Cockpit (`cairnmind ui`):** loopback HTTP and SSE endpoints (`/api/ui/*`, `/api/*`) and frontend bundle contract (`tests/test_ui_server.py`).
 
 ## Not part of the stable contract
@@ -81,7 +80,7 @@ Cairnmind's release gate and CI test the following matrix ([INSTALL.md](INSTALL.
 | Java / Docker | Java `21` or newer (native engine) **or** Docker Engine / Docker Desktop | At least one is required for the ArcadeDB stack. |
 | Terminal multiplexer | `tmux 3.4` or newer (POSIX only, optional) | Required only for the POSIX multi-pane workspace; native Windows uses the standalone Textual workspace; all other CLI commands work without `tmux`. |
 | Local models (optional) | Ollama (default `qwen3.5:9b` at 16,384 context and `qwen3-embedding:0.6b`) or OpenAI-compatible HTTPS server | Optional; Cairnmind runs in deterministic-only mode without models. |
-| Coding clients | Codex CLI, Claude Code (`>= 2.1.238` for `cairnmind-recorder`), GitHub Copilot SDK, OpenAI/Anthropic/Ollama API profiles, external MCP clients (Cursor, Cline, Zed, VS Code, Windsurf, etc.) | External MCP clients run in `origin_evidence: degraded` sessions. |
+| Coding clients | Codex CLI, Claude Code (`>= 2.1.238` for `cairnmind-recorder`), GitHub Copilot SDK (the optional extra `cairnmind[copilot]`), OpenAI/Anthropic/Ollama API profiles, external MCP clients (Cursor, Cline, Zed, VS Code, Windsurf, etc.) | External MCP clients run in `origin_evidence: degraded` sessions. |
 
 ## Enforcing contract review on pull requests
 

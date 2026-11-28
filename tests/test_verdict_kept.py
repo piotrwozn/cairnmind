@@ -25,7 +25,6 @@ from cairnmind.memory import confirmation, conflicts
 from cairnmind.memory.confirmation import VerdictKept, confirmation_of, confirmation_text, kept_verdict
 from cairnmind.memory.memory_acts import confirm_plan
 from cairnmind.memory.plans import PlanManager
-from cairnmind.storage.sql import update_document
 from cairnmind.store import Store, degraded_origin
 from cairnmind.terminal.inspector import Inspector
 
@@ -225,7 +224,7 @@ def test_a_store_that_holds_lapsed_marks_still_reads(fixture, status):  # noqa: 
                "active_key": None if status == "superseded" else fixture.record(saved["id"])["active_key"]}
         row["metadata"] = {**row["metadata"], "confirmation": mark}
         row = {name: value for name, value in row.items() if not name.startswith("@")}
-        update_document(tx, "records", row, "id=:id", {"id": saved["id"]})
+        tx.update_where("records", set_fields=row, where={"id": saved["id"]})
         fixture.store._revision(tx, row)
     stored = fixture.record(saved["id"])
     assert confirmation_of(stored) == mark and public_record(stored)["confirmed_by"] == "lapsed"
@@ -510,7 +509,7 @@ def test_plan_save_and_adopt_in_a_person_terminal_cannot_change_a_confirmed_step
     assert json.loads(moved.output)["status"] == "confirmed"
     assert json.loads(moved.output)["metadata"]["confirmation"]["route"] == "confirm_plan"
     # Nothing the command line wrote names a person.
-    assert not [row for row in Store(data).query("SELECT uri FROM sources WHERE project_id=:p", {"p": pid})
+    assert not [row for row in Store(data).find("sources", {"project_id": pid}, columns=["uri"])
                 if row["uri"].startswith("person://")]
     # The person disputes the step in the inspector; then the save that changes it goes through, and the dispute stays.
     current = PlanManager(Store(data)).get(pid, plan_id)
@@ -543,7 +542,7 @@ def test_adopting_tasks_a_person_confirmed_into_a_plan_is_refused_until_the_pers
     assert "The person adopts the group in the workspace (`cairnmind`): More, then Old task groups" in words, words
     assert "own terminal" not in words and "plan save" not in words
     assert "key would differ from the confirmed version" in words, words
-    stored = Store(data).query("SELECT FROM records WHERE id=:id", {"id": task["id"]})[0]
+    stored = Store(data).find("records", {"id": task["id"]})[0]
     assert stored["key"] == task["key"] and stored["status"] == "confirmed"
     # The person disputes it in the inspector; then the adoption goes through.
     Inspector(store).review(pid, task["id"], "dispute", stored["version"], reason="Adopt it into a plan")

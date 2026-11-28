@@ -210,15 +210,22 @@ class JournalTransaction:
         *,
         count_alias: str = "total",
     ) -> list[dict[str, Any]]:
-        from cairnmind.storage.storage_query import compile_arcade_where, quote_arcade_field
+        from cairnmind.storage.storage_query import (
+            compile_arcade_where,
+            normalize_columns,
+            quote_arcade_field,
+        )
         if hasattr(self.native, "group_counts"):
             return self.native.group_counts(collection, group_by, where, count_alias=count_alias)
-        fields = [quote_arcade_field(f) for f in group_by]
+        specs = normalize_columns(group_by) or ()  # a field, or (field, alias) to name a nested field's column
+        fields = [quote_arcade_field(spec.field) for spec in specs]
         where_sql, params = compile_arcade_where(where)
         clause = f" WHERE {where_sql}" if where_sql else ""
         group_expr = ", ".join(fields)
+        named = ", ".join(f"{field} AS {_arcade_ident(spec.alias)}" if spec.alias else field
+                          for field, spec in zip(fields, specs, strict=True))
         rows = self.query(
-            f"SELECT {group_expr}, count(*) AS {_arcade_ident(count_alias)} "
+            f"SELECT {named}, count(*) AS {_arcade_ident(count_alias)} "
             f"FROM {_arcade_ident(collection)}{clause} GROUP BY {group_expr}",
             params,
         )

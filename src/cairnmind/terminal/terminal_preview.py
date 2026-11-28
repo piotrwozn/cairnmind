@@ -37,6 +37,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from cairnmind import __version__
 from cairnmind.config import Settings
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.terminal.cockpit import BrowserSessions, _birth, cockpit_status, instance_id
 from cairnmind.terminal.cockpit_state import _atomic
@@ -57,7 +58,7 @@ def source_hashes():
 def preview_settings(root: Path, *, create=False, scenario="normal"):
     # Spelled through the system's own links (/tmp on macOS, #229); any other link on the way is refused.
     root = system_spelling(root.expanduser().absolute())
-    if root.is_symlink() or root.resolve() != root:
+    if is_link(root) or root.resolve() != root:
         raise ValueError("Preview root must be a real directory, without symlink components.")
     marker = root / MARKER
     if create:
@@ -71,7 +72,7 @@ def preview_settings(root: Path, *, create=False, scenario="normal"):
         _atomic(marker, {"kind": "cairnmind-synthetic-terminal-preview", "scenario": scenario,
                          "created": time.time(), "version": __version__, "source_hashes": source_hashes()})
     else:
-        if marker.is_symlink() or not marker.is_file():
+        if is_link(marker) or not marker.is_file():
             raise ValueError("Not an owned synthetic preview directory.")
         if json.loads(marker.read_text(encoding="utf-8")).get("kind") != "cairnmind-synthetic-terminal-preview":
             raise ValueError("Invalid preview ownership marker.")

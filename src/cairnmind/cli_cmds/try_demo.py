@@ -144,8 +144,11 @@ def run_try_sandbox(
         verbatim_quote = ""
         verbatim_uri = ""
         for hit in real_hits:
-            if "store.py" in str(hit.get("uri", "")) and "setdefault" in str(hit.get("text", "")):
-                verbatim_quote = 'note.setdefault("tags", [])'
+            line = next((ln.strip() for ln in str(hit.get("text", "")).splitlines() if "setdefault" in ln), "")
+            # The quote is printed as verified only when it stands in the file as it is on disk now.
+            if "store.py" in str(hit.get("uri", "")) and line and line in (repo / "trail_notes" / "store.py").read_text(
+                    encoding="utf-8"):
+                verbatim_quote = line
                 verbatim_uri = str(hit.get("uri", ""))
                 break
 
@@ -163,7 +166,10 @@ def run_try_sandbox(
         say("  Q: Does trail_notes support --turbo-cache-flag?")
         say(f"  A: {missing_status} (no verbatim confirmation in the current project files)")
         say("  Q: How does read_note handle notes written before tags existed?")
-        say(f"  A: Verified verbatim quote -> `{verbatim_quote}` (trail_notes/store.py)")
+        if verbatim_quote:
+            say(f"  A: Verified verbatim quote -> `{verbatim_quote}` (trail_notes/store.py)")
+        else:
+            say("  A: no verbatim quote was found in the current project files")
         say("")
         if (
             interactive

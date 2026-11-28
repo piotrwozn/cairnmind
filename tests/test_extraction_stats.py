@@ -97,7 +97,7 @@ def test_a_confirmation_that_no_person_gave_here_stays_out_of_the_share(workspac
     # Only a person's route can confirm; evaluation seed data is the route that is not a person's verdict.
     remember_as_person(store, pid, {"id": seeded["id"], "expected_version": seeded["version"], "status": "confirmed"},
                        [source["id"]], route=SEED_ROUTE)
-    assert store.query("SELECT status FROM records WHERE id=:id", {"id": seeded["id"]})[0]["status"] == "confirmed"
+    assert store.find("records", {"id": seeded["id"]}, columns=["status"])[0]["status"] == "confirmed"
     review(store, project, extracted(store, project, "by a person"), "dispute", "no")
     [item] = extraction_stats(store, pid)["extractors"]
     assert (item["confirmed"], item["confirmed_elsewhere"], item["disputed"]) == (0, 1, 1)
@@ -118,7 +118,7 @@ def test_a_session_edit_keeps_the_extractor_group_and_a_dispute_then_confirm_cou
     store, project = workspace
     pid = project["id"]
     record = extracted(store, project, "to rewrite")
-    sources = [item["id"] for item in store.query("SELECT id FROM sources WHERE project_id=:p", {"p": pid})]
+    sources = [item["id"] for item in store.find("sources", {"project_id": pid}, columns=["id"])]
     edited = store.remember(pid, {"id": record["id"], "expected_version": record["version"],
                                   "kind": "fact", "content": "rewritten by a session"}, sources)
     assert edited["version"] > record["version"]

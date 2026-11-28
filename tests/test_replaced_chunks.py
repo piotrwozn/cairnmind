@@ -19,6 +19,7 @@ from cairnmind.scip import ingest
 from cairnmind.scip.ingest import _write_chunks
 from cairnmind.storage.replaced_chunks import drop_replaced_chunks
 from cairnmind.storage.sql import clean_row
+from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
 
@@ -32,38 +33,53 @@ class Vectors:
 
 def stale_chunks(store, pid=None):
     """Chunks whose source is not current (or not found): what nothing searches."""
-    where = " WHERE project_id=:p" if pid else ""
-    current = {row["id"] for row in store.query("SELECT id FROM sources WHERE is_current=true")}
-    return [row for row in store.query(f"SELECT id,source_id,is_current FROM chunks{where}", {"p": pid})
+    current = {row["id"] for row in store.find("sources", {"is_current": True}, columns=["id"])}
+    return [row for row in store.find("chunks", {"project_id": pid} if pid else (), columns=["id", "source_id", "is_current"])
             if row["source_id"] not in current or row.get("is_current") is False]
 
 
 def sources(store, pid):
-    return {row["id"]: clean_row(row) for row in store.query(
-        "SELECT id,uri,content,sha256,is_current FROM sources WHERE project_id=:p", {"p": pid})}
+    return {row["id"]: clean_row(row) for row in store.find("sources", {"project_id": pid}, columns=["id", "uri", "content", "sha256", "is_current"])}
 
 
 def embed_all(store, pid):
     retriever = Retriever(store, store.settings, Vectors())
-    for row in store.query("SELECT id FROM chunks WHERE project_id=:p AND is_current=true", {"p": pid}):
+    for row in store.find("chunks", {"project_id": pid, "is_current": True}, columns=["id"]):
         asyncio.run(retriever.embed_pending({"project_id": pid, "payload": {"chunk_id": row["id"]}}))
     return retriever
 
 
+def on_sqlite(store):
+    return store.backend.backend_kind == "sqlite"
+
+
+def vector_copies(store):
+    """Rows one embedded chunk leaves: ArcadeDB keeps a second copy in a vector type of its own (engine only); SQLite one."""
+    return 1 if on_sqlite(store) else 2
+
+
 def vector_rows(store, source_ids):
-    total = len(store.query("SELECT id FROM embeddings WHERE source_id IN :ids", {"ids": source_ids}))
-    for row in store.query("SELECT type_name FROM vector_indexes"):
-        total += len(store.query(f"SELECT id FROM {row['type_name']} WHERE source_id IN :ids", {"ids": source_ids}))
+    total = len(store.find("embeddings", is_in("source_id", source_ids), columns=["id"]))
+    if on_sqlite(store):
+        return total
+    for row in store.find("vector_indexes", columns=["type_name"]):
+        total += len(store.find(row["type_name"], is_in("source_id", source_ids), columns=["id"]))
     return total
+
+
+def insert(store, collection, row):
+    with store.transaction() as tx:
+        tx.insert_document(collection, row)
 
 
 def legacy(store, pid, uri, lines=500):
     """A replaced source as releases before #186 left it: not current, its chunks kept and flagged."""
     old = store.snapshot(pid, uri, "".join(f"old line {n}\n" for n in range(lines)), "document")
     _write_chunks(store, pid, old["id"], old["content"])
-    with store.transaction() as tx:
-        tx.command("UPDATE sources SET is_current=false,current_key=null WHERE id=:id", {"id": old["id"]})
-        tx.command("UPDATE chunks SET is_current=false WHERE source_id=:id", {"id": old["id"]})
+    with store.transaction():
+        store.update_where("sources", set_fields={"is_current": False}, remove_fields=["current_key"],
+                           where={"id": old["id"]})
+        store.update_where("chunks", set_fields={"is_current": False}, where={"source_id": old["id"]})
     new = store.snapshot(pid, uri, "new text\n", "document")
     _write_chunks(store, pid, new["id"], new["content"])
     return old, new
@@ -84,7 +100,7 @@ def test_an_edited_and_reindexed_file_leaves_no_chunk_of_a_replaced_source(tmp_p
     assert replaced and {row["id"] for row in replaced} == set(before)
     assert stale_chunks(store, pid) == []
     # Every current source still has its chunks; every old version keeps its text and its hash.
-    chunked = {row["source_id"] for row in store.query("SELECT source_id FROM chunks WHERE project_id=:p", {"p": pid})}
+    chunked = {row["source_id"] for row in store.find("chunks", {"project_id": pid}, columns=["source_id"])}
     assert chunked == {row["id"] for row in after.values() if row["is_current"]}
     for row in replaced:
         assert row["content"] == before[row["id"]]["content"]
@@ -98,14 +114,13 @@ def test_a_deleted_file_keeps_its_source_but_not_its_chunks(tmp_path):
     pid = store.add_project("p", root)["id"]
     ingest.index_project(store, pid)
     gone = root / "pkg0" / "long.py"
-    old = store.query("SELECT id,content FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                      {"p": pid, "u": str(gone.resolve())})
+    old = store.find("sources", {"project_id": pid, "uri": str(gone.resolve()), "is_current": True}, columns=["id", "content"])
     assert old, "the fixture file was not indexed under its path"
     gone.unlink()
     ingest.forget_index_signature(store)
     ingest.index_project(store, pid)
     assert stale_chunks(store, pid) == []
-    assert not store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": old[0]["id"]})
+    assert not store.find("chunks", {"source_id": old[0]["id"]}, columns=["id"])
     assert store.get_source(old[0]["id"])["content"] == old[0]["content"]
 
 
@@ -116,8 +131,8 @@ def test_a_replacement_deletes_chunks_and_vectors_in_its_own_transaction(tmp_pat
     old = store.snapshot(pid, "manual://note", "first version of the note\n" * 200, "manual")
     _write_chunks(store, pid, old["id"], old["content"])
     embed_all(store, pid)
-    chunks = store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": old["id"]})
-    assert len(chunks) > 1 and vector_rows(store, [old["id"]]) == 2 * len(chunks)
+    chunks = store.find("chunks", {"source_id": old["id"]}, columns=["id"])
+    assert len(chunks) > 1 and vector_rows(store, [old["id"]]) == vector_copies(store) * len(chunks)
 
     # A replacement that fails after the old rows were dropped leaves them all in place.
     import cairnmind.store as store_module
@@ -131,11 +146,11 @@ def test_a_replacement_deletes_chunks_and_vectors_in_its_own_transaction(tmp_pat
         patch.setattr(store_module, "db_insert_document", failing)
         with pytest.raises(RuntimeError, match="disk is full"):
             store.snapshot(pid, "manual://note", "second version\n", "manual")
-    assert len(store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": old["id"]})) == len(chunks)
+    assert len(store.find("chunks", {"source_id": old["id"]}, columns=["id"])) == len(chunks)
     assert store.get_source(old["id"])["is_current"] is True
 
     new = store.snapshot(pid, "manual://note", "second version\n", "manual")
-    assert not store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": old["id"]})
+    assert not store.find("chunks", {"source_id": old["id"]}, columns=["id"])
     assert vector_rows(store, [old["id"]]) == 0
     kept = store.get_source(old["id"])
     assert kept["is_current"] is False and kept["content"] == old["content"] and kept["sha256"] == old["sha256"]
@@ -149,8 +164,8 @@ def test_no_chunk_is_written_for_a_source_replaced_meanwhile(tmp_path):
     old = store.snapshot(pid, "manual://note", "one\n", "manual")
     store.snapshot(pid, "manual://note", "two\n", "manual")
     assert _write_chunks(store, pid, old["id"], old["content"]) == 0
-    assert not store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": old["id"]})
-    assert not store.query("SELECT id FROM jobs WHERE kind='embed'")
+    assert not store.find("chunks", {"source_id": old["id"]}, columns=["id"])
+    assert not store.find("jobs", {"kind": "embed"}, columns=["id"])
 
 
 def test_the_cleanup_removes_what_older_releases_kept_in_short_resumable_runs(tmp_path):
@@ -160,12 +175,12 @@ def test_the_cleanup_removes_what_older_releases_kept_in_short_resumable_runs(tm
     first, current_first = legacy(store, pid, "file://a.py")
     second, _ = legacy(store, pid, "file://b.py", lines=200)
     # A vector an import left on an old source goes with its chunks.
-    store.command("INSERT INTO embeddings CONTENT :row", {"row": {
+    insert(store, "embeddings", {
         "id": "left-over", "chunk_id": "x", "source_id": second["id"], "project_id": pid, "namespace": "n",
-        "vector": [1.0], "dimension": 1}})
+        "vector": [1.0], "dimension": 1})
     record = store.remember(pid, {"kind": "fact", "content": "cites the old version"}, [first["id"]])
     stale = stale_chunks(store, pid)
-    current = store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": current_first["id"]})
+    current = store.find("chunks", {"source_id": current_first["id"]}, columns=["id"])
     before = sources(store, pid)
     assert len(stale) > 4 and current
     embed_all(store, pid)
@@ -196,8 +211,8 @@ def test_the_cleanup_removes_what_older_releases_kept_in_short_resumable_runs(tm
     assert hits() == found  # search never read them: the same hits in the same order
     # Nothing that is evidence went: every source with its text, the record that cites the old one, current chunks.
     assert sources(store, pid) == before
-    assert store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": current_first["id"]}) == current
-    assert store.query("SELECT id FROM records WHERE id=:id", {"id": record["id"]})
+    assert store.find("chunks", {"source_id": current_first["id"]}, columns=["id"]) == current
+    assert store.find("records", {"id": record["id"]}, columns=["id"])
     again = drop_replaced_chunks(store)
     assert again["complete"] is True and again["removed"] == {"chunks": 0, "embeddings": 0, "vector_rows": 0}
     with pytest.raises(ValueError):
@@ -223,9 +238,9 @@ def test_left_over_vectors_go_in_batches_counted_as_transactions(tmp_path, monke
     pid = store.add_project("p", tmp_path / "repo")["id"]
     old, _ = legacy(store, pid, "file://a.py", lines=3)
     for n in range(5):
-        store.command("INSERT INTO embeddings CONTENT :row", {"row": {
+        insert(store, "embeddings", {
             "id": f"left-over-{n}", "chunk_id": f"x{n}", "source_id": old["id"], "project_id": pid,
-            "namespace": "n", "vector": [1.0], "dimension": 1}})
+            "namespace": "n", "vector": [1.0], "dimension": 1})
     stale = len(stale_chunks(store, pid))
     sizes = []
     real = store.transaction
@@ -314,6 +329,6 @@ def test_an_imported_memory_brings_no_chunk_of_a_replaced_source(origin, tmp_pat
     first, second = origin["first"], origin["second"]
     kept = target.get_source(first["id"])
     assert kept["is_current"] is False and kept["content"] == first["content"] and kept["sha256"] == first["sha256"]
-    assert not target.query("SELECT id FROM chunks WHERE source_id=:s", {"s": first["id"]})
-    assert target.query("SELECT id FROM chunks WHERE source_id=:s", {"s": second["id"]})
+    assert not target.find("chunks", {"source_id": first["id"]}, columns=["id"])
+    assert target.find("chunks", {"source_id": second["id"]}, columns=["id"])
     assert stale_chunks(target, pid) == []

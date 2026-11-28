@@ -18,8 +18,7 @@ from cairnmind.terminal.inspector_api import attach_inspector_routes
 
 def state(store, pid):
     """Everything a read must leave alone: records with versions and times, revisions, sources, edges."""
-    return {table: sorted(json.dumps(row, sort_keys=True, default=str) for row in store.query(
-        f"SELECT * FROM {table} WHERE project_id=:project", {"project": pid}))
+    return {table: sorted(json.dumps(row, sort_keys=True, default=str) for row in store.find(table, {"project_id": pid}))
         for table in ("records", "record_revisions", "sources", "edges", "jobs")}
 
 

@@ -56,7 +56,6 @@ describe('TopStatusBar', () => {
     const handlers = {
       onOpenPalette: vi.fn(),
       onOpenAskDrawer: vi.fn(),
-      onNewDraft: vi.fn(),
       onReindex: vi.fn(),
       onOpenDoctor: vi.fn(),
       onOpenExport: vi.fn(),
@@ -78,11 +77,10 @@ describe('TopStatusBar', () => {
     expect(screen.queryByText('READ-ONLY')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Ask' }));
-    await user.click(screen.getByRole('button', { name: 'Draft' }));
     await user.click(screen.getByRole('button', { name: 'Re-index' }));
 
     expect(handlers.onOpenAskDrawer).toHaveBeenCalledTimes(1);
-    expect(handlers.onNewDraft).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Draft' })).not.toBeInTheDocument();
     expect(handlers.onReindex).toHaveBeenCalledTimes(1);
   });
 
@@ -106,7 +104,6 @@ describe('TopStatusBar', () => {
         reindexing={false}
         onOpenPalette={vi.fn()}
         onOpenAskDrawer={vi.fn()}
-        onNewDraft={vi.fn()}
         onReindex={vi.fn()}
         onOpenDoctor={vi.fn()}
         onOpenExport={vi.fn()}
@@ -114,7 +111,6 @@ describe('TopStatusBar', () => {
     );
 
     expect(screen.getByText('READ-ONLY')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Draft' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Re-index' })).toBeDisabled();
   });
 });

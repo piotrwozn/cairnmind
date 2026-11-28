@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cairnmind.config import Settings
+from cairnmind.scip import scip_consent
 from cairnmind.scip.scip_manager import ScipError, cleanup_temp_index, ensure_indexer, run_indexer
 from cairnmind.scip.scip_proto import (
     CALLABLE_KINDS,
@@ -33,9 +36,10 @@ from cairnmind.scip.scip_registry import (
     detect_project_languages,
     indexers_for_languages,
 )
-from cairnmind.storage.storage_query import col, db_find, db_update_where
+from cairnmind.storage.storage_query import col, db_find, db_update_where, eq
 
 SCIP_ANALYSIS_PREFIX = "scip-v1:"
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 
 
 def is_scip_analysis_version(version: Any) -> bool:
@@ -310,6 +314,138 @@ def _validate_registered_root(store, project_id: str, root: Path) -> Path:
     return resolved
 
 
+def stale_scip_files(store) -> dict[str, int]:
+    """Per project, the files edited since an indexer described them: no SCIP symbols or edges until it runs again."""
+    counts: dict[str, int] = {}
+    for row in db_find(store, "sources", (eq("is_current", True), eq("metadata.scip_stale", True)),
+                       columns=("project_id",)):
+        counts[row["project_id"]] = counts.get(row["project_id"], 0) + 1
+    return counts
+
+
+def _current_sources(store, project_id: str) -> dict[Path, dict[str, Any]]:
+    rows = db_find(
+        store,
+        "sources",
+        {"project_id": project_id, "is_current": True},
+        columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"),
+                 col("metadata.analysis_version", "analysis_version")),
+    )
+    found: dict[Path, dict[str, Any]] = {}
+    for row in rows:
+        raw_path = row.get("path") or row.get("uri")
+        if raw_path:
+            try:
+                found[Path(raw_path).resolve()] = row
+            except OSError:
+                continue
+    return found
+
+
+def _inside(root: Path, relative: str) -> Path:
+    """The resolved path of a repository-relative ``relative``; ValueError when it leaves ``root``."""
+    try:
+        path = (root / PurePosixPath(relative)).resolve()
+        path.relative_to(root)
+    except (OSError, ValueError):
+        raise ValueError(f"The path {relative!r} lies outside the repository.") from None
+    return path
+
+
+def read_manifest(manifest: Path, root: Path) -> dict[Path, str]:
+    """A manifest (JSON list of ``{"path", "sha256"}``: the SHA-256 of each file the index was built from) as
+    resolved path -> hash. A path that leaves ``root`` refuses the whole manifest."""
+    root = Path(root).resolve()
+    with Path(manifest).open("rb") as stream:
+        raw = stream.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("The manifest is too large.")
+    try:
+        rows = json.loads(raw)
+    except ValueError:
+        raise ValueError("The manifest is not JSON.") from None
+    hashes: dict[Path, str] = {}
+    for row in rows if isinstance(rows, list) else [None]:
+        digest = row.get("sha256") if isinstance(row, dict) else None
+        if not (isinstance(row, dict) and isinstance(row.get("path"), str) and isinstance(digest, str)
+                and re.fullmatch(r"[0-9a-f]{64}", digest.lower())):
+            raise ValueError("The manifest must be a list of entries with a path and a SHA-256.")
+        hashes[_inside(root, row["path"])] = digest.lower()
+    return hashes
+
+
+def write_manifest(scip_path: Path, root: Path) -> tuple[Path, int]:
+    """Write the manifest of the files the index at ``scip_path`` names, as hashed in ``root`` now, beside it."""
+    root = Path(root).resolve()
+    rows = []
+    for doc in parse_scip_file(scip_path).documents:
+        try:
+            path = _inside(root, doc.relative_path)
+        except ValueError:
+            continue
+        if path.is_file():  # a document without its file stays unnamed, and is named when imported
+            rows.append({"path": doc.relative_path, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    out = Path(scip_path).with_name(Path(scip_path).name + ".manifest.json")
+    out.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    return out, len(rows)
+
+
+def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[str, Any]],
+                      content_hashes: Mapping[Path, str | None] | None) -> tuple[list[Any], list[dict[str, str]]]:
+    """The documents that describe the stored content, and the others with the reason each is left out."""
+    kept: list[Any] = []
+    skipped: list[dict[str, str]] = []
+    for doc in decoded.documents:
+        try:
+            path = (root / PurePosixPath(doc.relative_path)).resolve()
+        except (OSError, ValueError):
+            kept.append(doc)  # scip_to_file_analyses refuses it
+            continue
+        row = by_path.get(path)
+        if row is not None:
+            reason = _mismatch(doc, path, row, content_hashes)
+        else:  # no stored copy: counted as unmatched, but with hashes given the tree is still checked
+            reason = None if content_hashes is None else _unstored_mismatch(path, content_hashes)
+        if reason:
+            skipped.append({"path": doc.relative_path, "reason": reason})
+        else:
+            kept.append(doc)
+    return kept, skipped
+
+
+def _mismatch(doc: Any, path: Path, row: dict[str, Any], content_hashes: Mapping[Path, str | None] | None) -> str | None:
+    # By the file's own extension: the language an untrusted index declares for it decides nothing.
+    if EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) not in LANGUAGE_TO_INDEXER:
+        return "not a source file of a SCIP language"
+    if content_hashes is not None:
+        if path not in content_hashes:
+            return "no hash was given for the file"
+        if content_hashes[path] != row.get("sha256"):
+            return "the file differs from what the indexer read"
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return "the file is absent or cannot be read"
+    if hashlib.sha256(raw).hexdigest() != row.get("sha256"):
+        return "the file on disk is not the stored copy"
+    last = max((max(o.start_line, o.end_line, o.enclosing_end_line or 0) for o in doc.occurrences), default=0)
+    if last >= raw.count(b"\n") + 1:
+        return "the index names lines the file does not have"
+    return None
+
+
+def _unstored_mismatch(path: Path, content_hashes: Mapping[Path, str | None]) -> str | None:
+    if path not in content_hashes:
+        return "no hash was given for the file"
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return "the file is absent or cannot be read"
+    if hashlib.sha256(raw).hexdigest() != content_hashes[path]:
+        return "the file differs from what the indexer read"
+    return None
+
+
 def apply_scip_index(
     store,
     project_id: str,
@@ -318,9 +454,22 @@ def apply_scip_index(
     *,
     indexer: str = "",
     version: str = "",
+    content_hashes: Mapping[Path, str | None] | None = None,
+    stated_by_person: bool = False,
 ) -> dict[str, Any]:
-    """Decode ``scip_path``, persist SCIP analyses on matching project sources, and rebuild the graph."""
+    """Decode ``scip_path``, persist SCIP analyses on matching project sources, and rebuild the graph.
+
+    A document is attached only to a source it describes: ``content_hashes`` (path -> SHA-256 of the file when the
+    indexer started, given by a run Cairnmind made itself) and the file on disk must both equal the stored copy,
+    and no line it names may lie beyond the file. The others are left out and listed in ``skipped``. An index
+    imported from elsewhere carries its hashes in a manifest (``content_hashes``); without one only the person's
+    statement that the index matches the tree (``stated_by_person``) lets it in, and it is recorded in the result.
+    Only the command line sets that flag: the service, MCP and agents never reach it."""
     from cairnmind.scip.ingest import forget_index_signature, index_project
+
+    if content_hashes is None and not stated_by_person:
+        raise ValueError("An index is imported only with a manifest of the hashes of its files or the person's "
+                         "statement that it matches the current tree.")
 
     project = store.resolve_project(project_id)
     pid = project["id"]
@@ -329,39 +478,16 @@ def apply_scip_index(
     decoded = parse_scip_file(scip_path)
     tool_name = indexer or decoded.metadata.tool_info.name or "imported"
     tool_version = version or decoded.metadata.tool_info.version or "external"
-    analyses = scip_to_file_analyses(decoded, resolved_root, indexer=tool_name, version=tool_version)
 
     # Ensure source rows exist before attaching SCIP analyses.
-    source_cols = (
-        "id",
-        "uri",
-        "kind",
-        col("metadata.path", "path"),
-        col("metadata.analysis_version", "analysis_version"),
-    )
-    existing_rows = db_find(
-        store,
-        "sources",
-        {"project_id": pid, "is_current": True},
-        columns=source_cols,
-    )
-    if not existing_rows:
+    by_resolved_path = _current_sources(store, pid)
+    if not by_resolved_path:
         index_project(store, pid)
-        existing_rows = db_find(
-            store,
-            "sources",
-            {"project_id": pid, "is_current": True},
-            columns=source_cols,
-        )
-
-    by_resolved_path: dict[Path, dict[str, Any]] = {}
-    for row in existing_rows:
-        raw_path = row.get("path") or row.get("uri")
-        if raw_path:
-            try:
-                by_resolved_path[Path(raw_path).resolve()] = row
-            except OSError:
-                continue
+        by_resolved_path = _current_sources(store, pid)
+    kept_documents, skipped = _screen_documents(decoded, resolved_root, by_resolved_path, content_hashes)
+    analyses = scip_to_file_analyses(
+        ScipIndex(metadata=decoded.metadata, documents=kept_documents, external_symbols=decoded.external_symbols),
+        resolved_root, indexer=tool_name, version=tool_version)
 
     updated = 0
     unchanged = 0
@@ -390,6 +516,7 @@ def apply_scip_index(
                 "metadata.analysis": analysis,
                 "metadata.analysis_version": scip_ver,
                 "metadata.language": analysis["language"],
+                "metadata.scip_stale": False,
             },
             where={"id": row["id"]},
         )
@@ -406,6 +533,10 @@ def apply_scip_index(
         "files_updated": updated,
         "files_unchanged": unchanged,
         "files_unmatched": unmatched,
+        "files_skipped": len(skipped),
+        "skipped": skipped[:20],
+        "skipped_not_listed": max(0, len(skipped) - 20),
+        "tree_match": "hashes" if content_hashes is not None else "stated by the person",
         "symbols": symbols_total,
         "calls": calls_total,
         "references": refs_total,
@@ -425,8 +556,12 @@ def index_project_scip(
     languages: list[str] | None = None,
     worktree: Path | str | None = None,
     allow_download: bool = True,
+    background: bool = False,
 ) -> dict[str, Any]:
-    """Detect supported SCIP languages in a project, download/run indexers, and ingest into ArcadeDB."""
+    """Detect supported SCIP languages in a project, download/run indexers, and ingest into ArcadeDB.
+
+    ``background`` is the service worker: it installs nothing and runs only the indexers (exact version) the
+    person enabled the project for with `cairnmind scip enable`."""
     project = store.resolve_project(project_id)
     pid = project["id"]
     root = _validate_registered_root(store, pid, Path(worktree) if worktree else Path(project["root"]))
@@ -447,8 +582,13 @@ def index_project_scip(
 
     for indexer_id in indexer_ids:
         spec = INDEXERS[indexer_id]
+        if background and not scip_consent.covers(settings, pid, indexer_id):
+            results.append({"indexer": indexer_id, "version": spec.version, "status": "not_enabled",
+                            "detail": "Not run in the background: `cairnmind scip enable` was not confirmed for this "
+                                      "indexer and version."})
+            continue
         try:
-            installed = ensure_indexer(settings, indexer_id, allow_download=allow_download)
+            installed = ensure_indexer(settings, indexer_id, allow_download=allow_download and not background)
         except Exception as exc:
             errors.append(f"{indexer_id}: {exc}")
             results.append(
@@ -470,9 +610,14 @@ def index_project_scip(
 
         scip_file: Path | None = None
         try:
+            from cairnmind.scip.ingest import index_project_if_changed
+
+            # The stored copies are brought up to the disk first: what the indexer reads is then what they hold.
+            index_project_if_changed(store, pid)
+            before = {path: row.get("sha256") for path, row in _current_sources(store, pid).items()}
             scip_file = run_indexer(settings, indexer_id, root, installed=installed)
             applied = apply_scip_index(
-                store, pid, root, scip_file, indexer=indexer_id, version=spec.version
+                store, pid, root, scip_file, indexer=indexer_id, version=spec.version, content_hashes=before
             )
             results.append({"indexer": indexer_id, "version": spec.version, "status": "indexed", **applied})
         except (ScipError, ValueError, OSError) as exc:
@@ -502,13 +647,15 @@ def enqueue_project_scip(
     *,
     dedupe_suffix: str = "initial",
 ) -> dict[str, Any]:
-    """Detect SCIP languages and enqueue a non-blocking ``scip_index`` job when ``scip_mode == 'auto'``."""
+    """Detect SCIP languages and enqueue a non-blocking ``scip_index`` job, only for a project that a person enabled."""
+    if settings.scip_mode == "off" or not scip_consent.allowed(settings, project_id):
+        return {"mode": settings.scip_mode, "detected_languages": [], "queued": False, "job_id": None}
     detected = detect_project_languages(root)
     langs = [item["language"] for item in detected]
     if settings.scip_languages:
         allowed = {str(lang).strip().lower() for lang in settings.scip_languages}
         langs = [lang for lang in langs if lang in allowed]
-    if settings.scip_mode != "auto" or not langs:
+    if not langs:
         return {
             "mode": settings.scip_mode,
             "detected_languages": langs,

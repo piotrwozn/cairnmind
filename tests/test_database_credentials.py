@@ -17,6 +17,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.agents.agent_journal import AgentJournal
 from cairnmind.config import Settings
@@ -291,7 +292,7 @@ def test_every_other_link_is_refused_with_a_message_naming_the_rule(tmp_path, sh
 
 def test_a_mounted_secret_of_another_user_is_refused(tmp_path, monkeypatch):
     named = mounted_secret(tmp_path / "secret")
-    monkeypatch.setattr(os, "getuid", lambda: os.stat(named).st_uid + 1)
+    own_module(monkeypatch, "cairnmind.pal.private_files", "os", getuid=lambda: os.stat(named).st_uid + 1)
     assert "of this user" in refused_secret(tmp_path, named)
 
 
@@ -331,7 +332,7 @@ def test_a_file_that_becomes_a_link_before_it_is_opened_is_refused_with_the_link
     def lstat(path, *args, **kwargs):  # the check sees the regular file it was before the swap
         return regular if str(path) == str(named) else real_lstat(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "lstat", lstat)
+    own_module(monkeypatch, "cairnmind.storage.database_credentials", "os", lstat=lstat)
     assert "a link is followed only as Kubernetes mounts a secret" in refused_secret(tmp_path, named)
 
 

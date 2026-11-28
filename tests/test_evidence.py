@@ -49,8 +49,7 @@ def workspace(tmp_path):
 
 
 def file_source(store, project, path):
-    rows = store.query("SELECT FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                       {"project": project["id"], "uri": str(path)})
+    rows = store.find("sources", {"project_id": project["id"], "uri": str(path), "is_current": True})
     assert len(rows) == 1
     return rows[0]
 
@@ -69,8 +68,13 @@ def verdict(state, survives=None, *, current=0, replaced=0, gone=0, unverified=0
 
 
 def state(store, project, record):
-    row = store.query("SELECT FROM records WHERE id=:id", {"id": record["id"]})[0]
+    row = store.find("records", {"id": record["id"]})[0]
     return evidence_states(store, project["id"], [row])[record["id"]]
+
+
+def insert(store, collection, row):
+    with store.transaction() as tx:
+        tx.insert_document(collection, row)
 
 
 def normalized_export(store):
@@ -183,7 +187,7 @@ def test_a_review_note_does_not_anchor_a_record(workspace):
 def test_a_missing_source_row_counts_as_gone(workspace):
     store, project, root = workspace
     record = decision(store, project, root)
-    store.command("DELETE FROM sources WHERE id=:id", {"id": record["source_ids"][0]})
+    store.delete_where("sources", {"id": record["source_ids"][0]})
     assert state(store, project, record) == verdict("orphaned", gone=1)
 
 
@@ -191,9 +195,9 @@ def imported(store, project, origin, name, content):
     path = origin / name
     source = store.snapshot(project["id"], str(path), content, "code",
                             {"root": str(origin), "path": str(path), "relative_path": name})
-    store.command("UPDATE sources SET is_current=false,current_key=null WHERE id=:id", {"id": source["id"]})
-    store.command("INSERT INTO memory_imports CONTENT :row", {"row": {
-        "id": str(uuid4()), "project_id": project["id"], "source_ids": [source["id"]]}})
+    store.update_where("sources", set_fields={"is_current": False}, remove_fields=["current_key"],
+                       where={"id": source["id"]})
+    insert(store, "memory_imports", {"id": str(uuid4()), "project_id": project["id"], "source_ids": [source["id"]]})
     return source
 
 
@@ -202,8 +206,8 @@ def test_imported_file_evidence_is_unverified_until_local_files_are_indexed(tmp_
     store = Store(tmp_path / "memory")
     project = store.add_project("imported", root)
     origin = tmp_path / "foreign-host"
-    store.command("INSERT INTO memory_bindings CONTENT :row", {"row": {
-        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(origin), "local_root": str(root)}})
+    insert(store, "memory_bindings", {
+        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(origin), "local_root": str(root)})
     same = imported(store, project, origin, "errors.py", ORIGINAL)
     changed = imported(store, project, origin, "app.py", "VALUE = 0\n")
     absent = imported(store, project, origin, "removed.py", "GONE = True\n")
@@ -223,8 +227,8 @@ def test_a_local_snapshot_is_not_judged_by_another_worktree_through_a_binding(wo
     store, project, root = workspace
     second = repository(tmp_path / "second")
     store.add_project_root(project["id"], second)
-    store.command("INSERT INTO memory_bindings CONTENT :row", {"row": {
-        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(root), "local_root": str(second)}})
+    insert(store, "memory_bindings", {
+        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(root), "local_root": str(second)})
     (second / "errors.py").write_text("# different in the second worktree\n")
     index_project(store, project["id"])
     record = decision(store, project, root)
@@ -254,8 +258,12 @@ def test_reading_the_state_stores_nothing_and_needs_a_fixed_number_of_queries(wo
     before = normalized_export(store)
     rows = store.list_records(project["id"])
     queries, bodies = [], []
-    original_query, original_source = store.query, store.get_source
-    monkeypatch.setattr(store, "query", lambda *a, **k: queries.append(a[0]) or original_query(*a, **k))
+    original_source = store.get_source
+
+    def counted(read):
+        return lambda *a, **k: queries.append(a[0]) or read(*a, **k)
+    for name in ("find", "find_one", "count"):  # the structured reads: one database request each, on either backend
+        monkeypatch.setattr(store, name, counted(getattr(store, name)))
     monkeypatch.setattr(store, "get_source", lambda *a, **k: bodies.append(a[0]) or original_source(*a, **k))
     found = unanchored(store, project["id"], rows)
     assert [row["evidence_state"] for row in found] == ["orphaned"] * 12 + ["evidence_replaced"] * 12

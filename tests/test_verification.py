@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.memory.verification import (
@@ -23,6 +24,7 @@ from cairnmind.memory.verification import (
     validate_completion,
     verification_status,
 )
+from cairnmind.pal import process_control
 from cairnmind.store import Store
 
 
@@ -436,8 +438,8 @@ def test_forget_after_last_output_source_cannot_resurrect_orphan_run(workspace, 
     assert run["outcome"] == "cancelled" and not run["passed"] and not run["recorded"]
     assert run["source_ids"] == {} and run["profile_source_id"] is None
     assert "Project removed" in run["error"]
-    assert store.query("SELECT FROM check_runs") == []
-    assert store.query("SELECT FROM sources") == []
+    assert store.find("check_runs") == []
+    assert store.find("sources") == []
     assert not (settings.data_dir / "checks" / run["id"]).exists()
     assert (root / "app.py").read_text() == "value = 1\n"
     payload = Store._validated_backup(store.backup(tmp_path / "after-forget.devbrain.json.gz"))
@@ -463,7 +465,7 @@ def test_final_insert_rejects_foreign_task_and_source_references(workspace, tmp_
     from cairnmind.memory.verification import _insert_run
     with pytest.raises(ValueError, match="Task removed|Source removed"):
         _insert_run(store, invalid)
-    assert store.query("SELECT id FROM check_runs") == [{"id": run["id"]}]
+    assert store.find("check_runs", columns=["id"]) == [{"id": run["id"]}]
     Store._validated_backup(store.backup(tmp_path / "still-valid.devbrain.json.gz"))
 
 
@@ -491,11 +493,14 @@ def test_deleted_project_recovery_cleans_own_logs_without_killing_or_deleting_us
     user_file.write_text("preserve user files")
     store.forget_project(project["id"])
 
-    def no_arbitrary_kill(*args):
+    def no_arbitrary_kill(*args, **kwargs):
         raise AssertionError("deleted-project recovery must not signal arbitrary PIDs")
 
-    monkeypatch.setattr(verification.os, "killpg", no_arbitrary_kill, raising=False)
-    monkeypatch.setattr(verification, "terminate_pid", no_arbitrary_kill, raising=False)
+    # Every way a kill can leave the module: the name recovery calls (`terminate_group`, which on Windows ends in
+    # process_control.terminate_pid) as well as the POSIX signal. Both names exist, so a patch here is never inert.
+    own_module(monkeypatch, verification, "os", killpg=no_arbitrary_kill)
+    monkeypatch.setattr(verification, "terminate_group", no_arbitrary_kill)
+    monkeypatch.setattr(process_control, "terminate_pid", no_arbitrary_kill)
     recovered = recover_interrupted_runs(store, settings)
     assert len(recovered) == 1 and recovered[0]["outcome"] == "cancelled"
     assert not recovered[0]["passed"] and not recovered[0]["recorded"]
@@ -505,6 +510,6 @@ def test_deleted_project_recovery_cleans_own_logs_without_killing_or_deleting_us
     assert not (active_path.parent / "stderr").exists()
     assert user_file.read_text() == "preserve user files"
     assert (root / "app.py").read_text() == "value = 1\n"
-    assert store.query("SELECT FROM check_runs") == []
+    assert store.find("check_runs") == []
     assert recover_interrupted_runs(store, settings) == []
     Store._validated_backup(store.backup(tmp_path / "after-recovery.devbrain.json.gz"))

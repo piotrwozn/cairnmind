@@ -4,12 +4,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sys
 import time
 from copy import deepcopy
 from pathlib import Path
 
 import httpx
 import pytest
+from conftest import absolute
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -538,7 +540,7 @@ def test_only_the_person_route_writes_mcp_servers(cockpit):
     """The settings route needs the cookie, the exact Origin and the CSRF token; the service bearer is not one (#126)."""
     from cairnmind.terminal.cockpit_state import CockpitState
     settings, app, client, runtime, project, requests, _ = cockpit
-    body = {"project_mcp_servers": {project["id"]: [{"id": "tracker", "command": "/usr/bin/env",
+    body = {"project_mcp_servers": {project["id"]: [{"id": "tracker", "command": sys.executable,
                                                      "args": ["tracker-mcp"], "env": {}}]}}
     state = CockpitState(settings)
     bearer = {"Authorization": "Bearer " + settings.token}
@@ -551,6 +553,6 @@ def test_only_the_person_route_writes_mcp_servers(cockpit):
     assert state.load()["project_mcp_servers"] == {}
     assert client.put("/api/settings", json=body, headers=headers).status_code == 200
     assert state.load()["project_mcp_servers"] == body["project_mcp_servers"]
-    refused = {"project_mcp_servers": {project["id"]: [{"id": "x", "command": "/bin/x", "env": {"API_KEY": "k"}}]}}
+    refused = {"project_mcp_servers": {project["id"]: [{"id": "x", "command": absolute("/bin/x"), "env": {"API_KEY": "k"}}]}}
     assert client.put("/api/settings", json=refused, headers=headers).status_code >= 400
     assert state.load()["project_mcp_servers"] == body["project_mcp_servers"]

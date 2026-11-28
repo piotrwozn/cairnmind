@@ -29,10 +29,8 @@ No model, Ollama or coding client is used. Exit status 0 only when steps 1 to 7 
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import socket
@@ -40,6 +38,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFESTS = ROOT / "deploy" / "kubernetes"

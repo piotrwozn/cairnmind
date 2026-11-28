@@ -7,6 +7,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import agent_tools
 from cairnmind.config import Settings
@@ -57,7 +58,8 @@ def test_verification_entries_manifest_profiles_and_stop_group_edges(tmp_path, m
 
     # require_git_tree: check-ignore returncode 2 raises ValueError
     monkeypatch.setattr(ver, "_git", lambda r, *args: str(tmp_path).encode())
-    monkeypatch.setattr(ver.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=2, stdout=b"", stderr=b""))
+    own_module(monkeypatch, "cairnmind.memory.git_worktree", "subprocess",
+               run=lambda *a, **k: SimpleNamespace(returncode=2, stdout=b"", stderr=b""))
     with pytest.raises(ValueError, match="Cannot inspect Git worktree"):
         ver.require_git_tree(root)
     monkeypatch.undo()
@@ -179,6 +181,6 @@ async def test_agent_tools_walk_search_and_terminate_edges(tmp_path, monkeypatch
     monkeypatch.setattr(agent_tools, "recorded", lambda pid, birth: False)
     assert await agent_tools.ToolExecutor._signal_group(123, proc, None) is True
     monkeypatch.setattr(agent_tools, "recorded", lambda pid, birth: True)
-    monkeypatch.setattr(agent_tools.os, "killpg", lambda pgid, sig: (_ for _ in ()).throw(ProcessLookupError()), raising=False)
-    monkeypatch.setattr(agent_tools.signal, "SIGKILL", 9, raising=False)
+    own_module(monkeypatch, agent_tools, "os", killpg=lambda pgid, sig: (_ for _ in ()).throw(ProcessLookupError()))
+    own_module(monkeypatch, agent_tools, "signal", SIGKILL=9)
     assert await agent_tools.ToolExecutor._signal_group(123, proc, None) is True

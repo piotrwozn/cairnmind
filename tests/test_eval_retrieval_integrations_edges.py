@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import evaluation, retrieval
 from cairnmind.config import Settings
@@ -151,8 +152,8 @@ def test_retrieval_and_integrations_edge_branches(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("cairnmind.storage.engine.resolve_java", lambda s: (_ for _ in ()).throw(ArcadeError("no java")))
     monkeypatch.setattr("cairnmind.storage.engine.managed_java_executable", lambda s: None)
-    monkeypatch.setattr("cairnmind.memory.integrations.shutil.which", lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
-    monkeypatch.setattr("cairnmind.memory.integrations.subprocess.run", lambda *a, **k: (_ for _ in ()).throw(OSError("exec err")))
+    own_module(monkeypatch, "cairnmind.memory.integrations", "shutil", which=lambda name: "/usr/bin/nvidia-smi" if name == "nvidia-smi" else None)
+    own_module(monkeypatch, "cairnmind.memory.integrations", "subprocess", run=lambda *a, **k: (_ for _ in ()).throw(OSError("exec err")))
 
     def handler(req: httpx.Request) -> httpx.Response:
         if req.url.path.endswith("/api/tags"):

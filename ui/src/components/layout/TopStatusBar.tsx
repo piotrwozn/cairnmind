@@ -2,7 +2,6 @@ import {
   Activity,
   Cpu,
   Download,
-  FilePlus2,
   FolderGit2,
   GitBranch,
   Lock,
@@ -26,7 +25,6 @@ interface TopStatusBarProps {
   reindexing: boolean;
   onOpenPalette: () => void;
   onOpenAskDrawer: () => void;
-  onNewDraft: () => void;
   onReindex: () => void;
   onOpenDoctor: () => void;
   onOpenExport: () => void;
@@ -39,7 +37,6 @@ export function TopStatusBar({
   reindexing,
   onOpenPalette,
   onOpenAskDrawer,
-  onNewDraft,
   onReindex,
   onOpenDoctor,
   onOpenExport,
@@ -121,21 +118,6 @@ export function TopStatusBar({
           >
             <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span className="hidden sm:inline">Ask</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!writable}
-            onClick={onNewDraft}
-            title={
-              writable
-                ? 'New Draft Plan (Jira / planning without execution)'
-                : readOnlyReason || 'Read-only mode: creating drafts is disabled'
-            }
-            className="flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <FilePlus2 className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
-            <span className="hidden md:inline">Draft</span>
           </button>
 
           <button

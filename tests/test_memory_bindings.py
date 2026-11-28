@@ -42,15 +42,17 @@ def workspace(tmp_path):
 
 
 def binding(store, project, origin, local):
-    store.command("INSERT INTO memory_bindings CONTENT :row", {"row": {
-        "id": str(uuid4()), "project_id": project["id"], "origin_root": str(origin), "local_root": str(local),
-    }})
+    with store.transaction() as tx:
+        tx.insert_document("memory_bindings", {
+            "id": str(uuid4()), "project_id": project["id"], "origin_root": str(origin), "local_root": str(local),
+        })
 
 
 def receipt(store, project, *sources):
-    store.command("INSERT INTO memory_imports CONTENT :row", {"row": {
-        "id": str(uuid4()), "project_id": project["id"], "source_ids": [source["id"] for source in sources],
-    }})
+    with store.transaction() as tx:
+        tx.insert_document("memory_imports", {
+            "id": str(uuid4()), "project_id": project["id"], "source_ids": [source["id"] for source in sources],
+        })
 
 
 def test_reserved_path_is_narrow_and_lexical(tmp_path):
@@ -111,8 +113,7 @@ def test_reserved_snapshot_is_not_ingested_or_refreshed(workspace):
     visible.write_text("Ordinary project notes")
     indexed = index_project(store, project["id"])
     assert indexed["files"] == 2
-    paths = {row["uri"] for row in store.query("SELECT uri FROM sources WHERE project_id=:project",
-                                                {"project": project["id"]})}
+    paths = {row["uri"] for row in store.find("sources", {"project_id": project["id"]}, columns=["uri"])}
     assert str(visible) in paths
     assert str(folder / "archive.md") not in paths
     source = store.snapshot(project["id"], str(folder / "archive.md"), "saved content", "document",
@@ -165,7 +166,7 @@ def test_imported_file_is_historical_until_local_index(workspace, tmp_path, monk
     source_path = origin / "app.py"
     source = store.snapshot(project["id"], str(source_path), "foreign archived code", "code",
                             {"root": str(origin), "path": str(source_path), "relative_path": "app.py"})
-    store.command("UPDATE sources SET is_current=false,current_key=null WHERE id=:id", {"id": source["id"]})
+    store.update_where("sources", set_fields={"is_current": False}, remove_fields=["current_key"], where={"id": source["id"]})
     binding(store, project, origin, root)
     receipt(store, project, source)
     original_read = Path.read_bytes
@@ -207,9 +208,9 @@ def test_imported_check_is_historical_even_with_matching_code(workspace, same_pa
     }}, [source["id"]])
     foreign = run_check(store, store.settings, project["id"], "unit", task["id"])
     assert foreign["passed"]
-    store.command("UPDATE check_runs SET origin='portable_import',worktree=:root WHERE id=:id", {
-        "root": str(root if same_path else root.parent / "other-computer"), "id": foreign["id"],
-    })
+    store.update_where("check_runs", set_fields={
+        "origin": "portable_import", "worktree": str(root if same_path else root.parent / "other-computer"),
+    }, where={"id": foreign["id"]})
     historical = verification_status(store, task)
     assert historical["status"] == "reported"
     assert "historical" in historical["reasons"][0]
@@ -229,8 +230,7 @@ def test_return_import_preserves_original_local_file_authority(workspace, tmp_pa
     git(root, "add", ".")
     git(root, "commit", "-qm", "portable check")
     index_project(store, project["id"])
-    original = store.query("SELECT FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                           {"project": project["id"], "uri": str(root / "app.py")})[0]
+    original = store.find("sources", {"project_id": project["id"], "uri": str(root / "app.py"), "is_current": True})[0]
     evidence = store.snapshot(project["id"], "manual://original-task", "Verify this checkout", "manual")
     task = store.remember(project["id"], {"kind": "task", "content": "Verify this checkout", "metadata": {
         "requires_test": True, "required_profiles": ["unit"],

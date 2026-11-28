@@ -23,6 +23,7 @@ from rich.cells import cell_len
 from cairnmind.cli_cmds.first_start import workspace_refusal
 from cairnmind.config import SESSION_NAMES, Settings, drop_env
 from cairnmind.pal import platform_hints
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.runtime_sockets import (
     MAX_SOCKET_PATH,
@@ -272,7 +273,7 @@ class WorkspaceManager:
         _private_directory(self.socket_directory)
         if len(os.fsencode(self.socket)) > MAX_SOCKET_PATH:
             raise ValueError("The workspace socket path is too long.")
-        if self.config.is_symlink():
+        if is_link(self.config):
             raise ValueError("The workspace configuration must not be a link.")
         if not self.config.exists():
             fd = os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -527,7 +528,7 @@ class WorkspaceManager:
     def _supervisor_info(self):
         path = self.directory / "supervisor.json"
         with suppress(OSError, ValueError, KeyError):
-            if path.is_symlink():
+            if is_link(path):
                 return None
             info = json.loads(path.read_text(encoding="utf-8"))
             if (info.get("workspace_id") == self.workspace_id and info.get("birth")

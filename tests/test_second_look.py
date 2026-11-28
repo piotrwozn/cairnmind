@@ -102,10 +102,11 @@ async def test_overlapping_chunks_of_a_file_are_read_whole_once(workspace):  # n
     lines = long_chunk().split("\n")
     source = store.snapshot(project["id"], "notes://kiln", "\n".join(lines), "document")
     for start in (0, 1, 2):  # three chunks of one file, each starting one line later
-        store.command("INSERT INTO chunks CONTENT :doc", {"doc": {
+        with store.transaction() as tx:
+            tx.insert_document("chunks", {
             "id": str(uuid4()), "project_id": project["id"], "source_id": source["id"],
             "text": "\n".join(lines[start:]), "line_start": start + 1, "line_end": len(lines),
-            "metadata": {}, "is_current": True}})
+            "metadata": {}, "is_current": True})
     model = FakeOllama([UNKNOWN, UNKNOWN, final(source["id"], ANSWER, "384 g.")])
     result = await KnowledgeAgent(store, settings, model).ask(project["id"], QUESTION)
     assert result["status"] == "complete"

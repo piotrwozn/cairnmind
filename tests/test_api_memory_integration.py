@@ -114,15 +114,15 @@ async def test_actual_ack_file_edit_refresh_checkpoint_and_native_handoff(tmp_pa
            'session_id': sid, 'client': 'api'}
     engine = AgentEngine(store.settings, run, profile, key='FIXTURE_KEY', provider=adapter, memory=memory)
     try:
-        assert not store.query('SELECT FROM resume_acks')
+        assert not store.find("resume_acks")
         result = await engine.turn('Change VALUE to 2 and leave the review checkpoint.')
         assert result['status'] == 'completed', result
         assert (root / 'app.py').read_text() == 'VALUE = 2\n'
         assert len(calls) == 8
         assert len(observed_packets) == 2
         assert observed_packets[0]['code']['fingerprint'] != observed_packets[1]['code']['fingerprint']
-        assert len(store.query('SELECT FROM resume_acks WHERE session_id=:id', {'id': sid})) == 2
-        sources = store.query("SELECT FROM sources WHERE project_id=:id AND kind='agent_transcript'", {'id': project['id']})
+        assert len(store.find("resume_acks", {"session_id": sid})) == 2
+        sources = store.find("sources", {"project_id": project['id'], "kind": "agent_transcript"})
         assert sources
         assert all('FIXTURE_KEY' not in row['content'] for row in sources)
         restored = manager.prepare(project['id'], 'claude', str(root), timeout=0)

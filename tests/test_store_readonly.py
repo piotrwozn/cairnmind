@@ -5,6 +5,7 @@ import re
 import socket
 
 import pytest
+from conftest import own_package
 
 from cairnmind.cli import READ_KINDS
 from cairnmind.config import Settings
@@ -22,7 +23,7 @@ def forbid_starting(monkeypatch):
         pytest.fail("Opening the store for reading started the engine or a process")
     monkeypatch.setattr("cairnmind.storage.engine.start_engine", forbidden)
     monkeypatch.setattr("cairnmind.storage.engine.ensure_engine", forbidden)
-    monkeypatch.setattr("subprocess.Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
 
 
 def record_requests(monkeypatch):

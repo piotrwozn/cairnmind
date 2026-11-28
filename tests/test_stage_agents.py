@@ -148,7 +148,7 @@ def agent_session(stack, decision):
     assert (run["client"], run["slot_id"], run["profile_id"]) == (decision["client"], decision["slot_id"], profile["id"])
     # Starting prepared a packet and nothing else: no ACK, no task or plan change.
     assert sessions.status(sid)["acknowledged"] is False
-    assert store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": sid}) == []
+    assert store.find("resume_acks", {"session_id": sid}) == []
     assert plans.get(project["id"], stack["saved"]["plan"]["id"]) == before
     # The run is bounded by the profile's own limits, as when it is started by hand.
     configured = stack["runner"].agent_configuration(run["id"], run["generation"])["profile"]
@@ -196,7 +196,7 @@ def agent_session(stack, decision):
             await engine.close()
     result = asyncio.run(work())
     assert result["status"] == "completed", result
-    acks = store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": sid})
+    acks = store.find("resume_acks", {"session_id": sid})
     assert len(acks) == 1 and acks[0]["readback"] == seen["readback"]
     if not implementing:
         sessions.require_ack(sid)
@@ -248,7 +248,7 @@ def test_an_api_stage_without_a_usable_credential_says_so_and_starts_nothing(sta
         stack["environment"]["FIXTURE_STAGE_KEY"] = value  # Set, but text the launcher refuses.
     CockpitState(stack["settings"]).update({"profiles": PROFILES, "project_slots": {project["id"]: SLOTS},
                                             "project_stages": {project["id"]: {"implement": chosen("cloud")}}})
-    sessions_before = stack["store"].query("SELECT FROM sessions")
+    sessions_before = stack["store"].find("sessions")
     decision = route(stack)
     assert (decision["action"], decision["problem"], decision["slot_id"]) == ("none", problem, "cloud")
     assert value is None or value not in json.dumps(decision)
@@ -260,4 +260,4 @@ def test_an_api_stage_without_a_usable_credential_says_so_and_starts_nothing(sta
     # The launcher agrees and names the same problem, so Start work can say what to do (#243).
     assert started["runs"] == [] and [e["code"] for e in started["errors"]] == [problem]
     assert value is None or value not in json.dumps(started)
-    assert stack["spawned"] == [] and stack["store"].query("SELECT FROM sessions") == sessions_before
+    assert stack["spawned"] == [] and stack["store"].find("sessions") == sessions_before

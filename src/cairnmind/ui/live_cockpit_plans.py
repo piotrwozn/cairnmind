@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import re
-from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -14,12 +13,10 @@ from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
     db_find,
-    db_find_one,
-    db_insert_document,
-    db_update_where,
     desc,
 )
 from cairnmind.ui.schemas import (
+    TASK_OF_A_PLAN_REFUSED,
     CloneVersionRequest,
     CreateFactRequest,
     CreatePlanRequest,
@@ -30,6 +27,7 @@ from cairnmind.ui.schemas import (
     classify_record_origin,
     compute_snapshot_diff,
     make_origin,
+    person_act_refused,
     safe_file_fingerprint,
     utc_now,
 )
@@ -131,356 +129,130 @@ class _LivePlansMixin:
         return out
 
     def create_plan(self, req: CreatePlanRequest, project_arg: str | None = None) -> dict[str, Any]:
-        self._require_writable()
-        proj = self._resolve_project(project_arg)
-        pid = proj["id"]
-        root_path = Path(proj["root"]).expanduser().resolve()
-        now = utc_now()
-        plan_id = f"plan-{req.status}-{uuid4().hex[:8]}"
-        linked = list(dict.fromkeys([f.strip() for f in req.linked_files if f.strip()]))
-        fps: dict[str, str] = {}
-        for path in linked:
-            ok, sha = safe_file_fingerprint(root_path, path)
-            if ok and sha:
-                fps[path] = sha
-        steps = [s.model_dump() for s in req.steps]
-        doc = {
-            "id": plan_id,
-            "project_id": pid,
-            "title": req.title.strip(),
-            "goal": req.goal.strip(),
-            "status": req.status,
-            "version": 1,
-            "constraints": [c.strip() for c in req.constraints if c.strip()],
-            "step_ids": [],
-            "source_ids": [],
-            "metadata": {
-                "origin": "ui_human",
-                "status": req.status,
-                "external_ref": req.external_ref.strip() if req.external_ref else None,
-                "linked_files": linked,
-                "file_fingerprints": fps,
-                "steps": steps,
-            },
-            "created_at": now,
-            "updated_at": now,
-        }
-        with self.store.transaction() as tx:
-            db_insert_document(tx, "plans", doc)
-            try:
-                db_insert_document(tx, "plan_revisions", {
-                    "id": f"{plan_id}:1",
-                    "project_id": pid,
-                    "plan_id": plan_id,
-                    "version": 1,
-                    "reason": "draft_created" if req.status == "draft" else "plan_created",
-                    "snapshot": {"plan": doc, "tasks": []},
-                    "recorded_at": now,
-                })
-            except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError) as exc:
-                log.debug("Optional plan_revisions insert skipped for %s: %s", plan_id, exc)
-        rev = self._state_rev(pid)
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "plan_created", "plan_id": plan_id})
-        plan_out = {
-            "id": plan_id,
-            "title": doc["title"],
-            "goal": doc["goal"],
-            "status": req.status,
-            "version": 1,
-            "external_ref": doc["metadata"]["external_ref"],
-            "constraints": doc["constraints"],
-            "linked_files": linked,
-            "file_fingerprints": fps,
-            "steps": steps,
-            "origin": make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui"),
-            "created_at": now,
-            "updated_at": now,
-        }
-        return {"ok": True, "plan": plan_out, "state_rev": rev}
+        raise person_act_refused()
 
     def update_plan(self, plan_id: str, req: UpdatePlanRequest, project_arg: str | None = None) -> dict[str, Any]:
-        self._require_writable()
-        proj = self._resolve_project(project_arg)
-        pid = proj["id"]
-        root_path = Path(proj["root"]).expanduser().resolve()
-        current = db_find_one(self.store, "plans", {"id": plan_id, "project_id": pid})
-        if not current:
-            raise HTTPException(404, f"Plan not found: {plan_id}")
-        cur_ver = int(current.get("version") or 1)
-        meta = dict(current.get("metadata") or {}) if isinstance(current.get("metadata"), dict) else {}
-
-        def project_plan(row: dict[str, Any], row_meta: dict[str, Any]) -> dict[str, Any]:
-            return {
-                "id": row["id"],
-                "title": row.get("title", ""),
-                "goal": row.get("goal", ""),
-                "status": row.get("status") or row_meta.get("status") or "draft",
-                "version": int(row.get("version") or 1),
-                "external_ref": row_meta.get("external_ref"),
-                "constraints": list(row.get("constraints") or []),
-                "linked_files": list(row_meta.get("linked_files") or []),
-                "steps": list(row_meta.get("steps") or []),
-                "origin": classify_record_origin(row, provenance_status="VERIFIED"),
-            }
-
-        if req.expected_version != cur_ver:
-            server_view = project_plan(current, meta)
-            local_view = deepcopy(server_view)
-            if req.title is not None:
-                local_view["title"] = req.title.strip()
-            if req.goal is not None:
-                local_view["goal"] = req.goal.strip()
-            if req.steps is not None:
-                local_view["steps"] = [s.model_dump() for s in req.steps]
-            raise HTTPException(
-                409,
-                detail={
-                    "code": "stale_plan_version",
-                    "detail": f"Plan {plan_id} version conflict: expected v{req.expected_version}, current is v{cur_ver}.",
-                    "entity_kind": "plan",
-                    "entity_id": plan_id,
-                    "expected_version": req.expected_version,
-                    "current_version": cur_ver,
-                    "modified_by": server_view["origin"],
-                    "server_snapshot": server_view,
-                    "diff": compute_snapshot_diff(local_view, server_view),
-                },
-            )
-
-        now = utc_now()
-        updated = deepcopy(current)
-        if req.title is not None:
-            updated["title"] = req.title.strip()
-        if req.goal is not None:
-            updated["goal"] = req.goal.strip()
-        if req.constraints is not None:
-            updated["constraints"] = [c.strip() for c in req.constraints if c.strip()]
-        if req.external_ref is not None:
-            meta["external_ref"] = req.external_ref.strip() or None
-        if req.linked_files is not None:
-            linked = list(dict.fromkeys([f.strip() for f in req.linked_files if f.strip()]))
-            meta["linked_files"] = linked
-            fps: dict[str, str] = {}
-            for path in linked:
-                ok, sha = safe_file_fingerprint(root_path, path)
-                if ok and sha:
-                    fps[path] = sha
-            meta["file_fingerprints"] = fps
-        if req.steps is not None:
-            meta["steps"] = [s.model_dump() for s in req.steps]
-        if req.status is not None:
-            updated["status"] = req.status
-            meta["status"] = req.status
-        meta["origin"] = "ui_human"
-        updated["metadata"] = meta
-        updated["version"] = cur_ver + 1
-        updated["updated_at"] = now
-
-        with self.store.transaction() as tx:
-            db_update_where(
-                tx,
-                "plans",
-                set_fields={k: v for k, v in updated.items() if not k.startswith("@")},
-                where={"id": plan_id},
-            )
-            try:
-                db_insert_document(tx, "plan_revisions", {
-                    "id": f"{plan_id}:{updated['version']}",
-                    "project_id": pid,
-                    "plan_id": plan_id,
-                    "version": updated["version"],
-                    "reason": "draft_updated",
-                    "snapshot": {"plan": updated, "tasks": []},
-                    "recorded_at": now,
-                })
-            except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError) as exc:
-                log.debug("Optional plan_revisions update skipped for %s: %s", plan_id, exc)
-        rev = self._state_rev(pid)
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "plan_updated", "plan_id": plan_id})
-        return {"ok": True, "plan": project_plan(updated, meta), "state_rev": rev}
+        raise person_act_refused()
 
     def promote_plan(self, plan_id: str, req: PromotePlanRequest, project_arg: str | None = None) -> dict[str, Any]:
-        self._require_writable()
-        proj = self._resolve_project(project_arg)
-        pid = proj["id"]
-        root_path = Path(proj["root"]).expanduser().resolve()
-        current = db_find_one(self.store, "plans", {"id": plan_id, "project_id": pid})
-        if not current:
-            raise HTTPException(404, f"Plan not found: {plan_id}")
-        cur_ver = int(current.get("version") or 1)
-        meta = dict(current.get("metadata") or {}) if isinstance(current.get("metadata"), dict) else {}
-        if req.expected_version != cur_ver:
-            raise HTTPException(
-                409,
-                detail={
-                    "code": "stale_plan_version",
-                    "detail": f"Plan {plan_id} version conflict: expected v{req.expected_version}, current is v{cur_ver}.",
-                    "entity_kind": "plan",
-                    "entity_id": plan_id,
-                    "expected_version": req.expected_version,
-                    "current_version": cur_ver,
-                    "modified_by": classify_record_origin(current),
-                    "server_snapshot": current,
-                    "diff": [],
-                },
-            )
-        missing_files: list[str] = []
-        drifted_files: list[dict[str, str]] = []
-        verified_files: list[str] = []
-        rec_fps = meta.get("file_fingerprints") or {}
-        for path in meta.get("linked_files") or []:
-            ok, sha = safe_file_fingerprint(root_path, path)
-            if not ok or not sha:
-                missing_files.append(path)
-            elif rec_fps.get(path) and rec_fps[path] != sha:
-                drifted_files.append({"path": path, "recorded_sha256": rec_fps[path], "current_sha256": sha})
-            else:
-                verified_files.append(path)
-        precheck = {
-            "missing_files": missing_files,
-            "drifted_files": drifted_files,
-            "verified_files": verified_files,
-        }
-        if (missing_files or drifted_files) and not req.force:
-            return {
-                "ok": False,
-                "requires_confirmation": True,
-                "precheck": precheck,
-                "plan": {"id": plan_id, "version": cur_ver, "status": "draft", "title": current.get("title", "")},
-                "state_rev": self._state_rev(pid),
-            }
-        res = self.update_plan(plan_id, UpdatePlanRequest(expected_version=req.expected_version, status="active"), project_arg)
-        return {
-            "ok": True,
-            "requires_confirmation": False,
-            "precheck": precheck,
-            "plan": res["plan"],
-            "state_rev": res["state_rev"],
-        }
+        raise person_act_refused()
+
+    def _remember_proposed(self, pid: str, record: dict[str, Any]) -> dict[str, Any]:
+        """Store a record through the Store, as proposed (a person confirms it in the workspace), on a note of its text."""
+        from cairnmind.memory.secret_mask import (
+            note_metadata,  # known secrets replaced in the note's indexed view (#182)
+        )
+        try:
+            note_meta = note_metadata(self.store.settings, record["content"], {"origin": "cockpit"})
+        except ValueError:
+            raise HTTPException(503, "The saved secrets cannot be read, so nothing is stored.") from None
+        record = {**record, "metadata": {**record["metadata"], "origin": "cockpit"}}
+        # One transaction: a refused record leaves no note behind.
+        with self.store.transaction() as tx:
+            note = self.store.new_source(tx, pid, f"ui://record/{uuid4()}", record["content"], "manual", note_meta)
+            return self.store._remember(tx, pid, record, [note["id"]])
 
     def create_task(self, req: CreateTaskRequest, project_arg: str | None = None) -> dict[str, Any]:
         self._require_writable()
+        if req.status == "confirmed":
+            raise person_act_refused()
+        if req.plan_id:
+            raise HTTPException(403, TASK_OF_A_PLAN_REFUSED)
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
-        now = utc_now()
-        task_id = f"task-{uuid4().hex[:8]}"
-        step_key = (req.step_key or re.sub(r"[^a-z0-9]+", "-", req.title.lower()).strip("-") or task_id)[:64]
-        doc = {
-            "id": task_id,
-            "project_id": pid,
-            "kind": "task",
-            "key": step_key,
-            "content": req.title.strip(),
-            "status": "proposed" if req.status == "draft" else req.status,
-            "version": 1,
-            "source_ids": [],
-            "metadata": {
-                "origin": "ui_human",
-                "plan_ref": req.plan_id or "",
-                "step_key": step_key,
-                "state": "draft" if req.status == "draft" else "todo",
-                "scope": [p.strip() for p in req.scope if p.strip()],
-                "acceptance_criteria": [c.strip() for c in req.acceptance_criteria if c.strip()],
-                "external_ref": req.external_ref.strip() if req.external_ref else None,
-            },
-            "created_at": now,
-            "updated_at": now,
+        step_key = (req.step_key or re.sub(r"[^a-z0-9]+", "-", req.title.lower()).strip("-") or uuid4().hex[:8])[:64]
+        scope = [p.strip() for p in req.scope if p.strip()]
+        metadata = {
+            "scope": scope,
+            "acceptance_criteria": [c.strip() for c in req.acceptance_criteria if c.strip()],
+            "external_ref": req.external_ref.strip() if req.external_ref else None,
         }
-        with self.store.transaction() as tx:
-            db_insert_document(tx, "records", doc)
+        try:
+            saved = self._remember_proposed(
+                pid, {"kind": "task", "key": step_key, "content": req.title.strip(), "metadata": metadata},
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
         rev = self._state_rev(pid)
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "task_created", "task_id": task_id})
+        self.bus.publish("state.updated", {"state_rev": rev, "reason": "task_created", "task_id": saved["id"]})
         return {
             "ok": True,
             "task": {
-                "id": task_id,
+                "id": saved["id"],
                 "step_key": step_key,
-                "title": doc["content"],
-                "plan_id": req.plan_id or "standalone-drafts",
+                "title": saved["content"],
+                "plan_id": "standalone-drafts",
                 "plan_title": "Standalone Quick Tasks",
-                "status": req.status,
-                "state": doc["metadata"]["state"],
-                "version": 1,
+                "status": saved["status"],
+                "state": "todo",
+                "version": saved["version"],
                 "evidence_verified": 0,
-                "evidence_total": max(1, len(req.scope)),
+                "evidence_total": max(1, len(scope)),
                 "evidence_status": "UNVERIFIED",
                 "test_gate": {"profile_name": "default", "status": "MISSING", "sha256_short": None, "run_id": None, "ran_at": None},
-                "updated_at": now,
+                "updated_at": saved["updated_at"],
                 "claim_ids": [],
-                "source_paths": doc["metadata"]["scope"],
+                "source_paths": scope,
                 "depends_on": [],
-                "acceptance_criteria": doc["metadata"]["acceptance_criteria"],
-                "origin": make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui"),
-                "external_ref": doc["metadata"]["external_ref"],
+                "acceptance_criteria": metadata["acceptance_criteria"],
+                "origin": classify_record_origin(saved, provenance_status="UNVERIFIED"),
+                "external_ref": metadata["external_ref"],
             },
             "state_rev": rev,
         }
 
     def create_fact(self, req: CreateFactRequest, project_arg: str | None = None) -> dict[str, Any]:
-        from cairnmind.terminal import person_proof
-
         self._require_writable()
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
         root_path = Path(proj["root"]).expanduser().resolve()
-        now = utc_now()
-        claim_id = f"fact-{uuid4().hex[:8]}"
         path = (req.source_path or "").strip()
         disk_sha = ""
         if path:
             ok, sha = safe_file_fingerprint(root_path, path)
             if ok and sha:
                 disk_sha = sha
-        proven = person_proof.present()
-        record_status = "confirmed" if proven else "proposed"
-        doc = {
-            "id": claim_id,
-            "project_id": pid,
-            "kind": req.kind,
-            "key": req.key.strip(),
-            "content": req.content.strip(),
-            "status": record_status,
-            "version": 1,
-            "source_ids": [],
-            "metadata": {
-                "origin": "ui_human",
-                "title": req.title.strip(),
-                "source_path": path,
-                "line_start": req.line_start,
-                "line_end": max(req.line_start, req.line_end),
-                "evidence": req.verbatim_quote.strip(),
-                "recorded_sha256": disk_sha,
-                "requires_person_confirmation": not proven,
-            },
-            "created_at": now,
-            "updated_at": now,
+        quote = req.verbatim_quote.strip()
+        line_end = max(req.line_start, req.line_end)
+        metadata = {
+            "title": req.title.strip(),
+            "source_path": path,
+            "line_start": req.line_start,
+            "line_end": line_end,
+            "evidence": quote,
+            "recorded_sha256": disk_sha,
+            "requires_person_confirmation": True,
         }
-        with self.store.transaction() as tx:
-            db_insert_document(tx, "records", doc)
+        try:
+            saved = self._remember_proposed(
+                pid, {"kind": req.kind, "key": req.key.strip(), "content": req.content.strip(), "metadata": metadata},
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
         rev = self._state_rev(pid)
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "fact_created", "claim_id": claim_id})
+        self.bus.publish("state.updated", {"state_rev": rev, "reason": "fact_created", "claim_id": saved["id"]})
         return {
             "ok": True,
             "claim": {
-                "id": claim_id,
+                "id": saved["id"],
                 "kind": req.kind,
-                "key": doc["key"],
-                "title": req.title.strip(),
-                "content": doc["content"],
-                "status": record_status,
-                "provenance_status": "VERIFIED" if disk_sha else "UNVERIFIED",
+                "key": saved["key"],
+                "title": metadata["title"],
+                "content": saved["content"],
+                "status": saved["status"],
+                "provenance_status": "UNVERIFIED",
                 "source_path": path,
                 "line_start": req.line_start,
-                "line_end": max(req.line_start, req.line_end),
-                "verbatim_quote": req.verbatim_quote.strip(),
+                "line_end": line_end,
+                "verbatim_quote": quote,
                 "recorded_sha256": disk_sha,
                 "current_disk_sha256": disk_sha,
-                "quote_survives": True if req.verbatim_quote.strip() else None,
+                "quote_survives": None,
                 "drift_kind": "MATCH",
-                "updated_at": now,
+                "updated_at": saved["updated_at"],
                 "task_ids": [],
-                "version": 1,
-                "origin": make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui"),
+                "version": saved["version"],
+                "origin": classify_record_origin(saved, provenance_status="UNVERIFIED"),
             },
             "state_rev": rev,
         }

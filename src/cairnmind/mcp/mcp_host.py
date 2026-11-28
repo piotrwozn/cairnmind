@@ -33,7 +33,8 @@ from cairnmind.mcp.mcp_schema import MAX_BLOCKS, MAX_RESULT_BYTES, admit, conver
 from cairnmind.mcp.mcp_schema import canonical as _canonical
 from cairnmind.mcp.mcp_schema import clean as _clean
 from cairnmind.mcp.mcp_schema import sha as _sha
-from cairnmind.pal.process_control import IS_WINDOWS, ProcessJob, group_popen_kwargs
+from cairnmind.pal import kill_log
+from cairnmind.pal.process_control import IS_WINDOWS, ProcessJob, job_popen_kwargs
 from cairnmind.pal.process_identity import recorded
 from cairnmind.pal.process_identity import start as process_start
 
@@ -214,9 +215,10 @@ class McpServer:
         self._spawning = asyncio.ensure_future(asyncio.create_subprocess_exec(
             self.definition["command"], *self.definition.get("args", []), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=self._environment(),
-            cwd=self.workdir, limit=MAX_LINE_BYTES, **group_popen_kwargs()))
+            cwd=self.workdir, limit=MAX_LINE_BYTES, **job_popen_kwargs()))
         await asyncio.shield(self._spawning)
-        self._owned()
+        if not self._owned():
+            raise OSError("The server process could not be put into its job object")
 
     def _owned(self) -> bool:
         """Take the process of a finished spawn; True when there is one."""
@@ -228,7 +230,12 @@ class McpServer:
                 self.birth = process_start(self.process.pid)
                 if IS_WINDOWS:
                     self._job = ProcessJob()
-                    self._job.attach(self.process.pid)
+                    try:
+                        self._job.adopt(self.process.pid)  # an unheld process is ended there
+                    except OSError:
+                        self._job.close()
+                        self._job = None
+                        self.process = None
         return self.process is not None
 
     async def start(self, deadline: float) -> list[Any]:
@@ -321,6 +328,7 @@ class McpServer:
                 job.terminate()
             elif recorded(process.pid, self.birth) is True:
                 with suppress(ProcessLookupError):
+                    kill_log.record(process.pid)
                     process.terminate()
             return
         if recorded(process.pid, self.birth) is not True:

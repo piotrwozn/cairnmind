@@ -139,7 +139,7 @@ async def test_actual_stdio_resume_refresh_keeps_horizon_and_requires_new_explic
         assert context.startswith("{"), context
         delivered = json.loads(context)
         assert delivered == initial
-        assert not store.query("SELECT FROM resume_acks")
+        assert not store.find("resume_acks")
         assert manager.status(session_id)["epoch"] == prepared["epoch"]
 
         parameters = StdioServerParameters(
@@ -151,18 +151,18 @@ async def test_actual_stdio_resume_refresh_keeps_horizon_and_requires_new_explic
             assert initialized.serverInfo.name == "cairnmind"
             context = tool_result(await client.call_tool("resume_context", {}))
             assert context["packet"] == initial
-            assert not store.query("SELECT FROM resume_acks")
+            assert not store.find("resume_acks")
             rejected(await client.call_tool("checkpoint", {
                 "project": project["id"], "state": {"goal": "Before ACK"}}))
             wrong = ack_arguments(initial)
             wrong["readback"]["task"]["version"] += 1
             rejected(await client.call_tool("ack_resume", wrong))
-            assert not store.query("SELECT FROM resume_acks")
+            assert not store.find("resume_acks")
 
             acknowledgment = tool_result(await client.call_tool("ack_resume", ack_arguments(initial)))
             assert acknowledgment["packet_id"] == initial["id"]
             manager.require_ack(session_id, initial["id"])
-            assert len(store.query("SELECT FROM resume_acks")) == 1
+            assert len(store.find("resume_acks")) == 1
 
             with current.open("a") as handle:
                 handle.write(json.dumps({"type": "event_msg", "payload": {
@@ -185,13 +185,13 @@ async def test_actual_stdio_resume_refresh_keeps_horizon_and_requires_new_explic
             assert [{key: value for key, value in row.items() if key != "proof"}
                     for row in packet["archive_watermarks"]] == initial["archive_watermarks"]
             assert packet["archive"]["status"] == "complete"
-            assert not store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(current)})
-            session = store.query("SELECT FROM sessions WHERE id=:id", {"id": session_id})[0]
+            assert not store.find("import_cursors", {"path": str(current)})
+            session = store.find("sessions", {"id": session_id})[0]
             assert session["native_session_id"] == "current-native"
             assert any(target["path"] == str(current) for target in session["transcript_targets"])
             assert [target["path"] for target in session["resume_targets"]] == [str(previous)]
             assert session.get("ack_id") is None
-            assert len(store.query("SELECT FROM resume_acks")) == 1
+            assert len(store.find("resume_acks")) == 1
             rejected(await client.call_tool("checkpoint", {
                 "project": project["id"], "state": {"goal": "Refreshed but not acknowledged"}}))
             # The live bridge must adopt the newly returned packet identity,
@@ -200,13 +200,13 @@ async def test_actual_stdio_resume_refresh_keeps_horizon_and_requires_new_explic
             acknowledged = tool_result(await client.call_tool("ack_resume", ack_arguments(packet)))
             assert acknowledged["packet_id"] == packet["id"]
             manager.require_ack(session_id, packet["id"])
-            assert len(store.query("SELECT FROM resume_acks")) == 2
+            assert len(store.find("resume_acks")) == 2
             # Reading again is short while the acknowledged packet is current (#325); the whole one is asked for.
             short = tool_result(await client.call_tool("resume_context", {}))
             assert short["unchanged"] is True and short["packet_id"] == packet["id"] and "packet" not in short
             assert tool_result(await client.call_tool("resume_context", {"full_packet": True}))["packet"] == packet
             manager.require_ack(session_id, packet["id"])
-            assert len(store.query("SELECT FROM resume_acks")) == 2
+            assert len(store.find("resume_acks")) == 2
             saved = tool_result(await client.call_tool("checkpoint", {
                 "project": project["id"], "state": {"goal": "Protocol test client acknowledged"}}))
             assert saved["source_ids"]

@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import source_walk
+
 SRC_DIR = Path(__file__).resolve().parents[1] / "src" / "cairnmind"
 
 UPPER_ROOTS = frozenset({
@@ -62,7 +64,7 @@ def _resolve_import(current_mod: str, is_pkg: bool, node: ast.AST, known: set[st
 
 
 def _build_graph() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    files = sorted(SRC_DIR.rglob("*.py"))
+    files = source_walk.modules(SRC_DIR)
     known = {_module_name(p) for p in files}
     top_graph: dict[str, set[str]] = {m: set() for m in known}
     all_graph: dict[str, set[str]] = {m: set() for m in known}
@@ -167,6 +169,7 @@ def test_pal_layer_never_imports_upper_domains():
     """Platform abstraction layer (`cairnmind.pal.*`) must remain strictly below all domain layers."""
     _, all_graph = _build_graph()
     violations: list[str] = []
+    assert any(mod.startswith("cairnmind.pal.") for mod in all_graph)  # the layer exists; no module of it, no guard
     for mod, deps in sorted(all_graph.items()):
         if not mod.startswith("cairnmind.pal."):
             continue
@@ -181,17 +184,19 @@ def test_ui_live_modules_never_import_mock_state_at_top_level():
     """Production UI server and live adapter must not eagerly import mock fixtures."""
     top_graph, all_graph = _build_graph()
     mock_mod = "cairnmind.ui.mock_state"
+    # Each module must exist: a renamed one would otherwise leave this guard asserting nothing (#552).
     for mod in ("cairnmind.ui.server", "cairnmind.ui.ui_server", "cairnmind.ui.ui_cockpit"):
         if mod in top_graph:
             assert mock_mod not in top_graph[mod], f"{mod} eagerly imports {mock_mod} at top level"
-    if "cairnmind.ui.live_adapter" in all_graph:
-        assert mock_mod not in all_graph["cairnmind.ui.live_adapter"], "live_adapter must never import mock_state"
+    assert {"cairnmind.ui.server", "cairnmind.ui.ui_server", "cairnmind.ui.ui_cockpit"} & set(top_graph)
+    assert "cairnmind.ui.live_adapter" in all_graph
+    assert mock_mod not in all_graph["cairnmind.ui.live_adapter"], "live_adapter must never import mock_state"
 
 
 def test_zero_broad_suppress_exception_in_src():
     """Never use bare `contextlib.suppress(Exception)` in production modules; narrow to concrete types."""
     hits: list[str] = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
+    for path in source_walk.modules(SRC_DIR):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -209,7 +214,7 @@ def test_zero_broad_suppress_exception_in_src():
 def test_zero_production_classes_over_1000_loc():
     """Production classes (outside lazy mock fixtures) must remain decomposed below 1,000 LOC."""
     oversized: list[str] = []
-    for path in sorted(SRC_DIR.rglob("*.py")):
+    for path in source_walk.modules(SRC_DIR):
         rel = path.relative_to(SRC_DIR).as_posix()
         if rel == "ui/mock_state.py":
             continue

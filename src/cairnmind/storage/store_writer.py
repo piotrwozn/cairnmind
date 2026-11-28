@@ -69,7 +69,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import atomic_replace, make_private
+from cairnmind.pal.private_files import atomic_replace, make_private, read_text_shared
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import (
     db_find,
@@ -196,7 +196,7 @@ def _fingerprint(data_dir: Path) -> str:
 
 def _read_identity(path: Path) -> dict | None:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(read_text_shared(path))
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):

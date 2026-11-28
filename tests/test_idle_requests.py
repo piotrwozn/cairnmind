@@ -6,7 +6,7 @@ import time
 
 import pytest
 from test_index_batching import counted, tree
-from test_store_writer import second_installation
+from test_store_both_backends import other_installation
 
 from cairnmind.scip import ingest
 from cairnmind.service import schedule_embeddings
@@ -17,19 +17,33 @@ from cairnmind.store import Store
 NAMESPACE = "embedding-model@idle"
 
 
+def requests(monkeypatch, store):
+    """The requests sent to the ArcadeDB engine; None on SQLite, so a test that also checks behaviour counts only if a list."""
+    return counted(monkeypatch, store)
+
+
+def engine_requests(monkeypatch, store):
+    """The same, for a test that only counts: it is engine only."""
+    seen = requests(monkeypatch, store)
+    if seen is None:
+        pytest.skip("counts the HTTP requests sent to the ArcadeDB engine")
+    return seen
+
+
 def chunk_rows(store, pid, count, prefix="c"):
     rows = [{"id": f"{prefix}{n}", "project_id": pid} for n in range(count)]
     for row in rows:
-        store.command("INSERT INTO chunks CONTENT :row", {"row": {**row, "source_id": "s", "text": "t", "is_current": True}})
+        with store.transaction() as tx:
+            tx.insert_document("chunks", {**row, "source_id": "s", "text": "t", "is_current": True})
     return rows
 
 
 def journal_head(store):
-    return store.query("SELECT seq FROM journal_state WHERE id='current'")[0]["seq"]
+    return store.find("journal_state", {"id": "current"}, columns=["seq"])[0]["seq"]
 
 
 def job_state(store, pid, dedupe):
-    rows = store.query("SELECT state,error FROM jobs WHERE project_id=:p AND dedupe_key=:d", {"p": pid, "d": dedupe})
+    rows = store.find("jobs", {"project_id": pid, "dedupe_key": dedupe}, columns=["state", "error"])
     return rows[0] if rows else None
 
 
@@ -41,7 +55,7 @@ def test_the_repair_grows_by_batches_of_keys_not_by_rows(tmp_path, monkeypatch):
     for count in (25, 100):
         rows = [{"id": f"x{count}-{n}", "project_id": pid} for n in range(count)]
         embed_jobs.repair_embed_jobs(store, rows, NAMESPACE)  # the jobs exist, all pending
-        seen = counted(monkeypatch)
+        seen = engine_requests(monkeypatch, store)
         embed_jobs.repair_embed_jobs(store, rows, NAMESPACE)
         sizes[count] = len(seen)
     assert sizes[25] == 3 and sizes[100] - sizes[25] == 7  # ceil(100/10) - ceil(25/10): a bounded batch term
@@ -53,9 +67,9 @@ def test_an_idle_repair_writes_nothing(tmp_path, monkeypatch):
     chunk_rows(store, pid, 30)
     assert schedule_embeddings(store, NAMESPACE) == 30  # every chunk lacks a vector; the jobs are written now
     head = journal_head(store)
-    seen = counted(monkeypatch)
+    seen = requests(monkeypatch, store)
     assert schedule_embeddings(store, NAMESPACE) == 30
-    assert "begin" not in seen and journal_head(store) == head
+    assert (seen is None or "begin" not in seen) and journal_head(store) == head
 
 
 def test_a_reader_installation_refuses_the_repair_even_when_every_job_exists(tmp_path):
@@ -63,7 +77,7 @@ def test_a_reader_installation_refuses_the_repair_even_when_every_job_exists(tmp
     pid = first.add_project("p", tmp_path)["id"]
     chunk_rows(first, pid, 3)
     assert schedule_embeddings(first, NAMESPACE) == 3  # every job exists and is pending
-    reader = Store(second_installation(tmp_path, first))
+    reader = Store(other_installation(tmp_path, first.backend.backend_kind, first))
     with pytest.raises(StoreNotWriter):
         schedule_embeddings(reader, NAMESPACE)
 
@@ -81,31 +95,31 @@ def test_the_repair_still_queues_resets_and_replaces_jobs_as_before(tmp_path):
     store.finish_job(raced)
     assert schedule_embeddings(store, NAMESPACE) == 5
     assert job_state(store, pid, "embed:c0")["state"] == "pending"  # had no job
-    assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": pending})[0]["state"] == "pending"
+    assert store.find("jobs", {"id": pending}, columns=["state"])[0]["state"] == "pending"
     reset = job_state(store, pid, "embed:c2")
     assert reset["state"] == "pending" and reset["error"] is None  # completed, still no vector
     assert job_state(store, pid, "embed:c3")["state"] == "failed"  # stays failed until retry-jobs
     assert job_state(store, pid, f"embedding-namespace:{NAMESPACE}:c3")["state"] == "pending"
     # A vector that arrives between the read of the rows and the reset keeps its completed job.
     store.finish_job(raced)
-    store.command("INSERT INTO embeddings CONTENT :row", {"row": {
+    with store.transaction() as tx:
+        tx.insert_document("embeddings", {
         "id": "v4", "chunk_id": "c4", "project_id": pid, "source_id": "s", "model": "embedding-model",
-        "namespace": NAMESPACE, "dimension": 3, "vector": [1.0, 0.0, 0.0]}})
+        "namespace": NAMESPACE, "dimension": 3, "vector": [1.0, 0.0, 0.0]})
     embed_jobs.repair_embed_jobs(store, [rows[4]], NAMESPACE)
-    assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": raced})[0]["state"] == "completed"
+    assert store.find("jobs", {"id": raced}, columns=["state"])[0]["state"] == "completed"
 
 
 def per_row_repair(store, rows, namespace):
     """The repair as it was before #363: a transaction or more for every chunk."""
     for row in rows:
         job = store.enqueue("embed", row["project_id"], {"chunk_id": row["id"]}, f"embed:{row['id']}")
-        if store.query("SELECT state FROM jobs WHERE id=:id", {"id": job})[0]["state"] == "failed":
+        if store.find("jobs", {"id": job}, columns=["state"])[0]["state"] == "failed":
             job = store.enqueue("embed", row["project_id"], {"chunk_id": row["id"]},
                                 f"embedding-namespace:{namespace}:{row['id']}")
         with store.transaction() as tx:
-            if not tx.query("SELECT id FROM embeddings WHERE chunk_id=:c AND namespace=:n", {"c": row["id"], "n": namespace}):
-                tx.command("UPDATE jobs SET state='pending',error=null,lease_until=null,updated_at=:now "
-                           "WHERE id=:id AND state='completed'", {"now": "t", "id": job})
+            if not tx.find("embeddings", {"chunk_id": row["id"], "namespace": namespace}, columns=["id"]):
+                tx.update_where("jobs", set_fields={"state": "pending", "error": None, "lease_until": None, "updated_at": "t"}, where={"id": job, "state": "completed"})
 
 
 def per_row_queue(store, pid, chunk_ids):
@@ -115,7 +129,7 @@ def per_row_queue(store, pid, chunk_ids):
 
 def stored_jobs(store, pid):
     """What is stored for the jobs, without what differs by nature (ids, times, the project's id)."""
-    jobs = store.query("SELECT * FROM jobs WHERE project_id=:p", {"p": pid})
+    jobs = store.find("jobs", {"project_id": pid})
     names = {job["id"]: job["dedupe_key"] for job in jobs}
     skip = {"id", "project_id", "created_at", "updated_at", "job_key", "last_error_at"}
     rows = sorted(({key: value for key, value in job.items() if key not in skip and not key.startswith('@')} for job in jobs),
@@ -124,7 +138,7 @@ def stored_jobs(store, pid):
         row["attempt_history"] = [{k: v for k, v in item.items() if k != "at"} for item in row.get("attempt_history") or []]
     keys = sorted(json.loads(job["job_key"])[2] for job in jobs)
     events = sorted((event["entity_type"], event["op"], names.get(event["entity_id"], event["entity_id"]))
-                    for event in store.query("SELECT * FROM journal_events WHERE project_id=:p AND entity_type='job'", {"p": pid}))
+                    for event in store.find("journal_events", {"project_id": pid, "entity_type": "job"}))
     return rows, keys, events
 
 
@@ -166,9 +180,9 @@ def followed(tmp_path, content):
 def test_an_appended_transcript_line_is_archived_by_the_next_poll(tmp_path, monkeypatch):
     store, pid, root, history = followed(tmp_path, lambda root: transcript(root, "hello 1"))
     assert ingest.poll_imports(store)["archived"] == 0  # looked at in full once, then remembered
-    seen = counted(monkeypatch)
+    seen = requests(monkeypatch, store)
     assert ingest.poll_imports(store) == {"files": 0, "archived": 0, "chunks": 0, "inbox": 0, "unknown": 0, "errors": []}
-    assert len(seen) == 2  # the cursors and the removed projects: the file is not read again
+    assert seen is None or len(seen) == 2  # the cursors and the removed projects: the file is not read again
     with history.open("a") as handle:
         handle.write(transcript(root, "hello 2"))
     assert ingest.poll_imports(store)["archived"] == 1
@@ -295,7 +309,7 @@ def test_an_idle_round_costs_the_same_on_a_store_four_times_larger(tmp_path, mon
     for store, pid, _ in (small, large):
         warm(store, pid)
         warm(store, pid)
-        seen = counted(monkeypatch)
+        seen = engine_requests(monkeypatch, store)
         idle_round(store, pid)
         costs.append(len(seen))
         monkeypatch.undo()
@@ -314,12 +328,12 @@ def test_an_idle_round_of_a_project_whose_folder_is_unavailable_costs_no_work_pe
         if state == "missing":
             root.rename(root.with_name(root.name + ".away"))
         else:
-            store.command("UPDATE project_roots SET machine='the-first-machine',host='mac' WHERE project_id=:p", {"p": pid})
+            store.update_where("project_roots", set_fields={"machine": "the-first-machine", "host": "mac"}, where={"project_id": pid})
         if state == "elsewhere-parser":  # the stored analyses are of another parser version: the graph is kept, and said so
             monkeypatch.setattr(ingest, "parser_identity", lambda: "another-release")
         warm(store, pid)  # the round that names the folder; the next ones only repeat it
         warm(store, pid)
-        seen = counted(monkeypatch)
+        seen = engine_requests(monkeypatch, store)
         idle_round(store, pid)
         costs.append(len(seen))
         again = ingest.index_project_if_changed(store, pid)
@@ -348,9 +362,11 @@ def test_a_new_process_reindexing_nothing_reads_the_jobs_of_a_file_at_once(tmp_p
     ingest.index_project(store, pid)
     ingest._INDEXED.clear()
     ingest._REMEMBERED.clear()
-    seen = counted(monkeypatch)
+    seen = requests(monkeypatch, store)
     result = ingest.index_project(store, pid)
     assert result["files"] >= 40 and not result["changed"]
+    if seen is None:
+        return
     documents = 1  # the README queues an extraction job, which is looked up alone
     assert seen.count("SELECT id FROM jobs WHERE job_key=:key") <= documents  # no job read per passage
     assert seen.count("begin") <= result["files"] + documents, seen.count("begin")

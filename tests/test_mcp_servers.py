@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import pytest
+from conftest import absolute
 
 from cairnmind.config import Settings
 from cairnmind.terminal.cockpit_state import CockpitState
 
 
 def server(**changes):
-    value = {"id": "files", "command": "/usr/bin/env", "args": ["python3", "-m", "server"],
+    value = {"id": "files", "command": absolute("/usr/bin/env"), "args": ["python3", "-m", "server"],
              "env": {"LOG_LEVEL": "quiet"}}
     value.update(changes)
     return value
@@ -27,8 +28,8 @@ def test_server_list_round_trips_per_project_and_old_files_load(tmp_path):
     assert saved["project_mcp_servers"] == {"project-a": [server()]} == state.load()["project_mcp_servers"]
     assert "project-b" not in state.load()["project_mcp_servers"]
     # Optional fields get their empty value; other preferences keep the list.
-    minimal = state.update({"project_mcp_servers": {"project-a": [{"id": "x", "command": "/bin/x"}]}})
-    assert minimal["project_mcp_servers"]["project-a"] == [{"id": "x", "command": "/bin/x", "args": [], "env": {}}]
+    minimal = state.update({"project_mcp_servers": {"project-a": [{"id": "x", "command": absolute("/bin/x")}]}})
+    assert minimal["project_mcp_servers"]["project-a"] == [{"id": "x", "command": absolute("/bin/x"), "args": [], "env": {}}]
     assert state.update({"view": "cockpit"})["project_mcp_servers"] == minimal["project_mcp_servers"]
 
 

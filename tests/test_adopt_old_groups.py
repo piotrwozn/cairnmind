@@ -13,6 +13,7 @@ from test_confirmed_by_person import fixture  # noqa: F401
 from cairnmind.memory.confirmation import GROUP_CHANGED, ConfirmationRefused, confirmation_of, confirmed_by
 from cairnmind.memory.memory_acts import adopt_group
 from cairnmind.memory.plans import PlanManager, legacy_groups
+from cairnmind.storage.storage_query import eq, like
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.inspector import Inspector
 
@@ -23,8 +24,7 @@ def old_task(fixture, key, content, group="old-group", index=1, **metadata):  # 
 
 
 def audits(fixture):  # noqa: F811
-    return fixture.store.query("SELECT FROM sources WHERE project_id=:p AND uri LIKE 'review://%'",
-                               {"p": fixture.pid})
+    return fixture.store.find("sources", [eq("project_id", fixture.pid), like("uri", "review://%")])
 
 
 def shown(fixture, group="old-group"):  # noqa: F811
@@ -78,8 +78,7 @@ def test_a_person_adopts_a_confirmed_old_group_in_one_act(fixture):  # noqa: F81
     [note] = [row for row in new if row["id"] == result["audit_source_id"]]
     assert '"action": "adopt_plan_group"' in note["content"]
     assert PlanManager(fixture.store).get(fixture.pid, result["plan"]["id"])["plan"]["title"] == "Login"
-    revisions = fixture.store.query("SELECT reason FROM plan_revisions WHERE plan_id=:id",
-                                    {"id": result["plan"]["id"]})
+    revisions = fixture.store.find("plan_revisions", {"plan_id": result["plan"]["id"]}, columns=["reason"])
     assert "legacy_adoption" in {row["reason"] for row in revisions}
 
 

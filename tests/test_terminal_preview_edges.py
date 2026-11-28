@@ -6,6 +6,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 from fastapi.testclient import TestClient
 
 from cairnmind.config import Settings
@@ -192,7 +193,7 @@ def test_preview_parse_size_capture_panel_and_main(tmp_path, monkeypatch):
     monkeypatch.setattr(tp, "PreviewWorkspace", MockWorkspace)
     monkeypatch.setattr(tp, "PreviewTerminal", MockTerminal)
     monkeypatch.setattr(tp, "capture_workspace", lambda *a: {"sidebar": {"dead": False}})
-    monkeypatch.setattr(tp.signal, "signal", lambda *a: None)
+    own_module(monkeypatch, tp, "signal", signal=lambda *a: None)
     monkeypatch.setattr(
         sys,
         "argv",

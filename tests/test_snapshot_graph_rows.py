@@ -16,6 +16,7 @@ from cairnmind.memory import memory as portable
 from cairnmind.memory.memory import MemoryManager, inspect_snapshot
 from cairnmind.memory.memory_view import show_snapshot
 from cairnmind.scip.ingest import index_project
+from cairnmind.storage.storage_query import eq, is_in
 from cairnmind.store import Store
 from cairnmind.terminal.terminal_ui import summary_text
 
@@ -35,12 +36,20 @@ def origin(tmp_path):
     index_project(store, pid)
     evidence = store.snapshot(pid, "note://decision", "Keep f1 in mod1.py.", "note")
     record = store.remember(pid, {"kind": "decision", "key": "where", "content": "Keep f1 in mod1.py."}, [evidence["id"]])
-    symbol = store.query("SELECT id FROM nodes WHERE project_id=:p AND kind='symbol' AND label='f1'", {"p": pid})[0]["id"]
+    symbol = store.find("nodes", {"project_id": pid, "kind": "symbol", "label": "f1"}, columns=["id"])[0]["id"]
     link = {"id": hashlib.sha256(b"link").hexdigest(), "project_id": pid, "from_id": f"record:{record['id']}",
             "to_id": symbol, "kind": "relates_to", "source_id": evidence["id"], "status": "proposed"}
     store.upsert_edge(link)
     return {"store": store, "pid": pid, "root": root, "manager": MemoryManager(store), "link": link, "symbol": symbol,
             "record": record}
+
+
+def code_nodes(origin):
+    return [eq("project_id", origin["pid"]), is_in("kind", CODE_NODES)]
+
+
+def code_edges(origin):
+    return [eq("project_id", origin["pid"]), is_in("kind", CODE_EDGES)]
 
 
 def written(result):
@@ -62,7 +71,7 @@ def target_of(tmp_path, origin):
 def test_a_repository_whose_graph_passes_the_manifest_limit_is_still_snapshotted(origin, monkeypatch):
     # Graph rows made 150,000 of the rows of this repository's own snapshot; here they are most of 380.
     store, pid = origin["store"], origin["pid"]
-    graph = store.query("SELECT count(*) AS n FROM edges WHERE project_id=:p AND kind='defines'", {"p": pid})[0]["n"]
+    graph = store.count("edges", {"project_id": pid, "kind": "defines"})
     assert graph >= 2 * FILES
     monkeypatch.setattr(portable, "MAX_MANIFEST_BYTES", 40_000)
     result = origin["manager"].snapshot(pid)
@@ -131,16 +140,16 @@ def test_an_import_without_the_graph_says_so_and_indexing_builds_it(origin, tmp_
     assert "not built yet" in summary_text(result, "en") and "nie jest jeszcze zbudowany" in summary_text(result, "pl")
     assert manager.status(origin["pid"])["rebuilding"]["code_index_pending"] is True
     # Nothing but the linked node is there as code, and it is not current until the files are indexed.
-    code = store.query("SELECT id,is_current FROM nodes WHERE project_id=:p AND kind IN :k", {"p": origin["pid"], "k": list(CODE_NODES)})
+    code = store.find("nodes", code_nodes(origin), columns=["id", "is_current"])
     assert [(row["id"], row["is_current"]) for row in code] == [(origin["symbol"], False)]
-    assert not store.query("SELECT id FROM edges WHERE project_id=:p AND kind IN :k", {"p": origin["pid"], "k": list(CODE_EDGES)})
+    assert not store.find("edges", code_edges(origin), columns=["id"])
     index_project(store, origin["pid"])
-    files = store.query("SELECT id FROM nodes WHERE project_id=:p AND kind='file' AND is_current=true", {"p": origin["pid"]})
+    files = store.find("nodes", {"project_id": origin["pid"], "kind": "file", "is_current": True}, columns=["id"])
     assert len(files) == FILES
-    assert store.query("SELECT id FROM edges WHERE project_id=:p AND kind='defines'", {"p": origin["pid"]})
+    assert store.find("edges", {"project_id": origin["pid"], "kind": "defines"}, columns=["id"])
     # The linked node names the file in the folder of the other machine, as in 0.12.0: it stays as it was imported.
-    assert store.query("SELECT is_current FROM nodes WHERE id=:id", {"id": origin["symbol"]})[0]["is_current"] is False
-    assert store.query("SELECT id FROM edges WHERE id=:id AND kind='relates_to'", {"id": origin["link"]["id"]})
+    assert store.find("nodes", {"id": origin["symbol"]}, columns=["is_current"])[0]["is_current"] is False
+    assert store.find("edges", {"id": origin["link"]["id"], "kind": "relates_to"}, columns=["id"])
     assert manager.status(origin["pid"])["rebuilding"]["code_index_pending"] is False
     assert manager.import_snapshot(published["manifest_path"], root)["status"] == "unchanged"
 
@@ -160,9 +169,8 @@ def test_a_snapshot_of_0_12_0_with_graph_rows_still_imports_and_shows_and_its_gr
     result = manager.import_snapshot(old["manifest_path"], root)
     assert result["status"] == "imported" and result["counts"] == manifest["counts"]
     assert result["code_graph"]["state"] == "not_built"
-    assert [row["id"] for row in store.query("SELECT id FROM nodes WHERE project_id=:p AND kind IN :k",
-                                            {"p": origin["pid"], "k": list(CODE_NODES)})] == [origin["symbol"]]
-    assert not store.query("SELECT id FROM edges WHERE project_id=:p AND kind IN :k", {"p": origin["pid"], "k": list(CODE_EDGES)})
+    assert [row["id"] for row in store.find("nodes", code_nodes(origin), columns=["id"])] == [origin["symbol"]]
+    assert not store.find("edges", code_edges(origin), columns=["id"])
     assert {row["id"] for row in store.list_records(origin["pid"])} == {origin["record"]["id"]}
     # A store that published the earlier snapshot moves on from it with one that has no graph rows.
     again = origin["manager"].snapshot(origin["pid"])

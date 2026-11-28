@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import assert_private, make_private_again, make_symlink_or_skip, make_world_readable
+from conftest import assert_private, make_private_again, make_symlink_or_skip, make_world_readable, own_module
 
 from cairnmind.agents.agent_journal import ZERO_HASH, AgentJournal, JournalError, canonical
 from cairnmind.config import Settings
@@ -174,7 +174,8 @@ def test_lock_and_events_are_fsynced_before_success(journal, monkeypatch):
     def fsync(fd):
         calls.append(stat.S_ISDIR(os.fstat(fd).st_mode))
         return real(fd)
-    monkeypatch.setattr(os, "fsync", fsync)
+    own_module(monkeypatch, "cairnmind.agents.agent_journal", "os", fsync=fsync)  # the file
+    own_module(monkeypatch, "cairnmind.pal.private_files", "os", fsync=fsync)  # and its directory
     journal.append("message", {"content": "durable"})
     assert False in calls and (sys.platform == "win32" or True in calls)
 

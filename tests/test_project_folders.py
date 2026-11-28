@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 from fastapi.testclient import TestClient
 from test_service import LocalModelFixture
 
@@ -24,6 +25,7 @@ from cairnmind.memory.evidence import evidence_states
 from cairnmind.scip.ingest import GRAPH_EDGE_KINDS, GRAPH_NODE_KINDS, index_project, index_project_if_changed
 from cairnmind.service import create_app
 from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.storage_query import eq, is_in
 from cairnmind.storage.store_writer import take_over
 from cairnmind.store import Store
 
@@ -55,7 +57,9 @@ def second_installation(tmp_path, first, name="second"):
     """A data directory of another installation whose configuration names the first one's database."""
     data_dir = tmp_path / name
     data_dir.mkdir(mode=0o700)
-    (data_dir / "config.json").write_text(json.dumps({"arcade_database": first.settings.arcade_database}))
+    config = ({"storage_backend": "sqlite", "db_path": str(first.backend.db_path)} if first.backend.backend_kind == "sqlite"
+              else {"arcade_database": first.settings.arcade_database})
+    (data_dir / "config.json").write_text(json.dumps(config))
     return data_dir
 
 
@@ -69,27 +73,24 @@ def make_repo(root):
 
 
 def ids(store, table, pid):
-    return {row["id"] for row in store.query(f"SELECT id FROM {table} WHERE project_id=:p", {"p": pid})}
+    return {row["id"] for row in store.find(table, {"project_id": pid}, columns=["id"])}
 
 
 def counts(store, pid, records=()):
     """Everything of a project that indexing or a scan could touch, as values that compare."""
-    params = {"p": pid, "nk": list(GRAPH_NODE_KINDS), "ek": list(GRAPH_EDGE_KINDS)}
-
-    def n(sql):
-        return store.query(sql, params)[0]["n"]
-    markers = store.query("SELECT graph_fingerprint,graph_nodes,graph_edges FROM projects WHERE id=:p", params)[0]
+    mine = {"project_id": pid}
+    markers = store.find("projects", {"id": pid}, columns=["graph_fingerprint", "graph_nodes", "graph_edges"])[0]
     return {
-        "graph_nodes": n("SELECT count(*) AS n FROM nodes WHERE project_id=:p AND kind IN :nk"),
-        "graph_edges": n("SELECT count(*) AS n FROM edges WHERE project_id=:p AND kind IN :ek"),
-        "source_nodes": n("SELECT count(*) AS n FROM nodes WHERE project_id=:p AND kind='source'"),
-        "supported_by": n("SELECT count(*) AS n FROM edges WHERE project_id=:p AND kind='supported_by'"),
+        "graph_nodes": store.count("nodes", [eq("project_id", pid), is_in("kind", list(GRAPH_NODE_KINDS))]),
+        "graph_edges": store.count("edges", [eq("project_id", pid), is_in("kind", list(GRAPH_EDGE_KINDS))]),
+        "source_nodes": store.count("nodes", {"project_id": pid, "kind": "source"}),
+        "supported_by": store.count("edges", {"project_id": pid, "kind": "supported_by"}),
         "sources": {row["id"]: row["is_current"] for row in
-                    store.query("SELECT id,is_current FROM sources WHERE project_id=:p", params)},
+                    store.find("sources", mine, columns=["id", "is_current"])},
         "chunks": ids(store, "chunks", pid), "jobs": ids(store, "jobs", pid),
-        "embeddings": n("SELECT count(*) AS n FROM embeddings WHERE project_id=:p"),
+        "embeddings": store.count("embeddings", mine),
         "records": {row["id"]: row["version"] for row in
-                    store.query("SELECT id,version FROM records WHERE project_id=:p", params)},
+                    store.find("records", mine, columns=["id", "version"])},
         "revisions": ids(store, "record_revisions", pid),
         "evidence": {rec["id"]: evidence_states(store, pid, [rec]) for rec in records},
         "markers": (markers.get("graph_fingerprint"), markers.get("graph_nodes"), markers.get("graph_edges")),
@@ -104,8 +105,7 @@ def indexed(tmp_path, name="cairnmind", folder="proj-b"):
     pid = store.add_project(name, root)["id"]
     index_project(store, pid)
     embed_all(store)
-    source = store.query("SELECT id FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                         {"p": pid, "u": str(root / "pkg" / "auth.py")})[0]["id"]
+    source = store.find("sources", {"project_id": pid, "uri": str(root / "pkg" / "auth.py"), "is_current": True}, columns=["id"])[0]["id"]
     record = store.remember(pid, {"kind": "decision", "key": "login", "content": "Keep login behavior",
                                   "metadata": {"evidence": "def authenticate"}}, [source])
     return store, pid, root, record
@@ -209,9 +209,9 @@ def test_an_emptied_root_and_a_deleted_file_are_still_deletions(tmp_path):
 
 def test_a_graph_with_files_of_an_older_parser_that_cannot_be_read_here_is_kept(tmp_path):
     store, pid, root, record = indexed(tmp_path)
-    old = store.query("SELECT id FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                      {"p": pid, "u": str(root / "app.py")})[0]["id"]
-    store.command("UPDATE sources SET metadata.analysis_version='old' WHERE id=:id", {"id": old})
+    old = store.find("sources", {"project_id": pid, "uri": str(root / "app.py"), "is_current": True}, columns=["id"])[0]["id"]
+    metadata = store.find("sources", {"id": old})[0]["metadata"]
+    store.update_where("sources", set_fields={"metadata": {**metadata, "analysis_version": "old"}}, where={"id": old})
     before = counts(store, pid, [record])
     shutil.move(str(root), str(root) + ".away")
     result = index_project(store, pid)
@@ -380,8 +380,7 @@ def machine(monkeypatch, name):
 
 
 def stamped(store, pid):
-    return [(row.get("machine"), row.get("host")) for row in store.query(
-        "SELECT machine,host FROM project_roots WHERE project_id=:p", {"p": pid})]
+    return [(row.get("machine"), row.get("host")) for row in store.find("project_roots", {"project_id": pid}, columns=["machine", "host"])]
 
 
 def test_a_folder_of_another_machine_is_not_indexed_even_when_the_path_exists_here(tmp_path, monkeypatch):
@@ -389,9 +388,7 @@ def test_a_folder_of_another_machine_is_not_indexed_even_when_the_path_exists_he
     from cairnmind.storage.store_writer import label
     store, pid, root, record = indexed(tmp_path)
     before = counts(store, pid, [record])
-    source = next(row["id"] for row in store.query(
-        "SELECT id FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-        {"p": pid, "u": str(root / "app.py")}))
+    source = next(row["id"] for row in store.find("sources", {"project_id": pid, "uri": str(root / "app.py"), "is_current": True}, columns=["id"]))
     machine(monkeypatch, "b")
     (root / "app.py").write_text("def handler():\n    return 'changed on this machine'\n")  # the same path, other files
     result = index_project(store, pid)
@@ -412,7 +409,7 @@ def test_a_folder_without_a_machine_is_stamped_by_its_first_complete_index_here(
     store, pid, root, record = indexed(tmp_path)
     here = project_folders.this_machine()
     assert [machine_id for machine_id, _ in stamped(store, pid)] == [here]  # a new registration is stamped
-    store.command("UPDATE project_roots REMOVE machine, host WHERE project_id=:p", {"p": pid})  # as before #371
+    store.update_where("project_roots", remove_fields=["machine", "host"], where={"project_id": pid})  # as before #371
     assert stamped(store, pid) == [(None, None)]
     machine(monkeypatch, "b")
     away = root.with_name("proj-b.away")
@@ -500,7 +497,7 @@ def test_a_mac_whose_ioreg_fails_is_not_asked_by_every_folder_check(monkeypatch)
     monkeypatch.setattr(store_writer.sys, "platform", "darwin")
     monkeypatch.setattr(store_writer, "_known_platform_uuid", None)
     monkeypatch.setattr(store_writer, "_ioreg_failed_at", float("-inf"))
-    monkeypatch.setattr(store_writer.subprocess, "run", fail)
+    own_module(monkeypatch, store_writer, "subprocess", run=fail)
     assert project_folders.this_machine() is None and project_folders.this_machine() is None
     assert len(calls) == 1
 
@@ -513,13 +510,12 @@ def test_the_machine_of_a_folder_is_not_in_a_snapshot_or_its_state_hash(tmp_path
         subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
     manager, here = MemoryManager(store), project_folders.stamp()
     before = manager.preview(pid)
-    store.command("UPDATE project_roots SET machine='another-machine',host='another-host' WHERE project_id=:p",
-                  {"p": pid})
+    store.update_where("project_roots", set_fields={"machine": "another-machine", "host": "another-host"}, where={"project_id": pid})
     after = manager.preview(pid)
     assert before["state_hash"] == after["state_hash"] and "another-host" not in json.dumps(after)
     with pytest.raises(ValueError, match="belongs to another-host"):
         manager.snapshot(pid)  # never a package into a same-path folder of another machine
-    store.command("UPDATE project_roots SET machine=:machine,host=:host WHERE project_id=:p", {**here, "p": pid})
+    store.update_where("project_roots", set_fields={"machine": here["machine"], "host": here["host"]}, where={"project_id": pid})
     published = Path(manager.snapshot(pid)["manifest_path"])
     written = "".join(file.read_text() for file in published.parent.rglob("*.json"))
     assert here["machine"] not in written and '"machine"' not in written and "project_roots" not in written
@@ -546,7 +542,7 @@ def test_an_acknowledgement_holds_while_another_machine_scans_the_project(tmp_pa
     acknowledge(manager, initial)
     machine(monkeypatch, "b")  # another machine scans the project: its folder is elsewhere for it
     assert index_project(store, project["id"])["unavailable"][0]["state"] == "elsewhere"
-    store.command("UPDATE project_roots SET machine='c' WHERE project_id=:p", {"p": project["id"]})
+    store.update_where("project_roots", set_fields={"machine": "c"}, where={"project_id": project["id"]})
     manager.require_ack(initial["session_id"], initial["packet"]["id"])
     again = manager.resume_context(initial["session_id"])
     assert again["packet"]["hash"] == initial["packet"]["hash"] and again["epoch"] == initial["epoch"]
@@ -634,7 +630,7 @@ def test_a_machine_known_only_by_its_host_name_neither_claims_nor_refuses_a_fold
     store.add_project_root(pid, other)
     make_repo(tmp_path / "mac" / "second")
     store.add_project("second", tmp_path / "mac" / "second")
-    store.command("UPDATE project_roots REMOVE machine, host WHERE project_id=:p", {"p": pid})
+    store.update_where("project_roots", remove_fields=["machine", "host"], where={"project_id": pid})
     index_project(store, pid)
     assert all(row == (None, None) for row in stamped(store, pid))
     assert [row[0] for row in stamped(store, store.resolve_project("second")["id"])] == [None]
@@ -645,7 +641,7 @@ def test_status_doctor_and_a_poll_that_skips_never_stamp_a_folder(tmp_path):
     store, pid, root, record = indexed(tmp_path)
     time.sleep(2.2)  # outside the racy window (2 s of the newest change time), so the next index records its signature
     index_project(store, pid)
-    store.command("UPDATE project_roots REMOVE machine, host WHERE project_id=:p", {"p": pid})  # as before #371
+    store.update_where("project_roots", remove_fields=["machine", "host"], where={"project_id": pid})  # as before #371
     project = store.resolve_project(pid)
     assert project_folders.unavailable(store, pid) == [] and project_folders.unavailable(store) == []
     assert project_folders.folder_states(store, project)[0]["adopt"] is True  # only a complete index acts on it

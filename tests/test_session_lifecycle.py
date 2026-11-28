@@ -75,9 +75,9 @@ def _ack(manager, result):
 
 
 def _control_state(store, session_id):
-    return {"sessions": store.query("SELECT FROM sessions WHERE id=:id", {"id": session_id}),
-            "packets": store.query("SELECT FROM resume_packets WHERE session_id=:id ORDER BY id", {"id": session_id}),
-            "acks": store.query("SELECT FROM resume_acks WHERE session_id=:id ORDER BY id", {"id": session_id})}
+    return {"sessions": store.find("sessions", {"id": session_id}),
+            "packets": store.find("resume_packets", {"session_id": session_id}, order_by=("id",)),
+            "acks": store.find("resume_acks", {"session_id": session_id}, order_by=("id",))}
 
 
 def test_native_startup_live_rollout_does_not_reblock_code_state_refresh(lifecycle, tmp_path):
@@ -91,7 +91,7 @@ def test_native_startup_live_rollout_does_not_reblock_code_state_refresh(lifecyc
     import_history(store, history, project["id"], "codex")
     _append(history, _message("Current turn arrived after launcher preparation"))
     _append(history, b'{"type":"event_msg","payload":')
-    cursor = store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(history)})[0]
+    cursor = store.find("import_cursors", {"path": str(history)})[0]
     assert cursor["offset"] < history.stat().st_size
     (root / "app.py").write_text("VALUE = 2\n")
     with pytest.raises(ValueError, match="resume_required"):
@@ -110,7 +110,7 @@ def test_native_startup_live_rollout_does_not_reblock_code_state_refresh(lifecyc
         _append(history, b" ")
         assert manager.resume_context(initial["session_id"])["packet"] == refreshed["packet"]
         assert manager.exact_context(initial["session_id"], refreshed["packet"]["id"])["packet"] == refreshed["packet"]
-    assert len(store.query("SELECT FROM resume_acks")) == 1
+    assert store.count("resume_acks") == 1
     _ack(manager, refreshed)
     manager.require_ack(initial["session_id"], refreshed["packet"]["id"])
 
@@ -132,7 +132,7 @@ def test_exact_context_is_read_only_even_on_mismatch_or_changed_code(lifecycle, 
     else:
         assert manager.exact_context(result["session_id"], packet_id) == result
     assert _control_state(store, result["session_id"]) == before
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
 
 
 @pytest.mark.parametrize("reason", ["clear", "fork", "resume"])
@@ -157,7 +157,7 @@ def test_real_native_lifecycle_invalidates_ack_after_state_refresh(lifecycle, re
     assert renewed["status"] == "ready"
     assert renewed["epoch"] == invalidated["epoch"]
     assert renewed["packet"]["id"] != refreshed["packet"]["id"]
-    assert len(store.query("SELECT FROM resume_acks")) == 2
+    assert store.count("resume_acks") == 2
     _ack(manager, renewed)
     manager.require_ack(initial["session_id"])
 
@@ -178,7 +178,7 @@ def test_compaction_after_refresh_invalidates_exactly_once(lifecycle):
     assert result["epoch"] == refreshed["epoch"] + 1
     assert result["status"] == "ready"
     assert not manager.status(initial["session_id"])["acknowledged"]
-    assert len(store.query("SELECT FROM resume_acks")) == 2
+    assert store.count("resume_acks") == 2
 
 
 def test_captured_partial_record_must_finish_but_later_appends_are_not_chased(lifecycle, tmp_path):
@@ -210,9 +210,9 @@ def test_captured_partial_record_must_finish_but_later_appends_are_not_chased(li
     assert len(horizons) == 1
     assert horizons[0]["size"] == len(first + second)
     assert horizons[0]["sha256"] == hashlib.sha256(first + second).hexdigest()
-    unknowns = store.query("SELECT FROM sources WHERE kind='transcript_unknown'")
+    unknowns = store.find("sources", {"kind": "transcript_unknown"})
     assert len(unknowns) == 1 and unknowns[0]["content"] == unknown_later.decode()
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
     _ack(manager, result)
     _append(history, b" ")
     assert manager.resume_context(initial["session_id"])["packet"] == result["packet"]
@@ -227,7 +227,7 @@ def test_known_historical_unknown_is_never_dropped_from_retry(lifecycle, tmp_pat
     import_history(store, history, project["id"], "codex")
     initial = manager.prepare(project["id"], "codex", timeout=0)
     assert initial["status"] == "partial"
-    sources = store.query("SELECT FROM sources WHERE kind='transcript_unknown'")
+    sources = store.find("sources", {"kind": "transcript_unknown"})
     assert len(sources) == 1
     _append(history, _message("A later valid message cannot erase unknown history"))
     import_history(store, history, project["id"], "codex")
@@ -235,7 +235,7 @@ def test_known_historical_unknown_is_never_dropped_from_retry(lifecycle, tmp_pat
     assert retried["status"] == "partial"
     assert any("Unparsed or conflicting" in text for text in retried["unknowns"])
     assert store.get_source(sources[0]["id"])["kind"] == "transcript_unknown"
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
 
 
 def test_stop_horizon_is_deferred_until_next_real_resume(lifecycle, tmp_path):
@@ -256,7 +256,7 @@ def test_stop_horizon_is_deferred_until_next_real_resume(lifecycle, tmp_path):
     assert result["status"] == "partial"
     assert any("Unparsed or conflicting" in text for text in result["unknowns"])
     assert not manager.status(initial["session_id"])["acknowledged"]
-    assert len(store.query("SELECT FROM resume_acks")) == 1
+    assert store.count("resume_acks") == 1
 
 
 @pytest.mark.parametrize("damage", ["replace_generation", "rewrite_prefix"])
@@ -278,7 +278,7 @@ def test_unproved_captured_generation_changes_fail_closed(lifecycle, tmp_path, d
     retried = manager.resume_context(initial["session_id"])
     assert retried["status"] == "partial"
     assert any("rotated" in text or "prefix changed" in text for text in retried["unknowns"])
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
 
 
 @pytest.mark.parametrize("boundary", [None, "clear", "compact", "omitted_original_horizons"])
@@ -294,7 +294,7 @@ def test_legacy_live_horizon_migration_requires_original_action_proof(lifecycle,
     _append(history, _message("Live record beyond the scanner's durable cursor"))
     # Force the old release's recapture behavior once. The upgrade then sees
     # only durable legacy packets/events and no new resume_targets field.
-    store.command("UPDATE sessions SET resume_targets=null WHERE id=:id", {"id": original["session_id"]})
+    store.update_where("sessions", set_fields={"resume_targets": None}, where={"id": original["session_id"]})
     (root / "app.py").write_text("VALUE = 2\n")
     legacy = manager.resume_context(original["session_id"])
     assert legacy["status"] == "partial" and legacy["epoch"] == original["epoch"] + 1
@@ -311,10 +311,9 @@ def test_legacy_live_horizon_migration_requires_original_action_proof(lifecycle,
         # was intended, even if its legacy status says ready.
         packet = {**original["packet"], "omitted_archive_watermarks": 1}
         packet["hash"] = hashlib.sha256(json_text({key: value for key, value in packet.items() if key != "hash"}).encode()).hexdigest()
-        store.command("UPDATE resume_packets SET payload=:payload,hash=:hash WHERE id=:id",
-                      {"payload": packet, "hash": packet["hash"], "id": packet["id"]})
-    store.command("UPDATE sessions REMOVE resume_targets WHERE id=:id", {"id": original["session_id"]})
-    assert "resume_targets" not in store.query("SELECT FROM sessions WHERE id=:id", {"id": original["session_id"]})[0]
+        store.update_where("resume_packets", set_fields={"payload": packet, "hash": packet["hash"]}, where={"id": packet["id"]})
+    store.update_where("sessions", remove_fields=["resume_targets"], where={"id": original["session_id"]})
+    assert "resume_targets" not in store.find("sessions", {"id": original["session_id"]})[0]
     recovered = manager.resume_context(original["session_id"])
     assert recovered["epoch"] == legacy["epoch"]
     assert recovered["packet"]["code"]["fingerprint"] == legacy["packet"]["code"]["fingerprint"]
@@ -326,7 +325,7 @@ def test_legacy_live_horizon_migration_requires_original_action_proof(lifecycle,
         assert recovered["packet"]["archive_watermarks"]
         assert any("Import cursor" in text for text in recovered["unknowns"])
     assert not manager.status(original["session_id"])["acknowledged"]
-    assert len(store.query("SELECT FROM resume_acks")) == 1
+    assert store.count("resume_acks") == 1
 
 
 def test_archive_timeout_preserves_required_unknown_history_for_retry(lifecycle, tmp_path, monkeypatch):
@@ -346,14 +345,14 @@ def test_archive_timeout_preserves_required_unknown_history_for_retry(lifecycle,
         interrupted = manager.prepare(project["id"], "codex", timeout=0)
     assert calls == [str(history)]
     assert interrupted["status"] == "partial"
-    session = store.query("SELECT FROM sessions WHERE id=:id", {"id": interrupted["session_id"]})[0]
+    session = store.find("sessions", {"id": interrupted["session_id"]})[0]
     assert [target["path"] for target in session["resume_targets"]] == [str(history)]
     retried = manager.resume_context(interrupted["session_id"])
     assert retried["status"] == "partial"
     assert retried["packet"]["no_history"] is False
     assert any("Unparsed or conflicting" in text for text in retried["unknowns"])
     assert [target["path"] for target in retried["packet"]["archive_watermarks"]] == [str(history)]
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
 
 
 @pytest.mark.parametrize("legacy_without_scope", [False, True])
@@ -374,18 +373,18 @@ def test_capture_timeout_does_not_freeze_an_empty_history_scope(lifecycle, tmp_p
         interrupted = manager.prepare(project["id"], "codex", timeout=0)
     assert calls == [interrupted["session_id"]]
     assert interrupted["status"] == "partial"
-    session = store.query("SELECT FROM sessions WHERE id=:id", {"id": interrupted["session_id"]})[0]
+    session = store.find("sessions", {"id": interrupted["session_id"]})[0]
     assert session.get("resume_targets") is None
     if legacy_without_scope:
         # 0.3.4 had no resume_targets field. Its empty partial packet may
         # represent interrupted capture rather than a proven empty scope.
-        store.command("UPDATE sessions REMOVE resume_targets WHERE id=:id", {"id": interrupted["session_id"]})
+        store.update_where("sessions", remove_fields=["resume_targets"], where={"id": interrupted["session_id"]})
     retried = manager.resume_context(interrupted["session_id"])
     assert retried["status"] == "partial"
     assert retried["packet"]["no_history"] is False
     assert any("Unparsed or conflicting" in text for text in retried["unknowns"])
     assert [target["path"] for target in retried["packet"]["archive_watermarks"]] == [str(history)]
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
 
 
 def test_clear_consumes_old_precompact_flag_before_a_later_compact(lifecycle):
@@ -407,7 +406,7 @@ def test_clear_consumes_old_precompact_flag_before_a_later_compact(lifecycle):
         manager.require_ack(initial["session_id"])
     renewed = manager.resume_context(initial["session_id"])
     assert renewed["status"] == "ready" and renewed["epoch"] == invalidated["epoch"]
-    assert len(store.query("SELECT FROM resume_acks")) == 2
+    assert store.count("resume_acks") == 2
     with pytest.raises(ValueError, match="resume_required"):
         manager.require_ack(initial["session_id"])
 
@@ -430,14 +429,14 @@ def test_new_action_cannot_merge_away_an_overwritten_captured_partial_tail(lifec
     history.write_bytes(first + replacement_tail + second[split:] + _message("Later complete known record"))
     assert history.stat().st_ino == original_inode
     import_history(store, history, project["id"], "codex")
-    assert not store.query("SELECT FROM sources WHERE kind='transcript_unknown'")
+    assert not store.find("sources", {"kind": "transcript_unknown"})
     manager.note_event(_event(initial, root, reason="clear", history=history, eid="clear-after-tail-rewrite"), "codex")
     renewed = manager.resume_context(initial["session_id"])
     assert renewed["epoch"] == initial["epoch"] + 1
     assert renewed["status"] == "partial"
     assert any("tail changed" in text for text in renewed["unknowns"])
     assert not manager.status(initial["session_id"])["acknowledged"]
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")
 
 
 def test_shorter_rewritten_generation_keeps_its_own_unproved_horizon(lifecycle, tmp_path):
@@ -457,7 +456,7 @@ def test_shorter_rewritten_generation_keeps_its_own_unproved_horizon(lifecycle, 
     history.write_bytes(rewritten)
     assert history.stat().st_ino == old_inode
     assert rewritten[:4096] == old[:4096] and len(rewritten) < len(old)
-    cursor = store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(history)})[0]
+    cursor = store.find("import_cursors", {"path": str(history)})[0]
     assert cursor["offset"] == len(old) > len(rewritten)
     # A different logical action must account for the newly observed shorter
     # generation even though the old larger generation has a durable proof.
@@ -469,4 +468,4 @@ def test_shorter_rewritten_generation_keeps_its_own_unproved_horizon(lifecycle, 
     assert any(target["size"] == len(old) and target["status"] == "complete" for target in horizons)
     assert any(target["size"] == len(rewritten) and target["status"] == "partial" for target in horizons)
     assert any("Missing durable source" in text for text in result["unknowns"])
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.count("resume_acks")

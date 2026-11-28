@@ -16,18 +16,18 @@ Each release directory under tests/fixtures/releases/<version>/ holds:
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
 import textwrap
 import urllib.request
+from contextlib import closing
+from pathlib import Path
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +108,7 @@ def _inner_driver_code() -> str:
     return textwrap.dedent("""
         from __future__ import annotations
         import gzip
+        import importlib
         import json
         import shutil
         import subprocess
@@ -115,10 +116,27 @@ def _inner_driver_code() -> str:
         from pathlib import Path
 
         from cairnmind.config import Settings
-        from cairnmind.scip.ingest import index_project
-        from cairnmind.memory.memory import MemoryManager
-        from cairnmind.storage.sql import clean_row
         from cairnmind.store import Store
+
+
+        def module(*paths, required=True):
+            # This code runs inside the PUBLISHED release: the flat modules of 0.10.0 to 0.12.0 (cairnmind.ingest,
+            # cairnmind.memory, cairnmind.sql, cairnmind.inspector, cairnmind.memory_published) or, from 0.13.0 on, the
+            # subpackages. Every path is listed, and a missing dependency is never taken for a moved module (#566).
+            for path in paths:
+                try:
+                    return importlib.import_module(path)
+                except ModuleNotFoundError as error:
+                    if not path.startswith(error.name or "-"):
+                        raise
+            if required:
+                raise ModuleNotFoundError("none of these modules exists: " + ", ".join(paths))
+            return None
+
+
+        index_project = module("cairnmind.scip.ingest", "cairnmind.ingest").index_project
+        MemoryManager = module("cairnmind.memory.memory", "cairnmind.memory").MemoryManager
+        clean_row = module("cairnmind.storage.sql", "cairnmind.sql").clean_row
 
         work = Path(sys.argv[1])
         out = Path(sys.argv[2])
@@ -173,10 +191,10 @@ def _inner_driver_code() -> str:
             },
             [src_note["id"], src_app["id"]],
         )
+        inspector = module("cairnmind.terminal.inspector", "cairnmind.inspector", required=False)
         try:
-            from cairnmind.terminal.inspector import Inspector
-            Inspector(store).review(pid, rec["id"], "confirm", rec["version"])
-        except (ImportError, AttributeError, ValueError):
+            inspector.Inspector(store).review(pid, rec["id"], "confirm", rec["version"])
+        except (AttributeError, ValueError):  # no Inspector: a release without it; refused: the record stays proposed
             pass
         store.remember(
             pid,
@@ -199,17 +217,15 @@ def _inner_driver_code() -> str:
 
         # Published team memory (added in 0.11.0 / #170)
         has_published = False
-        try:
-            from cairnmind.memory.memory_published import Publisher
-            published_res = Publisher(store).publish(pid, repo)
+        published = module("cairnmind.memory.memory_published", "cairnmind.memory_published", required=False)
+        if published is not None:
+            published_res = published.Publisher(store).publish(pid, repo)
             assert published_res["records"] >= 1, published_res
             published_dst = out / "published_memory"
             if published_dst.exists():
                 shutil.rmtree(published_dst)
             shutil.copytree(repo / ".memory" / "cairnmind-published", published_dst)
             has_published = True
-        except ImportError:
-            pass
 
         # Backup and export
         backup_dst = out / "backup.cairnmind.json.gz"
@@ -254,7 +270,7 @@ def _inner_driver_code() -> str:
             "tables": sorted(tables),
         }
         (out / "_summary.json").write_text(json.dumps(summary, indent=2) + "\\n", encoding="utf-8")
-    """).strip() + "\n"
+    """).lstrip()
 
 
 def _start_ephemeral_engine(settings):
@@ -322,8 +338,8 @@ def build_from_wheel(version: str, wheel_path: Path, wheel_sha256: str, output_d
 
 def build_schema_v3_fixture(output_dir: Path) -> Path:
     """Create a synthetic schema_version=3 raw fixture to test 3 -> 4 DDL upgrade and before-schema backup."""
-    from cairnmind.storage.arcade import ArcadeClient
     from cairnmind.config import Settings
+    from cairnmind.storage.arcade import ArcadeClient
     from cairnmind.storage.engine import stop_engine
     from cairnmind.storage.sql import clean_row
     from cairnmind.store import (
@@ -378,11 +394,12 @@ def build_schema_v3_fixture(output_dir: Path) -> Path:
                     tx.command("INSERT INTO devbrain_meta SET name='schema_version', value=3")
                     tx.command(
                         "INSERT INTO projects SET id=:id, name=:name, root=:root, created_at=:at",
-                        {"id": pid, "name": "v3-app", "root": "/tmp/v3-app", "at": "2026-11-10T00:00:00+00:00"},
+                        {"id": pid, "name": "v3-app", "root": "/tmp/v3-app",  # noqa: S108 - a label stored in the fixture, never opened
+                         "at": "2026-11-10T00:00:00+00:00"},
                     )
                     tx.command(
                         "INSERT INTO project_roots SET id=:id, project_id=:pid, path=:path",
-                        {"id": str(uuid4()), "pid": pid, "path": "/tmp/v3-app"},
+                        {"id": str(uuid4()), "pid": pid, "path": "/tmp/v3-app"},  # noqa: S108 - a label stored in the fixture, never opened
                     )
                     tx.command(
                         "INSERT INTO sources SET id=:id, project_id=:pid, uri=:uri, kind='manual', "
@@ -439,7 +456,7 @@ def build_schema_v3_fixture(output_dir: Path) -> Path:
                     "lookup_indexes": None,
                     "has_published_memory": False,
                     "project_id": pid,
-                    "repo_path": "/tmp/v3-app",
+                    "repo_path": "/tmp/v3-app",  # noqa: S108 - a label stored in the fixture, never opened
                     "collections": sorted(tables),
                 }
                 (dest / "manifest.json").write_text(

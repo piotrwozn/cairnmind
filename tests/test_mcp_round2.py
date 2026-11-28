@@ -9,7 +9,7 @@ import threading
 import time
 
 import pytest
-from conftest import MCP_FIXTURE, mcp_fixture_processes, time_budget
+from conftest import MCP_FIXTURE, mcp_fixture_processes, own_module, time_budget
 from test_api_agent import Memory, ScriptedProvider, call, reply
 from test_api_agent import setup as setup
 from test_impact_verdicts import changed as changed
@@ -29,6 +29,7 @@ from cairnmind.memory.brief import build_brief
 from cairnmind.memory.evidence import THIRD_PARTY_WRITTEN, evidence_states, orphans_report
 from cairnmind.memory.impact import build_impact
 from cairnmind.memory.sessions import format_packet
+from cairnmind.storage.storage_query import is_in
 
 MARK = {"origin_client": "mcp:tracker", "origin_session_id": "s-1", "origin_history": "archived",
         "origin_evidence": "degraded"}
@@ -299,7 +300,7 @@ async def test_two_cancellations_during_a_spawn_lose_no_process(tmp_path, monkey
         process = await real(*args, **kwargs)
         await asyncio.sleep(1)  # the process runs; the spawn has not returned yet
         return process
-    monkeypatch.setattr(mcp_host.asyncio, "create_subprocess_exec", slow)
+    own_module(monkeypatch, mcp_host, "asyncio", create_subprocess_exec=slow)
     (tmp_path / "worktree").mkdir()
     host = McpHost([{"id": "files", "command": sys.executable, "args": [MCP_FIXTURE, "stubborn"], "env": {}}],
                    worktree=tmp_path / "worktree")
@@ -329,7 +330,7 @@ def test_records_and_checkpoints_after_a_third_party_result_have_their_own_wordi
     with store.write_origin(external_mark):
         external = store.remember(project["id"], {"kind": "fact", "content": "Said by an external editor"},
                                   [note["id"]])
-    rows = store.query("SELECT FROM records WHERE id IN :ids", {"ids": [third["id"], external["id"]]})
+    rows = store.find("records", is_in("id", [third["id"], external["id"]]))
     states = evidence_states(store, project["id"], rows)
     assert states[third["id"]]["degraded_by"] == "third_party_tool" and "degraded_by" not in states[external["id"]]
     text = orphans_report(store, project, root, rows)["text"]

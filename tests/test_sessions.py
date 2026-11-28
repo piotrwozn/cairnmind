@@ -15,6 +15,13 @@ from cairnmind.storage.sql import json_text
 from cairnmind.store import Store
 
 
+def drop_imported(store, path):
+    """Delete the sources a transcript import stored for this file."""
+    for row in store.find("sources", columns=["id", "metadata"]):
+        if (row.get("metadata") or {}).get("import_path") == str(path):
+            store.delete_where("sources", {"id": row["id"]})
+
+
 def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -80,7 +87,7 @@ def test_empty_ready_packet_is_immutable_and_delivery_never_acknowledges(session
     assert packet["active_plan"] is None and packet["active_task"] is None
     assert packet["archive"]["status"] == "complete"
     assert manager.resume_context(result["session_id"])["packet"] == packet
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.find("resume_acks")
     assert not manager.status(result["session_id"])["acknowledged"]
     with pytest.raises(ValueError, match="resume_required"):
         manager.require_ack(result["session_id"])
@@ -166,7 +173,7 @@ def test_incomplete_unparsed_or_missing_ranges_are_never_ready(sessions, tmp_pat
             handle.write('{"new_schema":true}\n')
         import_history(store, history, project["id"], "claude")
     elif damage == "missing_source":
-        store.command("DELETE FROM sources WHERE metadata.import_path=:path", {"path": str(history)})
+        drop_imported(store, history)
     else:
         history.unlink()
     result = manager.prepare(project["id"], "claude", timeout=0)
@@ -208,7 +215,7 @@ def test_proved_archive_survives_original_deletion_but_not_source_loss(sessions,
     later = manager.prepare(project["id"], "codex", timeout=0)
     assert later["status"] == "ready"
     assert later["packet"]["archive_watermarks"][0]["original_unavailable"]
-    store.command("DELETE FROM sources WHERE metadata.import_path=:path", {"path": str(history)})
+    drop_imported(store, history)
     damaged = manager.prepare(project["id"], "codex", timeout=0)
     assert damaged["status"] == "partial"
 
@@ -251,7 +258,7 @@ def test_technical_tail_preserves_ack_but_compaction_invalidates_exactly_once(se
     manager.note_event(event(initial, root, reason="compact", eid="compact-finished"), "codex")
     restored = manager.resume_context(initial["session_id"])
     assert restored["epoch"] == state["epoch"] and restored["status"] == "ready"
-    assert len(store.query("SELECT FROM session_events WHERE session_id=:id", {"id": initial["session_id"]})) == 4
+    assert len(store.find("session_events", {"session_id": initial["session_id"]})) == 4
     acknowledge(manager, restored)
     manager.require_ack(initial["session_id"])
 
@@ -370,7 +377,7 @@ def test_missing_current_memory_provenance_blocks_resume_and_stales_ack(sessions
                    [source["id"]])
     initial = manager.prepare(project["id"], "codex", timeout=0)
     acknowledge(manager, initial)
-    store.command("DELETE FROM sources WHERE id=:id", {"id": source["id"]})
+    store.delete_where("sources", {"id": source["id"]})
     with pytest.raises(ValueError, match="resume_required"):
         manager.require_ack(initial["session_id"])
     refreshed = manager.resume_context(initial["session_id"])
@@ -466,7 +473,7 @@ def test_forget_between_scope_resolution_and_writer_leaves_no_orphans(sessions, 
                                 "event_id": "forget-race", "resume_reason": "startup"}, "claude")
     assert forgotten
     for collection in ("sessions", "session_events", "resume_packets", "resume_acks"):
-        assert not store.query(f"SELECT FROM {collection}")
+        assert not store.find(collection)
     backup = store.backup(tmp_path / "after-forget.devbrain.json.gz")
     restored = Store._validated_backup(backup)
     assert not restored["projects"] and not restored["sessions"] and not restored["session_events"]

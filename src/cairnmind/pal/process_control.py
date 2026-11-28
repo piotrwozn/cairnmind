@@ -12,9 +12,11 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from typing import Any
+
+from cairnmind.pal import kill_log
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -24,7 +26,9 @@ if sys.platform == "win32":
 
     _PROCESS_TERMINATE = 0x0001
     _PROCESS_SET_QUOTA = 0x0100
+    _PROCESS_SUSPEND_RESUME = 0x0800
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _CREATE_SUSPENDED = 0x00000004
     _SYNCHRONIZE = 0x00100000
 
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -86,6 +90,9 @@ if sys.platform == "win32":
     _kernel32.TerminateProcess.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _kernel32.CloseHandle.restype = wintypes.BOOL
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtResumeProcess.restype = ctypes.c_ulong
 
 
 def quote_arg(value: object) -> str:
@@ -117,24 +124,40 @@ def group_popen_kwargs() -> dict[str, Any]:
     return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
 
 
-def terminate_pid(pid: int, *, force: bool = False) -> None:
+def job_popen_kwargs() -> dict[str, Any]:
+    """Like group_popen_kwargs, for a process a ProcessJob will hold: on Windows it is created suspended, so that
+    it runs nothing, and starts no child, before ProcessJob.adopt has put it into its job (#521)."""
+    kwargs = group_popen_kwargs()
+    if IS_WINDOWS and sys.platform == "win32":
+        kwargs["creationflags"] |= _CREATE_SUSPENDED
+    return kwargs
+
+
+def terminate_pid(pid: int, *, force: bool = False, verify: Callable[[], bool] | None = None) -> None:
     """Send SIGTERM/SIGKILL on POSIX, or TerminateProcess on Windows.
 
-    Raises ProcessLookupError if the process does not exist.
+    Raises ProcessLookupError if the process does not exist. On Windows `verify`, when given, runs once the
+    process is held by an open handle, which keeps its id from being reused: whatever it reads about `pid` is
+    then about the process that is ended, and a False answer ends nothing and raises ProcessLookupError (#487).
+    On POSIX the caller's own check before the call stands.
     """
     if not IS_WINDOWS:
         sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
+        kill_log.record(pid)
         os.kill(pid, sig)
         return
     if sys.platform != "win32":
         raise OSError("Win32 process termination is only available on Windows")
-    handle = _kernel32.OpenProcess(_PROCESS_TERMINATE, False, pid)
+    handle = _kernel32.OpenProcess(_PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         err = ctypes.get_last_error()
         if err == 87:  # ERROR_INVALID_PARAMETER: no such PID
             raise ProcessLookupError(pid)
         raise ctypes.WinError(err)
     try:
+        if verify is not None and not verify():
+            raise ProcessLookupError(pid)
+        kill_log.record(pid)
         if not _kernel32.TerminateProcess(handle, 1):
             err = ctypes.get_last_error()
             if err == 5:  # ERROR_ACCESS_DENIED can happen when process already exited
@@ -146,8 +169,9 @@ def terminate_pid(pid: int, *, force: bool = False) -> None:
         _kernel32.CloseHandle(handle)
 
 
-def terminate_group(pgid: int, *, force: bool = False) -> None:
-    """Terminate a process group on POSIX, or the leader PID on Windows when no Job handle exists."""
+def terminate_group(pgid: int, *, force: bool = False, verify: Callable[[], bool] | None = None) -> None:
+    """Terminate a process group on POSIX, or the leader PID on Windows when no Job handle exists (its children
+    end with the job a ProcessJob closes). `verify` is checked on Windows as terminate_pid does."""
     if not IS_WINDOWS:
         sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
         killpg = getattr(os, "killpg", None)
@@ -156,7 +180,7 @@ def terminate_group(pgid: int, *, force: bool = False) -> None:
         else:
             os.kill(pgid, sig)
         return
-    terminate_pid(pgid, force=force)
+    terminate_pid(pgid, force=force, verify=verify)
 
 
 class ProcessJob:
@@ -197,6 +221,27 @@ class ProcessJob:
             return bool(_kernel32.AssignProcessToJobObject(self._handle, proc))
         finally:
             _kernel32.CloseHandle(proc)
+
+    def adopt(self, pid: int) -> None:
+        """Hold a process started with job_popen_kwargs, then let it run. A process the job cannot hold is ended
+        and OSError raised: it is never left running outside the job, which would make `running()` answer for
+        an empty job (#521)."""
+        if not self.attach(pid):
+            self._end_unheld(pid)
+            raise OSError("The process could not be put into its job object")
+        if IS_WINDOWS and sys.platform == "win32":
+            proc = _kernel32.OpenProcess(_PROCESS_SUSPEND_RESUME | _PROCESS_TERMINATE, False, pid)
+            if not proc or _ntdll.NtResumeProcess(proc) != 0:
+                if proc:
+                    _kernel32.CloseHandle(proc)
+                self._end_unheld(pid)
+                raise OSError("The process could not be resumed in its job object")
+            _kernel32.CloseHandle(proc)
+
+    @staticmethod
+    def _end_unheld(pid: int) -> None:
+        with suppress(ProcessLookupError, OSError):
+            terminate_pid(pid, force=True)
 
     def running(self) -> bool | None:
         """Whether any process in this job/group still runs; None when unknown."""
@@ -257,12 +302,25 @@ class ProcessJob:
         if sys.platform != "win32":
             return
         if self._handle:
+            self._record_members()
             _kernel32.TerminateJobObject(self._handle, 1)
-        elif self._pid is not None:
-            with suppress(ProcessLookupError):
-                terminate_pid(self._pid, force=True)
+        # A closed job holds nothing: closing it ended its tree (KILL_ON_JOB_CLOSE), and the leader's id may
+        # name another process by now, so it is never signalled by number (#487).
+
+    def _record_members(self) -> None:
+        """Log the processes now in the job (the ones its termination or close ends), not the leader's pid."""
+        if sys.platform != "win32":
+            return
+        buf = ctypes.create_string_buffer(8 + ctypes.sizeof(ctypes.c_size_t) * 64)
+        returned = wintypes.DWORD(0)
+        if not _kernel32.QueryInformationJobObject(self._handle, _JobObjectBasicProcessIdList, buf, len(buf), ctypes.byref(returned)):
+            return
+        count = wintypes.DWORD.from_buffer(buf, 4).value
+        for member in (ctypes.c_size_t * count).from_buffer(buf, 8):
+            kill_log.record(member)
 
     def close(self) -> None:
         if sys.platform == "win32" and self._handle:
+            self._record_members()
             _kernel32.CloseHandle(self._handle)
             self._handle = None

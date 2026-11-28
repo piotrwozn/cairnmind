@@ -95,7 +95,7 @@ def test_verdict_cache_persists_and_invalidates_on_every_input_dimension(tmp_pat
     assert verdict_cache_key(**{**base_args, "claim": "TIMEOUT is 60."}) != k0
     assert verdict_cache_key(**{**base_args, "model_id": "qwen2.5:32b@sha256:def"}) != k0
     assert verdict_cache_key(**{**base_args, "prompt_hash": prompt_fingerprint("SYS_V2", {})}) != k0
-    assert verdict_cache_key(**{**base_args, "verification_mode": "nli"}) != k0
+    assert verdict_cache_key(**{**base_args, "verification_mode": "other"}) != k0
     assert verdict_cache_key(**{**base_args, "verifier_version": VERIFIER_VERSION + 1}) != k0
     # Changed file fingerprint
     assert verdict_cache_key(**{**base_args, "sources": [{**base_source, "sha256": "b" * 64}]}) != k0

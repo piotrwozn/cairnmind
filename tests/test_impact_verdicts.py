@@ -27,8 +27,9 @@ def entry(report, record):
 
 
 def verdicts(store, pid):
-    return store.query("SELECT id,uri,is_current,content,metadata FROM sources WHERE project_id=:project "
-                       "AND kind='manual' AND metadata.impact_verdict=true", {"project": pid})
+    return [row for row in store.find("sources", {"project_id": pid, "kind": "manual"},
+                                      columns=["id", "uri", "is_current", "content", "metadata"])
+            if (row.get("metadata") or {}).get("impact_verdict") is True]
 
 
 def give(store, pid, record, verdict="still_valid", note=None, since="HEAD"):
@@ -99,8 +100,7 @@ def test_editing_the_definition_again_makes_the_entry_unreviewed(changed):
 
 def test_a_verdict_on_a_record_linked_to_a_constant_follows_the_constant_s_value(workspace):
     store, pid, root, records = workspace
-    constant = store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='symbol' AND label='SESSION_MINUTES'",
-                           {"project": pid})[0]["id"]
+    constant = store.find("nodes", {"project_id": pid, "kind": "symbol", "label": "SESSION_MINUTES"}, columns=["id"])[0]["id"]
     link(store, pid, records["rule"], constant, records["rule"]["source_ids"][0])
     (root / "src" / "auth.py").write_text(AUTH.replace("= 30", "= 45"))
     shown = entry(build_impact(store, pid, "HEAD"), records["rule"])
@@ -166,8 +166,7 @@ def test_records_their_revisions_and_a_task_state_are_identical_after_verdicts(c
     store, pid, root, records = changed
 
     def stored():
-        return {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.query(
-            f"SELECT FROM {name} WHERE project_id=:project", {"project": pid}))
+        return {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.find(name, {"project_id": pid}))
             for name in ("records", "record_revisions")}
 
     before = stored()
@@ -175,9 +174,9 @@ def test_records_their_revisions_and_a_task_state_are_identical_after_verdicts(c
     give(store, pid, records["task"], "still_valid")
     give(store, pid, records["task"], "not_related")
     assert stored() == before
-    task = store.query("SELECT FROM records WHERE id=:id", {"id": records["task"]["id"]})[0]
+    task = store.find("records", {"id": records["task"]["id"]})[0]
     assert task["metadata"]["state"] == "todo" and task["status"] == records["task"]["status"]
-    tasks = store.query("SELECT id FROM records WHERE project_id=:project AND kind='task'", {"project": pid})
+    tasks = store.find("records", {"project_id": pid, "kind": "task"}, columns=["id"])
     assert [row["id"] for row in tasks] == [records["task"]["id"]]  # no task was created
 
 
@@ -186,8 +185,7 @@ def test_the_verdict_source_is_an_audit_note_and_never_evidence(changed):
     saved = give(store, pid, records["rule"])
     source = store.get_source(saved["audit_source_id"])
     assert source["uri"].startswith("review://impact/") and source["kind"] == "manual" and _is_audit(source)
-    assert saved["audit_source_id"] not in store.query("SELECT source_ids FROM records WHERE id=:id",
-                                                       {"id": records["rule"]["id"]})[0]["source_ids"]
+    assert saved["audit_source_id"] not in store.find("records", {"id": records["rule"]["id"]}, columns=["source_ids"])[0]["source_ids"]
     # Even a record that cited nothing but the verdict would have no evidence.
     cited = {**records["rule"], "source_ids": [saved["audit_source_id"]]}
     assert evidence_states(store, pid, [cited])[cited["id"]]["evidence_state"] == "orphaned"

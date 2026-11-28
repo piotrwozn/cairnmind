@@ -41,9 +41,9 @@ def world(tmp_path):
     for each in (project, other):
         index_project(store, each["id"])
     pid, oid = project["id"], other["id"]
-    source = store.query("SELECT id FROM sources WHERE project_id=:p LIMIT 1", {"p": pid})[0]["id"]
+    source = store.find("sources", {"project_id": pid}, columns=["id"], limit=1)[0]["id"]
     confirmed = as_person(store, pid, {"kind": "decision", "key": "k", "content": "Use X."}, [source])
-    osource = store.query("SELECT id FROM sources WHERE project_id=:p LIMIT 1", {"p": oid})[0]["id"]
+    osource = store.find("sources", {"project_id": oid}, columns=["id"], limit=1)[0]["id"]
     record = store.remember(oid, {"kind": "decision", "key": "o", "content": "Use Z."}, [osource])
     from cairnmind.terminal.inspector import Inspector
     Inspector(store).review(oid, record["id"], "confirm", record["version"])
@@ -79,12 +79,12 @@ def test_delete_removes_every_row_of_the_project_and_its_answer_log_and_no_backu
     assert result["backups_unchanged"] is True and result["deleted_counts"]["records"] == before["records"]
     assert result["project"] == {"id": pid, "name": "app", "root": str(root), "removed_at": None}
     assert not log.parent.exists() and (store.data_dir / answer_log.DIRECTORY).is_dir()
-    assert not store.query("SELECT FROM projects WHERE id=:p", {"p": pid})
+    assert not store.find("projects", {"id": pid})
     for collection in DOCUMENT_TYPES:
         if collection not in NOT_COUNTED:
             assert store._count(collection, pid) == 0, collection
     for collection in ("nodes", "edges"):
-        assert not store.query(f"SELECT FROM {collection} WHERE project_id=:p", {"p": pid})
+        assert not store.find(collection, {"project_id": pid})
     assert counts(store, oid) == others  # another project is not touched
     assert backup.read_bytes() == kept  # a backup is never touched
 
@@ -117,7 +117,7 @@ def test_without_the_proof_nothing_is_deleted_and_nothing_is_recorded(world):
             attempt()
         assert str(refused.value) == FORGET_REFUSED
     assert counts(store, pid) == before and project_forget.history(store) == []
-    assert store.query("SELECT FROM projects WHERE id=:p", {"p": pid})
+    assert store.find("projects", {"id": pid})
 
 
 def test_the_proof_is_checked_before_anything_is_read(monkeypatch):
@@ -133,12 +133,12 @@ def test_a_live_run_or_a_job_in_work_refuses_and_deletes_nothing(world, monkeypa
     store, project, other, root, confirmed = world
     pid = project["id"]
     before = counts(store, pid)
-    store.command("DELETE FROM jobs WHERE project_id=:p", {"p": other["id"]})  # the claim below must be this project's
+    store.delete_where("jobs", {"project_id": other["id"]})  # the claim below must be this project's
     assert store.claim_job("w", lease_seconds=300, kinds=["embed"])["project_id"] == pid
     for call in (project_forget.plan, project_forget.delete):
         with pytest.raises(removal.Refused, match=r"Jobs of app are in work now \(embed\)"):
             call(store.settings, store, pid)
-    store.command("UPDATE jobs SET state='completed' WHERE project_id=:p", {"p": pid})
+    store.update_where("jobs", set_fields={"state": "completed"}, where={"project_id": pid})
     runtime = store.data_dir / "runtime"
     runtime.mkdir()
     registry = runtime / "runs.json"
@@ -157,13 +157,13 @@ def test_a_job_leased_after_the_checks_is_refused_inside_the_transaction(world, 
     pid = project["id"]
     shown = project_forget.plan(store.settings, store, pid)  # the checks passed: the job comes after them
     before = counts(store, pid)
-    store.command("DELETE FROM jobs WHERE project_id=:p", {"p": other["id"]})
+    store.delete_where("jobs", {"project_id": other["id"]})
     assert store.claim_job("w", lease_seconds=300, kinds=["embed"])["project_id"] == pid
     monkeypatch.setattr(project_forget, "plan", lambda *args: shown)
     with pytest.raises(removal.Refused, match=r"Jobs of app are in work now \(embed\)"):
         project_forget.delete(store.settings, store, pid)
     assert counts(store, pid) == before and project_forget.history(store) == []
-    assert store.query("SELECT FROM projects WHERE id=:p", {"p": pid})
+    assert store.find("projects", {"id": pid})
 
 
 def test_a_reader_refuses(world):
@@ -187,7 +187,7 @@ def test_a_removed_project_is_deleted_by_its_id_and_a_name_is_not_guessed(world)
         project_forget.plan(store.settings, store, "app")
     result = project_forget.delete(store.settings, store, pid)
     assert result["project"]["removed_at"] and result["deleted_counts"]["records"] >= 1
-    assert not store.query("SELECT FROM projects WHERE id=:p", {"p": pid}) and store._count("records", pid) == 0
+    assert not store.find("projects", {"id": pid}) and store._count("records", pid) == 0
     assert project_forget.history(store)[0]["removed_at"]
 
 
@@ -197,7 +197,7 @@ def test_a_new_project_with_the_same_name_and_folder_starts_clean(world):
     fresh = store.add_project("app", root)
     assert fresh["id"] != project["id"]
     assert all(value == 0 for key, value in counts(store, fresh["id"]).items() if key != "jobs" and key != "projects")
-    assert not store.query("SELECT FROM records WHERE id=:id", {"id": confirmed["id"]})
+    assert not store.find("records", {"id": confirmed["id"]})
     index_project(store, fresh["id"])  # only the folder's files come back
     assert store._count("records", fresh["id"]) == 0 and store._count("sources", fresh["id"]) > 0
     assert store._count("sessions", fresh["id"]) == 0 and store._count("plans", fresh["id"]) == 0
@@ -209,13 +209,13 @@ def test_other_projects_back_up_restore_snapshot_and_publish_unchanged(world, mo
     store, project, other, root, confirmed = world
     oid = other["id"]
     before = counts(store, oid)
-    status = store.query("SELECT status FROM records WHERE project_id=:p", {"p": oid})
+    status = store.find("records", {"project_id": oid}, columns=["status"])
     project_forget.delete(store.settings, store, project["id"])
     target = Store(tmp_path / "restored")
     target.restore(store.backup(tmp_path / "after.cairnmind.json.gz"))
     assert counts(target, oid) == before
-    assert target.query("SELECT status FROM records WHERE project_id=:p", {"p": oid}) == status
-    assert not target.query("SELECT FROM projects WHERE id=:p", {"p": project["id"]})
+    assert target.find("records", {"project_id": oid}, columns=["status"]) == status
+    assert not target.find("projects", {"id": project["id"]})
     assert project_forget.history(target) == []  # the trace is not carried by a backup
     memory = MemoryManager(store)
     assert Path(memory.snapshot(oid, worktree=other["root"])["manifest_path"]).is_file()

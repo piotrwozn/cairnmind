@@ -191,14 +191,21 @@ class ArcadeBackend(_ArcadeGraphMixin, _ArcadeMeasureMixin):
         count_alias: str = "total",
         reader: Any = None,
     ) -> list[dict[str, Any]]:
-        from cairnmind.storage.storage_query import compile_arcade_where, quote_arcade_field
+        from cairnmind.storage.storage_query import (
+            compile_arcade_where,
+            normalize_columns,
+            quote_arcade_field,
+        )
         target = reader if reader is not None else self._store
-        fields = [quote_arcade_field(f) for f in group_by]
+        specs = normalize_columns(group_by) or ()  # a field, or (field, alias) to name a nested field's column
+        fields = [quote_arcade_field(spec.field) for spec in specs]
         where_sql, params = compile_arcade_where(where)
         clause = f" WHERE {where_sql}" if where_sql else ""
         group_expr = ", ".join(fields)
+        named = ", ".join(f"{field} AS {quote_name(spec.alias)}" if spec.alias else field
+                          for field, spec in zip(fields, specs, strict=True))
         rows = target.query(
-            f"SELECT {group_expr}, count(*) AS {quote_name(count_alias)} "
+            f"SELECT {named}, count(*) AS {quote_name(count_alias)} "
             f"FROM {quote_name(collection)}{clause} GROUP BY {group_expr}",
             params,
         )

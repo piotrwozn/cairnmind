@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents.client_runtime import NativeRuntime
 from cairnmind.config import Settings
@@ -52,7 +53,7 @@ def test_on_macos_the_sockets_do_not_follow_tmpdir(tmp_path, monkeypatch):
     seen = []
     for value in (MAC_TMPDIR, str(tmp_path)):
         monkeypatch.setenv("TMPDIR", value)
-        monkeypatch.setattr(tempfile, "tempdir", None)
+        monkeypatch.setattr(tempfile, "tempdir", None)  # process-wide on purpose: tempfile keeps its folder in one cache of its own
         seen.append(_sockets(tmp_path))
     assert seen[0] == seen[1]
     base = Path(os.path.realpath("/tmp")) / f"cairnmind-{os.getuid()}"
@@ -61,7 +62,7 @@ def test_on_macos_the_sockets_do_not_follow_tmpdir(tmp_path, monkeypatch):
 
 def test_on_linux_the_sockets_stay_where_an_earlier_version_put_them(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setattr(tempfile, "tempdir", None)  # process-wide on purpose: tempfile keeps its folder in one cache of its own
     monkeypatch.delenv("TMPDIR", raising=False)
     native, ui = _sockets(tmp_path)
     root, uid = Path(tempfile.gettempdir()), os.getuid()
@@ -75,7 +76,7 @@ def test_on_linux_the_sockets_stay_where_an_earlier_version_put_them(tmp_path, m
     # Linux without TMPDIR: the longest place tempfile.gettempdir() falls back to.
     *(("linux", candidate) for candidate in ("/tmp", "/var/tmp", "/usr/tmp"))])
 def test_the_longest_socket_path_keeps_a_margin_under_the_limit(monkeypatch, platform, system_temp):
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: system_temp)
+    own_module(monkeypatch, "cairnmind.pal.runtime_sockets", "tempfile", gettempdir=lambda: system_temp)
     namespace = "f" * 16  # the namespaces are 16 hexadecimal digits of a SHA-256
     longest = max(len(os.fsencode(socket_directory(kind, namespace, platform=platform, uid=2**32 - 1,
                                                    system_temp=system_temp) / "tmux.sock")) for kind in KINDS)
@@ -132,7 +133,7 @@ def test_an_unknown_kind_of_socket_is_refused():
 def test_a_native_runtime_on_macos_makes_its_socket_folder_in_the_base(tmp_path, monkeypatch, mac_temp):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setattr(tempfile, "tempdir", None)  # process-wide on purpose: tempfile keeps its folder in one cache of its own
     runtime = NativeRuntime(Settings.load(tmp_path / "data", create=True))
     runtime._initialize()
     base = mac_temp.resolve() / f"cairnmind-{os.getuid()}"

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 
 def _load_hook_cls():
@@ -12,6 +14,7 @@ def _load_hook_cls():
     spec = importlib.util.spec_from_file_location("cairnmind_hatch_build", hook_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # so that a test can replace a name in it
     spec.loader.exec_module(mod)
     return mod.CustomBuildHook
 
@@ -42,7 +45,7 @@ def test_hatch_hook_skips_when_optional_and_missing(tmp_path, monkeypatch):
 def test_hatch_hook_requires_npm_when_build_ui_flag_set(tmp_path, monkeypatch):
     hook_cls = _load_hook_cls()
     monkeypatch.setenv("CAIRNMIND_BUILD_UI", "1")
-    monkeypatch.setattr("shutil.which", lambda name: None)
+    own_module(monkeypatch, sys.modules[hook_cls.__module__], "shutil", which=lambda name: None)
 
     hook = hook_cls(str(tmp_path), {}, None, None, str(tmp_path), "wheel")
     with pytest.raises(RuntimeError, match="CAIRNMIND_BUILD_UI=1 requires"):

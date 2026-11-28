@@ -19,7 +19,6 @@ from cairnmind.memory.confirmation import confirmation_of, confirmation_text
 from cairnmind.memory.memory import MemoryConflict, MemoryManager
 from cairnmind.memory.memory_published import Publisher
 from cairnmind.memory.memory_published_import import PublishedImporter
-from cairnmind.storage.sql import update_document
 from cairnmind.terminal.inspector import Inspector
 from cairnmind.terminal.terminal_detail import conflict_text, joined, record_parts
 from cairnmind.terminal.terminal_i18n import tr
@@ -234,9 +233,8 @@ def marked_as_imported(store, record_id, names=()):
         "2026-11-15T10:00:00+00:00", 1)
     row = confirmed_before_rule(store, record_id)
     with store.transaction() as tx:
-        update_document(tx, "records", {"metadata": {**row["metadata"], "confirmation": mark}}, "id=:id",
-                        {"id": record_id})
-    return store.query("SELECT FROM records WHERE id=:id", {"id": record_id})[0]
+        tx.update_where("records", set_fields={"metadata": {**row["metadata"], "confirmation": mark}}, where={"id": record_id})
+    return store.find("records", {"id": record_id})[0]
 
 
 def test_the_model_that_answers_ask_sees_who_stands_behind_a_confirmed_record(fixture):  # noqa: F811

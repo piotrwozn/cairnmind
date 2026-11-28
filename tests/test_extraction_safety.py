@@ -57,7 +57,7 @@ class DelayedProposal:
 
 
 def memory_snapshot(store):
-    return {name: store.query(f"SELECT FROM {name} ORDER BY id")
+    return {name: store.find(name, order_by=("id",))
             for name in ("records", "record_revisions", "nodes", "edges")}
 
 
@@ -85,8 +85,7 @@ async def test_changed_evidence_during_model_await_never_creates_proposals(works
     def mutate():
         if change == "readable_view":
             metadata = {**source["metadata"], "normalized_text": "A corrected readable policy view."}
-            store.command("UPDATE sources SET metadata=:metadata WHERE id=:id",
-                          {"metadata": metadata, "id": source["id"]})
+            store.update_where("sources", set_fields={"metadata": metadata}, where={"id": source["id"]})
         elif change == "superseded_source":
             store.snapshot(project["id"], source["uri"], "A revised immutable policy snapshot.", "note")
         else:
@@ -98,14 +97,14 @@ async def test_changed_evidence_during_model_await_never_creates_proposals(works
     assert model.calls == 1
     assert memory_snapshot(store) == before
     if change == "forgotten_project":
-        assert not store.query("SELECT id FROM jobs WHERE id=:id", {"id": job["id"]})
-        assert not store.query("SELECT id FROM sources WHERE project_id=:project", {"project": project["id"]})
+        assert not store.find("jobs", {"id": job["id"]}, columns=["id"])
+        assert not store.find("sources", {"project_id": project["id"]}, columns=["id"])
     else:
         # The failed proposal must not change the archived raw evidence itself.
         archived = store.get_source(source["id"])
         assert archived["content"] == source["content"]
         assert archived["sha256"] == hashlib.sha256(source["content"].encode()).hexdigest()
-        diagnostic = store.query("SELECT diagnostics FROM jobs WHERE id=:id", {"id": job["id"]})[0]["diagnostics"]
+        diagnostic = store.find("jobs", {"id": job["id"]}, columns=["diagnostics"])[0]["diagnostics"]
         assert diagnostic["code"] == "source_changed"
         assert diagnostic["counts"]["written_records"] == 0
 
@@ -149,7 +148,7 @@ async def test_deadline_after_staged_writes_rolls_back_record_revision_and_graph
         await KnowledgeAgent(store, settings, model).extract(job)
     assert len(staged) == 1 and model.calls == 1
     assert memory_snapshot(store) == before
-    diagnostic = store.query("SELECT diagnostics FROM jobs WHERE id=:id", {"id": job["id"]})[0]["diagnostics"]
+    diagnostic = store.find("jobs", {"id": job["id"]}, columns=["diagnostics"])[0]["diagnostics"]
     assert diagnostic["code"] == "timeout"
     assert diagnostic["counts"]["written_records"] == 0
 
@@ -167,14 +166,14 @@ async def test_old_attempt_cannot_commit_or_overwrite_a_replacement_attempt(work
         assert current and current["attempts"] == job["attempts"] + 1
         assert store.set_job_diagnostics(current["id"], marker, expected_attempts=current["attempts"],
                                          worker=current["worker"])
-        replacement.append(copy.deepcopy(store.query("SELECT FROM jobs WHERE id=:id", {"id": job["id"]})[0]))
+        replacement.append(copy.deepcopy(store.find("jobs", {"id": job["id"]})[0]))
 
     model = DelayedProposal(replace_attempt)
     with pytest.raises(ValueError, match="stale_job.*no proposals committed"):
         await KnowledgeAgent(store, settings, model).extract(job)
     assert model.calls == 1 and len(replacement) == 1
     assert memory_snapshot(store) == before
-    assert store.query("SELECT FROM jobs WHERE id=:id", {"id": job["id"]})[0] == replacement[0]
+    assert store.find("jobs", {"id": job["id"]})[0] == replacement[0]
     assert store.get_source(source["id"])["sha256"] == source["sha256"]
 
 

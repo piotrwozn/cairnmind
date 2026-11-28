@@ -35,7 +35,7 @@ from cairnmind.cli_cmds import topology
 from cairnmind.config import Settings, derived_database, env_names, env_value
 from cairnmind.memory import memory_egress, memory_models
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import atomic_replace, make_private
+from cairnmind.pal.private_files import atomic_replace, is_link, make_private
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import database_credentials, database_mode, engine, engine_docker, store_writer
 from cairnmind.storage.arcade import ArcadeError
@@ -43,12 +43,11 @@ from cairnmind.storage.arcade import ArcadeError
 PROFILES = ("local", "remote-db", "remote")
 STORAGE_FIELDS = ("arcade_url", "arcade_connect_url", "arcade_user", "arcade_database", "arcade_password_file",
                   "arcade_ca_file")
-# The variables that replace a setting setup saves; an empty one names nothing where Settings.load says so.
+# The variables that replace a setting setup saves; an empty one names nothing, as in Settings.load.
 SETTINGS_VARIABLES = {"arcade_url": "ARCADE_URL", "arcade_connect_url": "ARCADE_CONNECT_URL",
                       "arcade_user": "ARCADE_USER", "arcade_database": "ARCADE_DATABASE",
                       "arcade_password_file": "ARCADE_PASSWORD_FILE", "arcade_ca_file": "ARCADE_CA_FILE",
                       "arcade_password": "ARCADE_PASSWORD", "ollama_url": "OLLAMA_URL"}
-EMPTY_IS_UNSET = frozenset({"ARCADE_CONNECT_URL", "ARCADE_PASSWORD", "OLLAMA_URL"})
 REMOTE_OPTIONS = ("url", "user", "database", "password_file")
 MODEL_OPTIONS = ("models_url", "provider", "chat_model", "embedding_model")
 OPTION_NAMES = {"url": "--url", "user": "--user", "database": "--database", "password_file": "--password-file",
@@ -429,8 +428,7 @@ def environment_problem(settings) -> SetupRefused | None:
     """A variable that replaces a setting setup saves would make the test and the saved value disagree (a later
     process would use the variable): refused and named, never worked around."""
     for variable in SETTINGS_VARIABLES.values():
-        named = next((key for key in env_names(variable)
-                      if (os.environ.get(key) if variable in EMPTY_IS_UNSET else key in os.environ)), None)
+        named = next((key for key in env_names(variable) if os.environ.get(key)), None)
         if named:
             return SetupRefused(VARIABLE_SET, variable=named)
     return None
@@ -524,7 +522,7 @@ def local_storage(settings) -> dict:
     here as Settings.load checks it, because derived_database does not."""
     prefix = env_value("ARCADE_DB_PREFIX", "cairnmind") or ""
     if not prefix.replace("_", "").isalnum():
-        raise SetupRefused(BAD_PREFIX, variable=next(key for key in env_names("ARCADE_DB_PREFIX") if key in os.environ))
+        raise SetupRefused(BAD_PREFIX, variable=next(key for key in env_names("ARCADE_DB_PREFIX") if os.environ.get(key)))
     stored = (settings._origin or {}).get("kept", {}).get("arcade_url", (settings.arcade_url,))[0]
     default = Settings.__dataclass_fields__["arcade_url"].default
     return {"arcade_url": stored if isinstance(stored, str) and database_mode.is_managed_url(stored) else default,
@@ -558,7 +556,7 @@ def _storage_plan(settings, request, result) -> dict | None:
         plan = {"fields": local_storage(settings), "target": None}
         if request.backup:
             target = Path(request.backup).expanduser().absolute()
-            if target.exists() or target.is_symlink():  # a person's earlier backup is never overwritten
+            if target.exists() or is_link(target):  # a person's earlier backup is never overwritten
                 raise SetupRefused(BACKUP_EXISTS, path=target)
             _test_readable(settings, result)
             plan["target"] = target

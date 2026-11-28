@@ -4,12 +4,14 @@ Standalone `cairnmind ui` binds to a loopback interface and serves both the stat
 and `/api/ui/*` endpoints. To prevent cross-site requests, DNS rebinding, and unauthorized
 local processes from reading repository files or mutating project state:
 
-1. Every launch generates an in-memory 256-bit `session_token` and `csrf_token` (never written
-   to disk or `config.json`).
+1. Every launch generates an in-memory 256-bit `session_token`, `csrf_token` and one-time `ticket`
+   (never written to disk or `config.json`). Only the ticket is printed and put in a URL: it works once
+   and for `TICKET_SECONDS`, and it is exchanged for the session cookie, which lives `SESSION_SECONDS`.
+   The session token itself is in no URL, no output and no log.
 2. `Host` headers are strictly restricted to loopback host:port pairs for the bound port.
 3. `Origin` and `Sec-Fetch-Site` headers reject cross-site / cross-origin requests.
 4. All `/api/ui/*` routes require either `Authorization: Bearer <session_token>` or the
-   `HttpOnly; SameSite=Strict` session cookie set by `GET /auth/bootstrap?token=...`.
+   `HttpOnly; SameSite=Strict` session cookie set by `GET /auth/bootstrap?ticket=...`.
 5. Cookie-authenticated mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) and repository
    file reads (`GET .../file-context`) additionally require `X-Cairnmind-UI-Token` matching
    the `SameSite=Strict` CSRF cookie (double-submit defense).
@@ -19,8 +21,9 @@ from __future__ import annotations
 import hmac
 import os
 import secrets
+import time
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlparse
 
 from fastapi import FastAPI, Request
@@ -29,6 +32,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 SESSION_COOKIE = "cairnmind_ui_session"
 CSRF_COOKIE = "cairnmind_ui_csrf"
 CSRF_HEADER = "X-Cairnmind-UI-Token"
+SESSION_SECONDS = 12 * 3600
+TICKET_SECONDS = 120
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 UI_CSP = (
@@ -71,6 +76,9 @@ class UiSessionAuth:
     port: int
     allowed_hosts: frozenset[str]
     allowed_origins: frozenset[str]
+    ticket: str = ""
+    # When this launch began and whether its ticket was used: the session and the ticket expire from the start.
+    _life: dict = field(default_factory=lambda: {"start": time.monotonic(), "used": False}, repr=False, compare=False)
 
     @classmethod
     def create(
@@ -108,17 +116,29 @@ class UiSessionAuth:
             port=port,
             allowed_hosts=frozenset(hosts),
             allowed_origins=frozenset(origins),
+            ticket=secrets.token_urlsafe(32),
         )
 
     def verify_session_token(self, candidate: str | None) -> bool:
         if not candidate or not isinstance(candidate, str):
             return False
-        return hmac.compare_digest(candidate, self.session_token)
+        if time.monotonic() - self._life["start"] > SESSION_SECONDS:
+            return False
+        return hmac.compare_digest(candidate.encode(), self.session_token.encode())
+
+    def redeem_ticket(self, candidate: str | None) -> bool:
+        """True once, within TICKET_SECONDS of the launch, for the printed ticket."""
+        if not candidate or not isinstance(candidate, str) or not hmac.compare_digest(candidate.encode(), self.ticket.encode()):
+            return False
+        if self._life["used"] or time.monotonic() - self._life["start"] > TICKET_SECONDS:
+            return False
+        self._life["used"] = True
+        return True
 
     def verify_csrf_token(self, candidate: str | None) -> bool:
         if not candidate or not isinstance(candidate, str):
             return False
-        return hmac.compare_digest(candidate, self.csrf_token)
+        return hmac.compare_digest(candidate.encode(), self.csrf_token.encode())
 
     def is_allowed_host(self, host_header: str | None) -> bool:
         if not host_header:
@@ -137,7 +157,7 @@ class UiSessionAuth:
         mock: bool = False,
         project: str | None = None,
     ) -> str:
-        params: dict[str, str] = {"token": self.session_token}
+        params: dict[str, str] = {"ticket": self.ticket}
         if mock:
             params["mock"] = "1"
         if project:
@@ -165,13 +185,13 @@ def install_ui_security(app: FastAPI, auth: UiSessionAuth) -> None:
 
     @app.get("/auth/bootstrap", include_in_schema=False)
     async def ui_auth_bootstrap(
-        token: str = "",
+        ticket: str = "",
         mock: str | None = None,
         project: str | None = None,
     ):
-        if not auth.verify_session_token(token):
+        if not auth.redeem_ticket(ticket):
             return JSONResponse(
-                {"detail": "Invalid UI session token."},
+                {"detail": "Invalid, used or expired UI ticket. Start `cairnmind ui` again."},
                 status_code=401,
                 headers={"Cache-Control": "no-store"},
             )
@@ -188,6 +208,7 @@ def install_ui_security(app: FastAPI, auth: UiSessionAuth) -> None:
             httponly=True,
             samesite="strict",
             path="/",
+            max_age=SESSION_SECONDS,
         )
         response.set_cookie(
             key=CSRF_COOKIE,
@@ -195,6 +216,7 @@ def install_ui_security(app: FastAPI, auth: UiSessionAuth) -> None:
             httponly=False,
             samesite="strict",
             path="/",
+            max_age=SESSION_SECONDS,
         )
         response.headers["Cache-Control"] = "no-store"
         return response

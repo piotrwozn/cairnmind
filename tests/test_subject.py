@@ -256,7 +256,7 @@ async def test_a_setting_asked_with_the_project_s_prefix_is_found_without_it(wor
     # "Example" is the registered name of the project; its settings file says only "port".
     store, project, settings = workspace
     result, _ = await _asked(store, project, settings, "On which port does the local service listen by default?")
-    source = store.query("SELECT FROM sources WHERE id=:id", {"id": result["sources"][0]["id"]})[0]
+    source = store.find("sources", {"id": result["sources"][0]["id"]})[0]
     asked = [store, project["id"], "What does EXAMPLE_PORT default to?", result["sources"], {"S1": source}]
     assert unnamed_subject(*asked) == []
     asked[2] = "What does ZOOKEEPER_PORT default to, and EXAMPLE_HEARTBEAT?"

@@ -11,7 +11,7 @@ import sys
 
 import httpx
 import pytest
-from conftest import own_time
+from conftest import own_package, own_time
 
 from cairnmind import cli
 from cairnmind.config import Settings
@@ -136,7 +136,7 @@ def test_the_service_is_started_as_ask_starts_it(monkeypatch, settings, data):
     def popen(command, **kwargs):
         spawned.append((command, kwargs))
         return Process()
-    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=popen)
     mcp_server.start_service(settings)
     (command, kwargs), = spawned
     assert command == [sys.executable, "-m", "cairnmind", "--data-dir", str(settings.data_dir), "serve"]
@@ -172,7 +172,7 @@ def test_during_an_upgrade_the_bridge_starts_nothing_and_says_why(monkeypatch, s
 
     def never(*args, **kwargs):
         raise AssertionError("a service was started during an upgrade")
-    monkeypatch.setattr(cli.subprocess, "Popen", never)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=never)
     with pytest.raises(RuntimeError) as caught:
         ask(external(settings, tmp_path))
     assert str(caught.value) == upgrade_mark.BRIDGE_UPGRADE.format(reason=upgrade_mark.NOTE_RUNNING.format(pid=4242))

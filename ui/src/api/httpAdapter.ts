@@ -10,9 +10,7 @@ import type {
   CloneVersionResponse,
   ConflictErrorDetail,
   CreateFactInput,
-  CreatePlanInput,
   CreateTaskInput,
-  DecideDecisionResponse,
   DoctorResponse,
   DriftMonitorQuery,
   DriftMonitorResponse,
@@ -20,13 +18,10 @@ import type {
   EvidenceClaim,
   ExportSnapshotResponse,
   FileContextResponse,
-  PlanSummary,
   PlanTask,
-  PromotePlanResponse,
   ReindexResponse,
   ReverifyResponse,
   UiSnapshot,
-  UpdatePlanInput,
   VersionEntityKind,
   VersionHistoryResponse,
 } from '@/types/contracts';
@@ -250,64 +245,6 @@ export class HttpCockpitAdapter implements CockpitApiAdapter {
       },
     );
     return parseJson<DriftMonitorResponse>(res);
-  }
-
-  async decideDetectedDecision(
-    decisionId: string,
-    action: 'accept' | 'ignore',
-  ): Promise<DecideDecisionResponse> {
-    const res = await fetch(
-      this.buildEndpointUrl(`/detected-decisions/${encodeURIComponent(decisionId)}/decide`),
-      {
-        method: 'POST',
-        headers: this.buildHeaders({ 'Content-Type': 'application/json' }, true),
-        credentials: 'same-origin',
-        body: JSON.stringify({ action }),
-      },
-    );
-    return parseJson<DecideDecisionResponse>(res);
-  }
-
-  async createPlan(
-    input: CreatePlanInput,
-  ): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }> {
-    const res = await fetch(this.buildEndpointUrl('/plans'), {
-      method: 'POST',
-      headers: this.buildHeaders({ 'Content-Type': 'application/json' }, true),
-      credentials: 'same-origin',
-      body: JSON.stringify(input),
-    });
-    return parseJson<{ ok: boolean; plan: PlanSummary; state_rev: number }>(res);
-  }
-
-  async updatePlan(
-    planId: string,
-    input: UpdatePlanInput,
-  ): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }> {
-    const res = await fetch(this.buildEndpointUrl(`/plans/${encodeURIComponent(planId)}`), {
-      method: 'PATCH',
-      headers: this.buildHeaders({ 'Content-Type': 'application/json' }, true),
-      credentials: 'same-origin',
-      body: JSON.stringify(input),
-    });
-    return parseJson<{ ok: boolean; plan: PlanSummary; state_rev: number }>(res);
-  }
-
-  async promotePlan(
-    planId: string,
-    expectedVersion: number,
-    force = false,
-  ): Promise<PromotePlanResponse> {
-    const res = await fetch(
-      this.buildEndpointUrl(`/plans/${encodeURIComponent(planId)}/promote`),
-      {
-        method: 'POST',
-        headers: this.buildHeaders({ 'Content-Type': 'application/json' }, true),
-        credentials: 'same-origin',
-        body: JSON.stringify({ expected_version: expectedVersion, force }),
-      },
-    );
-    return parseJson<PromotePlanResponse>(res);
   }
 
   async createTask(

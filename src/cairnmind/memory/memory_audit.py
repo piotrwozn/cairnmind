@@ -24,6 +24,7 @@ from cairnmind.memory.snapshot_privacy import (
     _source_rel_path,
     scan_and_optionally_redact_payload,
 )
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip.ignore_rules import IgnoreMatcher, is_git_worktree
 
@@ -210,11 +211,11 @@ def audit_memory(
     else:
         for rel_dir in MEMORY_DIRECTORIES:
             manifest_path = target / rel_dir / "manifest.json"
-            if manifest_path.exists() or manifest_path.is_symlink():
+            if manifest_path.exists() or is_link(manifest_path):
                 checked.append({"kind": "snapshot", "path": str(manifest_path)})
                 findings.extend(_audit_snapshot(manifest_path, repo_root, rules))
         published_dir = target / PUBLISHED_RELATIVE
-        if published_dir.exists() or published_dir.is_symlink():
+        if published_dir.exists() or is_link(published_dir):
             checked.append({"kind": "published", "path": str(published_dir)})
             _, errors = check_directory(published_dir, rules)
             for location, reason in errors:

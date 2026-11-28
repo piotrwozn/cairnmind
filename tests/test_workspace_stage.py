@@ -418,11 +418,11 @@ def test_the_workspace_check_command_is_the_cli_check_run_with_its_session_rule(
     ran = runner.invoke(cli.app, argv[4:])
     assert ran.exit_code == 0, ran.output or repr(ran.exception)
     assert json.loads(ran.output)["passed"] is True
-    after = store.query("SELECT FROM records WHERE id=:id", {"id": task["id"]})[0]
+    after = store.find("records", {"id": task["id"]})[0]
     assert after["metadata"]["state"] == "needs_test" and after["version"] == task["version"]
     # A coding session that has not acknowledged its packet is refused by the same command.
     session = SessionManager(store, settings).prepare(project["id"], "codex", worktree=str(root), timeout=0)
     monkeypatch.setenv("DEVBRAIN_SESSION_ID", session["session_id"])
     refused = runner.invoke(cli.app, argv[4:])
     assert refused.exit_code == 1 and "resume_required" in str(refused.exception)
-    assert len(store.query("SELECT FROM check_runs WHERE task_id=:t", {"t": task["id"]})) == 1
+    assert len(store.find("check_runs", {"task_id": task["id"]})) == 1

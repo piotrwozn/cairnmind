@@ -61,9 +61,10 @@ def workspace(tmp_path):
 def chunked(store, project, text, kind, uri):
     source = store.snapshot(project["id"], uri, text, kind)
     chunk_id = str(uuid4())
-    store.command("INSERT INTO chunks CONTENT :doc", {"doc": {
+    with store.transaction() as tx:
+        tx.insert_document("chunks", {
         "id": chunk_id, "project_id": project["id"], "source_id": source["id"], "text": text,
-        "line_start": 1, "line_end": len(text.splitlines()), "metadata": {}, "is_current": True}})
+        "line_start": 1, "line_end": len(text.splitlines()), "metadata": {}, "is_current": True})
     return source, chunk_id
 
 
@@ -111,10 +112,10 @@ async def test_a_remote_chat_server_leaves_a_transcript_unextracted_and_makes_no
     agent, job_id, job = held_extraction(store, project, settings, model, source)
     await agent.extract(job)
     store.finish_job(job_id, worker=job["worker"], expected_attempts=job["attempts"])
-    row = store.query("SELECT state, diagnostics FROM jobs WHERE id=:id", {"id": job_id})[0]
+    row = store.find("jobs", {"id": job_id}, columns=["state", "diagnostics"])[0]
     assert row["state"] == "completed" and row["diagnostics"]["code"] == "remote_not_allowed"
     assert model.chat_calls == []
-    assert store.query("SELECT count(*) AS n FROM records WHERE project_id=:p", {"p": project["id"]})[0]["n"] == 0
+    assert store.count("records", {"project_id": project["id"]}) == 0
 
 
 async def test_adding_conversation_to_the_setting_lets_the_held_work_run_without_reimporting(workspace):
@@ -131,12 +132,12 @@ async def test_adding_conversation_to_the_setting_lets_the_held_work_run_without
     assert memory_egress.release_held_extractions(store, settings) == 0
     assert schedule_embeddings(store, "e@fake", settings=settings, report=report) == 1
     assert report == {"embedding_held_back": 1}
-    queued = {row["payload"]["chunk_id"] for row in store.query("SELECT payload FROM jobs WHERE kind='embed'")}
+    queued = {row["payload"]["chunk_id"] for row in store.find("jobs", {"kind": "embed"}, columns=["payload"])}
     assert queued == {doc_chunk}
     # The owner adds conversation (config.json, then a restart): the same rows are processed.
     allowed = replace(settings, memory_remote_classes=["project", "conversation"])
     assert memory_egress.release_held_extractions(store, allowed) == 1
-    assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": job_id})[0]["state"] == "pending"
+    assert store.find("jobs", {"id": job_id}, columns=["state"])[0]["state"] == "pending"
     assert schedule_embeddings(store, "e@fake", settings=allowed, report=report) == 2
     assert report == {"embedding_held_back": 0}
     model = FakeModels()

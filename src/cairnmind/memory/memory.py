@@ -27,6 +27,7 @@ from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import (
     atomic_replace,
     fsync_directory,
+    is_link,
     is_reparse_point,
     make_private,
     make_private_fd,
@@ -230,7 +231,7 @@ def _unique_pairs(pairs):
 
 
 def _read(path, limit):
-    if path.is_symlink() or not path.is_file():
+    if is_link(path) or not path.is_file():
         raise ValueError("Memory package file is missing or is a symbolic link")
     with path.open("rb") as handle:
         raw = handle.read(limit + 1)
@@ -561,7 +562,7 @@ def _load_snapshot_impl(path):
     project, objects = manifest["project"], manifest["objects"]
     base = path.parent if path.parent.name != "manifests" else path.parent.parent
     objects_dir = base / "objects"
-    if objects_dir.exists() and objects_dir.is_symlink():
+    if objects_dir.exists() and is_link(objects_dir):
         raise ValueError("Memory object path escapes its package")
     payload, total, count = {}, len(raw), 0
     for table in TABLES:
@@ -690,7 +691,7 @@ def _write_whole(path, data):
     manifest that names them is published: one directory sync per object made a large snapshot slow (#158).
     """
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.is_symlink() or path.parent.is_symlink():
+    if is_link(path) or is_link(path.parent):
         raise ValueError("Memory publication cannot replace symbolic links")
     fd, temporary = tempfile.mkstemp(prefix=".cairnmind-memory-", dir=path.parent)
     try:
@@ -713,13 +714,13 @@ def _write_objects_batch(objects_dir: Path, items: list[tuple[Path, bytes]]) -> 
             _write_whole(target, data)
         return
     objects_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if objects_dir.is_symlink():
+    if is_link(objects_dir):
         raise ValueError("Memory publication cannot replace symbolic links")
     staged: list[tuple[str, Path]] = []
     try:
         if sys.platform == "linux":
             for target, data in items:
-                if target.is_symlink():
+                if is_link(target):
                     raise ValueError("Memory publication cannot replace symbolic links")
                 fd, temporary = tempfile.mkstemp(prefix=".cairnmind-memory-", dir=objects_dir)
                 staged.append((temporary, target))
@@ -738,7 +739,7 @@ def _write_objects_batch(objects_dir: Path, items: list[tuple[Path, bytes]]) -> 
         else:
             def _stage_and_sync(item: tuple[Path, bytes]) -> tuple[str, Path]:
                 target, data = item
-                if target.is_symlink():
+                if is_link(target):
                     raise ValueError("Memory publication cannot replace symbolic links")
                 fd, temporary = tempfile.mkstemp(prefix=".cairnmind-memory-", dir=objects_dir)
                 try:
@@ -782,7 +783,7 @@ class MemoryManager:
     def _earlier_package(root):
         """What a reader should know about a package left in the earlier directory, or None."""
         earlier, current = (root / directory / "manifest.json" for directory in (EARLIER_MEMORY_RELATIVE, MEMORY_RELATIVE))
-        if not (earlier.exists() or earlier.is_symlink()):
+        if not (earlier.exists() or is_link(earlier)):
             return None
         note = {"path": str(earlier.parent), "state": "only_copy" if not current.exists() else "superseded"}
         if current.exists():
@@ -943,9 +944,9 @@ class MemoryManager:
         require_here(self.store, project, root)
         path = self._path(root)
         earlier_path = root / EARLIER_MEMORY_RELATIVE / "manifest.json"
-        if earlier_path.exists() or earlier_path.is_symlink() or not path.exists() or path.is_symlink():
+        if earlier_path.exists() or is_link(earlier_path) or not path.exists() or is_link(path):
             return None
-        if any(is_reparse_point(p) or p.is_symlink() for p in (root / ".memory", path.parent, path.parent / "objects")):
+        if any(is_reparse_point(p) or is_link(p) for p in (root / ".memory", path.parent, path.parent / "objects")):
             return None
         known = self._known_manifest(project_id, path)
         tip = db_find_one(
@@ -1003,7 +1004,7 @@ class MemoryManager:
         with self._publisher_lock(project_id, worktree):
             captured, payload = self._capture(project_id, worktree, authorize=authorize)
             root, path = Path(captured["origin_root"]), self._path(Path(captured["origin_root"]))
-            if not root.is_dir() or any(p.is_symlink() for p in
+            if not root.is_dir() or any(is_link(p) for p in
                     (root / ".memory", path.parent, path.parent / "objects", path.parent / "manifests")):
                 raise ValueError("Memory publication needs a real project directory")
             privacy = None
@@ -1021,7 +1022,7 @@ class MemoryManager:
                 _validate(payload, project_id, captured.get("active_plan_id"))
             previous, previous_raw = None, None
             known = self._known_manifest(project_id, path)
-            if path.exists() or path.is_symlink():
+            if path.exists() or is_link(path):
                 _, previous_raw, previous, _ = _load_snapshot(path)
                 if (not known or known.get("manifest_sha") != hashlib.sha256(previous_raw).hexdigest()
                         or previous["project"]["id"] != project_id):
@@ -1031,7 +1032,7 @@ class MemoryManager:
             # Nothing was published in this directory yet. A package left in the earlier one gets the
             # same scrutiny as a manifest here would: it must be the one this store published or accepted.
             earlier, earlier_path = None, root / EARLIER_MEMORY_RELATIVE / "manifest.json"
-            if previous is None and (earlier_path.exists() or earlier_path.is_symlink()):
+            if previous is None and (earlier_path.exists() or is_link(earlier_path)):
                 _, earlier_raw, earlier, _ = _load_snapshot(earlier_path)
                 receipt = self._known_manifest(project_id, earlier_path)
                 if (not receipt or receipt.get("manifest_sha") != hashlib.sha256(earlier_raw).hexdigest()
@@ -1077,9 +1078,9 @@ class MemoryManager:
                     seen_targets.add(digest)
                     target = path.parent / descriptor["path"]
                     data = encoded_by_digest[digest]
-                    if digest in verified_here and target.is_file() and not target.is_symlink():
+                    if digest in verified_here and target.is_file() and not is_link(target):
                         continue
-                    if target.exists() or target.is_symlink():
+                    if target.exists() or is_link(target):
                         if _read(target, MAX_OBJECT_BYTES) != data:
                             raise MemoryConflict("Existing memory object changed externally")
                     else:
@@ -1121,7 +1122,7 @@ class MemoryManager:
         # Only owned, content-addressed files are collected after successful publication.
         for directory, allowed in (("manifests", kept), ("objects", referenced)):
             for entry in (path.parent / directory).glob("*.json"):
-                if not entry.is_symlink() and _SHA.fullmatch(entry.stem) and entry.stem not in allowed:
+                if not is_link(entry) and _SHA.fullmatch(entry.stem) and entry.stem not in allowed:
                     entry.unlink()
 
     def import_snapshot(self, path, root, name=None, dry_run=False, *, expected_snapshot_id=None, expected_project_id=None,
@@ -1541,7 +1542,7 @@ class MemoryManager:
                 "edges": not_in("kind", sorted(_CODE_EDGES)),
             },
         )
-        if path.exists() or path.is_symlink():
+        if path.exists() or is_link(path):
             try:
                 result["latest"] = manifest_summary(path)
             except (OSError, ValueError):

@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from cairnmind import __version__
 from cairnmind.config import BROKER_NAMES
 from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.service_token import refused_token
 from cairnmind.terminal import person_proof
@@ -387,7 +388,7 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
         # Presence is enough: parsing/validation belongs to memory inspect and
         # import dry-run. A corrupt snapshot must not cause a new UUID to be
         # registered before the user can resolve or import it.
-        present = await asyncio.to_thread(lambda: manifest.exists() or manifest.is_symlink())
+        present = await asyncio.to_thread(lambda: manifest.exists() or is_link(manifest))
         return {"root": str(root), "memory_snapshot": str(manifest.parent) if present else None}
 
     @app.post("/api/projects/clone")

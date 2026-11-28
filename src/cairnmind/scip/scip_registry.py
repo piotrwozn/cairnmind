@@ -22,7 +22,7 @@ from typing import Any
 
 import pathspec
 
-from cairnmind.pal.private_files import is_reparse_point
+from cairnmind.pal.private_files import is_link, is_reparse_point
 
 # Directories skipped during fast language detection (matches ingest.py conventions).
 _SKIP_DIRS = frozenset({
@@ -95,8 +95,8 @@ class IndexerSpec:
     # Platform key: (sys_platform_norm, arch_norm) -> BinaryAsset
     # sys_platform_norm in {"linux", "darwin", "windows"}; arch_norm in {"x64", "arm64"}
     assets: dict[tuple[str, str], BinaryAsset]
-    # Ecosystem installer fallback when no direct prebuilt binary exists for a platform:
-    # "go" | "dotnet" | "composer" | None
+    # How the person installs it when no checksum-pinned binary exists for a platform ("go" | "dotnet" | "composer"):
+    # Cairnmind never runs that installer; it uses the tool only when it is on PATH.
     ecosystem_installer: str | None = None
     ecosystem_package: str = ""
     # Host tools required at indexing time (e.g. ("go",), ("cargo",), ("java",), ("dotnet",), ("php", "composer"))
@@ -227,12 +227,12 @@ INDEXERS: dict[str, IndexerSpec] = {
     ),
     "scip-php": IndexerSpec(
         indexer_id="scip-php",
-        version="dev-main",
+        version="dev-main",  # no release with a checksum is kept here, so it is never fetched: PATH only (label frozen in the contract)
         languages=("php",),
         assets={},
         ecosystem_installer="composer",
         ecosystem_package="davidrjenni/scip-php",
-        required_tools=("php", "composer"),
+        required_tools=("php",),
     ),
     "scip-ruby": IndexerSpec(
         indexer_id="scip-ruby",
@@ -276,7 +276,7 @@ def find_compile_commands(root: Path) -> Path | None:
     for rel in ("compile_commands.json", "build/compile_commands.json",
                 "out/compile_commands.json", "cmake-build-debug/compile_commands.json"):
         candidate = root / rel
-        if candidate.is_file() and not candidate.is_symlink() and not is_reparse_point(candidate):
+        if candidate.is_file() and not is_link(candidate) and not is_reparse_point(candidate):
             return candidate
     return None
 
@@ -292,7 +292,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
         return []
     ignore_spec = None
     gitignore = root / ".gitignore"
-    if gitignore.is_file() and not gitignore.is_symlink() and not is_reparse_point(gitignore):
+    if gitignore.is_file() and not is_link(gitignore) and not is_reparse_point(gitignore):
         try:
             ignore_spec = pathspec.GitIgnoreSpec.from_lines(
                 gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -306,7 +306,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
 
     for current, dirs, names in os.walk(root, followlinks=False):
         folder = Path(current)
-        if folder != root and (folder.is_symlink() or is_reparse_point(folder)):
+        if folder != root and (is_link(folder) or is_reparse_point(folder)):
             dirs[:] = []
             continue
         kept_dirs: list[str] = []
@@ -314,7 +314,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             if dname in _SKIP_DIRS:
                 continue
             child = folder / dname
-            if child.is_symlink() or is_reparse_point(child):
+            if is_link(child) or is_reparse_point(child):
                 continue
             if ignore_spec is not None:
                 rel = child.relative_to(root).as_posix() + "/"
@@ -325,7 +325,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
 
         for fname in sorted(names):
             child = folder / fname
-            if child.is_symlink() or is_reparse_point(child):
+            if is_link(child) or is_reparse_point(child):
                 continue
             rel = child.relative_to(root).as_posix()
             if ignore_spec is not None and ignore_spec.match_file(rel):

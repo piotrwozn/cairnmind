@@ -156,21 +156,6 @@ export function CommandPalette({
                   {writable && (
                     <>
                       <Command.Item
-                        value="new draft plan jira stage"
-                        onSelect={() => {
-                          closeAndReset();
-                          onOpenDraftModal({ kind: 'plan', editingPlan: null });
-                        }}
-                        className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
-                      >
-                        <span className="flex items-center gap-2">
-                          <FilePlus2 className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
-                          <span>New Draft Plan (Jira / Spec)</span>
-                        </span>
-                        <span className="text-[10px] text-zinc-500 font-mono-tabular">POST /api/plans</span>
-                      </Command.Item>
-
-                      <Command.Item
                         value="quick task single standalone draft"
                         onSelect={() => {
                           closeAndReset();

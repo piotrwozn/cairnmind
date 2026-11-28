@@ -98,7 +98,7 @@ def test_exact_startup_context_does_not_refresh_a_stale_packet(workspace, expect
     headers = {"Authorization": f"Bearer {settings.token}"}
 
     def identity():
-        return store.query("SELECT epoch,packet_id,ack_id,status FROM sessions WHERE id=:id", {"id": sid})
+        return store.find("sessions", {"id": sid}, columns=["epoch", "packet_id", "ack_id", "status"])
 
     before = identity()
     with TestClient(create_app(settings, start_worker=False, ollama=LocalModelFixture())) as client:
@@ -109,14 +109,14 @@ def test_exact_startup_context_does_not_refresh_a_stale_packet(workspace, expect
         rejected = client.post("/sessions/context", json=exact, headers=headers)
         assert rejected.status_code == 409
         assert identity() == before
-        packets = store.query("SELECT id FROM resume_packets WHERE session_id=:id", {"id": sid})
+        packets = store.find("resume_packets", {"session_id": sid}, columns=["id"])
         assert packets == [{"id": packet["id"]}]
         refreshed = client.post("/sessions/context", json={"session_id": sid}, headers=headers)
         assert refreshed.status_code == 200
         current = refreshed.json()
         assert current["status"] == "ready" and current["packet"]["id"] != packet["id"]
         assert current["epoch"] == initial["epoch"] + 1
-        assert store.query("SELECT id FROM resume_acks WHERE session_id=:id", {"id": sid}) == []
+        assert store.find("resume_acks", {"session_id": sid}, columns=["id"]) == []
 
 
 @pytest.mark.parametrize("body", [{"packet_id": "wrong-packet"},
@@ -130,12 +130,12 @@ def test_wrong_expected_context_identity_cannot_replace_current_packet(workspace
     manager = SessionManager(store, settings)
     initial = manager.prepare(project["id"], "codex", timeout=0)
     sid = initial["session_id"]
-    before = store.query("SELECT epoch,packet_id,ack_id,status FROM sessions WHERE id=:id", {"id": sid})
+    before = store.find("sessions", {"id": sid}, columns=["epoch", "packet_id", "ack_id", "status"])
     with TestClient(create_app(settings, start_worker=False, ollama=LocalModelFixture())) as client:
         result = client.post("/sessions/context", json={"session_id": sid, **body},
                              headers={"Authorization": f"Bearer {settings.token}"})
         assert result.status_code == 409
-    assert store.query("SELECT epoch,packet_id,ack_id,status FROM sessions WHERE id=:id", {"id": sid}) == before
+    assert store.find("sessions", {"id": sid}, columns=["epoch", "packet_id", "ack_id", "status"]) == before
     assert manager.status(sid)["packet"]["id"] == initial["packet"]["id"]
 
 
@@ -287,22 +287,23 @@ def test_embedding_digest_rebuild_preserves_sources(workspace):
     from cairnmind.service import schedule_embeddings
     settings, store, project, root = workspace
     index_project(store, project["id"])
-    chunk = store.query("SELECT id FROM chunks LIMIT 1")[0]["id"]
-    store.command("INSERT INTO embeddings CONTENT :doc", {"doc": {
-        "id": "old-vector", "chunk_id": chunk, "project_id": project["id"],
-        "model": "embed", "namespace": "embed@old", "dimension": 2, "vector": [1.0, 0.0],
-    }})
-    before = store.query("SELECT count(*) AS n FROM sources")[0]["n"]
+    chunk = store.find("chunks", columns=["id"], limit=1)[0]["id"]
+    with store.transaction() as tx:
+        tx.insert_document("embeddings", {
+            "id": "old-vector", "chunk_id": chunk, "project_id": project["id"],
+            "model": "embed", "namespace": "embed@old", "dimension": 2, "vector": [1.0, 0.0],
+        })
+    before = store.count("sources")
     assert schedule_embeddings(store, "embed@new") > 0
     assert schedule_embeddings(store, "embed@new") > 0  # Queue IDs dedupe, missing vectors still reported.
-    jobs = store.query("SELECT FROM jobs WHERE kind='embed'")
+    jobs = store.find("jobs", {"kind": "embed"})
     # One job per chunk, whoever queued it (#262): indexing and the repair share the key.
-    assert len(jobs) == store.query("SELECT count(*) AS n FROM chunks")[0]["n"]
-    assert store.query("SELECT count(*) AS n FROM sources")[0]["n"] == before
-    store.command("UPDATE jobs SET state='completed' WHERE kind='embed'")
+    assert len(jobs) == store.count("chunks")
+    assert store.count("sources") == before
+    store.update_where("jobs", set_fields={"state": "completed"}, where={"kind": "embed"})
     schedule_embeddings(store, "embed@new")
-    assert store.query("SELECT count(*) AS n FROM jobs WHERE state='completed' AND kind='embed'")[0]["n"] == 0
-    assert store.query("SELECT count(*) AS n FROM jobs WHERE kind='embed'")[0]["n"] == len(jobs)
+    assert store.count("jobs", {"state": "completed", "kind": "embed"}) == 0
+    assert store.count("jobs", {"kind": "embed"}) == len(jobs)
 
 
 def test_a_failed_embed_job_gets_a_fresh_job_on_repair_and_on_a_new_namespace(workspace):
@@ -310,16 +311,16 @@ def test_a_failed_embed_job_gets_a_fresh_job_on_repair_and_on_a_new_namespace(wo
     from cairnmind.service import schedule_embeddings
     settings, store, project, root = workspace
     index_project(store, project["id"])
-    chunks = store.query("SELECT count(*) AS n FROM chunks")[0]["n"]
-    for job in store.query("SELECT id FROM jobs WHERE kind='embed'"):
+    chunks = store.count("chunks")
+    for job in store.find("jobs", {"kind": "embed"}, columns=["id"]):
         store.finish_job(job["id"], "model timed out")
-    pending = "SELECT count(*) AS n FROM jobs WHERE kind='embed' AND state='pending'"
-    assert store.query(pending)[0]["n"] == 0
+    pending = {"kind": "embed", "state": "pending"}
+    assert store.count("jobs", pending) == 0
     assert schedule_embeddings(store, "embed@one") == chunks
-    assert store.query(pending)[0]["n"] == chunks
-    store.command("UPDATE jobs SET state='failed' WHERE kind='embed' AND state='pending'")
+    assert store.count("jobs", pending) == chunks
+    store.update_where("jobs", set_fields={"state": "failed"}, where={"kind": "embed", "state": "pending"})
     assert schedule_embeddings(store, "embed@two") == chunks  # A new namespace gets its own fresh job.
-    assert store.query(pending)[0]["n"] == chunks
+    assert store.count("jobs", pending) == chunks
 
 
 @pytest.mark.asyncio
@@ -329,7 +330,7 @@ async def test_jobs_of_the_earlier_embedding_key_embed_nothing_twice(workspace):
     from cairnmind.scip.ingest import index_project
     settings, store, project, root = workspace
     index_project(store, project["id"])
-    chunk = store.query("SELECT id FROM chunks LIMIT 1")[0]["id"]
+    chunk = store.find("chunks", columns=["id"], limit=1)[0]["id"]
     store.enqueue("embed", project["id"], {"chunk_id": chunk}, f"embedding-namespace:embed@new:{chunk}")
     model = LocalModelFixture()
     embedded = []
@@ -341,12 +342,12 @@ async def test_jobs_of_the_earlier_embedding_key_embed_nothing_twice(workspace):
 
     model.embed = counting
     retriever = Retriever(store, settings, ollama=model)
-    jobs = store.query("SELECT FROM jobs WHERE kind='embed'")
-    assert len(jobs) == store.query("SELECT count(*) AS n FROM chunks")[0]["n"] + 1
+    jobs = store.find("jobs", {"kind": "embed"})
+    assert len(jobs) == store.count("chunks") + 1
     for job in jobs:
         await retriever.embed_pending(job)
-    chunks = store.query("SELECT count(*) AS n FROM chunks")[0]["n"]
-    assert store.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == chunks
+    chunks = store.count("chunks")
+    assert store.count("embeddings") == chunks
     assert len(embedded) == chunks
 
 

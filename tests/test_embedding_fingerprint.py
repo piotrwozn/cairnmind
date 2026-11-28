@@ -20,6 +20,7 @@ from cairnmind.agents.retrieval import Retriever
 from cairnmind.config import Settings
 from cairnmind.memory import memory_fingerprint, memory_models
 from cairnmind.memory.memory_openai import OpenAICompatible
+from cairnmind.storage.storage_query import eq, ne
 from cairnmind.store import Store
 
 LMSTUDIO = {"provider": "openai_compatible", "base_url": "http://127.0.0.1:1234/v1"}
@@ -233,10 +234,10 @@ def test_the_worker_makes_no_vector_while_the_weights_are_changed(tmp_path, monk
         time.sleep(0.5)
         background = client.get("/status", headers=headers).json()["background"]
     assert [body["input"] for body in server.bodies] == [[memory_fingerprint.FINGERPRINT_TEXT]]
-    assert store.query("SELECT count(*) AS total FROM embeddings")[0]["total"] == 0
+    assert store.count("embeddings") == 0
     assert "rebuild-vectors" in background["model_error"] and background.get("embedding_namespace") is None
-    assert not store.query("SELECT id FROM jobs WHERE kind='embed' AND payload.chunk_id=:chunk AND state<>'pending'",
-                           {"chunk": chunk})
+    assert not [job for job in store.find("jobs", [eq("kind", "embed"), ne("state", "pending")])
+                if job["payload"]["chunk_id"] == chunk]
 
 
 class HeldServer(Server):
@@ -274,7 +275,6 @@ def test_no_vector_is_made_before_the_start_check_answers(tmp_path, monkeypatch)
         f"text-embed@{embedding.tag}": {"vector": OLD, "generation": 0}}}))
     chat = Chat()
     headers = {"Authorization": f"Bearer {settings.token}"}
-    total = "SELECT count(*) AS total FROM embeddings"
     with TestClient(create_app(settings, ollama=memory_models.MemoryModels(settings, chat, embedding))) as client:
         deadline = time.monotonic() + 20
         while source["id"] not in chat.extracted and time.monotonic() < deadline:
@@ -283,14 +283,14 @@ def test_no_vector_is_made_before_the_start_check_answers(tmp_path, monkeypatch)
         time.sleep(0.5)
         held = client.get("/status", headers=headers).json()["background"]
         assert held.get("embedding_fingerprint") is None and held.get("embedding_namespace") is None
-        assert store.query(total)[0]["total"] == 0
+        assert store.count("embeddings") == 0
         assert [body["input"] for body in server.bodies] == []  # the held request has not been answered
         server.release.set()
         assert wait_for_check(client, headers)["status"] == "same"
         deadline = time.monotonic() + 20
-        while store.query(total)[0]["total"] == 0 and time.monotonic() < deadline:
+        while store.count("embeddings") == 0 and time.monotonic() < deadline:
             time.sleep(0.05)
-    assert store.query(total)[0]["total"] == 1  # the same weights: the chunk is embedded once checked
+    assert store.count("embeddings") == 1  # the same weights: the chunk is embedded once checked
     assert server.bodies[0]["input"] == [memory_fingerprint.FINGERPRINT_TEXT]
 
 
@@ -317,7 +317,7 @@ async def test_search_never_mixes_vectors_of_the_earlier_weights(tmp_path):
 
     await memory_fingerprint.check(client, accept=True)
     await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": chunk}})
-    namespaces = {row["namespace"] for row in store.query("SELECT namespace FROM embeddings")}
+    namespaces = {row["namespace"] for row in store.find("embeddings", columns=["namespace"])}
     assert len(namespaces) == 2 and any(name.endswith("~w1") for name in namespaces)
     assert (await retriever.asearch(project["id"], "anything"))[0]["source_id"] == source["id"]
     await client.aclose()

@@ -11,6 +11,7 @@ import pytest
 from cairnmind.agents.retrieval import Retriever
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip import ingest
+from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
 SESSION_ID = "10000000-0000-4000-8000-000000000001"
@@ -64,16 +65,23 @@ def workspace(tmp_path):
 
 
 def sources(store, path):
-    return store.query("SELECT FROM sources WHERE metadata.import_path=:path ORDER BY metadata.byte_offset",
-                       {"path": str(path)})
+    rows = [row for row in store.find("sources") if row["metadata"].get("import_path") == str(path)]
+    return sorted(rows, key=lambda row: row["metadata"]["byte_offset"])
 
 
 def chunks(store, ids):
-    return store.query("SELECT FROM chunks WHERE source_id IN :ids ORDER BY id", {"ids": ids})
+    return store.find("chunks", is_in("source_id", ids), order_by=("id",))
 
 
 def cursor(store, path):
-    return store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(path)})[0]
+    return store.find("import_cursors", {"path": str(path)})[0]
+
+
+def vectors(store):
+    """Rows of the vector type ArcadeDB keeps its embeddings in as well (engine only); SQLite has no such type."""
+    if store.backend.backend_kind == "sqlite":
+        return []
+    return store.find(store.find("vector_indexes")[0]["type_name"], order_by=("id",))
 
 
 def seed_legacy(workspace, tmp_path, monkeypatch, suffix=""):
@@ -97,8 +105,7 @@ def seed_legacy(workspace, tmp_path, monkeypatch, suffix=""):
         result = ingest.import_history(store, path, project["id"], "claude")
         for source in sources(store, path):
             metadata = {**source["metadata"], "transcript_parser_revision": 1}
-            store.command("UPDATE sources SET metadata=:metadata WHERE id=:id",
-                          {"metadata": metadata, "id": source["id"]})
+            store.update_where("sources", set_fields={"metadata": metadata}, where={"id": source["id"]})
         blocked = manager.prepare(project["id"], "claude", timeout=0)
     assert result["unknown"] >= len(CLAUDE_TYPES)
     assert blocked["status"] == "partial"
@@ -178,7 +185,7 @@ def test_leaf_only_last_prompt_at_byte_zero_no_longer_poisons_resume(workspace, 
     ready = manager.resume_context(blocked["session_id"])
     assert ready["status"] == "ready", ready["unknowns"]
     assert sources(store, path)[0]["kind"] == "transcript"
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     fresh = tmp_path / "claude-fresh.jsonl"
     fresh.write_text(json.dumps({**head, "sessionId": "50000000-0000-4000-8000-000000000005"}) + "\n")
     assert ingest.import_history(store, fresh, project["id"], "claude")["unknown"] == 0
@@ -196,16 +203,15 @@ async def test_eof_repair_preserves_raw_identities_vectors_jobs_and_cursor(works
         async def embed(self, texts):
             return [[1.0, 0.0] for _ in texts]
 
-    job = store.query("SELECT FROM jobs WHERE kind='embed' ORDER BY id LIMIT 1")[0]
+    job = store.find("jobs", {"kind": "embed"}, order_by=("id",), limit=1)[0]
     await Retriever(store, store.settings, ollama=VectorFixture()).embed_pending(job)
     before = sources(store, path)
     ids = [row["id"] for row in before]
     old_chunks = chunks(store, ids)
     old_cursor = cursor(store, path)
-    old_jobs = store.query("SELECT FROM jobs ORDER BY id")
-    old_embeddings = store.query("SELECT FROM embeddings ORDER BY id")
-    registry = store.query("SELECT FROM vector_indexes")[0]
-    old_vectors = store.query(f"SELECT FROM {registry['type_name']} ORDER BY id")
+    old_jobs = store.find("jobs", order_by=("id",))
+    old_embeddings = store.find("embeddings", order_by=("id",))
+    old_vectors = vectors(store)
     raw = path.read_bytes()
     assert len(before) == len(CLAUDE_TYPES)
     assert all(row["kind"] == "transcript_unknown" for row in before)
@@ -229,11 +235,11 @@ async def test_eof_repair_preserves_raw_identities_vectors_jobs_and_cursor(works
         {key: value for key, value in row.items() if key != "metadata"} for row in old_chunks]
     assert all(row["metadata"]["role"] == "metadata" for row in new_chunks)
     assert cursor(store, path) == old_cursor
-    assert store.query("SELECT FROM embeddings ORDER BY id") == old_embeddings
-    assert store.query(f"SELECT FROM {registry['type_name']} ORDER BY id") == old_vectors
-    assert store.query("SELECT FROM jobs ORDER BY id") == old_jobs
-    assert not store.query("SELECT id FROM jobs WHERE kind='extract'")
-    assert not store.query("SELECT id FROM records")
+    assert store.find("embeddings", order_by=("id",)) == old_embeddings
+    assert vectors(store) == old_vectors
+    assert store.find("jobs", order_by=("id",)) == old_jobs
+    assert not store.find("jobs", {"kind": "extract"}, columns=["id"])
+    assert not store.find("records", columns=["id"])
     assert path.read_bytes() == raw
     assert ingest.reparse_history_sources(store, path, project["id"], "claude")["repaired"] == 0
     assert sources(store, path) == after
@@ -250,7 +256,7 @@ def test_existing_claude_horizon_recovers_ready_without_creating_an_ack(workspac
     assert horizon["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert horizon["archived_offset"] == horizon["size"] == path.stat().st_size
     assert {row["id"] for row in sources(store, path)} == {row["id"] for row in before}
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     with pytest.raises(ValueError, match="resume_required"):
         manager.require_ack(blocked["session_id"])
 
@@ -267,7 +273,7 @@ def test_unrecognized_or_invalid_rows_still_block_ready(workspace, tmp_path, mon
     assert result["status"] == "partial"
     remaining = [row for row in sources(store, path) if row["kind"] == "transcript_unknown"]
     assert len(remaining) == 1 and remaining[0]["content"] == line
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_ack_of_the_exact_partial_packet_says_it_is_partial_and_names_the_unknown(workspace, tmp_path, monkeypatch):
@@ -285,7 +291,7 @@ def test_ack_of_the_exact_partial_packet_says_it_is_partial_and_names_the_unknow
     assert "does not match" not in message and packet["unknowns"][0][:200] in message
     with pytest.raises(ValueError, match="resume_required: ACK does not match"):
         manager.ack(blocked["session_id"], packet["id"], "0" * 64, readback)
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 @pytest.mark.parametrize("damage", ["hash", "uri", "cwd", "other_warning"])
@@ -294,9 +300,9 @@ def test_repair_never_clears_provenance_or_scope_conflicts(workspace, tmp_path, 
     path, blocked = seed_legacy(workspace, tmp_path, monkeypatch)
     source = sources(store, path)[0]
     if damage == "hash":
-        store.command("UPDATE sources SET sha256=:value WHERE id=:id", {"value": "f" * 64, "id": source["id"]})
+        store.update_where("sources", set_fields={"sha256": "f" * 64}, where={"id": source["id"]})
     elif damage == "uri":
-        store.command("UPDATE sources SET uri=:value WHERE id=:id", {"value": "transcript://forged", "id": source["id"]})
+        store.update_where("sources", set_fields={"uri": "transcript://forged"}, where={"id": source["id"]})
     else:
         metadata = dict(source["metadata"])
         if damage == "cwd":
@@ -306,12 +312,12 @@ def test_repair_never_clears_provenance_or_scope_conflicts(workspace, tmp_path, 
             metadata["cwd"] = str(other_root)
         else:
             metadata["schema_warning"] = "Declared working directory belongs to another project"
-        store.command("UPDATE sources SET metadata=:value WHERE id=:id", {"value": metadata, "id": source["id"]})
+        store.update_where("sources", set_fields={"metadata": metadata}, where={"id": source["id"]})
     result = manager.resume_context(blocked["session_id"])
     assert result["status"] == "partial"
     assert store.get_source(source["id"])["kind"] == "transcript_unknown"
     assert store.get_source(source["id"])["metadata"].get("schema_warning")
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_other_client_or_project_cannot_reclassify_claude_sources(workspace, tmp_path, monkeypatch):
@@ -333,10 +339,10 @@ def test_repaired_records_do_not_make_an_unfinished_horizon_complete(workspace, 
     path, blocked = seed_legacy(workspace, tmp_path, monkeypatch, suffix=unfinished)
     result = manager.resume_context(blocked["session_id"])
     assert result["status"] == "partial"
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     with path.open("a") as stream:
         stream.write("\n")
     ingest.import_history(store, path, project["id"], "claude")
     ready = manager.resume_context(blocked["session_id"])
     assert ready["status"] == "ready", ready["unknowns"]
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])

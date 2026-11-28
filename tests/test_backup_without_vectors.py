@@ -20,6 +20,7 @@ from cairnmind.agents.retrieval import (
 from cairnmind.cli import app
 from cairnmind.scip.ingest import _write_chunks
 from cairnmind.storage.restore_claims import VECTORS_REBUILT, VECTORS_UNDECIDED, VECTORS_WAIT, checked_restore
+from cairnmind.storage.storage_query import eq, ne
 from cairnmind.store import Store
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.terminal_i18n import tr
@@ -55,7 +56,7 @@ def embedded(tmp_path):
     source = store.snapshot(project, "manual://note", TEXT, "manual")
     assert _write_chunks(store, project, source["id"], TEXT) > 0
     jobs = rebuild(store)
-    assert jobs > 0 and store.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == jobs
+    assert jobs > 0 and store.count("embeddings") == jobs
     return types.SimpleNamespace(store=store, project=project, jobs=jobs, tmp=tmp_path,
                                  backup=store.backup(tmp_path / "b.cairnmind.json.gz"))
 
@@ -64,7 +65,7 @@ def test_restore_sets_the_embed_jobs_back_to_pending_and_the_rebuild_restores_th
     target = Store(embedded.tmp / "target")
     target.restore(embedded.backup)
     assert target.embed_jobs_requeued == embedded.jobs
-    assert target.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == 0
+    assert target.count("embeddings") == 0
     assert target.job_summary()["indexing"]["pending"] == embedded.jobs
     assert target.job_summary()["indexing"]["completed"] == 0
     # Text search answers at once; a search that wanted vectors says they are not ready.
@@ -108,7 +109,7 @@ def test_a_restore_into_the_same_store_rebuilds_into_its_emptied_vector_type(emb
     retriever = Retriever(store, store.settings)
     found = retriever.search(embedded.project, "unrelated", query_vector=[0.25, 0.5, 0.75, 1.0], embedding_key=NAMESPACE)
     assert found and not retriever.warnings
-    assert store.query("SELECT count(*) AS n FROM vector_indexes")[0]["n"] == 1
+    assert store.count("vector_indexes") == 1
 
 
 def test_the_workspace_shows_both_vector_warnings_in_polish():
@@ -122,10 +123,10 @@ def test_the_workspace_shows_both_vector_warnings_in_polish():
 
 
 def test_two_completed_jobs_of_one_chunk_are_requeued_and_counted_once(embedded):
-    chunk = embedded.store.query("SELECT id FROM chunks WHERE is_current=true")[0]["id"]
+    chunk = embedded.store.find("chunks", {"is_current": True}, columns=["id"])[0]["id"]
     with embedded.store.transaction() as tx:
         extra = embedded.store.enqueue_new(tx, "embed", embedded.project, {"chunk_id": chunk}, "extra:" + chunk)
-        tx.command("UPDATE jobs SET state='completed' WHERE id=:id", {"id": extra})
+        tx.update_where("jobs", set_fields={"state": "completed"}, where={"id": extra})
     target = Store(embedded.tmp / "target")
     target.restore(embedded.store.backup(embedded.tmp / "two.cairnmind.json.gz"))
     assert target.embed_jobs_requeued == embedded.jobs
@@ -163,7 +164,7 @@ def test_a_rebuild_whose_jobs_failed_still_says_vectors_are_missing(embedded):
     job = target.claim_job("test", kinds=["embed"])
     asyncio.run(retriever.embed_pending(job))
     target.finish_job(job["id"], worker=job["worker"], expected_attempts=job["attempts"])
-    target.command("UPDATE jobs SET state='failed' WHERE kind='embed' AND state<>'completed'")
+    target.update_where("jobs", set_fields={"state": "failed"}, where=[eq("kind", "embed"), ne("state", "completed")])
     missing = len(target.missing_embeddings(NAMESPACE))
     assert missing > 0 and target.job_summary()["indexing"]["pending"] == 0
     search = Retriever(target, target.settings)
@@ -201,22 +202,23 @@ def test_a_backup_that_carries_vectors_is_restored_with_them_and_nothing_is_requ
     import gzip
     import hashlib
 
-    from cairnmind.storage.sql import clean_row, json_text, quote_name
+    from cairnmind.storage.sql import clean_row, json_text
     envelope = json.loads(gzip.decompress(embedded.backup.read_bytes()))
     payload = envelope["payload"]
     assert payload["embeddings"] == [] and payload["vector_indexes"] == [] and payload["vector_data"] == {}
     store = embedded.store
-    payload["embeddings"] = [clean_row(row) for row in store.query("SELECT FROM embeddings")]
-    payload["vector_indexes"] = [clean_row(row) for row in store.query("SELECT FROM vector_indexes")]
-    payload["vector_data"] = {row["type_name"]: [clean_row(v) for v in store.query(f"SELECT FROM {quote_name(row['type_name'])}")]
-                              for row in payload["vector_indexes"]}
+    payload["embeddings"] = [clean_row(row) for row in store.find("embeddings")]
+    payload["vector_indexes"] = [clean_row(row) for row in store.find("vector_indexes")]
+    # The vector types are ArcadeDB's own second copy of the embeddings: SQLite has none, and a file brings none for it.
+    payload["vector_data"] = {} if store.backend.backend_kind == "sqlite" else {
+        row["type_name"]: [clean_row(v) for v in store.find(row["type_name"])] for row in payload["vector_indexes"]}
     envelope["sha256"] = hashlib.sha256(json_text(payload).encode()).hexdigest()
     older = embedded.tmp / "older.cairnmind.json.gz"
     older.write_bytes(gzip.compress(json_text(envelope).encode()))
     target = Store(embedded.tmp / "target")
     target.restore(older)
     assert target.embed_jobs_requeued is None
-    assert target.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == embedded.jobs
+    assert target.count("embeddings") == embedded.jobs
     assert target.job_summary()["indexing"]["completed"] == embedded.jobs
     found = Retriever(target, target.settings).search(embedded.project, "unrelated", query_vector=[0.25, 0.5, 0.75, 1.0],
                                                       embedding_key=NAMESPACE)

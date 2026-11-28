@@ -36,7 +36,7 @@ def read(fixture, started, **extra):  # noqa: F811
 
 
 def session_row(fixture, session_id):  # noqa: F811
-    return fixture.store.query("SELECT FROM sessions WHERE id=:id", {"id": session_id})[0]
+    return fixture.store.find("sessions", {"id": session_id})[0]
 
 
 def remember(fixture, started, text):  # noqa: F811
@@ -55,7 +55,7 @@ def test_an_acknowledged_unchanged_packet_comes_back_short_and_the_ack_still_hol
     assert (short["packet_id"], short["packet_hash"]) == (packet["id"], packet["hash"])
     assert short[NEWER] == 0 and "packet" not in short
     assert (short["history"], short["evidence"]) == ("unarchived", "degraded")
-    assert len(fixture.store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": started["session_id"]})) == 1
+    assert len(fixture.store.find("resume_acks", {"session_id": started["session_id"]})) == 1
     after = session_row(fixture, started["session_id"])
     assert {key: after[key] for key in ("epoch", "ack_id", "packet_id")} == \
         {key: before[key] for key in ("epoch", "ack_id", "packet_id")}

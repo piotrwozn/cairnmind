@@ -6,9 +6,7 @@ import type {
   AskResponse,
   CloneVersionResponse,
   CreateFactInput,
-  CreatePlanInput,
   CreateTaskInput,
-  DecideDecisionResponse,
   DoctorResponse,
   DriftMonitorQuery,
   DriftMonitorResponse,
@@ -16,13 +14,10 @@ import type {
   EvidenceClaim,
   ExportSnapshotResponse,
   FileContextResponse,
-  PlanSummary,
   PlanTask,
-  PromotePlanResponse,
   ReindexResponse,
   ReverifyResponse,
   UiSnapshot,
-  UpdatePlanInput,
   VersionEntityKind,
   VersionHistoryResponse,
 } from '@/types/contracts';
@@ -106,28 +101,6 @@ export const askCockpit = (request: AskRequest, signal?: AbortSignal): Promise<A
 
 export const fetchDriftMonitor = (query?: DriftMonitorQuery): Promise<DriftMonitorResponse> =>
   getCockpitAdapter().fetchDriftMonitor(query);
-
-export const decideDetectedDecision = (
-  decisionId: string,
-  action: 'accept' | 'ignore',
-): Promise<DecideDecisionResponse> => getCockpitAdapter().decideDetectedDecision(decisionId, action);
-
-export const createPlan = (
-  input: CreatePlanInput,
-): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }> =>
-  getCockpitAdapter().createPlan(input);
-
-export const updatePlan = (
-  planId: string,
-  input: UpdatePlanInput,
-): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }> =>
-  getCockpitAdapter().updatePlan(planId, input);
-
-export const promotePlan = (
-  planId: string,
-  expectedVersion: number,
-  force = false,
-): Promise<PromotePlanResponse> => getCockpitAdapter().promotePlan(planId, expectedVersion, force);
 
 export const createTask = (
   input: CreateTaskInput,

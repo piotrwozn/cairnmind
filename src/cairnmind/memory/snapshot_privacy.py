@@ -21,6 +21,7 @@ from cairnmind.memory.memory_published_secrets import (
     scan_text,
     value_sha256,
 )
+from cairnmind.pal.private_files import is_link
 from cairnmind.scip.ignore_rules import IgnoreMatcher, escapes_root, is_git_worktree
 
 PROFILE_TEAM = "team"
@@ -537,7 +538,7 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
                 head_blob = _blob_at_commit(root, head_commit, rel)
             elif not in_git:
                 local_file = root / rel
-                if local_file.is_file() and not local_file.is_symlink() and not escapes_root(local_file, root):
+                if local_file.is_file() and not is_link(local_file) and not escapes_root(local_file, root):
                     try:
                         head_blob = local_file.read_bytes()
                     except OSError:

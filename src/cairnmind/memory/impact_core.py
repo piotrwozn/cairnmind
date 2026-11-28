@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from cairnmind.pal.private_files import open_no_follow
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.scip.parsing import analyze_code
 from cairnmind.storage.sql import json_text
 from cairnmind.storage.storage_query import db_find, eq
@@ -80,7 +80,7 @@ def _definitions(name, text):
 def _new_text(root, name):
     path = root / name
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+        if is_link(path) or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
             return None
         raw = path.read_bytes()
         return None if b"\0" in raw else raw.decode("utf-8")
@@ -108,7 +108,7 @@ def _on_disk(root, name):
     try:
         if not path.parent.resolve().is_relative_to(root.resolve()):
             return "outside", None
-        if path.is_symlink():
+        if is_link(path):
             return "link:" + _sha(os.readlink(path)), None
         if not os.path.lexists(path):
             return "removed", None

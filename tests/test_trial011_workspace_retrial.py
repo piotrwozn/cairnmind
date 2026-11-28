@@ -119,7 +119,7 @@ def test_cli_stage_next_names_an_undeclared_check_profile_and_prints_no_command(
                                                "--json"]).output)
     assert (value["problem"], value["action"], value["command"]) == ("unknown_check_profile", "none", None)
     assert value["task"]["version"] == moved["version"]  # nothing changed
-    assert store.query("SELECT FROM check_runs WHERE project_id=:p", {"p": project["id"]}) == []
+    assert store.find("check_runs", {"project_id": project["id"]}) == []
 
 
 def test_cockpit_stage_names_an_undeclared_check_profile(tmp_path):

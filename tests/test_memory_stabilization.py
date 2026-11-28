@@ -82,10 +82,11 @@ def source(store, project, text, *, uri=None, searchable=False):
                           metadata={"role": "user", "private_metadata": PRIVATE,
                                     "analysis": {"credential": PRIVATE}})
     if searchable:
-        store.command("INSERT INTO chunks CONTENT :document", {"document": {
+        with store.transaction() as tx:
+            tx.insert_document("chunks", {
             "id": str(uuid4()), "project_id": project["id"], "source_id": item["id"], "text": text,
             "line_start": 1, "line_end": len(text.splitlines()), "metadata": {}, "is_current": True,
-        }})
+        })
     return item
 
 
@@ -111,12 +112,12 @@ def extraction_job(store, project, item):
 
 
 def job_row(store, job):
-    return store.query("SELECT FROM jobs WHERE id=:id", {"id": job["id"]})[0]
+    return store.find("jobs", {"id": job["id"]})[0]
 
 
 def memory_snapshot(store):
     # @rid is stable within one database and makes partial graph writes visible.
-    return {name: store.query(f"SELECT FROM {name} ORDER BY id")
+    return {name: store.find(name, order_by=("id",))
             for name in ("records", "record_revisions", "nodes", "edges")}
 
 
@@ -584,8 +585,7 @@ async def test_extraction_links_records_to_named_symbols_and_nested_files(worksp
     job = extraction_job(store, project, item)
     model = ScriptedOllama([extraction(candidate(quote, key="session-ttl", content="Sessions last one hour."))])
     await KnowledgeAgent(store, settings, model).extract(job)
-    linked = {edge["to_id"] for edge in store.query(
-        "SELECT FROM edges WHERE project_id=:project AND kind='relates_to'", {"project": project["id"]})}
+    linked = {edge["to_id"] for edge in store.find("edges", {"project_id": project["id"], "kind": "relates_to"})}
     assert linked == {"symbol-refresh", "file-session"}
 
 
@@ -604,8 +604,7 @@ async def test_extraction_links_a_constant_or_field_only_when_the_quote_writes_i
     job = extraction_job(store, project, item)
     model = ScriptedOllama([extraction(candidate(quote, key="session-ttl", content="Workers read the session TTL."))])
     await KnowledgeAgent(store, settings, model).extract(job)
-    linked = {edge["to_id"] for edge in store.query(
-        "SELECT FROM edges WHERE project_id=:project AND kind='relates_to'", {"project": project["id"]})}
+    linked = {edge["to_id"] for edge in store.find("edges", {"project_id": project["id"], "kind": "relates_to"})}
     # A plain word (logger) or a capitalised placeholder (PROJECT) is not taken for a constant;
     # a function keeps being linked by its plain name, as before.
     assert linked == {"constant-ttl", "field-port", "function-logger"}
@@ -682,6 +681,5 @@ async def test_file_links_match_absolute_labels_by_exact_file_name(workspace):
     job = extraction_job(store, project, item)
     model = ScriptedOllama([extraction(candidate(quote, key="refresh", content="Refresh logic lives in two files."))])
     await KnowledgeAgent(store, settings, model).extract(job)
-    linked = {edge["to_id"] for edge in store.query(
-        "SELECT FROM edges WHERE project_id=:project AND kind='relates_to'", {"project": project["id"]})}
+    linked = {edge["to_id"] for edge in store.find("edges", {"project_id": project["id"], "kind": "relates_to"})}
     assert linked == {"posix", "windows"}

@@ -113,8 +113,7 @@ def test_an_ack_and_the_status_name_the_automatic_proposals_newer_than_the_packe
     extract_one(fixture)
     view = session_view(fixture, started["session_id"])
     assert view["acknowledged"] is True and view[NEWER] == 2
-    assert all(NEWER not in row for row in fixture.store.query(
-        "SELECT FROM resume_acks WHERE session_id=:id", {"id": started["session_id"]}))  # never stored
+    assert all(NEWER not in row for row in fixture.store.find("resume_acks", {"session_id": started["session_id"]}))  # never stored
     # Asking again hands back the same acknowledged packet: the count never costs the ACK (#256); the count stays.
     again = post(fixture, "/sessions/context", {"session_id": started["session_id"]})
     assert again["packet"]["id"] == started["packet"]["id"]
@@ -137,7 +136,7 @@ def test_a_person_confirming_a_proposal_between_resume_and_ack_costs_exactly_one
     extract_one(fixture)
     refused = fixture.client.post("/sessions/ack", json=ack_body(started))
     assert refused.status_code == 409 and STALE in refused.text
-    assert fixture.store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": started["session_id"]}) == []
+    assert fixture.store.find("resume_acks", {"session_id": started["session_id"]}) == []
     renewed = post(fixture, "/sessions/context", {"session_id": started["session_id"]})
     assert renewed["packet"]["id"] != started["packet"]["id"]
     shown = {row["id"]: row for row in renewed["packet"]["records"]}
@@ -207,7 +206,7 @@ def test_every_promised_change_between_resume_and_ack_is_refused(fixture, name):
     make_change(fixture, name, proposal, confirmed, task, plan)
     with pytest.raises(ValueError, match=STALE):
         fixture.manager.ack(session_id, packet["id"], packet["hash"], readback(packet))
-    assert store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": session_id}) == []
+    assert store.find("resume_acks", {"session_id": session_id}) == []
 
 
 @pytest.mark.parametrize("name", ["confirm", "dispute", "supersede", "client_update"])
@@ -230,7 +229,7 @@ def test_a_proposal_extracted_after_resume_then_changed_before_ack_is_refused(fi
         Inspector(store).review(pid, late["id"], name, 1, reason="Not what we agreed.")
     with pytest.raises(ValueError, match=STALE):
         fixture.manager.ack(session_id, packet["id"], packet["hash"], readback(packet))
-    assert store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": session_id}) == []
+    assert store.find("resume_acks", {"session_id": session_id}) == []
 
 
 def test_an_external_sessions_own_proposal_still_makes_its_ack_stale(fixture):  # noqa: F811

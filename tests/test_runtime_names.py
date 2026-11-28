@@ -68,7 +68,7 @@ def test_a_spooled_event_of_this_or_an_earlier_hook_keeps_its_logical_session(tm
     prepared = manager.prepare(project["id"], "codex", timeout=0)
     manager.note_event({"hook_event_name": "SessionStart", "session_id": "native-one", "cwd": str(root),
                         key: prepared["session_id"], "event_id": "event-one"}, "codex")
-    bound = store.query("SELECT native_session_id FROM sessions WHERE id=:id", {"id": prepared["session_id"]})
+    bound = store.find("sessions", {"id": prepared["session_id"]}, columns=["native_session_id"])
     assert bound[0]["native_session_id"] == "native-one"
 
 
@@ -405,10 +405,11 @@ def test_the_installer_marks_the_upgrade_around_the_replacement():
         assert f'stop_installed "$(uv tool dir --bin)/{tool}" {tool} "$(uv tool dir)/{tool}/bin/python"' in script
     finished = script.index("end_upgrade  #", first_stop)
     assert script.index("Installation did not provide the executable") < finished < script.index('if [[ -n "$connect_url" ]]', first_stop)
-    assert script.index("uv tool install --python") < finished
+    install = script.index('--constraints "$constraints_file" "$package_spec"')  # the command itself, not a message naming it
+    assert install < finished
     # The trap set for the install log still ends the upgrade: a failed install leaves no mark behind.
     log_trap = script.index("trap 'rm -f -- \"$constraints_file\" \"$install_log\"; end_upgrade' EXIT")
-    assert begin < log_trap < script.index("uv tool install --python")
+    assert begin < log_trap < install
 
 
 def test_scheduled_backups_of_both_suffixes_are_ordered_by_the_time_in_their_name(tmp_path):

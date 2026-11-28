@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import plain_words
+from conftest import own_package, plain_words
 from typer.testing import CliRunner
 
 from cairnmind import __version__, cli
@@ -19,7 +19,7 @@ def no_start(monkeypatch):
         pytest.fail("A diagnostic initialized storage or started a process")
     monkeypatch.setattr(cli, "ensure_service", forbidden)
     monkeypatch.setattr(cli, "store_for", forbidden)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     monkeypatch.setattr("cairnmind.storage.engine.start_engine", forbidden)
 
 
@@ -370,4 +370,4 @@ def test_retry_uses_current_ack_after_refresh_despite_old_launcher_packet(tmp_pa
     if include_omissions:
         expected["include_omissions"] = True
     assert payloads == [expected]
-    assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": job_id})[0]["state"] == "pending"
+    assert store.find("jobs", {"id": job_id}, columns=["state"])[0]["state"] == "pending"

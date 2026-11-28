@@ -48,7 +48,7 @@ from cairnmind.memory.memory_published_release import (
 )
 from cairnmind.memory.memory_published_secrets import REGISTERED, described, scan_text
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import open_no_follow
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row
 from cairnmind.storage.storage_query import db_find, db_find_one, db_update_where, eq, is_in, is_not_null
@@ -419,7 +419,7 @@ class Publisher:
                     described(hit) for hit in hits[:50]) + (f"; and {len(hits) - 50} more" if len(hits) > 50 else "")
                     + "." + _secret_advice({hit["kind"] for hit in hits}))
             # folder.parent is <root>/.memory for the repository carrier, the checkout for a checkout (#173).
-            if any(p.is_symlink() for p in (folder.parent, folder)):
+            if any(is_link(p) for p in (folder.parent, folder)):
                 raise ValueError("Memory publication needs a real directory, not a symbolic link")
             existing, errors = read_tree(folder) if folder.exists() else ({}, [])
             unbound_in_checkout(self.store, project, folder, existing, new_package)

@@ -48,7 +48,11 @@ def test_windows_arcade_job_sets_up_java_21_and_runs_arcade_tier():
     assert 0 < step_minutes < job_minutes <= 60
 
 
-def test_required_checks_do_not_depend_on_windows_jobs():
-    for name in REQUIRED:
+def test_the_gate_waits_for_the_windows_jobs_and_the_others_do_not():
+    # Changed on purpose (#549): a change that breaks Windows must not merge with every required check green,
+    # so `full-tests`, the required gate, waits for both jobs.
+    gate = job_block("full-tests")
+    assert FAST_JOB in gate and ARCADE_JOB in gate
+    for name in ("lint", "fast-tests"):
         block = job_block(name)
         assert FAST_JOB not in block and ARCADE_JOB not in block

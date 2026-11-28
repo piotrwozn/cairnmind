@@ -42,7 +42,7 @@ def project(store, tmp_path):
 
 
 def records(store, project):
-    return store.query("SELECT id FROM records WHERE project_id=:p", {"p": project["id"]})
+    return store.find("records", {"project_id": project["id"]}, columns=["id"])
 
 
 @pytest.mark.parametrize("value", ["nope-xyz", "zzz-typo", "examp1e", "", "src"])

@@ -24,9 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-import sqlite3
 import time
-import zlib
 from pathlib import Path
 from typing import Any, NoReturn
 from uuid import uuid4
@@ -163,8 +161,8 @@ MESSAGES = {
 }
 
 _TEXT_FIELDS = ("backup", "before", "installation_id", "before_installation", "started_at")
-_MARK_ERRORS = (OSError, RuntimeError, ValueError, sqlite3.Error)
-_RESTORE_ERRORS = (OSError, RuntimeError, ValueError, TypeError, LookupError, EOFError, sqlite3.Error, zlib.error)
+# Every failure is undone or leaves the mark, none passes as it was (#362): MemoryError and a programming error too.
+_MARK_ERRORS = _RESTORE_ERRORS = (Exception,)
 
 
 class RestoreFailed(ValueError):
@@ -425,8 +423,10 @@ def replace(store: Any, source: Any, claims: Any) -> int | None:
     from cairnmind.storage.restore_groups import write_restored
     from cairnmind.storage.storage_query import db_find
     from cairnmind.store import DOCUMENT_TYPES
-    vectors = [row["type_name"] for row in db_find(store, "vector_indexes", columns=("type_name",))
-               if str(row.get("type_name", "")).startswith("vector_")]
+    # ArcadeDB keeps each vector index in a type of its own; SQLite keeps every vector in `embeddings`, cleared below.
+    vectors = [] if store.backend.backend_kind == "sqlite" else [
+        row["type_name"] for row in db_find(store, "vector_indexes", columns=("type_name",))
+        if str(row.get("type_name", "")).startswith("vector_")]
     # The journal's own rows are rewritten by every commit of a reset (journal.JournalTransaction.flush).
     store.restore_changed = True  # from here a failure may have deleted rows, so only the safety copy puts it back
     clear(store, [*vectors, "edges", "nodes", *(name for name in reversed(DOCUMENT_TYPES) if name not in JOURNAL_TYPES)])

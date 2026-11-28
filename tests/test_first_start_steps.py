@@ -4,6 +4,7 @@ import json
 import subprocess
 
 import pytest
+from conftest import own_package
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -207,7 +208,7 @@ def test_the_service_is_announced_when_a_command_starts_it_and_not_when_it_alrea
     from cairnmind.config import Settings
     settings = Settings.load(tmp_path / "data", create=True)
     commands = []
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **kwargs: commands.append(command) or io.StringIO())
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda command, **kwargs: commands.append(command) or io.StringIO())
     alive = iter([False, True])
     monkeypatch.setattr(cli, "service_alive", lambda _: next(alive))
     assert cli.ensure_service(settings) is True

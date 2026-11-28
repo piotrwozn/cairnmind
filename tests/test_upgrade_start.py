@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import own_time
+from conftest import own_module, own_package, own_time
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -32,7 +32,7 @@ def test_ensure_service_starts_nothing_during_an_upgrade(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data")
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
     monkeypatch.setattr(upgrade_mark, "state", lambda: RUNNING)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     with pytest.raises(cli.UpgradeInProgress) as refused:
         cli.ensure_service(settings)
     assert isinstance(refused.value, cli.ServiceDidNotStart)
@@ -44,7 +44,7 @@ def test_a_running_service_is_still_used_during_an_upgrade_so_stop_works(tmp_pat
     settings = Settings.load(tmp_path / "data")
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)
     monkeypatch.setattr(upgrade_mark, "state", lambda: RUNNING)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     cli.ensure_service(settings)
 
 
@@ -55,7 +55,7 @@ def test_a_coding_session_is_refused_during_an_upgrade_even_beside_a_running_ser
     settings = Settings.load(tmp_path / "data")
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)
     monkeypatch.setattr(upgrade_mark, "state", lambda: RUNNING)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     with pytest.raises(typer.Exit):
         cli._refuse_during_upgrade()  # what `cairnmind run` calls first
     assert upgrade_mark.NOTE_RUNNING.format(pid=4242) in capsys.readouterr().err
@@ -71,7 +71,7 @@ def began_while_starting(tmp_path, monkeypatch, status):
         upgrade_mark.NOTE_RUNNING.format(pid=4242) if len(calls) > 1 else None))
     alive = iter([False, True])
     monkeypatch.setattr(cli, "service_alive", lambda settings: next(alive))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(poll=lambda: None))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(poll=lambda: None))
     seen = []
 
     def handler(request):
@@ -132,8 +132,7 @@ def test_a_start_that_outlasts_the_wait_while_an_upgrade_began_is_ended_and_says
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
     own_time(monkeypatch, cli, sleep=lambda seconds: None)
     ended = []
-    monkeypatch.setattr(cli.subprocess, "Popen",
-                        lambda *args, **kwargs: SimpleNamespace(poll=lambda: None, terminate=lambda: ended.append(1)))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(pid=2**31 - 2, poll=lambda: None, terminate=lambda: ended.append(1)))
     with pytest.raises(cli.UpgradeInProgress) as refused:
         cli.ensure_service(settings)
     assert str(refused.value) == upgrade_mark.NOTE_RUNNING.format(pid=4242)
@@ -146,7 +145,7 @@ def test_no_broker_starts_during_an_upgrade_even_beside_a_running_service(tmp_pa
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)
     monkeypatch.setattr(upgrade_mark, "state", lambda: RUNNING)
     monkeypatch.setattr(cli, "ensure_service", forbidden)
-    monkeypatch.setattr(cockpit.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     with pytest.raises(cli.UpgradeInProgress) as refused:
         cockpit.ensure_cockpit(settings)
     assert str(refused.value) == upgrade_mark.NOTE_RUNNING.format(pid=4242)
@@ -161,7 +160,7 @@ def broker_started_while_an_upgrade_began(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "ensure_service", lambda settings, **kwargs: None)
     answers = iter([{"available": False}, {"available": True, "version_matches": True}])
     monkeypatch.setattr(cockpit, "cockpit_status", lambda settings: next(answers))
-    monkeypatch.setattr(cockpit.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace())
+    own_module(monkeypatch, cockpit, "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace())
     own_time(monkeypatch, cockpit, sleep=lambda seconds: None)
     return cockpit, settings
 
@@ -218,7 +217,7 @@ def test_a_service_start_is_announced_once_the_broker_is_up_and_never_before_a_r
 def test_ask_during_an_upgrade_is_refused_with_the_reason(tmp_path, monkeypatch):
     Settings.load(tmp_path / "data", create=True)
     monkeypatch.setattr(upgrade_mark, "state", lambda: RUNNING)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     result = runner.invoke(cli.app, ["--data-dir", str(tmp_path / "data"), "ask", "p", "q"])
     assert result.exit_code == 2, result.output
     assert result.output.startswith("Error: An upgrade of Cairnmind is in progress"), result.output

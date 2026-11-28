@@ -1,31 +1,21 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle,
   BookmarkPlus,
   Check,
   ClipboardCopy,
-  Edit3,
   FileCode2,
   FilePlus2,
   GitFork,
   History,
   ListPlus,
   Lock,
-  Rocket,
 } from 'lucide-react';
-import { ApiConflictError, promotePlan } from '@/api/client';
-import { ConflictBanner } from '@/components/drafts/ConflictBanner';
 import type { DraftModalState } from '@/components/drafts/DraftModals';
 import { GlassBadge } from '@/components/glass/GlassBadge';
 import { OriginBadge } from '@/components/glass/OriginBadge';
-import { formatShortTime, shortHash } from '@/lib/utils';
-import type {
-  ConflictErrorDetail,
-  PlanSummary,
-  PromotePlanPrecheck,
-  UiSnapshot,
-} from '@/types/contracts';
+import { formatShortTime } from '@/lib/utils';
+import { WORKSPACE_PLAN_NOTE } from '@/lib/workspaceNote';
+import type { PlanSummary, UiSnapshot } from '@/types/contracts';
 
 interface DraftStateManagerProps {
   snapshot: UiSnapshot | undefined;
@@ -60,7 +50,6 @@ export function DraftStateManager({
   onOpenPlanVersions,
   onNotify,
 }: DraftStateManagerProps) {
-  const queryClient = useQueryClient();
   const plans = snapshot?.plans ?? [];
   const draftPlans = plans.filter((p) => p.status === 'draft');
   const activePlans = plans.filter((p) => p.status === 'active');
@@ -71,12 +60,6 @@ export function DraftStateManager({
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [handoffPreviewId, setHandoffPreviewId] = useState<string | null>(null);
-  const [promotingId, setPromotingId] = useState<string | null>(null);
-  const [precheckWarning, setPrecheckWarning] = useState<{
-    plan: PlanSummary;
-    precheck: PromotePlanPrecheck;
-  } | null>(null);
-  const [conflict, setConflict] = useState<ConflictErrorDetail | null>(null);
 
   const handleCopyHandoff = async (plan: PlanSummary) => {
     const block = buildHandoffBlock(plan, snapshot?.project.name ?? 'cairnmind');
@@ -91,35 +74,10 @@ export function DraftStateManager({
     window.setTimeout(() => setCopiedId((cur) => (cur === plan.id ? null : cur)), 2000);
   };
 
-  const handlePromote = async (plan: PlanSummary, force = false) => {
-    setPromotingId(plan.id);
-    setConflict(null);
-    try {
-      const res = await promotePlan(plan.id, plan.version, force);
-      if (res.requires_confirmation) {
-        setPrecheckWarning({ plan, precheck: res.precheck });
-      } else {
-        setPrecheckWarning(null);
-        void queryClient.invalidateQueries({ queryKey: ['ui-snapshot'] });
-        void queryClient.invalidateQueries({ queryKey: ['ui-drift'] });
-        onNotify(`Promoted '${res.plan.title}' to Active Plan v${res.plan.version}.`);
-      }
-    } catch (err) {
-      if (err instanceof ApiConflictError) {
-        setConflict(err.conflict);
-      } else {
-        onNotify(err instanceof Error ? err.message : 'Promotion failed');
-      }
-    } finally {
-      setPromotingId(null);
-    }
-  };
-
   const renderPlanCard = (plan: PlanSummary) => {
     const isDraft = plan.status === 'draft';
     const showHandoff = handoffPreviewId === plan.id;
     const isCopied = copiedId === plan.id;
-    const isWarningTarget = precheckWarning?.plan.id === plan.id;
 
     return (
       <div
@@ -199,50 +157,6 @@ export function DraftStateManager({
           </div>
         </div>
 
-        {/* Promote Pre-check Fingerprint Warning (Edge Case: deleted or drifted files before activation) */}
-        {isWarningTarget && precheckWarning && (
-          <div className="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/[0.08] p-2.5 text-xs">
-            <div className="flex items-center gap-2 font-semibold text-amber-200">
-              <AlertTriangle className="h-4 w-4 text-amber-400" strokeWidth={1.75} />
-              <span>Pre-check Fingerprint Warning before Promoting to Active</span>
-            </div>
-
-            {precheckWarning.precheck.missing_files.length > 0 && (
-              <div className="text-[11px] text-rose-300 font-mono-tabular">
-                Missing / deleted files:{' '}
-                {precheckWarning.precheck.missing_files.join(', ')}
-              </div>
-            )}
-            {precheckWarning.precheck.drifted_files.length > 0 && (
-              <div className="space-y-0.5 text-[11px] text-amber-200 font-mono-tabular">
-                {precheckWarning.precheck.drifted_files.map((df) => (
-                  <div key={df.path}>
-                    Drifted: {df.path} (draft:{shortHash(df.recorded_sha256, 7)} -&gt; disk:
-                    {shortHash(df.current_sha256, 7)})
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPrecheckWarning(null)}
-                className="h-6 rounded border border-white/[0.1] bg-white/[0.04] px-2 text-[11px] text-zinc-300 hover:bg-white/[0.08]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handlePromote(plan, true)}
-                className="h-6 rounded border border-amber-500/40 bg-amber-500/20 px-2.5 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30"
-              >
-                Promote Anyway
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Copy Handoff Expandable Preview */}
         {showHandoff && (
           <div className="rounded border border-sky-500/25 bg-zinc-950/90 p-2">
@@ -298,33 +212,7 @@ export function DraftStateManager({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={!writable}
-              title={writable ? 'Edit draft with expected_version CAS' : readOnlyReason || 'Read-only mode'}
-              onClick={() => onOpenModal({ kind: 'plan', editingPlan: plan })}
-              className="flex h-7 items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Edit3 className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>Edit</span>
-            </button>
-
-            {isDraft && (
-              <button
-                type="button"
-                disabled={!writable || promotingId === plan.id}
-                title={
-                  writable
-                    ? 'Run fingerprint pre-check and promote draft to Active Plan'
-                    : readOnlyReason || 'Read-only mode'
-                }
-                onClick={() => void handlePromote(plan, false)}
-                className="flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2.5 text-[11px] font-medium text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Rocket className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>{promotingId === plan.id ? 'Checking…' : 'Promote to Active'}</span>
-              </button>
-            )}
+            <span className="text-[11px] text-zinc-500">{WORKSPACE_PLAN_NOTE}</span>
           </div>
         </div>
       </div>
@@ -339,7 +227,7 @@ export function DraftStateManager({
           <FilePlus2 className="h-4 w-4 text-sky-400" strokeWidth={1.5} />
           <span className="text-xs font-semibold text-zinc-100">Draft State Manager</span>
           <span className="hidden text-[11px] text-zinc-500 font-mono-tabular md:inline">
-            Plan ahead (Jira / specs) without starting agent execution
+            {WORKSPACE_PLAN_NOTE}
           </span>
         </div>
 
@@ -353,17 +241,7 @@ export function DraftStateManager({
           <button
             type="button"
             disabled={!writable}
-            title={writable ? 'Create a new draft plan (status: draft)' : readOnlyReason || 'Read-only mode'}
-            onClick={() => onOpenModal({ kind: 'plan', editingPlan: null })}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-sky-500/35 bg-sky-500/15 px-2.5 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-            <span>Draft Plan</span>
-          </button>
-          <button
-            type="button"
-            disabled={!writable}
-            title={writable ? 'Add a single independent task' : readOnlyReason || 'Read-only mode'}
+            title={writable ? 'Propose a single independent task' : readOnlyReason || 'Read-only mode'}
             onClick={() => onOpenModal({ kind: 'task' })}
             className="flex h-7 items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -373,7 +251,7 @@ export function DraftStateManager({
           <button
             type="button"
             disabled={!writable}
-            title={writable ? 'Record a decision or fact with optional file/line evidence' : readOnlyReason || 'Read-only mode'}
+            title={writable ? 'Propose a decision or fact with optional file/line evidence' : readOnlyReason || 'Read-only mode'}
             onClick={() => onOpenModal({ kind: 'fact' })}
             className="flex h-7 items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -385,20 +263,6 @@ export function DraftStateManager({
 
       {/* Main Content */}
       <div className="min-h-0 flex-1 overflow-y-auto p-3 space-y-4">
-        {conflict && (
-          <ConflictBanner
-            conflict={conflict}
-            onRefreshFromServer={() => {
-              setConflict(null);
-              void queryClient.invalidateQueries({ queryKey: ['ui-snapshot'] });
-            }}
-            onSaveAsSeparateDraft={() => {
-              setConflict(null);
-              onOpenModal({ kind: 'plan', editingPlan: null });
-            }}
-          />
-        )}
-
         {/* Draft Plans */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
@@ -408,7 +272,7 @@ export function DraftStateManager({
           </div>
           {draftPlans.length === 0 ? (
             <div className="rounded-md border border-dashed border-white/[0.08] p-6 text-center text-xs text-zinc-500 font-mono-tabular">
-              No draft plans yet. Click &ldquo;Draft Plan&rdquo; to stage upcoming Jira tasks before implementation.
+              No draft plans yet. {WORKSPACE_PLAN_NOTE}
             </div>
           ) : (
             <div className="flex flex-col gap-2.5">{draftPlans.map(renderPlanCard)}</div>

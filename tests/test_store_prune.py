@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from cairnmind.cli import app
-from cairnmind.config import Settings
+from cairnmind.config import Settings, resolved_backend, sqlite_db_path
 from cairnmind.memory.integrations import _transcript_watermark
 from cairnmind.memory.memory import MemoryManager
 from cairnmind.memory.memory_egress import REMOTE_NOT_ALLOWED, release_held_extractions
@@ -103,8 +103,8 @@ def readers(store, project, root, jobs):
 
 
 def jobs_bytes(store):
-    rows = store.query("SELECT sum(@this.toJSON().length()) AS b FROM jobs WHERE state='completed'")
-    return int(rows[0].get("b") or 0)
+    """The size of the completed jobs as the store holds them: their rows as JSON, whichever backend."""
+    return sum(len(json_text(row)) for row in store.find("jobs", {"state": "completed"}))
 
 
 def test_old_completed_jobs_lose_only_their_history_and_every_reader_reads_the_same(workspace, tmp_path):
@@ -123,7 +123,7 @@ def test_old_completed_jobs_lose_only_their_history_and_every_reader_reads_the_s
     jobs["pending"] = pending
     assert store.job_status(pid, jobs["import"])["coverage"]["status"] == "captured_complete"
     before, size = readers(store, project, root, jobs), jobs_bytes(store)
-    rows = {row["id"]: row for row in store.query("SELECT FROM jobs")}
+    rows = {row["id"]: row for row in store.find("jobs")}
     assert store.cache_stamp(pid)
 
     report = compact_old_jobs(store, 30, now=datetime.now(UTC) + LATER)
@@ -132,7 +132,7 @@ def test_old_completed_jobs_lose_only_their_history_and_every_reader_reads_the_s
     assert set(completed) >= {jid for name, jid in jobs.items() if name not in ("failed", "pending")}
     assert report["compacted"] == len(completed)
     assert report["events"] == sum(len(rows[jid]["attempt_history"]) for jid in completed)
-    after = {row["id"]: row for row in store.query("SELECT FROM jobs")}
+    after = {row["id"]: row for row in store.find("jobs")}
     for jid in completed:
         old, new = rows[jid], after[jid]
         assert new["attempt_history"] == [] and new["attempt_history_pruned"] == len(old["attempt_history"])
@@ -168,11 +168,11 @@ def test_a_recent_job_is_kept_whole_and_a_job_queued_again_is_compacted_again(wo
     store.retry_job(pid, jid, 1, include_omissions=True)
     job = store.claim_job("worker", kinds=["extract"])
     store.finish_job(jid, worker="worker", expected_attempts=job["attempts"])
-    history = store.query("SELECT attempt_history FROM jobs WHERE id=:id", {"id": jid})[0]["attempt_history"]
+    history = store.find("jobs", {"id": jid}, columns=["attempt_history"])[0]["attempt_history"]
     assert [event["event"] for event in history] == ["retry_requested", "finished"]
     assert store.job_status(pid, jid)["attempt_history_count"] == 1 + 2
     assert compact_old_jobs(store, 30, now=datetime.now(UTC) + LATER)["compacted"] == 1
-    assert store.query("SELECT attempt_history_pruned FROM jobs WHERE id=:id", {"id": jid})[0][
+    assert store.find("jobs", {"id": jid}, columns=["attempt_history_pruned"])[0][
         "attempt_history_pruned"] == 3
 
 
@@ -183,7 +183,7 @@ def test_a_setting_that_is_not_a_number_of_days_compacts_nothing(workspace, days
     with pytest.raises(ValueError):
         compact_old_jobs(store, days)
     assert compact_job_history(store, Settings(store.data_dir, job_history_days=days)) is None
-    assert store.query("SELECT attempt_history FROM jobs")[0]["attempt_history"]
+    assert store.find("jobs", columns=["attempt_history"])[0]["attempt_history"]
 
 
 def test_compaction_pages_through_many_jobs_in_short_transactions(workspace):
@@ -192,7 +192,7 @@ def test_compaction_pages_through_many_jobs_in_short_transactions(workspace):
         run_job(store, project, "embed", {"chunk_id": f"c{number}"}, f"c{number}")
     report = compact_old_jobs(store, 30, now=datetime.now(UTC) + LATER, batch=3)
     assert report["compacted"] == 7 and report["transactions"] == 3
-    assert all(row["attempt_history"] == [] for row in store.query("SELECT attempt_history FROM jobs"))
+    assert all(row["attempt_history"] == [] for row in store.find("jobs", columns=["attempt_history"]))
 
 
 # Safety backups
@@ -330,18 +330,39 @@ def test_a_copy_that_the_mark_of_an_unfinished_restore_names_is_never_pruned_and
     assert named.exists() and answer["kept_for_an_unfinished_restore"] == [named.name]
     assert named.name in answer["note"] and "did not finish" in answer["note"]
     assert named.name in answer["note_pl"] and "niedokończonego przywracania" in answer["note_pl"]
+    assert "unreadable" not in answer["note"] and "could not be read" not in answer["note"]  # the mark is known, not guessed
     assert not (directory / "before-schema-4-to-5-b.cairnmind.json.gz").exists()  # the other safety copies still go
 
 
 def test_a_mark_that_cannot_be_read_keeps_every_restore_copy(tmp_path, person_terminal):
     directory = backups_dir(tmp_path)
     store = marked_store(tmp_path, directory / "before-restore-b.cairnmind.json.gz")
-    store.command("UPDATE devbrain_meta SET installation_id='' WHERE name='restore_unfinished'")
+    store.update_where("devbrain_meta", set_fields={"installation_id": ""}, where={"name": "restore_unfinished"})
     result = invoke(tmp_path, "--keep", "0", "--yes")
     assert result.exit_code == 0, result.output
     assert {"before-restore-a.cairnmind.json.gz", "before-restore-b.cairnmind.json.gz"} <= {
         path.name for path in directory.iterdir()}
     assert "unreadable" in first_answer(result)["note"]
+
+
+def test_a_sqlite_file_that_cannot_be_read_keeps_every_restore_copy_and_asks_for_no_engine(tmp_path, person_terminal):
+    directory = backups_dir(tmp_path)
+    settings = Settings.load(tmp_path / "data")
+    if resolved_backend(settings) != "sqlite":
+        pytest.skip("a SQLite file that cannot be read")
+    Store(tmp_path / "data").backend.close()
+    path = sqlite_db_path(settings)
+    for suffix in ("-wal", "-shm"):  # a page still in the log would hide the damage
+        path.with_name(path.name + suffix).unlink(missing_ok=True)
+    path.write_bytes(b"this is not a database" * 200)
+    result = invoke(tmp_path, "--keep", "0", "--yes")
+    answer = first_answer(result)
+    assert result.exit_code == 0, result.output
+    assert {"before-restore-a.cairnmind.json.gz", "before-restore-b.cairnmind.json.gz"} <= {
+        path.name for path in directory.iterdir()}
+    assert "could not be read" in answer["note"] and "Check the store file" in answer["note"]
+    assert "engine" not in answer["note"] and "silnik" not in answer["note_pl"] and "Sprawdź plik magazynu" in answer["note_pl"]
+    assert not (directory / "before-schema-3-to-4-a.cairnmind.json.gz").exists()  # the others are pruned as before
 
 
 def test_prune_keeps_every_restore_copy_when_no_engine_answers_and_starts_none(tmp_path, monkeypatch, person_terminal):
@@ -350,6 +371,8 @@ def test_prune_keeps_every_restore_copy_when_no_engine_answers_and_starts_none(t
     def silent(self):
         raise ArcadeError("no engine answers")
 
+    if resolved_backend(Settings.load(tmp_path / "data")) == "sqlite":
+        pytest.skip("an engine that does not answer; the SQLite file is read as it is")
     monkeypatch.setattr("cairnmind.storage.arcade.ArcadeClient.database_exists", silent)
     result = invoke(tmp_path, "--keep", "0", "--yes")
     assert result.exit_code == 0, result.output

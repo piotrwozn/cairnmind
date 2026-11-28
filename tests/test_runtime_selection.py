@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import make_symlink_or_skip, own_time
+from conftest import make_symlink_or_skip, own_module, own_package, own_time
 
 from cairnmind.agents.client_runtime import NativeRuntime
 from cairnmind.config import Settings
@@ -30,13 +30,13 @@ def test_explicit_java_is_resolved_without_path_fallback(tmp_path, monkeypatch):
     alias = tmp_path / "java-alias"
     make_symlink_or_skip(alias, binary)
     settings = Settings(tmp_path, java_executable=str(alias))
-    monkeypatch.setattr(engine.shutil, "which", lambda name: pytest.fail("Unexpected PATH fallback"))
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: pytest.fail("Unexpected PATH fallback"))
     assert engine.resolve_java(settings) == str(binary.resolve())
 
 
 @pytest.mark.parametrize("value", ["java", "relative/bin/java", "/missing/devbrain/java", 21, 0, None])
 def test_invalid_explicit_java_does_not_fall_back(tmp_path, monkeypatch, value):
-    monkeypatch.setattr(engine.shutil, "which", lambda name: pytest.fail("Unexpected PATH fallback"))
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: pytest.fail("Unexpected PATH fallback"))
     with pytest.raises(ArcadeError):
         engine.resolve_java(Settings(tmp_path, java_executable=value))
 
@@ -51,9 +51,9 @@ def test_non_executable_java_is_rejected(tmp_path):
 
 def test_empty_java_setting_keeps_path_behavior(tmp_path, monkeypatch):
     binary = executable(tmp_path)
-    monkeypatch.setattr(engine.shutil, "which", lambda name: str(binary))
+    own_module(monkeypatch, engine, "shutil", which=lambda name: str(binary))
     assert engine.resolve_java(Settings(tmp_path)) == str(binary)
-    monkeypatch.setattr(engine.shutil, "which", lambda name: None)
+    own_module(monkeypatch, engine, "shutil", which=lambda name: None)
     assert engine.resolve_java(Settings(tmp_path)) is None
 
 
@@ -65,7 +65,7 @@ def test_java_home_comes_before_path_and_after_the_setting_on_macos(tmp_path, mo
     (home / "bin").mkdir(parents=True)
     make_symlink_or_skip(home / "bin" / "java", binary)
     monkeypatch.setenv("JAVA_HOME", str(home))
-    monkeypatch.setattr(engine.shutil, "which", lambda name: pytest.fail("PATH was searched before JAVA_HOME"))
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: pytest.fail("PATH was searched before JAVA_HOME"))
     assert engine.resolve_java(Settings(tmp_path)) == str(binary.resolve())
     configured = tmp_path / "configured" / "java"
     configured.parent.mkdir()
@@ -86,7 +86,7 @@ def test_a_java_home_without_a_java_leaves_path_as_it_was(tmp_path, monkeypatch,
         value = str(tmp_path / "jdk")
     monkeypatch.setenv("JAVA_HOME", value)
     binary = executable(tmp_path)
-    monkeypatch.setattr(engine.shutil, "which", lambda name: str(binary))
+    own_module(monkeypatch, engine, "shutil", which=lambda name: str(binary))
     assert engine.resolve_java(Settings(tmp_path)) == str(binary)
 
 
@@ -99,7 +99,7 @@ def test_on_linux_java_home_does_not_replace_the_java_on_path(tmp_path, monkeypa
     (old / "bin" / "java").write_text("#!/bin/sh\nexit 0\n")
     (old / "bin" / "java").chmod(0o700)
     monkeypatch.setenv("JAVA_HOME", str(old))
-    monkeypatch.setattr(engine.shutil, "which", lambda name: str(binary))
+    own_module(monkeypatch, engine, "shutil", which=lambda name: str(binary))
     assert engine.resolve_java(Settings(tmp_path)) == str(binary)
 
 
@@ -126,8 +126,8 @@ def test_failed_or_old_java_probe_never_launches_server(tmp_path, monkeypatch, r
     settings = Settings(tmp_path, java_executable=str(executable(tmp_path)))
     (engine.runtime_dir(settings) / "lib").mkdir(parents=True)
     monkeypatch.setattr(engine, "engine_status", lambda settings: {"available": False})
-    monkeypatch.setattr(engine.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, returncode, "", version))
-    monkeypatch.setattr(engine.subprocess, "Popen", lambda *a, **k: pytest.fail("Invalid Java launched"))
+    own_module(monkeypatch, engine, "subprocess", run=lambda *a, **k: subprocess.CompletedProcess(a, returncode, "", version))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *a, **k: pytest.fail("Invalid Java launched"))
     with pytest.raises(ArcadeError, match="Java 21"):
         engine.start_engine(settings)
 
@@ -154,7 +154,7 @@ def prepare_start(settings, monkeypatch):
         if "-version" in argv:
             return real_popen(argv, *a, **k)
         raise RuntimeError("probe accepted, server launch reached")
-    monkeypatch.setattr(engine.subprocess, "Popen", launched)
+    own_module(monkeypatch, engine, "subprocess", Popen=launched)
 
 
 def test_a_slow_first_java_start_is_retried_and_accepted(tmp_path, monkeypatch):
@@ -212,11 +212,11 @@ def test_doctor_says_when_java_timed_out_instead_of_naming_the_exception(tmp_pat
     binary = executable(tmp_path)
     settings = Settings(tmp_path, java_executable=str(binary), arcade_database="runtime_test")
     monkeypatch.setattr(integrations, "_probe_cli", lambda name: {})
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: None)
 
     def timed_out(argv, **kwargs):
         raise subprocess.TimeoutExpired(argv, 4)
-    monkeypatch.setattr(integrations.subprocess, "run", timed_out)
+    own_module(monkeypatch, integrations, "subprocess", run=timed_out)
     real_client = httpx.Client
     monkeypatch.setattr(integrations.httpx, "Client", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(503))))
@@ -270,8 +270,8 @@ def test_start_uses_selected_binary_and_records_it(tmp_path, monkeypatch):
     def launch(argv, **kwargs):
         launches.append(argv)
         return SimpleNamespace(pid=4321, poll=lambda: None)
-    monkeypatch.setattr(engine.subprocess, "run", probe)
-    monkeypatch.setattr(engine.subprocess, "Popen", launch)
+    own_module(monkeypatch, engine, "subprocess", run=probe)
+    own_module(monkeypatch, engine, "subprocess", Popen=launch)
     assert engine.start_engine(settings)["available"]
     assert probes == [[str(binary), "-version"]]
     assert launches[0][0] == str(binary)
@@ -299,14 +299,14 @@ def test_doctor_reports_selected_and_running_binary_without_starting_engine(tmp_
     binary = executable(tmp_path)
     settings = Settings(tmp_path, java_executable=str(binary), arcade_database="runtime_test")
     monkeypatch.setattr(integrations, "_probe_cli", lambda name: {})
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: None)
     monkeypatch.setattr(engine, "managed_java_executable", lambda settings: "/running/jdk/bin/java")
     monkeypatch.setattr(engine, "start_engine", lambda *a: pytest.fail("Doctor started Java"))
     probes = []
     def probe(argv, **kwargs):
         probes.append(argv)
         return subprocess.CompletedProcess(argv, 0, "", 'openjdk version "21.0.13"')
-    monkeypatch.setattr(integrations.subprocess, "run", probe)
+    own_module(monkeypatch, integrations, "subprocess", run=probe)
     real_client = httpx.Client
     monkeypatch.setattr(integrations.httpx, "Client", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(503))))
@@ -321,7 +321,7 @@ def test_doctor_reports_selected_and_running_binary_without_starting_engine(tmp_
 
 @pytest.mark.parametrize("value", ["tmux", "relative/bin/tmux", "/missing/devbrain/tmux", 21, 0, None])
 def test_invalid_tmux_setting_never_uses_path(tmp_path, monkeypatch, value):
-    monkeypatch.setattr(runtime_selection.shutil, "which", lambda name: pytest.fail("Unexpected fallback"))
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: pytest.fail("Unexpected fallback"))
     settings = Settings(tmp_path, tmux_executable=value)
     with pytest.raises(ValueError):
         runtime_selection.resolve_tmux(settings)
@@ -347,7 +347,7 @@ def test_tmux_selection_canonicalizes_and_explicit_override_wins(tmp_path, monke
     binary = executable(tmp_path)
     alias = tmp_path / "tmux-alias"
     make_symlink_or_skip(alias, binary)
-    monkeypatch.setattr(runtime_selection.shutil, "which", lambda name: pytest.fail("Unexpected fallback"))
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: pytest.fail("Unexpected fallback"))
     settings = Settings(tmp_path, tmux_executable="/missing/configured")
     assert runtime_selection.resolve_tmux(settings, override=str(alias)) == str(binary.resolve())
     with pytest.raises(ValueError):
@@ -360,9 +360,9 @@ def test_tmux_selection_canonicalizes_and_explicit_override_wins(tmp_path, monke
 
 def test_empty_tmux_setting_uses_path_or_reports_missing(tmp_path, monkeypatch):
     binary = executable(tmp_path)
-    monkeypatch.setattr(runtime_selection.shutil, "which", lambda name: str(binary))
+    own_module(monkeypatch, runtime_selection, "shutil", which=lambda name: str(binary))
     assert runtime_selection.resolve_tmux(Settings(tmp_path)) == str(binary.resolve())
-    monkeypatch.setattr(runtime_selection.shutil, "which", lambda name: None)
+    own_module(monkeypatch, runtime_selection, "shutil", which=lambda name: None)
     runtime = NativeRuntime(Settings(tmp_path))
     assert runtime.binary is None
     assert runtime.diagnostics()["code"] == "tmux_missing"
@@ -375,7 +375,7 @@ def test_tmux_diagnostics_and_operations_use_same_selected_binary(tmp_path, monk
     def run(argv, **kwargs):
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, "tmux 3.8", "")
-    monkeypatch.setattr(subprocess, "run", run)
+    own_module(monkeypatch, "cairnmind.agents.client_runtime", "subprocess", run=run)
     runtime = NativeRuntime(settings)
     assert runtime.diagnostics() == {"available": True, "minimum_version": "3.4", "backend": "tmux",
                                      "version": "tmux 3.8", "executable": str(binary), "code": "ready"}
@@ -392,7 +392,7 @@ def test_native_attach_rejects_invalid_binary_before_tty_or_exec(tmp_path, monke
     from cairnmind.terminal import native_worker
     monkeypatch.setattr(sys, "argv", ["worker", "--attach", "--tmux-bin", "/missing/tmux",
                                       "--socket", "/private/socket", "--session", "private"])
-    monkeypatch.setattr(native_worker.fcntl, "ioctl", lambda *args: pytest.fail("TTY touched"))
-    monkeypatch.setattr(native_worker.os, "execve", lambda *args: pytest.fail("Process started"))
+    own_module(monkeypatch, native_worker, "fcntl", ioctl=lambda *args: pytest.fail("TTY touched"))
+    own_module(monkeypatch, native_worker, "os", execve=lambda *args: pytest.fail("Process started"))
     with pytest.raises(ValueError):
         native_worker.main()

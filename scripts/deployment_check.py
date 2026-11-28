@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import secrets
 import socket
 import subprocess
@@ -35,6 +34,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy" / "compose.yaml"
@@ -57,7 +57,7 @@ def wait_ready(url: str, timeout: float = 120) -> None:
     deadline = time.monotonic() + timeout
     while True:
         try:
-            with urllib.request.urlopen(f"{url}/api/v1/ready", timeout=5) as response:
+            with urllib.request.urlopen(f"{url}/api/v1/ready", timeout=5) as response:  # noqa: S310 - the operator's own server: a local compose port or the URL given on the command line
                 if 200 <= response.status < 300:
                     return
         except (urllib.error.URLError, OSError):

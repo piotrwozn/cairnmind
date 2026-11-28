@@ -77,7 +77,7 @@ def test_an_archive_brings_a_confirmation_as_confirmed_elsewhere_with_who_and_wh
     assert preview["confirmed_records"]["total"] == 2
     assert preview["confirmed_records"]["confirmed_by"] == ["Ada Nowak"]
     assert preview["confirmed_records"]["without_a_name"] == 1
-    assert not destination.query("SELECT id FROM records")
+    assert not destination.find("records", columns=["id"])
     imported = MemoryManager(destination).import_snapshot(snapshot["path"], second)
     assert imported["confirmed_records"]["total"] == 2
 
@@ -156,7 +156,7 @@ def test_published_memory_keeps_who_confirmed_and_is_published_again_only_as_the
     preview = importer.import_published(folder_of(bo["root"]), bo["project"], dry_run=True)
     assert preview["status"] == "dry_run" and preview["confirmed_records"]["total"] == 1
     assert preview["confirmed_records"]["confirmed_by"] == ["Ada Nowak"]
-    assert not bo["store"].query("SELECT id FROM records")
+    assert not bo["store"].find("records", columns=["id"])
     assert importer.import_published(folder_of(bo["root"]), bo["project"])["confirmed_records"]["total"] == 1
     row = rows(bo["store"], bo["project"])[record["id"]]
     mark = row["metadata"]["confirmation"]

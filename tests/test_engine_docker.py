@@ -11,7 +11,7 @@ import sys
 from urllib.parse import urlparse
 
 import pytest
-from conftest import own_time
+from conftest import own_module, own_time
 from typer.testing import CliRunner
 
 from cairnmind import config
@@ -457,7 +457,7 @@ def test_docker_mode_refuses_root_an_unsafe_path_and_a_short_password(docker, tm
     settings = started(docker, tmp_path)
     if sys.platform != "win32":
         with monkeypatch.context() as patch:
-            patch.setattr(os, "getuid", lambda: 0)
+            own_module(patch, "cairnmind.storage.engine_docker", "os", getuid=lambda: 0)
             with pytest.raises(ArcadeError) as root:
                 start_docker_engine(settings)
         assert str(root.value) == ROOT_REFUSED
@@ -587,7 +587,7 @@ def native_harness(settings, monkeypatch):
     def popen(command, **options):
         raise Started
 
-    monkeypatch.setattr(engine.subprocess, "Popen", popen)
+    own_module(monkeypatch, engine, "subprocess", Popen=popen)
     return Started
 
 

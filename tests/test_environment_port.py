@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import own_package
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -67,7 +68,7 @@ def test_a_start_that_cannot_bind_names_the_port_and_the_setting(monkeypatch, tm
         return SimpleNamespace(poll=lambda: 1)
 
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", stopped)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=stopped)
     with pytest.raises(cli.ServiceDidNotStart) as raised:
         cli.ensure_service(settings)
     said = str(raised.value)

@@ -28,6 +28,7 @@ from cairnmind.cli import app
 from cairnmind.cli_cmds import upgrade_mark
 from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmation_of
+from cairnmind.pal import process_identity
 from cairnmind.storage import store_writer
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.database_mode import connect_only
@@ -47,6 +48,19 @@ def counts(settings) -> tuple[int, dict]:
         return client.query("SELECT count(*) AS n FROM sources")[0]["n"], head
 
 
+def counts_once_indexed(settings, project_id: str, embed_jobs: int) -> tuple[int, dict]:
+    """`counts` once the service has chunked the project it was given: it does so on a scan of its own, some seconds
+    after the project is added, and each chunk (and the note a test wrote) has one embed job."""
+    for _ in range(240):
+        with closing(ArcadeClient(settings)) as client:
+            found = client.query("SELECT count(*) AS n FROM jobs WHERE kind='embed' AND project_id=:p",
+                                 {"p": project_id})[0]["n"]
+        if found >= embed_jobs:
+            return counts(settings)
+        time.sleep(0.5)
+    raise AssertionError(f"the service has not chunked the project: {found} of {embed_jobs} embed jobs")
+
+
 def alive(settings) -> bool:
     return cairnmind_cli.service_alive(settings)
 
@@ -57,7 +71,6 @@ def service_pids(settings) -> list[int]:
         import ctypes
         from ctypes import wintypes
 
-        from cairnmind.pal import process_identity
         psapi = ctypes.WinDLL("psapi", use_last_error=True)
         buf = (wintypes.DWORD * 4096)()
         needed = wintypes.DWORD()
@@ -92,10 +105,14 @@ def service_pids(settings) -> list[int]:
             if f"--data-dir {settings.data_dir} serve" in line]
 
 
-def service_pid(settings) -> int:
+def service_identity(settings) -> tuple[int, str]:
+    """The process id of the service and when the process began: Windows hands a freed id to the next process at once,
+    so a service started again can have the id of the one before, never its birth."""
     found = service_pids(settings)
     assert len(found) == 1, found
-    return found[0]
+    birth = process_identity.start(found[0])
+    assert birth is not None, "the birth of the service process could not be read, so a restart would prove nothing"
+    return found[0], birth
 
 
 @pytest.fixture
@@ -166,13 +183,13 @@ def test_local_to_remote_db_and_back_with_a_backup(installation, monkeypatch, pr
     ns = installation
     monkeypatch.setattr(person_proof, "restore_proof", lambda settings: proof)
     local_before = counts(ns.local)[0]
-    first_pid = service_pid(ns.local)
+    first_identity = service_identity(ns.local)
     with Relay(ns.port) as relay:
         ns.relay = relay
         state, text = ns.change(ns.remote_db())
         assert state == "changed", text
         remote = settled(ns.data, remote=True)
-        assert service_pid(remote) != first_pid and "runs again with the new settings" in text
+        assert service_identity(remote) != first_identity and "runs again with the new settings" in text
         saved = json.loads((ns.data / "config.json").read_text())
         assert saved["arcade_connect_url"] == relay.url and saved["arcade_database"] == ns.names[0]
         second = ns.tmp / "second"
@@ -183,7 +200,7 @@ def test_local_to_remote_db_and_back_with_a_backup(installation, monkeypatch, pr
         pid = remote_store.resolve_project("second")["id"]
         note = remote_store.snapshot(pid, "manual://note", "A note a person wrote", "manual")
         typed = as_person(remote_store, pid, {"kind": "decision", "content": "Typed by a person"}, [note["id"]])
-        remote_rows, remote_head = counts(remote)
+        remote_rows, remote_head = counts_once_indexed(remote, pid, 3)  # other.py has two chunks, the note one
         assert remote_rows >= 1 and counts(ns.local)[0] == local_before  # the local store was left as it was
 
         backup = ns.tmp / "from-remote.cairnmind.json.gz"
@@ -238,7 +255,7 @@ def test_a_restore_that_fails_leaves_the_service_running_on_the_old_settings(ins
         ns.relay = relay
         assert ns.change(ns.remote_db())[0] == "changed"
         before = Settings.load(ns.data)
-        pid = service_pid(before)
+        pid = service_identity(before)
         backup = ns.tmp / "kept.cairnmind.json.gz"
         request = setup_profiles.Request("local", backup=str(backup))
         expected = ns.agreed(request)
@@ -251,7 +268,7 @@ def test_a_restore_that_fails_leaves_the_service_running_on_the_old_settings(ins
         assert "runs again with the settings from before the change" in text
         after = settled(ns.data, remote=True)  # still connect-only, on the same store
         assert (after.arcade_connect_url, after.arcade_database) == (before.arcade_connect_url, before.arcade_database)
-        assert service_pid(after) != pid and backup.exists()
+        assert service_identity(after) != pid and backup.exists()
     ns.stop()
 
 
@@ -402,7 +419,7 @@ def test_a_database_gone_meanwhile_refuses_a_change_agreed_as_the_user_only(inst
 @pytest.mark.no_schema_template
 def test_a_store_another_installation_writes_is_refused_and_the_service_keeps_running(installation, monkeypatch):
     ns = installation
-    pid = service_pid(ns.local)
+    pid = service_identity(ns.local)
     other = data_directory(ns.tmp, "other", arcade_connect_url="", knowledge_agent="disabled")
     with Relay(ns.port) as relay:
         ns.relay = relay
@@ -420,5 +437,5 @@ def test_a_store_another_installation_writes_is_refused_and_the_service_keeps_ru
         state, text = ns.change(request, setup_change.agreed_plan(result))
         assert state == "refused" and "no longer what you agreed to" in text
         settings = settled(ns.data, remote=False)
-        assert service_pid(settings) != pid  # it was stopped for the change and started again, on the old settings
+        assert service_identity(settings) != pid  # it was stopped for the change and started again, on the old settings
     ns.stop()
