@@ -202,12 +202,16 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             conn.execute("PRAGMA query_only=ON")
         else:
             if not self._is_memory:
-                conn.execute("PRAGMA journal_mode=WAL")
-                # The store holds every source and record: owner-only whatever the umask or folder (#497). SQLite
-                # gives -wal and -shm the mode of the database file. By path, never by opening the file: closing any
-                # descriptor of a database file drops the POSIX locks this process holds on it, and writes are lost.
+                # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
+                # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
+                # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
+                # of a database file drops the POSIX locks this process holds on it, and writes are lost.
                 with suppress(OSError):
                     make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
+                conn.execute("PRAGMA journal_mode=WAL")
+                for suffix in ("", "-wal", "-shm"):
+                    with suppress(OSError):
+                        make_private(str(self.db_path) + suffix)
             conn.execute("PRAGMA synchronous=NORMAL")
         # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
         try:
