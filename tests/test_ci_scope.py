@@ -7,7 +7,9 @@ ci.yml read as text (the repository has no YAML parser among its dependencies), 
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -102,13 +104,13 @@ HEAVY_JOBS = ("server-tests", "restore-size")
 
 def run_gate(event="push", code="true", heavy="true", changes="success", **results):
     states = {name: results.get(name.replace("-", "_"), "success") for name in GATED + HEAVY_JOBS}
-    env = {"EVENT": event, "CHANGES": changes, "CODE": code, "HEAVY": heavy,
+    env = {**os.environ, "EVENT": event, "CHANGES": changes, "CODE": code, "HEAVY": heavy,
            "WHEN_CODE": " ".join(f"{n}={states[n]}" for n in GATED),
-           "WHEN_HEAVY": " ".join(f"{n}={states[n]}" for n in HEAVY_JOBS), "PATH": "/usr/bin:/bin"}
+           "WHEN_HEAVY": " ".join(f"{n}={states[n]}" for n in HEAVY_JOBS), }
     return subprocess.run(["bash", "-c", gate_script()], env=env, capture_output=True, text=True).returncode
 
 
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="runs the gate's bash script")
+posix_only = pytest.mark.skipif(shutil.which("bash") is None, reason="runs the gate's bash script")
 
 
 @posix_only

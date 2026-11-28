@@ -107,6 +107,28 @@ def test_tier1_nli_triage_rules_and_context_premise():
     assert d_sec.reason == "secondary_file_requires_llm"
 
 
+def test_a_contradicting_citation_is_never_overridden_by_an_entailing_one(tmp_path):
+    # Every other scorer here gives one fixed score to all citations, so making the reject wait for low entailment
+    # changed no result. Here one citation entails at 0.95 and the other contradicts at 0.95: the answer is rejected,
+    # whatever the order of the citations (#9006).
+    first, first_evidence = _source("PORT = 8080", path="src/a.py", line_start=1, line_end=1)
+    second, second_evidence = _source("PORT = 9000", path="src/b.py", line_start=1, line_end=1)
+    second = {**second, "id": "src-2"}
+    evidence = {**first_evidence, "src-2": {**second_evidence["src-1"], "id": "src-2"}}
+
+    def scorer(premise: str, hypothesis: str) -> NliScores:
+        if "8080" in premise:
+            return NliScores(entailment=0.95, neutral=0.04, contradiction=0.01)
+        return NliScores(entailment=0.02, neutral=0.03, contradiction=0.95)
+
+    for order in ([first, second], [second, first]):
+        decision = evaluate_tier1_nli("What is PORT?", "8080", order, evidence=evidence, scorer=scorer)
+        assert decision.decision == "reject"
+        assert decision.contradiction == pytest.approx(0.95) and decision.entailment == pytest.approx(0.95)
+    # Without the contradicting citation the same entailing one is accepted: the reject above is the contradiction's.
+    assert evaluate_tier1_nli("What is PORT?", "8080", [first], evidence=evidence, scorer=scorer).decision == "accept"
+
+
 def test_nli_model_dir_and_checksum_and_offline_missing_model_escalate(tmp_path, monkeypatch):
     monkeypatch.setenv("CAIRNMIND_MODEL_DIR", str(tmp_path / "missing-nli"))
     assert resolve_nli_model_dir(tmp_path) == tmp_path / "missing-nli"
