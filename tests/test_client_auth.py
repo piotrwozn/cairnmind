@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module, own_package
 
 from cairnmind.agents import client_auth as auth
 from cairnmind.agents.client_adapters import native_adapter, observed_capabilities
@@ -44,7 +45,7 @@ def setup(monkeypatch, *, client="codex", stdout="", stderr="", code=0, cap=None
         return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=code)
 
     monkeypatch.setattr(auth, "_probe_cli", probe)
-    monkeypatch.setattr(auth.subprocess, "run", run)
+    own_module(monkeypatch, auth, "subprocess", run=run)
     return calls
 
 
@@ -209,9 +210,9 @@ def test_runtime_error_hints_are_fixed_codes_and_not_arbitrary_text(text, code):
 
 
 def test_login_commands_are_native_and_do_not_execute_or_archive(monkeypatch):
-    monkeypatch.setattr(auth.shutil, "which", lambda client, path=None: "/native/" + client)
-    monkeypatch.setattr(auth.platform, "release", lambda: "6.6.0-microsoft-standard-WSL2")
-    monkeypatch.setattr(auth.subprocess, "run", lambda *a, **kw: pytest.fail("Login helper executed a process"))
+    own_module(monkeypatch, auth, "shutil", which=lambda client, path=None: "/native/" + client)
+    own_module(monkeypatch, auth, "platform", release=lambda: "6.6.0-microsoft-standard-WSL2")
+    own_package(monkeypatch, "cairnmind", "subprocess", run=lambda *a, **kw: pytest.fail("Login helper executed a process"))
     assert auth.auth_command("codex", env={"PATH": "/native"}) == ["/native/codex", "login", "--device-auth"]
     assert auth.auth_command("claude", env={"PATH": "/native"}) == ["/native/claude", "auth", "login"]
     with pytest.raises(ValueError, match="Only"):
@@ -274,8 +275,8 @@ def test_unreadable_capability_output_is_safely_unsupported(monkeypatch):
         raise UnicodeDecodeError("utf8", b"bad", 0, 1, CANARY)
 
     monkeypatch.setattr(auth, "_probe_cli", probe)
-    monkeypatch.setattr(auth.shutil, "which", lambda *a, **kw: "/fixture/codex")
-    monkeypatch.setattr(auth.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+    own_module(monkeypatch, auth, "shutil", which=lambda *a, **kw: "/fixture/codex")
+    own_module(monkeypatch, auth, "subprocess", run=lambda *a, **kw: SimpleNamespace(
         stdout="Logged in using ChatGPT", stderr="", returncode=0))
     result = auth.probe_client("codex", env={"PATH": "/fixture"})
     assert result["installation"] == "unsupported"

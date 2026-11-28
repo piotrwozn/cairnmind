@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
@@ -30,7 +31,7 @@ def test_default_transport_skips_ca_loading_is_kept_between_requests_and_closes(
         original_exit(self, *args)
         closed.append(self)
 
-    monkeypatch.setattr(ssl, "create_default_context", forbidden)
+    monkeypatch.setattr(ssl, "create_default_context", forbidden)  # process-wide on purpose: httpx imports ssl inside its own function, so no module name holds it
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
     original_close = httpx.HTTPTransport.close
     def closing(self):
@@ -176,7 +177,7 @@ def test_a_forked_process_does_not_use_the_connections_of_its_parent(tmp_path, m
     client.query("SELECT 1")
     first = client._connections.client()
     assert client._connections.client() is first
-    monkeypatch.setattr(arcade.os, "getpid", lambda: -1)
+    own_module(monkeypatch, arcade, "os", getpid=lambda: -1)
     assert client._connections.client() is not first
 
 
@@ -251,7 +252,7 @@ def test_regular_https_transport_still_uses_verified_context(tmp_path, monkeypat
         value = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         contexts.append(value)
         return value
-    monkeypatch.setattr(ssl, "create_default_context", context)
+    monkeypatch.setattr(ssl, "create_default_context", context)  # process-wide on purpose: httpx imports ssl inside its own function, so no module name holds it
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request",
                         lambda self, request: httpx.Response(200, json={"result": []}))
     ArcadeClient(settings(tmp_path)).query("SELECT 1")

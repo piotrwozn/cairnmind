@@ -183,7 +183,7 @@ def test_only_a_plain_http_address_goes_without_the_certificate_store():
 def test_a_plain_http_client_builds_no_certificate_store_and_an_https_one_does(settings, monkeypatch):
     loaded = []
     real = ssl.create_default_context
-    monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: (loaded.append(1), real(*a, **k))[1])
+    monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: (loaded.append(1), real(*a, **k))[1])  # process-wide on purpose: httpx imports ssl inside its own function, so no module name holds it
     Ollama(settings)._new_client()
     assert loaded == []
     Ollama(settings, base_url="https://models.example.com")._new_client()

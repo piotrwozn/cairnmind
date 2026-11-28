@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.scip import ingest
@@ -600,7 +601,7 @@ def test_the_walk_notes_the_symlinks_it_leaves_out_and_where_they_lead(tmp_path)
 
 def test_a_link_replaced_under_the_walk_is_noted_and_does_not_fail_it(tmp_path, monkeypatch):
     (tmp_path / "a.py").symlink_to("b.py")
-    monkeypatch.setattr(ingest.os, "readlink", lambda item: (_ for _ in ()).throw(FileNotFoundError(item)))
+    own_module(monkeypatch, "cairnmind.scip.ingest_walk", "os", readlink=lambda item: (_ for _ in ()).throw(FileNotFoundError(item)))
     links: list = []
     assert list(ingest._files(tmp_path, links=links)) == []
     assert links == [(str(tmp_path / "a.py"), None)]

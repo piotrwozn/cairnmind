@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import own_module
 from typer.testing import CliRunner
 
 import cairnmind.memory.scope as scope_module
@@ -505,7 +506,7 @@ def test_a_worktree_that_cannot_be_read_gives_unknown(workspace, monkeypatch):
 
     def slow(*args, **kwargs):
         raise subprocess.TimeoutExpired("git", 20)
-    monkeypatch.setattr(scope_module.subprocess, "run", slow)
+    own_module(monkeypatch, "cairnmind.memory.git_worktree", "subprocess", run=slow)
     drift = verification_status(store, task, root)["scope_drift"]
     assert drift["status"] == "unknown" and "cannot be read" in drift["reasons"][0]
 

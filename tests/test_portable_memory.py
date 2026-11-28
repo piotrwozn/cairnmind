@@ -15,6 +15,7 @@ if sys.platform != "win32":
     import fcntl
 
 import pytest
+from conftest import own_module
 
 from cairnmind.memory import memory as portable
 from cairnmind.memory.memory import MemoryConflict, MemoryManager, inspect_snapshot
@@ -369,7 +370,8 @@ def test_the_objects_of_a_snapshot_share_one_directory_sync_before_the_manifest(
         real_dir = portable.fsync_directory
         monkeypatch.setattr(portable, "fsync_directory", lambda p: synced.append(str(p)) or real_dir(p))
     else:
-        monkeypatch.setattr(portable.os, "fsync", fsync)
+        own_module(monkeypatch, portable, "os", fsync=fsync)
+        own_module(monkeypatch, "cairnmind.pal.private_files", "os", fsync=fsync)  # the directories
     published = manager.snapshot(project["id"])
     objects = sum(len(rows) for rows in json.loads(Path(published["path"]).read_bytes())["objects"].values())
     folder = Path(published["path"]).parent
@@ -405,7 +407,8 @@ def test_objects_left_by_a_killed_attempt_are_synced_before_the_manifest_that_na
         real_dir = portable.fsync_directory
         monkeypatch.setattr(portable, "fsync_directory", lambda p: synced.append(str(p)) or real_dir(p))
     else:
-        monkeypatch.setattr(portable.os, "fsync", fsync)
+        own_module(monkeypatch, portable, "os", fsync=fsync)
+        own_module(monkeypatch, "cairnmind.pal.private_files", "os", fsync=fsync)  # the directories
     published = manager.snapshot(project["id"])
     folder = Path(published["path"]).parent
     assert synced.count(str(folder / "objects")) == 1

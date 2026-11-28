@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.memory.verification import (
@@ -494,7 +495,7 @@ def test_deleted_project_recovery_cleans_own_logs_without_killing_or_deleting_us
     def no_arbitrary_kill(*args):
         raise AssertionError("deleted-project recovery must not signal arbitrary PIDs")
 
-    monkeypatch.setattr(verification.os, "killpg", no_arbitrary_kill, raising=False)
+    own_module(monkeypatch, verification, "os", killpg=no_arbitrary_kill)
     monkeypatch.setattr(verification, "terminate_pid", no_arbitrary_kill, raising=False)
     recovered = recover_interrupted_runs(store, settings)
     assert len(recovered) == 1 and recovered[0]["outcome"] == "cancelled"

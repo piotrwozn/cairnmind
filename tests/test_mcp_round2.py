@@ -9,7 +9,7 @@ import threading
 import time
 
 import pytest
-from conftest import MCP_FIXTURE, mcp_fixture_processes, time_budget
+from conftest import MCP_FIXTURE, mcp_fixture_processes, own_module, time_budget
 from test_api_agent import Memory, ScriptedProvider, call, reply
 from test_api_agent import setup as setup
 from test_impact_verdicts import changed as changed
@@ -299,7 +299,7 @@ async def test_two_cancellations_during_a_spawn_lose_no_process(tmp_path, monkey
         process = await real(*args, **kwargs)
         await asyncio.sleep(1)  # the process runs; the spawn has not returned yet
         return process
-    monkeypatch.setattr(mcp_host.asyncio, "create_subprocess_exec", slow)
+    own_module(monkeypatch, mcp_host, "asyncio", create_subprocess_exec=slow)
     (tmp_path / "worktree").mkdir()
     host = McpHost([{"id": "files", "command": sys.executable, "args": [MCP_FIXTURE, "stubborn"], "env": {}}],
                    worktree=tmp_path / "worktree")

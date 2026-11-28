@@ -4,7 +4,7 @@ import sys
 import time
 
 import pytest
-from conftest import assert_private, make_symlink_or_skip, make_world_readable
+from conftest import assert_private, make_symlink_or_skip, make_world_readable, own_module
 
 from cairnmind.config import Settings
 from cairnmind.terminal.cockpit_state import CockpitState, ProjectDiscovery, normalize_path
@@ -77,7 +77,7 @@ def test_explicit_windows_path_conversion_uses_no_shell(monkeypatch):
         assert args[0] == ["wslpath", "-u", r"C:\Users\piotr\My Projects"]
         assert "shell" not in kwargs
         raise FileNotFoundError
-    monkeypatch.setattr("cairnmind.terminal.cockpit_state.subprocess.run", missing)
+    own_module(monkeypatch, "cairnmind.terminal.cockpit_state", "subprocess", run=missing)
     assert str(normalize_path(r"C:\Users\piotr\My Projects")) == "/mnt/c/Users/piotr/My Projects"
 
 

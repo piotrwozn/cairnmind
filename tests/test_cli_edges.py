@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+from conftest import own_module
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -43,7 +44,8 @@ def test_cli_autostart_benchmark_forget_and_export_markdown(tmp_path, monkeypatc
 
     # benchmark with mocked request & nvidia-smi fallback
     monkeypatch.setattr(cli, "request", lambda *a, **k: {"status": "answered", "cached": False, "sources": ["s1"]})
-    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no nvidia-smi")))
+    own_module(monkeypatch, "cairnmind.cli_cmds.engine_cmds", "subprocess",
+               run=lambda *a, **k: (_ for _ in ()).throw(OSError("no nvidia-smi")))
     res_bench = runner.invoke(cli.app, ["--data-dir", str(data), "benchmark", "proj-a", "Why?"])
     assert res_bench.exit_code == 0 and "nvidia-smi unavailable" in res_bench.stdout
 

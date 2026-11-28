@@ -5,6 +5,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import client_runtime as cr
 from cairnmind.config import Settings
@@ -111,7 +112,7 @@ def test_scip_manager_java_redirect_process_and_ecosystem_error_paths(tmp_path, 
     monkeypatch.setattr("cairnmind.storage.engine.resolve_java", lambda s: "/usr/bin/java")
     assert sm._resolve_java_for_scip(settings) == "/usr/bin/java"
     monkeypatch.setattr("cairnmind.storage.engine.resolve_java", lambda s: (_ for _ in ()).throw(RuntimeError("no java")))
-    monkeypatch.setattr(sm.shutil, "which", lambda name: "/fallback/java" if name == "java" else None)
+    own_module(monkeypatch, sm, "shutil", which=lambda name: "/fallback/java" if name == "java" else None)
     assert sm._find_host_tool(settings, "java", passive=False) == "/fallback/java"
 
     # _ecosystem_binary_path fallback for unknown installer & _SafeRedirectHandler validation
@@ -137,18 +138,18 @@ def test_scip_manager_java_redirect_process_and_ecosystem_error_paths(tmp_path, 
         def kill(self):
             pass
 
-    monkeypatch.setattr(sm.subprocess, "Popen", lambda *a, **k: _TimeoutProc())
+    own_module(monkeypatch, sm, "subprocess", Popen=lambda *a, **k: _TimeoutProc())
     monkeypatch.setattr(sm, "ProcessJob", lambda: SimpleNamespace(attach=lambda p: True, terminate=lambda: None, close=lambda: None))
     with pytest.raises(sm.ScipRunError, match="timed out"):
         sm._run_managed_process(["slow"], timeout=1)
 
     # _install_ecosystem error branches for go, dotnet, composer, and unsupported installer
-    monkeypatch.setattr(sm.shutil, "which", lambda name: None)
+    own_module(monkeypatch, sm, "shutil", which=lambda name: None)
     for idx_id, expected in [("scip-go", "go executable"), ("scip-dotnet", "dotnet executable"), ("scip-php", "composer executable")]:
         with pytest.raises(sm.ScipError, match=expected):
             sm._install_ecosystem(settings, INDEXERS[idx_id], tmp_path, "linux", 10)
 
-    monkeypatch.setattr(sm.shutil, "which", lambda name: f"/usr/bin/{name}")
+    own_module(monkeypatch, sm, "shutil", which=lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(sm, "_run_managed_process", lambda *a, **k: (1, "out", "err"))
     for idx_id in ("scip-go", "scip-dotnet", "scip-php"):
         with pytest.raises(sm.ScipError, match="failed"):

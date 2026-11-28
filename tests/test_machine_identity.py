@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.storage import store_writer
 
@@ -44,7 +45,7 @@ class Machine:
                  host: str = "studio.local", ioreg=None):
         self.files, self.host, self.ioreg, self.calls = files or {}, host, ioreg, []
         monkeypatch.setattr(sys, "platform", platform)
-        monkeypatch.setattr(store_writer.socket, "gethostname", lambda: self.host)
+        own_module(monkeypatch, store_writer, "socket", gethostname=lambda: self.host)
         read_text = Path.read_text
 
         def fake_read(path, *args, **kwargs):
@@ -65,7 +66,7 @@ class Machine:
             return subprocess.CompletedProcess(argv, code, out, "")
 
         monkeypatch.setattr(Path, "read_text", fake_read)
-        monkeypatch.setattr(subprocess, "run", fake_run)
+        own_module(monkeypatch, store_writer, "subprocess", run=fake_run)
         monkeypatch.setattr(store_writer, "_known_platform_uuid", None, raising=False)  # this process read none
         monkeypatch.setattr(store_writer, "_ioreg_failed_at", float("-inf"), raising=False)
 

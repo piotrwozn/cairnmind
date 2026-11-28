@@ -56,7 +56,7 @@ def context(verify):
 def test_verify_true_checks_certificate_and_host_and_false_builds_no_store(monkeypatch):
     built = []
     real = ssl.create_default_context
-    monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: (built.append(1), real(*a, **k))[1])
+    monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: (built.append(1), real(*a, **k))[1])  # process-wide on purpose: httpx imports ssl inside its own function, so no module name holds it
     off = context(False)
     assert built == [] and off.verify_mode == ssl.CERT_NONE
     on = context(True)
