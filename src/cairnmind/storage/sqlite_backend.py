@@ -70,6 +70,7 @@ from cairnmind.storage.sqlite_schema import (
 )
 from cairnmind.storage.sqlite_schema import (
     init_sqlite_schema,
+    refuse_newer_schema,
 )
 from cairnmind.storage.sqlite_schema import (
     quote_fts5_query as quote_fts5_query,
@@ -198,6 +199,11 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         conn.row_factory = sqlite3.Row
         conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
+        except BaseException:
+            conn.close()
+            raise
         if self._read_only:
             conn.execute("PRAGMA query_only=ON")
         else:

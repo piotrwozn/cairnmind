@@ -269,11 +269,15 @@ def open_readonly(store_class, settings: Settings):
         if str(db_target) != ":memory:" and not Path(db_target).is_file():
             raise StoreNotReady(f"The Cairnmind SQLite database does not exist yet at {db_target}; create it with `cairnmind init --backend sqlite`.")
         from cairnmind.storage.sqlite_backend import SQLiteBackend
+        from cairnmind.storage.sqlite_schema import SchemaTooNew
         from cairnmind.store import SCHEMA_VERSION
         store = store_class.__new__(store_class)
         backend = SQLiteBackend(db_target, read_only=True, store=store)
         try:
-            collections = backend.list_collections()
+            try:
+                collections = backend.list_collections()
+            except SchemaTooNew as exc:
+                raise StoreNotReady(str(exc)) from None
             if "devbrain_meta" not in collections:
                 raise StoreNotReady("The Cairnmind database has no schema yet; create it with `cairnmind init --backend sqlite`.")
             meta_row = backend.find_one("devbrain_meta", {"name": "schema_version"}, columns=("value",))
