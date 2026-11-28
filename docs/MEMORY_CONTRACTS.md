@@ -429,6 +429,9 @@ around Cairnmind:
   native Windows, create `\\.\pipe\cairnmind-person-<namespace>` itself when no
   workspace is open and answer with a key of its choosing (while a workspace is
   open, `FILE_FLAG_FIRST_PIPE_INSTANCE` blocks a second server on that pipe);
+  that process also keeps the real workspace from opening for as long as it
+  runs, and a record of the workspace's process id would not help, because the
+  same user can write it too;
 - use Cairnmind's library code, or the database engine with the password the
   user can read, and write any row, marks and audit notes included;
 - restore a backup while a key answers at this installation's workspace socket: `cairnmind restore` keeps the

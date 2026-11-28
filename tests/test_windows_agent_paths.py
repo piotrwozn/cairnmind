@@ -1,6 +1,7 @@
 """The built-in agent's file tools on native Windows: a model's path is read with Windows' own rules (#514, #515)."""
 from __future__ import annotations
 
+import subprocess
 import sys
 
 import pytest
@@ -68,3 +69,26 @@ async def test_a_spelling_that_windows_reads_as_a_configuring_file_asks_like_the
         assert len(asked) == before or result["error_code"] == "approval_denied", spelling
     assert (tmp_path / "worktree" / "CLAUDE.md").read_text(encoding="utf-8") == "rules\n"
     assert not (tmp_path / "worktree" / ".github" / "workflows" / "ci.yml").exists()
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_junction_in_the_worktree_is_not_a_way_out_for_any_file_tool(tmp_path):
+    """The case the symlink test cannot reach without a privilege: a junction is made by any user (#523)."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("do-not-touch", encoding="utf-8")
+    asked: list = []
+    tools = _tools(tmp_path, asked)
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "worktree" / "door"), str(outside)],
+                          capture_output=True, text=True, check=False)
+    assert made.returncode == 0, made.stderr
+    for name, arguments in (("read_file", {"path": "door/secret.txt"}),
+                            ("write_file", {"path": "door/new.txt", "content": "x", "expected_sha256": None}),
+                            ("apply_patch", {"path": "door/secret.txt", "expected_sha256": "0" * 64,
+                                             "old_text": "do-not-touch", "new_text": "changed"}),
+                            ("delete_file", {"path": "door/secret.txt", "expected_sha256": "0" * 64})):
+        result = await tools.execute(name, arguments)
+        assert result["ok"] is False and "do-not-touch" not in str(result), name
+    assert sorted(path.name for path in outside.iterdir()) == ["secret.txt"]
+    assert (outside / "secret.txt").read_text(encoding="utf-8") == "do-not-touch"

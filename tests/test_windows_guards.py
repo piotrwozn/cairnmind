@@ -170,6 +170,36 @@ def test_windows_skip_count_stays_bounded():
     assert count <= 35, f"Windows skipif count grew to {count} (budget: 35); justify or fix rather than skipping"
 
 
+def test_tests_hidden_on_windows_do_not_grow():
+    """The number of test functions hidden on Windows, not of marks: a module-level mark counts every test in
+    its module, a class mark every test in the class, an inline `pytest.skip` after a Windows check one (#523)."""
+    windows = re.compile(r'(?:sys\.platform\s*==\s*["\']win32["\']|os\.name\s*==\s*["\']nt["\']|IS_WINDOWS\b)')
+
+    def hides(text):
+        return "skip" in text and bool(windows.search(text)) and "not IS_WINDOWS" not in text
+
+    def tests_in(node):
+        return sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+                   for n in ast.walk(node))
+
+    hidden = 0
+    for path in sorted(TESTS_DIR.glob("test_*.py")):
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        lines = source.splitlines()
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytestmark" for t in node.targets)
+                    and hides(ast.get_source_segment(source, node) or "")):
+                hidden += tests_in(tree)
+        for node in ast.walk(tree):
+            decorated = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            if decorated and any(hides(ast.get_source_segment(source, d) or "") for d in node.decorator_list):
+                hidden += tests_in(node) if isinstance(node, ast.ClassDef) else int(node.name.startswith("test_"))
+        hidden += sum("pytest.skip(" in line and bool(windows.search("\n".join(lines[max(0, number - 3):number + 1])))
+                      for number, line in enumerate(lines))
+    assert hidden <= 188, f"{hidden} tests are hidden on Windows (budget 188): run a new one there, or justify it"
+
+
 @pytest.mark.asyncio
 async def test_agent_tools_rejects_junction_and_symlink_escape(tmp_path):
     """ToolExecutor must fail closed on NTFS directory junctions and symlinks pointing outside worktree (#437)."""
