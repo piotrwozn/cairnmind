@@ -198,6 +198,68 @@ def test_the_sqlite_database_and_its_copies_are_private_whatever_the_folder_and_
         assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.name
 
 
+def test_a_database_an_earlier_release_left_readable_by_others_is_private_with_its_wal_and_shm(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX modes; the Windows DACL is not judged here")
+    old = os.umask(0o022)
+    try:
+        store, folder = sqlite_in_open_folder(tmp_path)
+        pid = seeded(store, tmp_path, vector=False)
+        for path in folder.iterdir():
+            path.chmod(0o644)  # what 0.12.0 left: state.db, and the -wal and -shm that open connections keep
+        reopened = Store(store.data_dir, settings=store.settings)
+        reopened.snapshot(pid, "note://after-upgrade", "text", "note", {})
+    finally:
+        os.umask(old)
+    assert {"state.db", "state.db-wal", "state.db-shm"} <= {path.name for path in folder.iterdir()}
+    for path in folder.iterdir():
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.name
+
+
+def test_a_find_with_columns_distinct_and_limit_runs_them_in_sql_and_a_definition_search_stops_at_its_limit(tmp_path, monkeypatch):
+    from cairnmind.storage import sqlite_graph
+    store, _ = sqlite_in_open_folder(tmp_path)
+    pid = seeded(store, tmp_path, vector=False)
+    source = store.find("sources")[0]["id"]
+    with store.transaction() as tx:
+        for number in range(20):
+            tx.insert_document("nodes", {"id": f"sym-{number}", "project_id": pid, "source_id": source, "kind": "symbol",
+                                         "label": "same", "is_current": True, "metadata": {"path": "a.py", "line_start": number}})
+    seen = []
+    conn = store.backend._conn()
+    conn.set_trace_callback(seen.append)
+    store.find("sources", columns=("kind",), distinct=True, limit=2)
+    conn.set_trace_callback(None)
+    select = next(sql for sql in seen if sql.startswith("SELECT"))
+    assert "DISTINCT" in select and "LIMIT 2" in select and not select.startswith("SELECT doc"), select
+    loaded, real = [], sqlite_graph.json.loads
+    monkeypatch.setattr(sqlite_graph.json, "loads", lambda text, *a, **k: loaded.append(1) or real(text, *a, **k))
+    found = store.backend.search_definition_nodes(pid, [source], mode="code", names=["same"], limit=3)
+    assert len(found) == 3 and len(loaded) == 3  # 20 symbols match: three were read, not twenty
+
+
+def test_a_wal_the_checkpoint_could_not_empty_travels_with_the_archived_database(tmp_path):
+    from cairnmind.storage.migration import _archive_sqlite_file
+    store, folder = sqlite_in_open_folder(tmp_path)
+    pid = seeded(store, tmp_path, vector=False)
+    reader = sqlite3.connect(folder / "state.db")
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM sources").fetchone()  # a read snapshot: the checkpoint cannot finish
+    store.snapshot(pid, "note://after-the-reader", "text", "note", {})
+    try:
+        archived = _archive_sqlite_file(folder / "state.db")
+    finally:
+        reader.close()
+    wal = folder / f"{archived.name}-wal"
+    assert wal.stat().st_size > 0
+    alone = sqlite3.connect(archived)
+    try:
+        assert alone.execute("SELECT count(*) FROM sources").fetchone()[0] == 4
+    finally:
+        alone.close()
+    assert not (folder / "state.db-wal").exists()
+
+
 def test_the_copy_taken_before_a_schema_upgrade_holds_what_is_still_in_the_wal(tmp_path):
     store, folder = sqlite_in_open_folder(tmp_path)
     seeded(store, tmp_path, vector=False)

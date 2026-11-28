@@ -104,10 +104,6 @@ def _load_raw_release_database(settings: Settings, release_dir: Path) -> dict:
     return raw
 
 
-# Fields an upgrade step may rewrite on a row it keeps: none known yet.
-UPGRADE_MAY_CHANGE: dict[str, tuple[str, ...]] = {}
-
-
 def _normalize_export_rows(exported: dict) -> dict[str, dict[str, dict]]:
     """Index exported rows by collection and stable row ID for lossless comparison across upgrades."""
     by_table: dict[str, dict[str, dict]] = {}
@@ -171,7 +167,7 @@ def test_upgrade_from_published_release_preserves_every_row_and_records_backup(t
         for rid, exp_row in exp_by_table[collection].items():
             act_row = act_by_table[collection][rid]
             changed = {field: (value, act_row.get(field)) for field, value in exp_row.items()
-                       if act_row.get(field) != value and field not in UPGRADE_MAY_CHANGE.get(collection, ())}
+                       if act_row.get(field) != value}
             assert not changed, (release_dir.name, collection, rid, changed)
 
     # Opening a second time upgrades nothing again and creates no duplicate safety backup.
