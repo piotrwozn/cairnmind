@@ -183,15 +183,16 @@ def _path_indexer(name: str) -> str | None:
     entries = [e for e in os.environ.get("PATH", "").split(os.pathsep) if e and Path(e).is_absolute()]
     # On Windows which() tries the current directory first, and a same-named file there would hide the real indexer
     # on PATH: this variable switches that off for the call (and it is put back).
-    previous = os.environ.get("NoDefaultCurrentDirectoryInExePath")
-    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    variable = "NODEFAULTCURRENTDIRECTORYINEXEPATH"  # Windows names are not case sensitive
+    previous = os.environ.get(variable)
+    os.environ[variable] = "1"
     try:
         found = shutil.which(name, path=os.pathsep.join(e for e in entries if not inside_cwd(Path(e))))
     finally:
         if previous is None:
-            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+            os.environ.pop(variable, None)
         else:
-            os.environ["NoDefaultCurrentDirectoryInExePath"] = previous
+            os.environ[variable] = previous
     # What it returns must still be absolute and outside the current directory.
     return found if found and Path(found).is_absolute() and not inside_cwd(Path(found)) else None
 
