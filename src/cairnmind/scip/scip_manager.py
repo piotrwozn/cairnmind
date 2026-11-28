@@ -1,7 +1,11 @@
 """Download, verify, isolate, and execute pinned SCIP indexers across Linux, macOS, and Windows.
 
 Security invariants:
-- Direct binary downloads are verified against exact pinned SHA-256 digests before use, and a cached binary is\n  checked again against the digest recorded at install. An indexer with no pinned digest is never fetched or\n  installed (no go install, dotnet tool, composer, docker pull): it is used only when the person put it on PATH.\n- Indexers and the builds they start get a minimal environment (see ``_ENV_KEEP``), never the service\x27s own.
+- Direct binary downloads are verified against exact pinned SHA-256 digests before use, and a cached binary is
+  checked again against the digest recorded at install.
+- An indexer with no pinned digest is never fetched or installed (no go install, dotnet tool, composer,
+  docker pull): it is used only when the person put it on PATH, never through the current directory.
+- Indexers and the builds they start get a minimal environment (see ``_ENV_KEEP``), never the service's own.
 - Non-loopback downloads require HTTPS with TLS verification enabled.
 - All downloaded binaries, toolchains, and temporary index outputs live under
   ``<data_dir>/runtime/scip/`` with owner-only private permissions.
@@ -78,8 +82,8 @@ class InstalledIndexer:
     """Resolved installation state for one SCIP indexer on the current host."""
     indexer_id: str
     version: str
-    status: str  # ready | docker | missing_toolchain | unsupported_platform | download_disabled | install_failed
-    mode: str  # native | ecosystem | docker | none
+    status: str  # ready | docker | missing_toolchain | not_installed | unsupported_platform | download_disabled | install_failed
+    mode: str  # native | path | docker | none
     executable: Path | None = None
     missing_tools: list[str] = field(default_factory=list)
     docker_image: str = ""
@@ -165,6 +169,20 @@ def _is_verified_install(target: Path, install_dir: Path) -> bool:
         return isinstance(recorded, str) and hmac.compare_digest(_sha256_file(target), recorded)
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def _path_indexer(name: str) -> str | None:
+    """The indexer named ``name`` on PATH, never one found through the current directory (a repository's own binary)."""
+    def inside_cwd(candidate: Path) -> bool:
+        try:
+            return Path.cwd().resolve() in (candidate.resolve(), *candidate.resolve().parents)
+        except OSError:
+            return True
+
+    entries = [e for e in os.environ.get("PATH", "").split(os.pathsep) if e and Path(e).is_absolute()]
+    found = shutil.which(name, path=os.pathsep.join(e for e in entries if not inside_cwd(Path(e))))
+    # On Windows which() tries the current directory first: what it returns must be absolute and outside it.
+    return found if found and Path(found).is_absolute() and not inside_cwd(Path(found)) else None
 
 
 def _validate_download_url(url: str) -> None:
@@ -385,7 +403,9 @@ def ensure_indexer(
                     status="download_disabled",
                     mode="native",
                     missing_tools=missing_tools,
-                    detail="Indexer binary is not installed locally and downloading is disabled.",
+                    detail=("Indexer binary is present but no longer matches the digest recorded at install: "
+                            "run `cairnmind scip install`." if _is_usable_file(target)
+                            else "Indexer binary is not installed locally and downloading is disabled."),
                 )
             _ensure_private_tree(settings.data_dir, "runtime", "scip", spec.indexer_id, spec.version)
             staging_dir = _ensure_private_tree(settings.data_dir, "runtime", "scip", "downloads")
@@ -431,7 +451,7 @@ def ensure_indexer(
     # 2. No checksum is kept for it, so Cairnmind never fetches or installs it (no go install, dotnet tool, composer):
     # it is used only when the person put it on PATH.
     if spec.ecosystem_installer:
-        found = shutil.which(spec.indexer_id)
+        found = _path_indexer(spec.indexer_id)
         if not found:
             return InstalledIndexer(
                 indexer_id=spec.indexer_id,
@@ -617,10 +637,10 @@ def scip_status(
         install_dir = runtime_root / spec.indexer_id / spec.version
         if asset is not None:
             candidate = install_dir / asset.binary_name
-            is_installed = _is_usable_file(candidate)
+            is_installed = _is_verified_install(candidate, install_dir)
             mode = "native"
         elif spec.ecosystem_installer:
-            found = shutil.which(spec.indexer_id)
+            found = _path_indexer(spec.indexer_id)
             candidate = Path(found) if found else None
             is_installed = candidate is not None
             mode = "path"

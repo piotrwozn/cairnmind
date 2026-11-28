@@ -387,13 +387,13 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
     settings = Settings.load(tmp_path / "data", create=True)
     spawned: list = []
     monkeypatch.setattr(sm, "_run_managed_process", lambda *a, **k: spawned.append(a) or (1, "", "must not run"))
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: None if tool.startswith("scip-") else f"/fake/{tool}")
+    monkeypatch.setattr(sm.shutil, "which", lambda tool, path=None: None if tool.startswith("scip-") else f"/fake/{tool}")
     for iid in ("scip-go", "scip-dotnet", "scip-php"):
         absent = ensure_indexer(settings, iid, platform_override=("windows", "x64"))
         assert absent.status == "not_installed" and absent.mode == "path" and absent.executable is None
         assert "no pinned checksum" in absent.detail
     assert spawned == [] and not (settings.data_dir / "runtime" / "scip" / "scip-php").exists()
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: f"/fake/{tool}")
+    monkeypatch.setattr(sm.shutil, "which", lambda tool, path=None: f"/fake/{tool}")
     go_inst = ensure_indexer(settings, "scip-go", platform_override=("windows", "x64"))
     assert go_inst.status == "ready" and go_inst.mode == "path" and go_inst.executable == Path("/fake/scip-go")
     assert go_inst.to_dict()["indexer_id"] == "scip-go"
@@ -403,12 +403,12 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="Unknown SCIP indexer"):
         ensure_indexer(settings, "scip-unknown")
     assert ensure_indexer(settings, "rust-analyzer", allow_download=False, platform_override=("linux", "x64")).status == "download_disabled"
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(sm.shutil, "which", lambda tool, path=None: None)
     no_dotnet = ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64"))
     assert no_dotnet.status == "not_installed" and no_dotnet.missing_tools == ["dotnet"]
 
     # 4. _indexer_command for all 7 indexers + Docker + errors
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: f"/fake/{tool}")
+    monkeypatch.setattr(sm.shutil, "which", lambda tool, path=None: f"/fake/{tool}")
     monkeypatch.setattr(sm, "_resolve_java_for_scip", lambda s: "/fake/java")
     proj = tmp_path / "proj"
     proj.mkdir()
@@ -492,7 +492,7 @@ def test_an_indexer_and_its_build_get_no_token_password_or_cairnmind_variable(tm
         "out = sys.argv[sys.argv.index('--output') + 1]\n"
         "open(out, 'w').write('\\n'.join(k + '=' + v for k, v in os.environ.items()))\n",
         encoding="utf-8")
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: sys.executable if tool == "php" else None)
+    monkeypatch.setattr(sm.shutil, "which", lambda tool, path=None: sys.executable if tool == "php" else None)
     settings = Settings.load(tmp_path / "data", create=True)
     project = tmp_path / "proj"
     project.mkdir()
@@ -524,7 +524,39 @@ def test_docker_never_pulls_and_a_tampered_cached_binary_is_refused(tmp_path):
     assert ok.executable == binary and ok.status in {"ready", "missing_toolchain"}
     binary.write_bytes(b"replaced after it was verified")
     refused = ensure_indexer(settings, "rust-analyzer", allow_download=False, platform_override=("linux", "x64"))
-    assert refused.status == "download_disabled"
+    assert refused.status == "download_disabled" and "no longer matches" in refused.detail
+    # status agrees with ensure_indexer: a binary that is no longer the verified one is not installed
+    assert scip_status(settings, platform_override=("linux", "x64"))["indexers"]["rust-analyzer"]["installed"] is False
+
+
+def test_a_path_indexer_is_never_taken_from_the_current_directory_or_a_relative_entry(tmp_path, monkeypatch):
+    settings = Settings.load(tmp_path / "data", create=True)
+    spec = INDEXERS["scip-dotnet"]
+    name = spec.indexer_id + (".exe" if IS_WINDOWS else "")
+    repo = tmp_path / "cloned_repo"
+    repo.mkdir()
+    shipped = repo / name
+    shipped.write_bytes(b"#!/bin/sh\n")
+    shipped.chmod(0o755)
+    elsewhere = tmp_path / "bin"
+    elsewhere.mkdir()
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(repo), "relative_bin"]))
+    refused = ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64"))
+    assert refused.status == "not_installed" and refused.executable is None
+    assert scip_status(settings)["indexers"]["scip-dotnet"]["installed"] is False
+    own = elsewhere / name
+    own.write_bytes(b"#!/bin/sh\n")
+    own.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(elsewhere)]))
+    found = ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64"))
+    assert found.executable is not None and found.executable.resolve() == own.resolve()
+
+
+def test_enable_names_a_path_indexer_as_whatever_is_on_path():
+    from cairnmind.scip import scip_consent
+
+    assert scip_consent.describe("scip-dotnet")["version"] == "whatever version is on your PATH"
 
 
 def sm_installed(indexer_id: str, mode: str):

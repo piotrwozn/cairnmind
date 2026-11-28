@@ -360,7 +360,8 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
 
 
 def _mismatch(doc: Any, path: Path, row: dict[str, Any], content_hashes: dict[Path, str] | None) -> str | None:
-    if _normalize_language(doc.language, path) not in LANGUAGE_TO_INDEXER:
+    # By the file's own extension: the language an untrusted index declares for it decides nothing.
+    if EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) not in LANGUAGE_TO_INDEXER:
         return "not a source file of a SCIP language"
     if content_hashes is not None and content_hashes.get(path) != row.get("sha256"):
         return "the file differs from what the indexer read"

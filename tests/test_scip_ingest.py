@@ -254,6 +254,16 @@ def test_cli_project_add_never_queues_scip_until_enabled_and_scip_import(tmp_pat
     assert off.exit_code == 0, off.output
     assert enqueue_project_scip(store, settings, pid, repo2)["queued"] is False
 
+    from cairnmind.scip.scip_manager import ScipError
+
+    def failing(cfg, iid, allow_download=True):
+        raise ScipError("no network")
+
+    monkeypatch.setattr("cairnmind.scip.scip_manager.ensure_indexer", failing)
+    failed = runner.invoke(cli_app, ["--data-dir", str(data_dir), "scip", "enable", "go-auto", "--yes"])
+    assert failed.exit_code == 1 and json.loads(failed.output)["enabled"] is False
+    assert enqueue_project_scip(store, settings, pid, repo2)["queued"] is False  # no consent was recorded
+
     # 3. cairnmind scip import ingests external index.scip into ArcadeDB
     res_imp = runner.invoke(
         cli_app,
@@ -480,19 +490,26 @@ def test_an_index_of_other_content_is_left_out_and_said(tmp_path):
             ScipDocument(relative_path="pkg/engine.go", language="go",
                          occurrences=[ScipOccurrence(5000, 0, 5000, 5, ghost, ROLE_DEFINITION, 5000, 5201)]),
             ScipDocument(relative_path="README.md", language="", occurrences=[]),
+            # an untrusted index may declare any language for a file: the file's own extension decides
+            ScipDocument(relative_path="NOTES.md", language="go",
+                         occurrences=[ScipOccurrence(0, 0, 0, 5, "scip-go gomod example.com/billing v0.1.0 Notes#",
+                                                     ROLE_DEFINITION, 0, 1)]),
         ],
     )
+    (repo / "NOTES.md").write_text("notes\n", encoding="utf-8")
+    index_project(store, pid)
     scip_file = tmp_path / "other.scip"
     scip_file.write_bytes(encode_scip_index(other))
     applied = apply_scip_index(store, pid, repo, scip_file)
-    assert applied["files_updated"] == 0 and applied["files_skipped"] == 2
+    assert applied["files_updated"] == 0 and applied["files_skipped"] == 3
     reasons = {item["path"]: item["reason"] for item in applied["skipped"]}
     assert "lines the file does not have" in reasons["pkg/engine.go"]
-    assert "not a source file" in reasons["README.md"]
-    assert "Ghost" not in _symbol_labels(store, pid)
-    kinds = store.query("SELECT kind FROM sources WHERE project_id=:p AND uri LIKE '%README.md' AND is_current=true",
-                        {"p": pid})
-    assert kinds == [{"kind": "document"}]
+    assert "not a source file" in reasons["README.md"] and "not a source file" in reasons["NOTES.md"]
+    assert "Ghost" not in _symbol_labels(store, pid) and "Notes" not in _symbol_labels(store, pid)
+    for name in ("README.md", "NOTES.md"):
+        kinds = store.query("SELECT kind FROM sources WHERE project_id=:p AND uri LIKE :u AND is_current=true",
+                            {"p": pid, "u": f"%{name}"})
+        assert kinds == [{"kind": "document"}]
 
 
 def test_an_index_is_attached_only_to_the_content_the_indexer_read(tmp_path):
@@ -542,6 +559,34 @@ def test_an_edit_while_the_indexer_runs_is_not_attached(tmp_path, monkeypatch):
     assert "BillingEngine" not in _symbol_labels(store, pid)
 
 
+def test_an_edit_stored_while_the_indexer_runs_is_not_attached(tmp_path, monkeypatch):
+    """Disk equals the stored copy here, so only the hashes taken before the run can tell it is not what was read."""
+    from cairnmind.scip import scip_ingest as si
+    from cairnmind.scip.scip_manager import InstalledIndexer
+
+    settings = Settings.load(tmp_path / "data", create=True)
+    store = Store(settings.data_dir)
+    repo = _make_sample_go_project(tmp_path / "go_app")
+    pid = store.add_project("billing", repo)["id"]
+    index_project(store, pid)
+    monkeypatch.setattr(si, "ensure_indexer", lambda cfg, iid, allow_download=True: InstalledIndexer(
+        iid, "v0.2.10", "ready", "native", tmp_path / "scip-go"))
+
+    def run(cfg, iid, root, *, installed=None, timeout=None):
+        (repo / "pkg" / "engine.go").write_text("package pkg\n", encoding="utf-8")
+        index_project(store, pid)  # a pass stores the edit while the indexer is still running
+        copy = tmp_path / "tmp_run" / "index.scip"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(_build_go_scip_bytes())
+        return copy
+
+    monkeypatch.setattr(si, "run_indexer", run)
+    applied = si.index_project_scip(store, settings, pid)["indexers"][0]
+    skipped = {item["path"]: item["reason"] for item in applied["skipped"]}
+    assert "differs from what the indexer read" in skipped["pkg/engine.go"]
+    assert "BillingEngine" not in _symbol_labels(store, pid)
+
+
 def test_editing_an_indexed_file_marks_it_stale_until_an_indexer_runs_again(tmp_path):
     from cairnmind.scip.scip_ingest import stale_scip_files
 
@@ -553,7 +598,8 @@ def test_editing_an_indexed_file_marks_it_stale_until_an_indexer_runs_again(tmp_
     scip_file.write_bytes(_build_go_scip_bytes())
     apply_scip_index(store, pid, repo, scip_file)
     assert stale_scip_files(store) == {}
-    (repo / "main.go").write_text((repo / "main.go").read_text(encoding="utf-8") + "\n// edited\n", encoding="utf-8")
+    pristine = (repo / "main.go").read_text(encoding="utf-8")
+    (repo / "main.go").write_text(pristine + "\n// edited\n", encoding="utf-8")
     result = index_project(store, pid)
     assert result["scip_stale"] == 1 and stale_scip_files(store) == {pid: 1}
     doctor = CliRunner().invoke(cli_app, ["--data-dir", str(store.data_dir), "doctor", "--json"])
@@ -561,6 +607,14 @@ def test_editing_an_indexed_file_marks_it_stale_until_an_indexer_runs_again(tmp_
     assert report["scip_stale"] == {pid: 1} and any("edited since an indexer" in note for note in report["environment_notes"])
     assert index_project(store, pid).get("scip_stale") is None  # nothing new edited: said when it happens
     assert stale_scip_files(store) == {pid: 1}  # but still marked
+    original = (repo / "main.go").read_text(encoding="utf-8")
+    (repo / "main.go").write_text(original + "// edited again\n", encoding="utf-8")
+    assert index_project(store, pid)["scip_stale"] == 1 and stale_scip_files(store) == {pid: 1}  # still said
+    (repo / "main.go").write_text("package main\n", encoding="utf-8")  # any other content
+    assert index_project(store, pid)["scip_stale"] == 1 and stale_scip_files(store) == {pid: 1}
+    (repo / "main.go").write_text(pristine, encoding="utf-8")  # back to what the index describes
+    index_project(store, pid)
+    assert stale_scip_files(store) == {pid: 1}
     applied = apply_scip_index(store, pid, repo, scip_file)
     assert applied["files_updated"] >= 1 and stale_scip_files(store) == {}
 

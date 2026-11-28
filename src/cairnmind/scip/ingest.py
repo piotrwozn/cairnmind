@@ -455,11 +455,13 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         "sources",
         {"project_id": project_id, "is_current": True},
         columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"), col("metadata.root", "root"),
-                 col("metadata.analysis_version", "analysis_version")),
+                 col("metadata.analysis_version", "analysis_version"), col("metadata.scip_stale", "scip_stale")),
     )
     rows = [row for row in every if row.get("kind") in ("code", "document")]
-    # Sources an indexer described: when one of them is replaced by an edit, what the indexer knew of it is stale (#9005).
-    scip_sources = {row["id"] for row in every if str(row.get("analysis_version") or "").startswith("scip-v1:")}
+    # Sources an indexer described, or that are still marked stale since it did: when one of them is replaced by an
+    # edit, what the indexer knew of it is stale (#9005).
+    scip_sources = {row["id"] for row in every
+                    if str(row.get("analysis_version") or "").startswith("scip-v1:") or row.get("scip_stale")}
     stale: list[str] = []
     current = {row["uri"]: row["id"] for row in rows}
     stored_versions = {row["uri"]: row.get("analysis_version") for row in rows}

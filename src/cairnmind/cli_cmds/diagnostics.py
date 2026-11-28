@@ -263,6 +263,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["restore_unfinished"] = None  # the mark of a restore that did not finish (#362); never None when unknown
         from cairnmind.storage.restore_staged import RestoreUnfinished
         result["project_folders"] = None  # the folders this machine cannot read, by project (#371); None likewise
+        result["scip_stale"] = None  # files edited since an indexer described them, by project; None likewise
         store = None
         try:
             # What a person accepted as technical, per project, and how to withdraw it (#210).
@@ -273,8 +274,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
             result["project_folders"] = unavailable(store)
             from cairnmind.cli_cmds.first_start import SCIP_STALE
             from cairnmind.scip.scip_ingest import stale_scip_files
-            result["scip_stale"] = stale_scip_files(store)  # edited since an indexer described them (#9005)
-            if result["scip_stale"]:
+            try:
+                result["scip_stale"] = stale_scip_files(store)  # edited since an indexer described them (#9005)
+            except Exception as exc:  # noqa: BLE001 - only this answer is unavailable, not the store
+                _log.debug("Doctor stale SCIP query failed: %s", exc)
+                result["scip_stale"] = {"unavailable": type(exc).__name__}
+            if result["scip_stale"] and "unavailable" not in result["scip_stale"]:
                 result["environment_notes"].append(SCIP_STALE.format(count=sum(result["scip_stale"].values())))
         except RestoreUnfinished as exc:
             # A required thing is missing: the store holds part of a backup. The sentence names the way out.

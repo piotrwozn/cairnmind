@@ -153,9 +153,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 installed[indexer_id] = ensure_indexer(ctx.obj, indexer_id, allow_download=True).to_dict()
             except (ScipError, ValueError, OSError) as exc:
                 installed[indexer_id] = {"indexer_id": indexer_id, "status": "install_failed", "error": str(exc)}
-        scip_consent.set_allowed(ctx.obj, proj["id"], indexer_ids)
-        _io.output({"project": proj["name"], "enabled": True, "indexers": plan, "installed": installed})
-        if any(item.get("status") == "install_failed" for item in installed.values()):
+        failed = any(item.get("status") == "install_failed" for item in installed.values())
+        if not failed:  # a failed install records no consent: the output, the file and the exit code agree
+            scip_consent.set_allowed(ctx.obj, proj["id"], indexer_ids)
+        _io.output({"project": proj["name"], "enabled": not failed, "indexers": plan, "installed": installed})
+        if failed:
             raise typer.Exit(1)
 
     @scip_app.command("disable")

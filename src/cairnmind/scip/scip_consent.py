@@ -60,5 +60,7 @@ def describe(indexer_id: str) -> dict[str, Any]:
         source = f"Docker image {spec.docker_image}, never pulled by Cairnmind: used only when it is already present"
     else:
         source = "not available on this platform"
-    return {"indexer": indexer_id, "version": spec.version, "from": source,
+    # A PATH indexer is never probed for a version: the registry label would only pretend to name what runs.
+    version = "whatever version is on your PATH" if asset is None and spec.ecosystem_installer else spec.version
+    return {"indexer": indexer_id, "version": version, "from": source,
             "may_run_project_build": bool(spec.required_tools)}
