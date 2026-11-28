@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from cairnmind import cli
+from cairnmind.config import Settings
 from cairnmind.ui import ui_server
 from cairnmind.ui.ui_auth import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE, UiSessionAuth
 from cairnmind.ui.ui_server import (
@@ -162,11 +163,15 @@ def test_ui_security_auth_csrf_host_and_origin_guards(tmp_path):
         ).status_code == 403
 
         # 4. Invalid bootstrap token -> 401
-        assert client.get("/auth/bootstrap?token=bogus", follow_redirects=False).status_code == 401
+        assert client.get("/auth/bootstrap?ticket=bogus", follow_redirects=False).status_code == 401
+        assert client.get(f"/auth/bootstrap?ticket={auth.session_token}", follow_redirects=False).status_code == 401
 
         # 5. Valid bootstrap sets HttpOnly session cookie + CSRF cookie and redirects 303 without token in URL
-        boot = client.get(f"/auth/bootstrap?token={auth.session_token}&mock=1", follow_redirects=False)
+        boot = client.get(f"/auth/bootstrap?ticket={auth.ticket}&mock=1", follow_redirects=False)
         assert boot.status_code == 303
+        # The ticket works once; the session secret is another value that is in no URL
+        assert auth.ticket != auth.session_token
+        assert client.get(f"/auth/bootstrap?ticket={auth.ticket}", follow_redirects=False).status_code == 401
         assert boot.headers["location"] == "/?mock=1"
         assert auth.session_token not in boot.headers["location"]
         assert boot.cookies.get(SESSION_COOKIE) == auth.session_token
@@ -391,7 +396,7 @@ def test_live_adapter_with_fake_store(tmp_path, monkeypatch):
     monkeypatch.setattr("cairnmind.storage.sql.insert_document", lambda tx, tbl, doc: doc)
 
     bus = UiEventBus()
-    adapter = LiveUiAdapter(FakeStore(), SimpleNamespace(), bus, default_project="p1")
+    adapter = LiveUiAdapter(FakeStore(), Settings.load(tmp_path / "data", create=True), bus, default_project="p1")
     snap = adapter.snapshot()
     assert snap["project"]["mode"] == "live"
     assert snap["project"]["name"] == "demo"
@@ -429,6 +434,7 @@ def test_cli_ui_command_validation_and_launch(monkeypatch):
             started["host"] = config.host
             started["port"] = config.port
             started["app"] = config.app
+            started["access_log"] = config.access_log
 
         def run(self):
             started["ran"] = True
@@ -439,13 +445,16 @@ def test_cli_ui_command_validation_and_launch(monkeypatch):
     assert started["host"] == "127.0.0.1"
     assert started["port"] == 4310
     assert started["ran"] is True
-    assert "http://127.0.0.1:4310/auth/bootstrap?token=" in ok.output
+    assert started["access_log"] is False  # the access log prints the request line of the bootstrap URL
+    assert "http://127.0.0.1:4310/auth/bootstrap?ticket=" in ok.output
     # Extract URL and verify token matches the app's UiSessionAuth
     url_token = ok.output.split("serving on ", 1)[1].split()[0]
     parsed = urlparse(url_token)
     qs = parse_qs(parsed.query)
     assert qs["mock"] == ["1"]
-    assert started["app"].state.ui_auth.verify_session_token(qs["token"][0])
+    ui_auth = started["app"].state.ui_auth
+    assert ui_auth.session_token not in ok.output and not ui_auth.verify_session_token(qs["ticket"][0])
+    assert ui_auth.redeem_ticket(qs["ticket"][0]) and not ui_auth.redeem_ticket(qs["ticket"][0])
 
 
 def test_resolve_ui_dist_finds_override(tmp_path):
@@ -594,7 +603,7 @@ def test_ui_server_additional_edge_branches(tmp_path, monkeypatch):
 
     # attach_ui_routes in read-only mode (as service.py mounts it) blocks mutations
     host_app = FastAPI()
-    bus = ui_server.attach_ui_routes(host_app, DriftStore(), SimpleNamespace(), read_only=True)
+    bus = ui_server.attach_ui_routes(host_app, DriftStore(), Settings.load(tmp_path / "data", create=True), read_only=True)
     assert host_app.state.ui_event_bus is bus
     with TestClient(host_app) as client:
         assert client.get("/api/ui/snapshot").status_code == 200
@@ -1001,38 +1010,32 @@ def test_live_adapter_cockpit_endpoints_respect_person_proof(tmp_path, monkeypat
         drift_res = client.get("/api/ui/drift", headers=headers)
         assert drift_res.status_code == 200
         assert drift_res.json()["detected_decisions"]["total"] == 2
-        dec_res = client.post("/api/ui/detected-decisions/r-1/decide", json={"action": "accept"}, headers=headers)
-        assert dec_res.status_code == 200
-        assert dec_res.json()["decision"]["record_status"] == "proposed"
-        assert dec_res.json()["decision"]["requires_person_confirmation"] is True
-        assert records_tbl[0]["status"] == "proposed"
+        # Accepting or ignoring is a person's review: refused for the UI, whatever the record's status
+        for action in ("accept", "ignore"):
+            dec_res = client.post("/api/ui/detected-decisions/r-1/decide", json={"action": action}, headers=headers)
+            assert dec_res.status_code == 403
+        assert records_tbl[0]["status"] == "proposed" and records_tbl[0]["version"] == 1
 
         # Mutating an already person-confirmed record without person_proof is refused (403)
         locked_res = client.post("/api/ui/detected-decisions/r-confirmed/decide", json={"action": "ignore"}, headers=headers)
         assert locked_res.status_code == 403
         assert records_tbl[1]["status"] == "confirmed"
 
-        # Plan Update CAS 409 & success + Promote + Clone Version
-        assert client.patch("/api/ui/plans/p-live-1", json={"expected_version": 99, "goal": "stale"}, headers=headers).status_code == 409
-        upd = client.patch("/api/ui/plans/p-live-1", json={"expected_version": 1, "goal": "updated"}, headers=headers)
-        assert upd.status_code == 200 and upd.json()["plan"]["version"] == 2
-        prom = client.post("/api/ui/plans/p-live-1/promote", json={"expected_version": 2, "force": False}, headers=headers)
-        assert prom.status_code == 200 and prom.json()["ok"] is True
+        # A plan is saved by an agent and confirmed by a person: the UI creates, rewrites and promotes none
+        plan_before = [dict(p) for p in plans_tbl]
+        assert client.post("/api/ui/plans", json={"title": "New", "goal": ""}, headers=headers).status_code == 403
+        assert client.patch("/api/ui/plans/p-live-1", json={"expected_version": 1, "goal": "updated"}, headers=headers).status_code == 403
+        prom = client.post("/api/ui/plans/p-live-1/promote", json={"expected_version": 1, "force": False}, headers=headers)
+        assert prom.status_code == 403
+        assert plans_tbl == plan_before
 
         vers = client.get("/api/ui/versions/plan/p-live-1", headers=headers)
         assert vers.status_code == 200 and len(vers.json()["versions"]) >= 1
-        assert client.post("/api/ui/versions/plan/p-live-1/clone-draft", json={"source_version": 2}, headers=headers).status_code == 200
+        assert client.post("/api/ui/versions/plan/p-live-1/clone-draft", json={"source_version": 1}, headers=headers).status_code == 403
 
-        # Create Task, Fact (stored as proposed without person_proof), Reindex, Doctor, Export
-        assert client.post("/api/ui/tasks", json={"title": "Live quick task", "expected_version": 0}, headers=headers).status_code == 200
-        fact_res = client.post(
-            "/api/ui/facts",
-            json={"kind": "fact", "key": "k.live", "title": "t", "content": "c", "source_path": "engine.py", "expected_version": 0},
-            headers=headers,
-        )
-        assert fact_res.status_code == 200
-        assert fact_res.json()["claim"]["status"] == "proposed"
-        assert records_tbl[-1]["status"] == "proposed"
+        # A task stored as confirmed is refused; tasks and facts that are stored go through the Store
+        # (tests/test_ui_person_doors.py runs them on a real store). Then Reindex, Doctor, Export
+        assert client.post("/api/ui/tasks", json={"title": "Live quick task", "status": "confirmed"}, headers=headers).status_code == 403
         assert client.post("/api/ui/actions/reindex", headers=headers).status_code == 200
         assert client.get("/api/ui/doctor", headers=headers).status_code == 200
         assert client.post("/api/ui/actions/export-snapshot", json={"mode": "team", "preview": True}, headers=headers).status_code == 200

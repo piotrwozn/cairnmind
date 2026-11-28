@@ -563,7 +563,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         typer.echo(f"Cairnmind UI serving on {url}{mode_tag}")
         if not no_open:
             threading.Timer(0.6, lambda: webbrowser.open(url)).start()
-        server = uvicorn.Server(uvicorn.Config(api, host=host, port=port, log_level="info"))
+        server = uvicorn.Server(uvicorn.Config(api, host=host, port=port, log_level="info", access_log=False))
         server.run()
 
     @app.command()

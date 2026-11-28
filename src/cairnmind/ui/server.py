@@ -51,8 +51,7 @@ def resolve_ui_dist(override: Path | None = None) -> Path | None:
     candidates.extend([
         package_root / "ui_dist",
         repo_root / "ui" / "dist",
-        Path.cwd() / "ui" / "dist",
-    ])
+    ])  # never the working directory: a project of the user's own may carry a ui/dist, and this page is the cockpit's
     for candidate in candidates:
         try:
             resolved = candidate.expanduser().resolve()
@@ -591,9 +590,10 @@ def create_ui_app(
         @app.get("/", include_in_schema=False)
         async def missing_bundle():
             hint = (
-                "Run <code>cd ui &amp;&amp; npm ci &amp;&amp; npm run build</code>, then restart <code>cairnmind ui</code>."
-                if has_source_ui
-                else "Reinstall Cairnmind from a release wheel built with bundled UI assets (or set <code>CAIRNMIND_UI_DIST</code>)."
+                "This installation has no cockpit bundle (it was installed from source, or by a script, without one). "
+                "Install the released package (<code>uv tool install cairnmind</code>)"
+                + (", or in this source checkout run <code>cd ui &amp;&amp; npm ci &amp;&amp; npm run build</code> (Node 22+)" if has_source_ui else "")
+                + ", or set <code>CAIRNMIND_UI_DIST</code> to a built bundle; then restart <code>cairnmind ui</code>."
             )
             return HTMLResponse(
                 "<!doctype html><html><body style='background:#060709;color:#e4e4e7;font-family:monospace;padding:24px'>"
