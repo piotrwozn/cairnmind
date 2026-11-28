@@ -1,5 +1,5 @@
 """The Copilot SDK is an optional extra since 0.13.0 (0.12.0 installed it with the package): a Copilot connection that
-worked before the upgrade is told, by name, the command that brings it back (#9007). No engine is needed."""
+worked before the upgrade is told, by name, the command that brings it back (#562). No engine is needed."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ from cairnmind.storage import store_writer
 from cairnmind.terminal.terminal_connection_hints import connection_hint
 from cairnmind.terminal.terminal_i18n import tr
 
-COMMAND = 'uv tool install --reinstall "cairnmind[copilot]"'
+COMMAND = 'uv tool install --python 3.12 --reinstall ".[copilot]"'  # installed from the release folder, not an index
 
 
 def test_the_sentence_names_the_command_in_english_and_in_polish():

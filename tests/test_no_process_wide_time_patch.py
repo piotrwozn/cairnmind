@@ -12,7 +12,8 @@ from pathlib import Path
 SHARED = frozenset({"time", "subprocess", "shutil", "os", "socket", "asyncio", "ctypes", "tempfile", "ssl", "signal",
                     "fcntl", "platform", "webbrowser", "urllib", "importlib"})
 TARGET = re.compile(r"(?:^|\.)(?:" + "|".join(sorted(SHARED)) + r")\.\w+(?:\.\w+)*$")
-PATCHERS = {"setattr", "delattr", "patch", "object"}  # monkeypatch.setattr, mock.patch, patch.object, ...
+MODULE = re.compile(r"(?:^|\.)(?:" + "|".join(sorted(SHARED)) + r")$")
+PATCHERS = {"setattr", "delattr", "patch", "object", "multiple"}  # monkeypatch.setattr, mock.patch, patch.object, ...
 OWN = {"self", "cls"}  # ``self.socket`` is an attribute of an object, not the module
 # A patch that cannot be done through a module's own name says so, with the reason, on its own line: the code that reads the
 # function is not ours (jsonschema, a call-time import) or the function is the shared module's own cache (tempfile.tempdir).
@@ -21,9 +22,15 @@ MARKER_TEXT = "  # process-wide on purpose: the reason"
 
 
 def _imported(tree):
-    """The names this source binds to a shared module: ``import os``, ``import subprocess as sp``."""
-    return {(alias.asname or alias.name).split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import)
-            for alias in node.names if alias.name.split(".")[0] in SHARED}
+    """The names this source binds to a shared module: ``import os``, ``import subprocess as sp``, ``from os import path``,
+    ``from cairnmind.cli import subprocess`` (a name taken from a shared module is taken for a module of it)."""
+    names = {(alias.asname or alias.name).split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import)
+             for alias in node.names if alias.name.split(".")[0] in SHARED}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(alias.asname or alias.name for alias in node.names
+                         if alias.name in SHARED or (node.module or "").split(".")[0] in SHARED)
+    return names
 
 
 def _is_shared(node, names):
@@ -54,10 +61,12 @@ def process_wide_patches(source):
                 and getattr(node.args[0], "attr", "") == "modules" and isinstance(node.args[1], ast.Constant)
                 and node.args[1].value in SHARED):
             found.append(node.lineno)  # monkeypatch.setitem(sys.modules, "shutil", fake)
-        elif isinstance(node, ast.Call) and node.args and getattr(node.func, "attr", getattr(node.func, "id", "")) in PATCHERS:
-            first = node.args[0]
-            if _is_shared(first, names) or (isinstance(first, ast.Constant) and isinstance(first.value, str)
-                                            and TARGET.search(first.value)):
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in PATCHERS and (
+                node.args or any(keyword.arg == "target" for keyword in node.keywords)):
+            first = node.args[0] if node.args else next(k.value for k in node.keywords if k.arg == "target")
+            if _is_shared(first, names) or (isinstance(first, ast.Constant) and isinstance(first.value, str) and (
+                    TARGET.search(first.value) or (getattr(node.func, "attr", "") == "multiple"
+                                                   and MODULE.search(first.value)))):  # "subprocess" names the module
                 found.append(node.lineno)
         elif (isinstance(node, ast.Assign) and any(isinstance(t, ast.Attribute) and _is_shared(t.value, names)
                                                    for t in node.targets)) or (
@@ -100,7 +109,13 @@ def test_the_guard_finds_what_it_is_for():
                    'monkeypatch.setitem(sys.modules, "shutil", fake)',
                    'monkeypatch.setattr("webbrowser.open", f)  # process-wide on purpose:',  # no reason given
                    'import tempfile\nmonkeypatch.setattr(tempfile, "gettempdir", f)', 'monkeypatch.setattr(ca.importlib.metadata, "version", f)',
-                   'import importlib.metadata\nmonkeypatch.setattr(importlib.metadata, "version", f)'):
+                   'import importlib.metadata\nmonkeypatch.setattr(importlib.metadata, "version", f)',
+                   'from os import path\nmonkeypatch.setattr(path, "exists", f)',
+                   'from importlib import metadata\nmonkeypatch.setattr(metadata, "version", f)',
+                   'from cairnmind.cli import subprocess\nmonkeypatch.setattr(subprocess, "run", f)',
+                   'from asyncio import subprocess as sp\nmonkeypatch.setattr(sp, "run", f)',
+                   'mock.patch.multiple(cli.subprocess, run=f)', 'patch.multiple("subprocess", run=f)',
+                   'monkeypatch.setattr(target=cli.subprocess, name="run", value=f)'):
         assert process_wide_patches(source), source
     for source in ('monkeypatch.setattr(agent_module, "time", SimpleNamespace(monotonic=clock))', 'x = self.time, 3',
                    'own_module(monkeypatch, cli, "subprocess", run=f)', 'own_time(monkeypatch, cli, sleep=f)',
@@ -114,5 +129,7 @@ def test_the_guard_finds_what_it_is_for():
                    'import os\nmonkeypatch.setitem(os.environ, "A", "b")',
                    'own_module(monkeypatch, ca, "importlib.metadata", version=f)',
                    'monkeypatch.setattr("webbrowser.open", f)' + MARKER_TEXT,
-                   'import tempfile\nmonkeypatch.setattr(tempfile, "tempdir", None)' + MARKER_TEXT):
+                   'import tempfile\nmonkeypatch.setattr(tempfile, "tempdir", None)' + MARKER_TEXT,
+                   'from os import path\nown_module(monkeypatch, cli, "os.path", exists=f)',
+                   'patch.multiple(cli, run=f)', 'monkeypatch.setattr(target=cli, name="run", value=f)'):
         assert not process_wide_patches(source), source

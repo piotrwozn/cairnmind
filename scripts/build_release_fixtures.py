@@ -122,7 +122,7 @@ def _inner_driver_code() -> str:
         def module(*paths, required=True):
             # This code runs inside the PUBLISHED release: the flat modules of 0.10.0 to 0.12.0 (cairnmind.ingest,
             # cairnmind.memory, cairnmind.sql, cairnmind.inspector, cairnmind.memory_published) or, from 0.13.0 on, the
-            # subpackages. Every path is listed, and a missing dependency is never taken for a moved module (#9007).
+            # subpackages. Every path is listed, and a missing dependency is never taken for a moved module (#566).
             for path in paths:
                 try:
                     return importlib.import_module(path)

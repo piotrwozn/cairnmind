@@ -59,7 +59,7 @@ pytest_plugins = ("run_guard",)
 
 # Verified on 2026-11-09: each passes in full with no ArcadeDB engine available.
 NO_ARCADE_MODULES = frozenset({
-    "test_agent_journal", "test_agent_tools", "test_answer_contract", "test_api_broker",
+    "test_agent_journal", "test_environment_empty", "test_copilot_sdk_missing", "test_cockpit_stop_workspace_note", "test_release_fixture_builder", "test_agent_tools", "test_answer_contract", "test_api_broker",
     "test_api_credentials", "test_api_panels", "test_api_profiles", "test_api_providers",
     "test_api_runtime", "test_api_worker", "test_arcade_transport", "test_client_auth", "test_repository_evaluation",
     "test_client_runtime", "test_json_wait", "test_pty_drain", "test_cockpit_cli", "test_cockpit_server", "test_cockpit_state",

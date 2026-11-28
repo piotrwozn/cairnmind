@@ -438,7 +438,7 @@ MESSAGES[OWN_ENGINE_REFUSED] = ("Silnik bazy danych tego katalogu danych pod {ur
 MESSAGES[WORKSPACE_RESTARTS_BROKER] = (
     "Otwarte jest środowisko tego katalogu danych i uruchamia broker interfejsu ponownie w ciągu kilku sekund. Aby "
     "broker pozostał zatrzymany, najpierw zatrzymaj środowisko poleceniem `{command}`.")
-MESSAGES[READER_ROLE] ="Baza: ta instalacja tylko ją czyta; usługa celowo tu nie działa."
+MESSAGES[READER_ROLE] = "Baza: ta instalacja tylko ją czyta; usługa celowo tu nie działa."
 MESSAGES[JOBS_HELD_STOPPED] = ("Zadania ekstrakcji i osadzania w kolejce: {count}. Wykonuje je usługa Cairnmind, a ona "
                                "nie działa; project add jej nie uruchamia. cairnmind index {project} uruchamia ją "
                                "od razu.")

@@ -1,4 +1,4 @@
-"""The release-fixture builder runs inside the PUBLISHED release, whose modules are not the new tree's (#9007).
+"""The release-fixture builder runs inside the PUBLISHED release, whose modules are not the new tree's (#566).
 
 0.10.0 to 0.12.0 have flat modules (cairnmind.ingest, cairnmind.memory, cairnmind.sql, cairnmind.inspector,
 cairnmind.memory_published); the subpackages came with 0.13.0. The inner driver must find either, and must import by

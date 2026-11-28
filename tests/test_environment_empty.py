@@ -1,4 +1,4 @@
-"""STABLE_CONTRACT.md: an empty CAIRNMIND_* variable counts as unset, for every variable Settings reads (#9007).
+"""STABLE_CONTRACT.md: an empty CAIRNMIND_* variable counts as unset, for every variable Settings reads (#565).
 
 An empty value (a project file or a wrapper can forward one) never selects a different database, data directory,
 port, address, program or mode: what config.json names stays.

@@ -129,8 +129,8 @@ def env_conflicts(environ=None) -> list[str]:
         if (not key.startswith(ENV_PREFIXES[0]) or name in SESSION_NAMES or earlier not in environ
                 or environ[earlier] == environ[key]):
             continue
-        if name == "HOME" and not (environ[key] and environ[earlier]):
-            continue  # an empty spelling names no directory and is passed over
+        if not (environ[key] and environ[earlier]):
+            continue  # an empty spelling counts as unset and is passed over, so nothing is overridden
         found.append(name)
     return sorted(found)
 
