@@ -63,6 +63,12 @@ def _context_overlap(orig: list[str], cand: list[str], *, from_end: bool = False
     return exact_aligned * 2 + shared_set
 
 
+def _adjacent_lines(lines: list[str], start: int, end: int) -> tuple[str | None, str | None]:
+    """The lines directly above `start` and below `end` (1-based, as they are), `None` where the file ends."""
+    body = lines[:-1] if lines and lines[-1] == "" else lines  # the empty piece after a final newline is no line
+    return (body[start - 2] if 2 <= start <= len(body) + 1 else None, body[end] if end < len(body) else None)
+
+
 def _find_exact_occurrences(content: str, quote: str, *, full_lines: bool) -> list[tuple[int, int, str]]:
     """All exact occurrences of `quote` in `content`, returned as `(line_start, line_end, matched_text)`."""
     matches: list[tuple[int, int, str]] = []
@@ -370,8 +376,11 @@ def locate_and_validate_quote(
                 strategy="sha256_mismatch",
                 reason="SHA-256 checksum mismatch between original quote and candidate location.",
             )
+        old_adjacent = _adjacent_lines(old_lines, old_line_start, old_line_end)
+        new_adjacent = _adjacent_lines(new_lines, cand_start, cand_end)
+        whole_file = not old_scope and old_adjacent == new_adjacent == (None, None)
         if (target_path == old_path and cand_start == old_line_start and cand_end == old_line_end
-                and old_commit_sha == new_commit_sha and norm_old == norm_new):
+                and ((old_commit_sha == new_commit_sha and norm_old == norm_new) or whole_file)):
             return HealOutcome(
                 status="unchanged",
                 ref_status="valid",
@@ -393,9 +402,10 @@ def locate_and_validate_quote(
             )
         cand_scope = ast_enclosing_scope(target_path, norm_new, cand_start, cand_end)
         # The place the diff maps to is trusted only if it is still the same symbol, or, where there is no symbol,
-        # if a line the quote stood next to is still in the file: a renamed symbol or a replaced file is not a move.
+        # if a non-blank line directly above or below the quote is still directly there: a renamed symbol or a replaced
+        # file is not a move, and a common line elsewhere in the file is no proof.
         same_place = cand_scope == old_scope if old_scope else (
-            not (old_before or old_after) or bool({*old_before, *old_after} & {line.strip() for line in new_lines})
+            whole_file or any(o is not None and o.strip() and o == n for o, n in zip(old_adjacent, new_adjacent, strict=True))
         )
         if trust_alignment and not overlapped and (cand_start, cand_end) == (proj_start, proj_end) and same_place:
             strategy = "git_diff+hunk_projection"

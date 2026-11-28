@@ -101,6 +101,11 @@ three-phase deterministic self-healing pass (`cairnmind.quote_healing`) without 
    - If multiple identical blocks exist in the file without unique AST or surrounding context,
      Cairnmind reports `ambiguous_context` with all candidate line ranges rather than risking a
      wrong match.
+   - A quote is moved by itself only when the text is the same byte for byte, occurs exactly once and
+     the enclosing symbol is the same. Where there is no symbol (Markdown, plain text, configuration)
+     the line directly above or below the old quote must still be directly above or below the new
+     occurrence; a blank neighbour is no evidence and a common line elsewhere does not count.
+     Anything else is `stale_ref` and a person decides, also for a confirmed record.
 3. **Reference rewrite, CAS and audit (Phase 3):** inside a single store transaction, each updated
    record is checked and written under optimistic concurrency CAS (`expected_version` and
    `WHERE id=:id AND version=:version`, plus optional `expected_snapshot_id`). Concurrent
