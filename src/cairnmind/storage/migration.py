@@ -520,7 +520,7 @@ def migrate(
             ) from exc
 
         try:
-            if resume and resolved_backend(settings) == target_backend:
+            if resume and existing_state is not None and resolved_backend(settings) == target_backend:  # always set on resume
                 # The process stopped after the configuration was saved (verified copy, cutover done) and before the
                 # cleanup: the target is live, so only the cleanup is left (#495).
                 archived = None

@@ -192,7 +192,7 @@ def _plan_records_healing(
                         hunks = read_hunks(old_commit, old_path, new_path)
         # The file as it is on disk, never the committed text: an evidence state is a statement about the file.
         new_content = read_worktree_file(resolved_root, new_path) if new_path is not None else None
-        if hunks is not None and new_content != read_blob(target_sha, new_path):
+        if hunks is not None and new_path is not None and new_content != read_blob(target_sha, new_path):
             hunks = None  # the diff between commits does not describe an edited file
 
         # If target file has identical content to the cited archived source, nothing drifted.
@@ -409,9 +409,11 @@ def _ensure_healed_file_source(
         return None
     if existing:
         return existing
-    abs_path = (root / action.outcome.new_path).resolve()
+    new_path, content = action.outcome.new_path, action.new_file_content
+    if new_path is None or content is None:
+        return None  # a healed location always has both; no quote moves without them
+    abs_path = (root / new_path).resolve()
     uri = str(abs_path)
-    content = action.new_file_content
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     pieces = list(_chunks(content, uri))
     if len(pieces) > budget[0]:

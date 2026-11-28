@@ -16,7 +16,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from cairnmind import __version__
 from cairnmind.config import Settings, env_names
@@ -206,7 +206,8 @@ def probe_mcp_stdio(
 
     job = ProcessJob()
     try:
-        proc = subprocess.Popen(
+        # cast: the type checker reads `**dict[str, Any]` as possibly `text=True`; no text mode is asked for here.
+        proc = cast("subprocess.Popen[bytes]", subprocess.Popen(
             [command, *args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -214,7 +215,7 @@ def probe_mcp_stdio(
             cwd=str(cwd) if cwd is not None else None,
             env=_clean_env(env, strip_launcher=strip_launcher),
             **job_popen_kwargs(),
-        )
+        ))
         job.adopt(proc.pid)
     except OSError as exc:
         job.close()

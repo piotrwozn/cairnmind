@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -340,7 +341,7 @@ def _current_sources(store, project_id: str) -> dict[Path, dict[str, Any]]:
 
 
 def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[str, Any]],
-                      content_hashes: dict[Path, str] | None) -> tuple[list[Any], list[dict[str, str]]]:
+                      content_hashes: Mapping[Path, str | None] | None) -> tuple[list[Any], list[dict[str, str]]]:
     """The documents that describe the stored content, and the others with the reason each is left out."""
     kept: list[Any] = []
     skipped: list[dict[str, str]] = []
@@ -359,7 +360,7 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
     return kept, skipped
 
 
-def _mismatch(doc: Any, path: Path, row: dict[str, Any], content_hashes: dict[Path, str] | None) -> str | None:
+def _mismatch(doc: Any, path: Path, row: dict[str, Any], content_hashes: Mapping[Path, str | None] | None) -> str | None:
     # By the file's own extension: the language an untrusted index declares for it decides nothing.
     if EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) not in LANGUAGE_TO_INDEXER:
         return "not a source file of a SCIP language"
@@ -385,7 +386,7 @@ def apply_scip_index(
     *,
     indexer: str = "",
     version: str = "",
-    content_hashes: dict[Path, str] | None = None,
+    content_hashes: Mapping[Path, str | None] | None = None,
 ) -> dict[str, Any]:
     """Decode ``scip_path``, persist SCIP analyses on matching project sources, and rebuild the graph.
 
