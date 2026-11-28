@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from cairnmind.memory.confirmation import kept_verdict
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
@@ -465,7 +466,13 @@ class LiveUiAdapter(LiveCockpitMixin):
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
         plans_out = self._project_plans(pid, root_path, tasks_out)
-        active_plan = next((p for p in plans_out if p["status"] == "active"), None)
+        # Approved means a person confirmed its steps (confirm_plan); an active plan nobody confirmed is not.
+        approved = {
+            (t.get("metadata") or {}).get("plan_ref")
+            for t in task_records
+            if kept_verdict(t) and ((t.get("metadata") or {}).get("confirmation") or {}).get("route") == "confirm_plan"
+        }
+        active_plan = next((p for p in plans_out if p["status"] == "active" and p["id"] in approved), None)
         drifted_files = {c["source_path"] for c in claims_out if c["provenance_status"] != "VERIFIED" and c["source_path"]}
         stale_tests = sum(1 for t in tasks_out if t["test_gate"]["status"] != "PASS")
         pending_decisions = sum(1 for c in claims_out if c["status"] == "proposed")
@@ -499,8 +506,24 @@ class LiveUiAdapter(LiveCockpitMixin):
         }
 
     def file_context(self, path: str, line_start: int, line_end: int, project_arg: str | None = None) -> dict[str, Any]:
+        from cairnmind.memory.secret_mask import Masker, ingest_masker
+        from cairnmind.scip.ignore_rules import IgnoreMatcher
+        from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
+
         proj = self._resolve_project(project_arg)
-        return safe_read_file_context(proj["root"], path, line_start=line_start, line_end=line_end)
+        # The product's own gates of what it reads from a project: secret files, excluded directories and
+        # ignore rules are never shown, and a known secret or a key shape inside a line is replaced.
+        rel = Path(path.replace("\\", "/").strip())
+        if _is_secret(rel) or any(excluded_directory(part) for part in rel.parts[:-1]) or IgnoreMatcher(
+                Path(proj["root"])).is_ignored(rel.as_posix()):
+            raise HTTPException(403, "This file is private to the project (secret file, excluded or ignored) and is not shown.")
+        try:
+            masker = ingest_masker(self.settings) if self.settings is not None else Masker()
+        except ValueError:
+            raise HTTPException(503, "The saved secrets cannot be read, so no file text is shown.") from None
+        found = safe_read_file_context(proj["root"], path, line_start=line_start, line_end=line_end)
+        found["lines"] = [{**line, "text": masker.mask(line["text"])[0]} for line in found["lines"]]
+        return found
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.scip.ingest import index_project_if_changed

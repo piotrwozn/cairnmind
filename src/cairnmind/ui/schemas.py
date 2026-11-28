@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 OriginCategory = Literal["ENGINE_VERIFIED", "HUMAN_REPO", "MCP_DEGRADED"]
@@ -19,6 +20,12 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
     ("bearer_secret", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{24,}")),
 )
+
+
+def person_act_refused() -> HTTPException:
+    """The refusal of what only a person's act may do: the sentence says where a person does it."""
+    from cairnmind.terminal import person_proof
+    return HTTPException(403, person_proof.PROOF_MISSING)
 
 
 def utc_now() -> str:
