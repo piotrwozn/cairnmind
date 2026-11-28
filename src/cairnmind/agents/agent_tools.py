@@ -139,10 +139,6 @@ def _parts(value, *, allow_root=False):
     if path.is_absolute() or re.match(r"^[A-Za-z]:", value) or ".." in path.parts:
         raise ToolError("outside_worktree", "Path must stay inside the selected worktree")
     parts = tuple(part for part in path.parts if part not in {"", "."})
-    if IS_WINDOWS and any(_NOT_A_WINDOWS_NAME.search(part) for part in parts):
-        # Windows reads a backslash as a separator, a colon as a drive or stream, a UNC or device prefix as a
-        # route out, a trailing dot or space as nothing, and CON or NUL as a device: none is a name in the tree.
-        raise ToolError("outside_worktree", "Path must stay inside the selected worktree")
     if not parts and not allow_root:
         raise ToolError("invalid_path", "A regular file path is required")
     # Compared without case, as memory_paths does: on a case-insensitive file system `.GIT/hooks` is
@@ -153,6 +149,10 @@ def _parts(value, *, allow_root=False):
         folded[index:index + 2] in _MEMORY_PAIRS for index in range(len(folded))
     ):
         raise ToolError("protected_path", "Git internals and managed memory must use their dedicated interfaces")
+    if IS_WINDOWS and any(_NOT_A_WINDOWS_NAME.search(part) for part in parts):
+        # Windows reads a backslash as a separator, a colon as a drive or stream, a UNC or device prefix as a
+        # route out, a trailing dot or space as nothing, and CON or NUL as a device: none is a name in the tree.
+        raise ToolError("outside_worktree", "Path must stay inside the selected worktree")
     return parts
 
 

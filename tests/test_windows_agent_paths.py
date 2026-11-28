@@ -92,3 +92,11 @@ async def test_a_junction_in_the_worktree_is_not_a_way_out_for_any_file_tool(tmp
         assert result["ok"] is False and "do-not-touch" not in str(result), name
     assert sorted(path.name for path in outside.iterdir()) == ["secret.txt"]
     assert (outside / "secret.txt").read_text(encoding="utf-8") == "do-not-touch"
+
+def test_the_names_windows_does_not_keep_are_told_from_ordinary_ones():
+    from cairnmind.agents.agent_tools import _NOT_A_WINDOWS_NAME as refused
+
+    for name in ("a\\b", "C:x", "a:b", "x.", "x ", "CON", "nul.txt", "Com1", "lpt\u00b2", "a|b", "a?b", "a\x01"):
+        assert refused.search(name), name
+    for name in (".github", ".env", "console.log", "connect", "a.b", "nulled", "com10", "readme.md", "x y"):
+        assert not refused.search(name), name

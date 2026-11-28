@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import absolute
 from test_terminal_panels import settle
 from test_terminal_ux080 import screen_text, setup_ui
 from test_workspace_stage import wait_for
@@ -19,7 +20,7 @@ from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
 from cairnmind.terminal.terminal_ui import ChoiceModal, FormModal
 from cairnmind.terminal.workspace_mcp import LOADER_NOTE, NOTE, REMOVED, SAVED, SAVED_NOT_RUNNABLE, parse_form
 
-SERVER = {"id": "tracker", "command": "/usr/bin/env", "args": ["tracker-mcp", "--quiet"], "env": {"LOG_LEVEL": "warn"}}
+SERVER = {"id": "tracker", "command": absolute("/usr/bin/env"), "args": ["tracker-mcp", "--quiet"], "env": {"LOG_LEVEL": "warn"}}
 
 
 def saves(broker):
@@ -29,7 +30,7 @@ def saves(broker):
 @pytest.mark.asyncio
 async def test_adding_a_server_saves_it_for_the_selected_project_only(tmp_path, monkeypatch):
     settings, broker, workspace = setup_ui(tmp_path, monkeypatch)
-    other = [{"id": "other", "command": "/bin/other", "args": [], "env": {}}]
+    other = [{"id": "other", "command": absolute("/bin/other"), "args": [], "env": {}}]
     broker.preferences["project_mcp_servers"] = {"another-project": other}
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     async with app.run_test(size=(120, 35)) as pilot:
@@ -41,7 +42,7 @@ async def test_adding_a_server_saves_it_for_the_selected_project_only(tmp_path, 
         await wait_for(app, pilot, FormModal)
         form = app.screen
         form.query_one("#field-id", Input).value = "tracker"
-        form.query_one("#field-command", Input).value = "/usr/bin/env"
+        form.query_one("#field-command", Input).value = absolute("/usr/bin/env")
         form.query_one("#field-args", TextArea).text = "tracker-mcp\n--quiet\n"
         form.query_one("#field-env", TextArea).text = "LOG_LEVEL=warn"
         await pilot.press("ctrl+s")
@@ -87,7 +88,7 @@ async def test_a_refused_definition_is_shown_and_nothing_is_saved(tmp_path, monk
         await wait_for(app, pilot, FormModal)
         form = app.screen
         form.query_one("#field-id", Input).value = "tracker"
-        form.query_one("#field-command", Input).value = "/usr/bin/env"
+        form.query_one("#field-command", Input).value = absolute("/usr/bin/env")
         form.query_one("#field-env", TextArea).text = "GITHUB_TOKEN=ghp_x"
         await pilot.press("ctrl+s")
         await pilot.pause(.2)
@@ -99,7 +100,7 @@ async def test_a_refused_definition_is_shown_and_nothing_is_saved(tmp_path, monk
 @pytest.mark.asyncio
 async def test_stored_text_is_shown_escaped_and_removal_needs_a_confirmation(tmp_path, monkeypatch):
     settings, broker, workspace = setup_ui(tmp_path, monkeypatch)
-    hostile = {"id": "tracker", "command": "/usr/bin/env", "args": ["\x1b]0;owned\x07\x1b[2J"], "env": {}}
+    hostile = {"id": "tracker", "command": absolute("/usr/bin/env"), "args": ["\x1b]0;owned\x07\x1b[2J"], "env": {}}
     broker.preferences["project_mcp_servers"] = {"project-keyboard": [hostile, SERVER | {"id": "second"}]}
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     async with app.run_test(size=(120, 35)) as pilot:
@@ -161,10 +162,10 @@ async def test_the_remove_confirmation_opens_with_the_keyboard_focus_on_a_button
 
 
 def test_form_parsing_and_every_new_string_has_a_polish_entry():
-    assert parse_form({"id": "a", "command": "/bin/a", "args": "x\r\n\n y", "env": "A=1=2\n"}) == {
-        "id": "a", "command": "/bin/a", "args": ["x", " y"], "env": {"A": "1=2"}}
+    assert parse_form({"id": "a", "command": absolute("/bin/a"), "args": "x\r\n\n y", "env": "A=1=2\n"}) == {
+        "id": "a", "command": absolute("/bin/a"), "args": ["x", " y"], "env": {"A": "1=2"}}
     with pytest.raises(ValueError, match="NAME=value"):
-        parse_form({"id": "a", "command": "/bin/a", "env": "JUSTNAME"})
+        parse_form({"id": "a", "command": absolute("/bin/a"), "env": "JUSTNAME"})
     for text in (NOTE, SAVED, REMOVED, LOADER_NOTE, "MCP servers", "Add server", "Add MCP server",
                  "Remove MCP server"):
         assert text in CATALOG, text

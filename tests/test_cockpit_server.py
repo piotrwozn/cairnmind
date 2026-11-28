@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import absolute
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -552,6 +553,6 @@ def test_only_the_person_route_writes_mcp_servers(cockpit):
     assert state.load()["project_mcp_servers"] == {}
     assert client.put("/api/settings", json=body, headers=headers).status_code == 200
     assert state.load()["project_mcp_servers"] == body["project_mcp_servers"]
-    refused = {"project_mcp_servers": {project["id"]: [{"id": "x", "command": "/bin/x", "env": {"API_KEY": "k"}}]}}
+    refused = {"project_mcp_servers": {project["id"]: [{"id": "x", "command": absolute("/bin/x"), "env": {"API_KEY": "k"}}]}}
     assert client.put("/api/settings", json=refused, headers=headers).status_code >= 400
     assert state.load()["project_mcp_servers"] == body["project_mcp_servers"]

@@ -273,6 +273,12 @@ def make_private_again(path: Path, *, directory: bool = False) -> None:
     private_files.make_private(path, directory=directory)
 
 
+def absolute(posix_path: str) -> str:
+    """A POSIX absolute path as an absolute path of this platform: itself, or the same path on drive C: on Windows,
+    where a path with one leading slash is relative to the current drive and no server command may be one (#524)."""
+    return "C:" + posix_path.replace("/", "\\") if sys.platform == "win32" else posix_path
+
+
 def make_symlink_or_skip(link: Path, target: Path, *, target_is_directory: bool = False) -> None:
     """Create a symlink, falling back to an NTFS junction for directories or skipping on WinError 1314."""
     try:
@@ -799,7 +805,10 @@ def no_mcp_server_outlives_its_test(request):
         left = mcp_fixture_processes()
     for pid in left:
         if sys.platform == "win32":
-            process_control.terminate_pid(pid, force=True)
+            # Still the fixture server when the process is held: the number may be another process by now (#487).
+            with contextlib.suppress(ProcessLookupError):
+                process_control.terminate_pid(pid, force=True, verify=lambda pid=pid: any(
+                    MCP_FIXTURE in argument for argument in process_identity.command_line(pid) or []))
         else:
             for kill in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
                 with contextlib.suppress(OSError):
