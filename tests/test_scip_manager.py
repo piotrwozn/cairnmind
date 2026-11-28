@@ -394,9 +394,10 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
         assert absent.status == "not_installed" and absent.mode == "path" and absent.executable is None
         assert "no pinned checksum" in absent.detail
     assert spawned == [] and not (settings.data_dir / "runtime" / "scip" / "scip-php").exists()
-    own_module(monkeypatch, sm, "shutil", which=lambda tool, path=None: f"/fake/{tool}")
+    fake_bin = tmp_path / "fake"  # absolute on every platform: a PATH indexer must be (on Windows "/fake" is not)
+    own_module(monkeypatch, sm, "shutil", which=lambda tool, path=None: str(fake_bin / tool))
     go_inst = ensure_indexer(settings, "scip-go", platform_override=("windows", "x64"))
-    assert go_inst.status == "ready" and go_inst.mode == "path" and go_inst.executable == Path("/fake/scip-go")
+    assert go_inst.status == "ready" and go_inst.mode == "path" and go_inst.executable == fake_bin / "scip-go"
     assert go_inst.to_dict()["indexer_id"] == "scip-go"
     assert ensure_indexer(settings, "scip-php", platform_override=("linux", "x64")).status == "ready"
     assert spawned == []
