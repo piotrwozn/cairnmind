@@ -11,6 +11,7 @@ import threading
 import time
 
 from cairnmind.config import Settings
+from cairnmind.storage import store_backup
 from cairnmind.storage.sqlite_backend import SQLiteBackend
 from cairnmind.store import Store
 
@@ -57,9 +58,12 @@ def test_a_backup_taken_while_another_thread_writes_restores_whole(tmp_path, mon
         number = 0
         while not stop.is_set():
             try:
-                with store.transaction():  # two sources in one transaction: both reach a backup or neither does
-                    for half in "ab":
-                        store.snapshot(project, f"note://w{number}{half}", f"written {number}{half}", "note", {})
+                with store.transaction() as tx:  # two sources and a chunk of one, read by the backup at different times
+                    ids = [store.snapshot(project, f"note://w{number}{half}", f"written {number}{half}", "note", {})["id"]
+                           for half in "ab"]
+                    store.backend.insert_document(tx, "chunks", {"id": f"chk-w{number}", "project_id": project,
+                                                                 "source_id": ids[0], "text": "t", "line_start": 1,
+                                                                 "line_end": 1, "is_current": True, "metadata": {}})
             except Exception as failure:  # the test reports it: a write that fails is not a torn backup
                 failures.append(failure)
                 return
@@ -67,14 +71,18 @@ def test_a_backup_taken_while_another_thread_writes_restores_whole(tmp_path, mon
             number += 1
 
     real_pages = store.backend._iter_backup_pages_conn
+    held = []
 
     def slow_pages(conn, collection, **kwargs):
         if not first_page.is_set():  # the writer meets the backup's transaction, and waits for it
             first_page.set()
+            held.append(len(acknowledged))
             time.sleep(0.6)
+            held.append(len(acknowledged))
         yield from real_pages(conn, collection, **kwargs)
 
-    store.backend._iter_backup_pages_conn = slow_pages  # this store's own backend, no shared module
+    monkeypatch.setattr(store.backend, "_iter_backup_pages_conn", slow_pages)
+    monkeypatch.setattr(store_backup, "PAGE_ROWS", 2)  # a pair of rows spans pages, so a read outside one snapshot tears it
     thread = threading.Thread(target=writer)
     thread.start()
     try:
@@ -93,6 +101,7 @@ def test_a_backup_taken_while_another_thread_writes_restores_whole(tmp_path, mon
         stop.set()
         thread.join(30)
     assert not failures and not thread.is_alive()
+    assert held[1] - held[0] <= 1  # while the backup held the store, no write was acknowledged (one may be in flight)
     assert len(acknowledged) > resumed_at  # the writes went on after the backup: it did not stop the writer for good
     written = {f"note://w{n}{half}" for n in acknowledged for half in "ab"}
     present, found, warning = nearest(store, project, seed_source)
@@ -112,8 +121,9 @@ def test_a_backup_taken_while_another_thread_writes_restores_whole(tmp_path, mon
         wanted = {f"note://w{n}{half}" for n in before for half in "ab"}
         assert wanted <= uris, sorted(wanted - uris)  # every write acknowledged before the backup began
         assert uris <= written | {"note://seed"}  # nothing that was never written
-        for number in acknowledged:  # a write is there whole or not at all
-            assert (f"note://w{number}a" in uris) == (f"note://w{number}b" in uris), number
+        chunks = {row["id"] for row in restored.find("chunks")}
+        for number in acknowledged:  # a write is there whole or not at all, across collections
+            assert (f"note://w{number}a" in uris) == (f"note://w{number}b" in uris) == (f"chk-w{number}" in chunks), number
         assert restored.count("projects") == 1
         assert not restored.read_only
         # The restored store opens, and takes a vector index again: the one of the backup's registry is usable.
@@ -128,5 +138,7 @@ def test_a_backup_taken_while_another_thread_writes_restores_whole(tmp_path, mon
                                                    "chunk_id": "chk-after", "namespace": NAMESPACE, "dimension": 4,
                                                    "vector": [1.0, 0.0, 0.0, 0.0], "is_current": True}, index)
         assert nearest(restored, project, seed) == (True, ["chk-after"], None)
+        if HAS_SQLITE_VEC:
+            assert restored.backend.metrics_snapshot()["vec_ann_queries"] >= 1
     finally:
         restored.close()
