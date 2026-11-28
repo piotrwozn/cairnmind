@@ -16,6 +16,7 @@ from cairnmind.storage.storage_query import (
     desc,
 )
 from cairnmind.ui.schemas import (
+    TASK_OF_A_PLAN_REFUSED,
     CloneVersionRequest,
     CreateFactRequest,
     CreatePlanRequest,
@@ -156,11 +157,7 @@ class _LivePlansMixin:
         if req.status == "confirmed":
             raise person_act_refused()
         if req.plan_id:
-            raise HTTPException(
-                403,
-                "A task of a plan is saved by an agent with save_plan and confirmed in the workspace; "
-                "the cockpit stores only a standalone proposed task.",
-            )
+            raise HTTPException(403, TASK_OF_A_PLAN_REFUSED)
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
         step_key = (req.step_key or re.sub(r"[^a-z0-9]+", "-", req.title.lower()).strip("-") or uuid4().hex[:8])[:64]

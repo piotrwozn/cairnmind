@@ -28,6 +28,12 @@ def person_act_refused() -> HTTPException:
     return HTTPException(403, person_proof.PROOF_MISSING)
 
 
+TASK_OF_A_PLAN_REFUSED = (
+    "A task of a plan is saved by an agent with save_plan and confirmed in the workspace; "
+    "the cockpit stores only a standalone proposed task."
+)
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 

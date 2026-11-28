@@ -677,9 +677,7 @@ def test_cockpit_phases_1_to_4_mock_and_project_prefix():
             json={"action": "accept"},
             headers=headers,
         )
-        assert dec.status_code == 200
-        assert dec.json()["decision"]["status"] == "accepted"
-        assert dec.json()["created_claim_id"] is not None
+        assert dec.status_code == 403  # accepting is a person's act, in the workspace (#574)
 
         # Simulate live file edit -> repo_fingerprint_changed event
         sim_edit = client.post(
@@ -690,24 +688,15 @@ def test_cockpit_phases_1_to_4_mock_and_project_prefix():
         assert sim_edit.status_code == 200
         assert sim_edit.json()["old_sha256"] != sim_edit.json()["new_sha256"]
 
-        # 4. Phase 3: Draft Plan, Quick Task, Add Fact, Pre-check Warning & 409 stale_plan_version
-        created_plan = client.post(
-            "/api/ui/plans?mock=1",
-            json={
-                "title": "JIRA-5555 Webhook Backoff",
-                "goal": "Add exponential backoff without triggering execution.",
-                "status": "draft",
-                "external_ref": "JIRA-5555",
-                "linked_files": ["src/cairnmind/plans.py"],
-                "steps": [{"key": "add-backoff", "title": "Implement backoff helper"}],
-                "expected_version": 0,
-            },
-            headers=headers,
-        )
-        assert created_plan.status_code == 200
-        draft_id = created_plan.json()["plan"]["id"]
-        assert created_plan.json()["plan"]["status"] == "draft"
-        assert created_plan.json()["plan"]["version"] == 1
+        # 4. Phase 3: a plan is made, edited and promoted in the workspace, as the service says (#574); Quick Task, Add Fact
+        draft_id = "plan-draft-stale-paths"
+        assert client.post("/api/ui/plans?mock=1", json={"title": "A plan", "goal": ""}, headers=headers).status_code == 403
+        assert client.patch(
+            f"/api/ui/plans/{draft_id}?mock=1", json={"expected_version": 1, "goal": "edit"}, headers=headers
+        ).status_code == 403
+        assert client.post(
+            f"/api/ui/plans/{draft_id}/promote?mock=1", json={"expected_version": 1, "force": True}, headers=headers
+        ).status_code == 403
 
         # Simulate concurrent MCP edit -> bumps version to 2
         sim_conflict = client.post(
@@ -718,55 +707,14 @@ def test_cockpit_phases_1_to_4_mock_and_project_prefix():
         assert sim_conflict.status_code == 200
         assert sim_conflict.json()["current_version"] == 2
 
-        # Saving with stale expected_version=1 MUST return 409 stale_plan_version with diff
-        conflict_res = client.patch(
-            f"/api/ui/plans/{draft_id}?mock=1",
-            json={"expected_version": 1, "goal": "My local stale edit"},
-            headers=headers,
-        )
-        assert conflict_res.status_code == 409
-        conflict_detail = conflict_res.json()["detail"]
-        assert conflict_detail["code"] == "stale_plan_version"
-        assert conflict_detail["expected_version"] == 1
-        assert conflict_detail["current_version"] == 2
-        assert len(conflict_detail["diff"]) >= 1
-
-        # Saving with fresh expected_version=2 succeeds
-        ok_patch = client.patch(
-            f"/api/ui/plans/{draft_id}?mock=1",
-            json={"expected_version": 2, "goal": "Merged goal"},
-            headers=headers,
-        )
-        assert ok_patch.status_code == 200
-        assert ok_patch.json()["plan"]["version"] == 3
-
-        # Promote draft with missing/drifted file triggers pre-check confirmation first
-        precheck = client.post(
-            "/api/ui/plans/plan-draft-stale-paths/promote?mock=1",
-            json={"expected_version": 1, "force": False},
-            headers=headers,
-        )
-        assert precheck.status_code == 200
-        assert precheck.json()["requires_confirmation"] is True
-        assert "src/cairnmind/legacy_verifier.py" in precheck.json()["precheck"]["missing_files"]
-
-        forced = client.post(
-            "/api/ui/plans/plan-draft-stale-paths/promote?mock=1",
-            json={"expected_version": 1, "force": True},
-            headers=headers,
-        )
-        assert forced.status_code == 200
-        assert forced.json()["ok"] is True
-        assert forced.json()["plan"]["status"] == "active"
-
-        # Quick Task + Add Fact
+        # Quick Task + Add Fact: proposals only
         qt = client.post(
             "/api/ui/tasks?mock=1",
             json={"title": "Add jitter test", "scope": ["src/cairnmind/plans.py"], "expected_version": 0},
             headers=headers,
         )
         assert qt.status_code == 200
-        assert qt.json()["task"]["state"] == "draft"
+        assert qt.json()["task"]["status"] == "proposed"
 
         fact = client.post(
             "/api/ui/facts?mock=1",
@@ -781,7 +729,7 @@ def test_cockpit_phases_1_to_4_mock_and_project_prefix():
             headers=headers,
         )
         assert fact.status_code == 200
-        assert fact.json()["claim"]["origin"]["category"] == "HUMAN_REPO"
+        assert fact.json()["claim"]["origin"]["category"] == "MCP_DEGRADED"
 
         # 5. Phase 4: Version Switcher, Diff, Clone Version as Draft, Reindex, Doctor & Safe Export
         vers = client.get(
@@ -800,8 +748,7 @@ def test_cockpit_phases_1_to_4_mock_and_project_prefix():
             json={"source_version": 1},
             headers=headers,
         )
-        assert cloned.status_code == 200
-        assert cloned.json()["draft_plan"]["status"] == "draft"
+        assert cloned.status_code == 403  # a plan is made in the workspace (#574)
 
         reidx = client.post("/api/ui/actions/reindex?mock=1", headers=headers)
         assert reidx.status_code == 200
@@ -1088,41 +1035,17 @@ def test_cockpit_edge_branches_and_coverage(tmp_path, monkeypatch):
         en_unk = client.post("/api/ui/ask?mock=1", json={"query": "zzz_completely_absent_token_999"}, headers=headers).json()
         assert en_unk["status"] == "UNKNOWN" and "No evidence found" in en_unk["answer"]
 
-        # Drift filters & decision ignore + 404
+        # Drift filters; the person-only acts are refused whatever the id (the service refuses before it looks, #574)
         assert client.get("/api/ui/drift", params={"mock": 1, "directory": "docs/adr/", "source": "local_file"}, headers=headers).status_code == 200
-        assert client.post("/api/ui/detected-decisions/det-adr-001/decide?mock=1", json={"action": "ignore"}, headers=headers).status_code == 200
-        assert client.post("/api/ui/detected-decisions/missing-id/decide?mock=1", json={"action": "ignore"}, headers=headers).status_code == 404
+        assert client.post("/api/ui/detected-decisions/det-adr-001/decide?mock=1", json={"action": "ignore"}, headers=headers).status_code == 403
+        assert client.post("/api/ui/detected-decisions/missing-id/decide?mock=1", json={"action": "ignore"}, headers=headers).status_code == 403
+        pid = "plan-release-012"
+        assert client.patch("/api/ui/plans/missing-plan?mock=1", json={"expected_version": 1, "title": "x"}, headers=headers).status_code == 403
+        assert client.post("/api/ui/plans/missing-plan/promote?mock=1", json={"expected_version": 1}, headers=headers).status_code == 403
 
-        # Active plan creation, full patch fields, 404s, task on plan (404 + 409 + ok)
-        created_active = client.post(
-            "/api/ui/plans?mock=1",
-            json={"title": "Direct Active", "goal": "g", "status": "active", "linked_files": ["src/cairnmind/plans.py"], "steps": [{"key": "s1", "title": "t1"}]},
-            headers=headers,
-        )
-        assert created_active.status_code == 200
-        pid = created_active.json()["plan"]["id"]
-        assert client.patch("/api/ui/plans/missing-plan?mock=1", json={"expected_version": 1, "title": "x"}, headers=headers).status_code == 404
-        assert client.patch(
-            f"/api/ui/plans/{pid}?mock=1",
-            json={
-                "expected_version": 1,
-                "title": "Renamed",
-                "goal": "New goal",
-                "external_ref": "JIRA-1",
-                "constraints": ["c1"],
-                "linked_files": ["src/cairnmind/sessions.py"],
-                "steps": [{"key": "s2", "title": "t2"}],
-                "status": "draft",
-            },
-            headers=headers,
-        ).status_code == 200
-        assert client.post("/api/ui/plans/missing-plan/promote?mock=1", json={"expected_version": 1}, headers=headers).status_code == 404
-        assert client.post(f"/api/ui/plans/{pid}/promote?mock=1", json={"expected_version": 99}, headers=headers).status_code == 409
-
-        # Task attached to plan: 404, 409, and valid v2
-        assert client.post("/api/ui/tasks?mock=1", json={"title": "t", "plan_id": "nope", "expected_version": 1}, headers=headers).status_code == 404
-        assert client.post("/api/ui/tasks?mock=1", json={"title": "t", "plan_id": pid, "expected_version": 99}, headers=headers).status_code == 409
-        assert client.post("/api/ui/tasks?mock=1", json={"title": "t", "plan_id": pid, "expected_version": 2}, headers=headers).status_code == 200
+        # A task of a plan is refused too
+        assert client.post("/api/ui/tasks?mock=1", json={"title": "t", "plan_id": "nope", "expected_version": 1}, headers=headers).status_code == 403
+        assert client.post("/api/ui/tasks?mock=1", json={"title": "t", "plan_id": pid, "expected_version": 2}, headers=headers).status_code == 403
 
         # Versions fallback for task/claim/404 + clone claim & task & missing version
         assert client.get("/api/ui/versions/task/TSK-103?mock=1", headers=headers).status_code == 200

@@ -19,6 +19,7 @@ from cairnmind.ui.graph import (
     _utc_now,
 )
 from cairnmind.ui.schemas import (
+    TASK_OF_A_PLAN_REFUSED,
     CloneVersionRequest,
     CreateFactRequest,
     CreatePlanRequest,
@@ -31,12 +32,20 @@ from cairnmind.ui.schemas import (
     UiAskRequest,
     UpdatePlanRequest,
     classify_audit_origin,
+    classify_record_origin,
     compute_snapshot_diff,
     make_origin,
+    person_act_refused,
     scan_and_redact_payload,
     sha256_text,
     utc_now,
 )
+
+
+def cockpit_origin() -> dict[str, Any]:
+    """What the service marks a record saved from the cockpit with: a degraded, unreviewed proposal."""
+    return classify_record_origin({"metadata": {"origin": "cockpit"}}, provenance_status="UNVERIFIED")
+
 
 # ---------------------------------------------------------------------------
 # Deterministic Mock Dataset (`?mock=1` or `cairnmind ui --mock`)
@@ -881,384 +890,36 @@ class MockCockpitMixin:
             }
 
     def decide_detected_decision(self, decision_id: str, req: DecisionActionRequest) -> dict[str, Any]:
-        self._require_writable()
-        now = utc_now()
-        created_claim_id: str | None = None
-        with self._lock:
-            target = next((d for d in self.detected_decisions if d["id"] == decision_id), None)
-            if target is None:
-                raise HTTPException(404, f"Detected decision not found: {decision_id}")
-            target["status"] = "accepted" if req.action == "accept" else "ignored"
-            self.state_rev += 1
-            self.updated_at = now
-            if req.action == "accept":
-                created_claim_id = f"clm-{decision_id}"
-                if not any(c["id"] == created_claim_id for c in self.claims):
-                    file_path = target.get("file_path") or ""
-                    sha = self._file_sha(file_path) if file_path in self.files else sha256_text(target["summary"])
-                    new_claim = {
-                        "id": created_claim_id,
-                        "kind": target["kind"] if target["kind"] in {"decision", "constraint", "fact"} else "decision",
-                        "key": f"detected.{decision_id}",
-                        "title": target["title"],
-                        "content": target["summary"],
-                        "status": "confirmed",
-                        "provenance_status": "VERIFIED",
-                        "source_path": file_path,
-                        "line_start": target.get("line_start", 1),
-                        "line_end": target.get("line_end", 10),
-                        "verbatim_quote": target.get("verbatim_quote", ""),
-                        "recorded_sha256": sha,
-                        "current_disk_sha256": sha,
-                        "quote_survives": True,
-                        "drift_kind": "MATCH",
-                        "updated_at": now,
-                        "task_ids": [],
-                        "version": 1,
-                        "origin": deepcopy(target["origin"]),
-                    }
-                    self.claims.insert(0, new_claim)
-                    self.version_history[f"claim:{created_claim_id}"] = [{
-                        "version": 1,
-                        "timestamp": now,
-                        "reason": "accepted_detected_decision",
-                        "actor_type": "human",
-                        "actor_label": "engineer (UI)",
-                        "origin": deepcopy(target["origin"]),
-                        "audit_entry_id": None,
-                        "summary": f"Accepted detected decision from {target['source_ref']}.",
-                        "snapshot": deepcopy(new_claim),
-                    }]
-            rev = self.state_rev
-            decision_copy = deepcopy(target)
-
-        self.bus.publish("state.updated", {
-            "state_rev": rev,
-            "reason": f"detected_decision_{req.action}",
-            "decision_id": decision_id,
-        })
-        return {
-            "ok": True,
-            "decision": decision_copy,
-            "created_claim_id": created_claim_id,
-            "state_rev": rev,
-        }
+        raise person_act_refused()
 
     def create_plan(self, req: CreatePlanRequest) -> dict[str, Any]:
-        self._require_writable()
-        now = utc_now()
-        with self._lock:
-            plan_id = f"plan-{req.status}-{uuid4().hex[:6]}"
-            steps = [s.model_dump() for s in req.steps]
-            linked = list(dict.fromkeys([f.strip() for f in req.linked_files if f.strip()]))
-            file_fps = {
-                path: self._file_sha(path) if path in self.files else sha256_text(f"missing:{path}")
-                for path in linked
-            }
-            if req.status == "active":
-                for p in self.plans:
-                    if p["status"] == "active":
-                        p["status"] = "archived"
-            origin = make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui")
-            plan = {
-                "id": plan_id,
-                "title": req.title.strip(),
-                "goal": req.goal.strip(),
-                "status": req.status,
-                "version": 1,
-                "external_ref": req.external_ref.strip() if req.external_ref else None,
-                "constraints": [c.strip() for c in req.constraints if c.strip()],
-                "linked_files": linked,
-                "file_fingerprints": file_fps,
-                "steps": steps,
-                "origin": origin,
-                "created_at": now,
-                "updated_at": now,
-            }
-            self.plans.insert(0, plan)
-            self.version_history[f"plan:{plan_id}"] = [{
-                "version": 1,
-                "timestamp": now,
-                "reason": "draft_created" if req.status == "draft" else "plan_created",
-                "actor_type": "human",
-                "actor_label": "engineer (UI)",
-                "origin": deepcopy(origin),
-                "audit_entry_id": None,
-                "summary": f"Created {req.status} plan '{plan['title']}'.",
-                "snapshot": deepcopy(plan),
-            }]
-            self.state_rev += 1
-            self.updated_at = now
-            rev = self.state_rev
-            result_plan = deepcopy(plan)
-
-        self.bus.publish("state.updated", {
-            "state_rev": rev,
-            "reason": "plan_created",
-            "plan_id": plan_id,
-            "status": req.status,
-        })
-        return {"ok": True, "plan": result_plan, "state_rev": rev}
+        raise person_act_refused()
 
     def update_plan(self, plan_id: str, req: UpdatePlanRequest) -> dict[str, Any]:
-        self._require_writable()
-        now = utc_now()
-        with self._lock:
-            target = next((p for p in self.plans if p["id"] == plan_id), None)
-            if target is None:
-                raise HTTPException(404, f"Plan not found: {plan_id}")
-            if req.expected_version != target["version"]:
-                proposed = deepcopy(target)
-                if req.title is not None:
-                    proposed["title"] = req.title.strip()
-                if req.goal is not None:
-                    proposed["goal"] = req.goal.strip()
-                if req.external_ref is not None:
-                    proposed["external_ref"] = req.external_ref.strip() or None
-                if req.constraints is not None:
-                    proposed["constraints"] = [c.strip() for c in req.constraints if c.strip()]
-                if req.linked_files is not None:
-                    proposed["linked_files"] = list(dict.fromkeys([f.strip() for f in req.linked_files if f.strip()]))
-                if req.steps is not None:
-                    proposed["steps"] = [s.model_dump() for s in req.steps]
-                diff = compute_snapshot_diff(proposed, target)
-                raise HTTPException(
-                    409,
-                    detail={
-                        "code": "stale_plan_version",
-                        "detail": (
-                            f"Plan {plan_id} version conflict: expected v{req.expected_version}, "
-                            f"current version is v{target['version']}."
-                        ),
-                        "entity_kind": "plan",
-                        "entity_id": plan_id,
-                        "expected_version": req.expected_version,
-                        "current_version": target["version"],
-                        "modified_by": deepcopy(target.get("origin")),
-                        "server_snapshot": deepcopy(target),
-                        "diff": diff,
-                    },
-                )
-
-            if req.title is not None:
-                target["title"] = req.title.strip()
-            if req.goal is not None:
-                target["goal"] = req.goal.strip()
-            if req.external_ref is not None:
-                target["external_ref"] = req.external_ref.strip() or None
-            if req.constraints is not None:
-                target["constraints"] = [c.strip() for c in req.constraints if c.strip()]
-            if req.linked_files is not None:
-                linked = list(dict.fromkeys([f.strip() for f in req.linked_files if f.strip()]))
-                target["linked_files"] = linked
-                target["file_fingerprints"] = {
-                    path: self._file_sha(path) if path in self.files else sha256_text(f"missing:{path}")
-                    for path in linked
-                }
-            if req.steps is not None:
-                target["steps"] = [s.model_dump() for s in req.steps]
-            if req.status is not None:
-                target["status"] = req.status
-            target["version"] += 1
-            target["updated_at"] = now
-            origin = make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui")
-            target["origin"] = origin
-
-            self.version_history.setdefault(f"plan:{plan_id}", []).append({
-                "version": target["version"],
-                "timestamp": now,
-                "reason": "draft_updated",
-                "actor_type": "human",
-                "actor_label": "engineer (UI)",
-                "origin": deepcopy(origin),
-                "audit_entry_id": None,
-                "summary": f"Updated plan '{target['title']}' to v{target['version']}.",
-                "snapshot": deepcopy(target),
-            })
-            self.state_rev += 1
-            self.updated_at = now
-            rev = self.state_rev
-            result_plan = deepcopy(target)
-
-        self.bus.publish("state.updated", {
-            "state_rev": rev,
-            "reason": "plan_updated",
-            "plan_id": plan_id,
-            "version": result_plan["version"],
-        })
-        return {"ok": True, "plan": result_plan, "state_rev": rev}
+        raise person_act_refused()
 
     def promote_plan(self, plan_id: str, req: PromotePlanRequest) -> dict[str, Any]:
-        self._require_writable()
-        now = utc_now()
-        with self._lock:
-            target = next((p for p in self.plans if p["id"] == plan_id), None)
-            if target is None:
-                raise HTTPException(404, f"Plan not found: {plan_id}")
-            if req.expected_version != target["version"]:
-                raise HTTPException(
-                    409,
-                    detail={
-                        "code": "stale_plan_version",
-                        "detail": (
-                            f"Plan {plan_id} version conflict during promotion: expected v{req.expected_version}, "
-                            f"current is v{target['version']}."
-                        ),
-                        "entity_kind": "plan",
-                        "entity_id": plan_id,
-                        "expected_version": req.expected_version,
-                        "current_version": target["version"],
-                        "modified_by": deepcopy(target.get("origin")),
-                        "server_snapshot": deepcopy(target),
-                        "diff": [],
-                    },
-                )
-
-            missing_files: list[str] = []
-            drifted_files: list[dict[str, str]] = []
-            verified_files: list[str] = []
-            recorded_fps = target.get("file_fingerprints") or {}
-            for path in target.get("linked_files") or []:
-                if path not in self.files:
-                    missing_files.append(path)
-                else:
-                    current_sha = self._file_sha(path)
-                    rec_sha = recorded_fps.get(path)
-                    if rec_sha and rec_sha != current_sha:
-                        drifted_files.append({
-                            "path": path,
-                            "recorded_sha256": rec_sha,
-                            "current_sha256": current_sha,
-                        })
-                    else:
-                        verified_files.append(path)
-
-            precheck = {
-                "missing_files": missing_files,
-                "drifted_files": drifted_files,
-                "verified_files": verified_files,
-            }
-            if (missing_files or drifted_files) and not req.force:
-                return {
-                    "ok": False,
-                    "requires_confirmation": True,
-                    "precheck": precheck,
-                    "plan": deepcopy(target),
-                    "state_rev": self.state_rev,
-                }
-
-            for p in self.plans:
-                if p["id"] != plan_id and p["status"] == "active":
-                    p["status"] = "archived"
-            target["status"] = "active"
-            target["version"] += 1
-            target["updated_at"] = now
-            target["file_fingerprints"] = {
-                path: self._file_sha(path)
-                for path in target.get("linked_files") or []
-                if path in self.files
-            }
-            origin = make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui")
-            target["origin"] = origin
-
-            # Materialize steps into tasks table if not already present
-            for idx, step in enumerate(target.get("steps") or [], start=1):
-                step_key = step["key"]
-                if not any(t["plan_id"] == plan_id and t["step_key"] == step_key for t in self.tasks):
-                    self.tasks.insert(0, {
-                        "id": f"TSK-{200 + len(self.tasks) + idx}",
-                        "step_key": step_key,
-                        "title": step["title"],
-                        "plan_id": plan_id,
-                        "plan_title": target["title"],
-                        "status": "confirmed",
-                        "state": "todo",
-                        "version": 1,
-                        "evidence_verified": 0,
-                        "evidence_total": max(1, len(step.get("scope") or [])),
-                        "evidence_status": "UNVERIFIED",
-                        "test_gate": {
-                            "profile_name": "default",
-                            "status": "MISSING",
-                            "sha256_short": None,
-                            "run_id": None,
-                            "ran_at": None,
-                        },
-                        "updated_at": now,
-                        "claim_ids": [],
-                        "source_paths": list(step.get("scope") or []),
-                        "depends_on": list(step.get("depends_on") or []),
-                        "acceptance_criteria": list(step.get("acceptance_criteria") or []),
-                        "origin": deepcopy(origin),
-                        "external_ref": target.get("external_ref"),
-                    })
-
-            self.version_history.setdefault(f"plan:{plan_id}", []).append({
-                "version": target["version"],
-                "timestamp": now,
-                "reason": "promoted_active",
-                "actor_type": "human",
-                "actor_label": "engineer (UI)",
-                "origin": deepcopy(origin),
-                "audit_entry_id": None,
-                "summary": f"Promoted draft '{target['title']}' to active plan v{target['version']}.",
-                "snapshot": deepcopy(target),
-            })
-            self.state_rev += 1
-            self.updated_at = now
-            rev = self.state_rev
-            result_plan = deepcopy(target)
-
-        self.bus.publish("state.updated", {
-            "state_rev": rev,
-            "reason": "plan_promoted",
-            "plan_id": plan_id,
-            "version": result_plan["version"],
-        })
-        return {
-            "ok": True,
-            "requires_confirmation": False,
-            "precheck": precheck,
-            "plan": result_plan,
-            "state_rev": rev,
-        }
+        raise person_act_refused()
 
     def create_task(self, req: CreateTaskRequest) -> dict[str, Any]:
         self._require_writable()
+        if req.status == "confirmed":
+            raise person_act_refused()
+        if req.plan_id:
+            raise HTTPException(403, TASK_OF_A_PLAN_REFUSED)
         now = utc_now()
         with self._lock:
-            target_plan = next((p for p in self.plans if p["id"] == req.plan_id), None) if req.plan_id else None
-            if req.plan_id and target_plan is None:
-                raise HTTPException(404, f"Plan not found: {req.plan_id}")
-            if target_plan is not None and req.expected_version != target_plan["version"]:
-                raise HTTPException(
-                    409,
-                    detail={
-                        "code": "stale_plan_version",
-                        "detail": (
-                            f"Plan {target_plan['id']} version conflict: expected v{req.expected_version}, "
-                            f"current is v{target_plan['version']}."
-                        ),
-                        "entity_kind": "plan",
-                        "entity_id": target_plan["id"],
-                        "expected_version": req.expected_version,
-                        "current_version": target_plan["version"],
-                        "modified_by": deepcopy(target_plan.get("origin")),
-                        "server_snapshot": deepcopy(target_plan),
-                        "diff": [],
-                    },
-                )
             task_id = f"TSK-{len(self.tasks) + 101}"
             step_key = (req.step_key or re.sub(r"[^a-z0-9]+", "-", req.title.lower()).strip("-") or task_id.lower())[:64]
-            origin = make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui")
+            origin = cockpit_origin()
             new_task = {
                 "id": task_id,
                 "step_key": step_key,
                 "title": req.title.strip(),
-                "plan_id": target_plan["id"] if target_plan else "standalone-drafts",
-                "plan_title": target_plan["title"] if target_plan else "Standalone Quick Tasks",
-                "status": req.status,
-                "state": "draft" if req.status == "draft" else "todo",
+                "plan_id": "standalone-drafts",
+                "plan_title": "Standalone Quick Tasks",
+                "status": "proposed",
+                "state": "todo",
                 "version": 1,
                 "evidence_verified": 0,
                 "evidence_total": max(1, len(req.scope)),
@@ -1279,25 +940,15 @@ class MockCockpitMixin:
                 "external_ref": req.external_ref.strip() if req.external_ref else None,
             }
             self.tasks.insert(0, new_task)
-            if target_plan is not None:
-                target_plan["version"] += 1
-                target_plan["steps"].append({
-                    "key": step_key,
-                    "title": new_task["title"],
-                    "depends_on": [],
-                    "scope": list(new_task["source_paths"]),
-                    "acceptance_criteria": list(new_task["acceptance_criteria"]),
-                })
-                target_plan["updated_at"] = now
             self.version_history[f"task:{task_id}"] = [{
                 "version": 1,
                 "timestamp": now,
                 "reason": "quick_task_created",
-                "actor_type": "human",
-                "actor_label": "engineer (UI)",
+                "actor_type": "agent",
+                "actor_label": origin["source_label"],
                 "origin": deepcopy(origin),
                 "audit_entry_id": None,
-                "summary": f"Added quick task '{new_task['title']}'.",
+                "summary": f"Proposed quick task '{new_task['title']}'.",
                 "snapshot": deepcopy(new_task),
             }]
             self.state_rev += 1
@@ -1321,17 +972,16 @@ class MockCockpitMixin:
             sha = self._file_sha(path) if path and path in self.files else sha256_text(req.content)
             quote = req.verbatim_quote.strip()
             quote_survives = (quote in self.files[path]) if (path and path in self.files and quote) else None
-            prov_status = "VERIFIED" if (not path or quote_survives is not False) else "STALE"
             drift_kind = "QUOTE_MUTATED" if quote_survives is False else "MATCH"
-            origin = make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui")
+            origin = cockpit_origin()
             new_claim = {
                 "id": claim_id,
                 "kind": req.kind,
                 "key": req.key.strip(),
                 "title": req.title.strip(),
                 "content": req.content.strip(),
-                "status": "confirmed",
-                "provenance_status": prov_status,
+                "status": "proposed",
+                "provenance_status": "UNVERIFIED",
                 "source_path": path,
                 "line_start": req.line_start,
                 "line_end": max(req.line_start, req.line_end),
@@ -1350,8 +1000,8 @@ class MockCockpitMixin:
                 "version": 1,
                 "timestamp": now,
                 "reason": "fact_created",
-                "actor_type": "human",
-                "actor_label": "engineer (UI)",
+                "actor_type": "agent",
+                "actor_label": origin["source_label"],
                 "origin": deepcopy(origin),
                 "audit_entry_id": None,
                 "summary": f"Recorded {req.kind} '{req.key}'.",
@@ -1433,38 +1083,10 @@ class MockCockpitMixin:
         snap = deepcopy(chosen["snapshot"])
         now = utc_now()
         suffix = req.title_suffix or f"(restored from v{req.source_version})"
-        origin = make_origin("HUMAN_REPO", "human", origin_client="ui-human", source_label="human-ui")
+        origin = cockpit_origin()
 
         if entity_kind == "plan":
-            with self._lock:
-                new_id = f"plan-draft-clone-{uuid4().hex[:6]}"
-                draft_plan = {
-                    **snap,
-                    "id": new_id,
-                    "title": f"{snap.get('title', entity_id)} {suffix}",
-                    "status": "draft",
-                    "version": 1,
-                    "origin": origin,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-                self.plans.insert(0, draft_plan)
-                self.version_history[f"plan:{new_id}"] = [{
-                    "version": 1,
-                    "timestamp": now,
-                    "reason": f"cloned_from_v{req.source_version}",
-                    "actor_type": "human",
-                    "actor_label": "engineer (UI)",
-                    "origin": deepcopy(origin),
-                    "audit_entry_id": None,
-                    "summary": f"Safe rollback draft cloned from {entity_id} v{req.source_version}.",
-                    "snapshot": deepcopy(draft_plan),
-                }]
-                self.state_rev += 1
-                self.updated_at = now
-                rev = self.state_rev
-            self.bus.publish("state.updated", {"state_rev": rev, "reason": "version_cloned_draft", "plan_id": new_id})
-            return {"ok": True, "source_version": req.source_version, "draft_plan": draft_plan, "state_rev": rev}
+            raise person_act_refused()  # as the service: a plan is made in the workspace
 
         if entity_kind == "claim":
             with self._lock:
@@ -1475,6 +1097,7 @@ class MockCockpitMixin:
                     "key": f"{snap.get('key', entity_id)}.v{req.source_version}-draft",
                     "title": f"{snap.get('title', entity_id)} {suffix}",
                     "status": "proposed",
+                    "provenance_status": "UNVERIFIED",
                     "version": 1,
                     "origin": origin,
                     "updated_at": now,
