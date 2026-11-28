@@ -86,7 +86,7 @@ def test_ack_still_refuses_a_wrong_hash_a_wrong_readback_and_a_stale_packet(fixt
     (fixture.root / "app.py").write_text("VALUE = 2\n")
     with pytest.raises(ValueError, match="state or code changed before ACK"):
         fixture.manager.ack(session_id, packet["id"], packet["hash"], readback(packet))
-    assert fixture.store.query("SELECT FROM resume_acks WHERE session_id=:id", {"id": session_id}) == []
+    assert fixture.store.find("resume_acks", {"session_id": session_id}) == []
     assert transactions and set(transactions) == {0}
 
 
@@ -157,7 +157,7 @@ def test_a_write_refused_for_its_session_hashes_nothing(fixture, transactions, m
                                                              "session_id": session_id, "packet_id": "another-packet"})
     assert response.status_code == 409 and "resume_required" in response.text
     assert transactions == []
-    assert not fixture.store.query("SELECT FROM records WHERE content='Refused'")
+    assert not fixture.store.find("records", {"content": "Refused"})
 
 
 def test_a_session_acknowledged_after_its_write_began_is_refused_without_hashing_in_the_transaction(
@@ -203,7 +203,7 @@ def test_a_memory_write_rechecks_the_code_as_it_was_when_its_transaction_began(f
     response = fixture.client.post("/memory/snapshot", json={"project": fixture.project["id"], **bound})
     assert response.status_code == 409 and "changed since the acknowledged packet" in response.text
     assert len(transactions) == 2 and set(transactions) == {0}, transactions
-    assert fixture.store.query("SELECT FROM memory_snapshots") == []
+    assert fixture.store.find("memory_snapshots") == []
 
 
 def test_native_cli_write_hashes_the_worktree_before_its_transaction(fixture, transactions, monkeypatch):  # noqa: F811

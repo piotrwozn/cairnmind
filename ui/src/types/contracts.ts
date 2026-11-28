@@ -384,65 +384,17 @@ export interface DriftMonitorResponse {
   };
 }
 
-export interface DecideDecisionResponse {
-  ok: boolean;
-  decision: Pick<DetectedDecision, 'id' | 'status'> & Partial<DetectedDecision>;
-  created_claim_id?: string | null;
-  state_rev: number;
-}
-
 // ---------------------------------------------------------------------------
 // Phase 3: Draft State Manager & CAS Conflict (409)
 // ---------------------------------------------------------------------------
 
-export interface CreatePlanInput {
-  title: string;
-  goal: string;
-  status: 'draft' | 'active';
-  external_ref?: string | null;
-  constraints?: string[];
-  linked_files?: string[];
-  steps?: PlanStep[];
-  expected_version?: number;
-}
-
-export interface UpdatePlanInput {
-  expected_version: number;
-  title?: string;
-  goal?: string;
-  external_ref?: string | null;
-  constraints?: string[];
-  linked_files?: string[];
-  steps?: PlanStep[];
-  status?: PlanStatus;
-}
-
-export interface PromotePlanPrecheck {
-  missing_files: string[];
-  drifted_files: Array<{
-    path: string;
-    recorded_sha256: string;
-    current_sha256: string;
-  }>;
-  verified_files: string[];
-}
-
-export interface PromotePlanResponse {
-  ok: boolean;
-  requires_confirmation: boolean;
-  precheck: PromotePlanPrecheck;
-  plan: PlanSummary;
-  state_rev: number;
-}
-
 export interface CreateTaskInput {
   title: string;
   step_key?: string;
-  plan_id?: string | null;
   external_ref?: string | null;
   scope?: string[];
   acceptance_criteria?: string[];
-  status?: 'draft' | 'proposed' | 'confirmed';
+  status?: 'draft' | 'proposed';
   expected_version: number;
 }
 

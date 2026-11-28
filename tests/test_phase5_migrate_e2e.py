@@ -4,6 +4,8 @@ Uses the real pinned ArcadeDB engine and embedded SQLite backend.
 """
 from __future__ import annotations
 
+import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,10 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cairnmind.agents.verdict_cache import VerdictCache
-from cairnmind.config import Settings, resolved_backend
+from cairnmind.config import Settings, resolved_backend, sqlite_db_path
 from cairnmind.memory import confirmation, record_kinds
 from cairnmind.service import create_app
 from cairnmind.storage import migration, sqlite_telemetry
+from cairnmind.storage.arcade import ArcadeClient
 from cairnmind.store import Store
 
 
@@ -400,3 +403,73 @@ def test_preflight_refuses_non_empty_target_and_accepts_target_namespace(tmp_pat
     assert rep["target_namespace"] == fresh_ns
     assert rep["parity_verified"] is True
     assert Settings.load(settings.data_dir, create=False).arcade_database == fresh_ns
+
+
+def _source_table_counts(settings: Settings) -> dict[str, int]:
+    """Rows of every table of the SQLite file, counted here with sqlite3: not by the product's own parity code, whose
+    collection list is the one the copy loop uses, so a collection missing from it is neither copied nor compared (#547)."""
+    with sqlite3.connect(f"file:{sqlite_db_path(settings)}?mode=ro", uri=True) as conn:
+        names = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        # The meta table is read on its own below; the full-text tables and their shadow tables are indexes of chunks/records.
+        tables = [n for n in names if not n.startswith("sqlite_") and "_fts" not in n and n != "devbrain_meta"]
+        return {n: conn.execute(f'SELECT count(*) FROM "{n}"').fetchone()[0] for n in tables}
+
+
+def test_migration_carries_every_table_of_the_real_schema_counted_without_the_product(
+    tmp_path: Path, arcade_test_engine
+):
+    settings = _sqlite_settings_with_arcade_env(tmp_path, arcade_test_engine, name="independent-counts")
+    store = Store(settings.data_dir, settings=settings)
+    _seed_rich_store(store, tmp_path / "repo-independent")
+    store.close()
+
+    before = _source_table_counts(settings)
+    # The seed has graph edges, chunks, an embedding and records: a migration that drops any of them must fail here.
+    assert before["edges"] >= 1 and before["nodes"] >= 2 and before["chunks"] >= 1 and before["embeddings"] >= 1
+    # Every table of the file is a collection the migration copies and compares; a new table that is in neither list
+    # (the way `edges` could drop out of MIGRATION_COLLECTIONS) is found here, not by the parity code that shares the list.
+    assert set(before) <= set(migration.MIGRATION_COLLECTIONS), set(before) - set(migration.MIGRATION_COLLECTIONS)
+
+    migration.migrate(settings, to="server", batch_size=2)
+
+    reloaded = Settings.load(settings.data_dir, create=False)
+    target = Store(reloaded.data_dir, settings=reloaded)
+    try:
+        after = {name: target.query(f"SELECT count(*) AS n FROM {name}")[0]["n"] for name in before}
+    finally:
+        target.close()
+    assert after == {name: count for name, count in before.items()}
+
+
+def test_a_target_that_differs_from_the_source_stops_the_migration_before_the_cutover(
+    tmp_path: Path, arcade_test_engine
+):
+    settings = _sqlite_settings_with_arcade_env(tmp_path, arcade_test_engine, name="parity-refusal")
+    store = Store(settings.data_dir, settings=settings)
+    _seed_rich_store(store, tmp_path / "repo-refusal")
+    store.close()
+    before = _source_table_counts(settings)
+
+    tampered = {"done": False}
+
+    def tamper_with_the_target(collection: str, copied: int) -> None:
+        # A real second connection to the target database changes a row that was copied: the way a bad copy would look.
+        # It is the engine's own client, not a Store: the migration holds the installation's writer lock, and a Store
+        # of the same data directory would wait for it (#490).
+        if collection == "records" and not tampered["done"]:
+            tampered["done"] = True
+            client = ArcadeClient(replace(settings, storage_backend="arcade", db_path=""))
+            try:
+                client.command("UPDATE records SET content = 'tampered after the copy'")
+            finally:
+                client.close()
+
+    with pytest.raises(migration.MigrationParityError) as refused:
+        migration.migrate(settings, to="server", batch_size=2, on_batch_written=tamper_with_the_target)
+    assert tampered["done"] and refused.value.code == "parity_mismatch" and "records" in str(refused.value)
+
+    # Nothing was cut over: the configuration still names SQLite, the file is not archived and holds what it held.
+    assert resolved_backend(Settings.load(settings.data_dir, create=False)) == "sqlite"
+    assert sqlite_db_path(settings).is_file() and not list(settings.data_dir.glob("state.db.migrated-*"))
+    assert _source_table_counts(settings) == before
+    assert migration.load_migration_state(settings.data_dir)["status"] == "parity_failed"

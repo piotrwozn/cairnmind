@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind import __version__
 from cairnmind.agents.evaluation import (
@@ -129,7 +130,7 @@ def test_twenty_real_storage_cases_measure_usage_and_leave_user_database_untouch
     serialized = path.read_text()
     assert settings.arcade_password not in serialized
     assert settings.token not in serialized
-    assert not any("cairnmind_eval_" in str(row) for row in store.query("SELECT FROM projects"))
+    assert not any("cairnmind_eval_" in str(row) for row in store.find("projects"))
 
 
 def test_critical_id_error_fails_even_above_ninety_percent(tmp_path):
@@ -286,7 +287,7 @@ def test_replay_nested_unknown_answer_repairs_shape_with_real_citation_and_no_go
 
 def test_native_clients_missing_auth_and_no_api_key_fallback(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data", create=True)
-    monkeypatch.setattr("cairnmind.agents.evaluation.shutil.which", lambda name: "/usr/bin/" + name)
+    own_module(monkeypatch, "cairnmind.agents.evaluation", "shutil", which=lambda name: "/usr/bin/" + name)
     monkeypatch.setenv("OPENAI_API_KEY", "never-forward-this")
     monkeypatch.setenv("CODEX_API_KEY", "never-forward-this")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "never-forward-this")
@@ -299,7 +300,7 @@ def test_native_clients_missing_auth_and_no_api_key_fallback(tmp_path, monkeypat
         assert "ANTHROPIC_API_KEY" not in kwargs["env"]
         return SimpleNamespace(returncode=1, stdout="", stderr="Login required")
 
-    monkeypatch.setattr("cairnmind.agents.evaluation.subprocess.run", command)
+    own_module(monkeypatch, "cairnmind.agents.evaluation", "subprocess", run=command)
     assert _native_client("codex", tmp_path, settings, "project", {})["status"] == "not_run"
     assert _native_client("claude", tmp_path, settings, "project", {})["status"] == "not_run"
     assert len(calls) == 2
@@ -308,7 +309,7 @@ def test_native_clients_missing_auth_and_no_api_key_fallback(tmp_path, monkeypat
 def test_native_subprocesses_use_read_only_controls_and_report_real_usage(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data", create=True)
     settings.arcade_database = "cairnmind_eval_fixture"
-    monkeypatch.setattr("cairnmind.agents.evaluation.shutil.which", lambda name: "/usr/bin/" + name)
+    own_module(monkeypatch, "cairnmind.agents.evaluation", "shutil", which=lambda name: "/usr/bin/" + name)
     expected = {"task_id": "t", "version": 2, "state": "needs_test"}
     calls = []
 
@@ -334,7 +335,7 @@ def test_native_subprocesses_use_read_only_controls_and_report_real_usage(tmp_pa
             output = json.dumps({"result": json.dumps(expected), "usage": {"input_tokens": 11}})
         return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
-    monkeypatch.setattr("cairnmind.agents.evaluation.subprocess.run", command)
+    own_module(monkeypatch, "cairnmind.agents.evaluation", "subprocess", run=command)
     for client in ("codex", "claude"):
         result = _native_client(client, tmp_path, settings, "project", expected)
         assert result["status"] == "passed"
@@ -403,7 +404,7 @@ def test_attempted_wrong_fact_is_not_hidden_by_quota_looking_text():
 @pytest.mark.parametrize("has_fact,expected_status", [(False, "not_run"), (True, "failed")])
 def test_codex_model_reported_approval_block_is_not_a_success(tmp_path, monkeypatch, has_fact, expected_status):
     settings = Settings.load(tmp_path / "data", create=True)
-    monkeypatch.setattr("cairnmind.agents.evaluation.shutil.which", lambda name: "/usr/bin/codex")
+    own_module(monkeypatch, "cairnmind.agents.evaluation", "shutil", which=lambda name: "/usr/bin/codex")
     expected = {"task_id": "actual-task", "version": 1, "state": "todo"}
     actual = {"task_id": "wrong-task" if has_fact else None, "version": None, "state": None,
               "error": "resume_context requires approval, but approval policy is never PRIVATE_DETAIL"}
@@ -415,7 +416,7 @@ def test_codex_model_reported_approval_block_is_not_a_success(tmp_path, monkeypa
             json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(actual)}}),
             json.dumps({"type": "turn.completed", "usage": {"input_tokens": 20}})]))
 
-    monkeypatch.setattr("cairnmind.agents.evaluation.subprocess.run", command)
+    own_module(monkeypatch, "cairnmind.agents.evaluation", "subprocess", run=command)
     result = _native_client("codex", tmp_path, settings, "project", expected)
     assert result["status"] == expected_status
     if not has_fact:

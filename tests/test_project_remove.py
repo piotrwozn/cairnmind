@@ -12,6 +12,7 @@ from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip.ingest import index_pending_sources, index_project, poll_imports
 from cairnmind.service import schedule_embeddings
 from cairnmind.storage.sql import insert_document
+from cairnmind.storage.storage_query import eq, ne
 from cairnmind.store import EXPORT_TYPES, Store
 
 NOT_COUNTED = {"projects", "project_roots", "journal_state", "journal_events"}
@@ -30,7 +31,7 @@ def world(tmp_path):
     store.add_project_root(project["id"], extra)
     index_project(store, project["id"])
     pid = project["id"]
-    source = store.query("SELECT id FROM sources WHERE project_id=:p LIMIT 1", {"p": pid})[0]["id"]
+    source = store.find("sources", {"project_id": pid}, columns=["id"], limit=1)[0]["id"]
     confirmed = as_person(store, pid, {"kind": "decision", "key": "k", "content": "Use X."}, [source])
     store.enqueue("embed", pid, {"chunk_id": "c"}, "job-1")
     SessionManager(store, store.settings).prepare(pid, "api", timeout=0)  # a session with its resume packet
@@ -57,8 +58,8 @@ def test_remove_keeps_every_row_and_frees_the_name_and_folder(world, tmp_path):
     assert result["applied"] and result["removed_at"]
     assert counts(store, project["id"]) == before
     assert store.list_projects() == []
-    assert not store.query("SELECT FROM project_roots WHERE project_id=:p", {"p": project["id"]})
-    row = store.query("SELECT FROM projects WHERE id=:p", {"p": project["id"]})[0]
+    assert not store.find("project_roots", {"project_id": project["id"]})
+    row = store.find("projects", {"id": project["id"]})[0]
     assert row["removed_name"] == "app" and row["removed_root"] == str(root) and row["removed_roots"] == [str(extra)]
     assert "name" not in row and "root" not in row
     for value in ("app", project["id"], str(root), str(extra / "b.py")):
@@ -75,12 +76,12 @@ def test_add_with_the_same_name_and_folder_brings_back_the_same_project(world):
     remove(store, project)
     back = store.add_project("app", root)
     assert back["id"] == project["id"] and back["name"] == "app" and back["root"] == str(root)
-    row = store.query("SELECT FROM projects WHERE id=:p", {"p": project["id"]})[0]
+    row = store.find("projects", {"id": project["id"]})[0]
     assert not any(field in row for field in removal.REMOVED_FIELDS)
-    assert [r["path"] for r in store.query("SELECT FROM project_roots WHERE project_id=:p", {"p": project["id"]})] \
+    assert [r["path"] for r in store.find("project_roots", {"project_id": project["id"]})] \
         == [str(root)]  # the extra folder is not added back
     assert store.resolve_project("app")["id"] == project["id"]
-    assert store.query("SELECT status FROM records WHERE id=:id", {"id": confirmed["id"]})[0]["status"] == "confirmed"
+    assert store.find("records", {"id": confirmed["id"]}, columns=["status"])[0]["status"] == "confirmed"
 
 
 def test_a_backup_after_removal_restores_with_the_project_still_removed(world, tmp_path):
@@ -90,14 +91,13 @@ def test_a_backup_after_removal_restores_with_the_project_still_removed(world, t
     target.restore(store.backup(tmp_path / "removed.cairnmind.json.gz"))
     assert target.list_projects() == []
     assert [r["id"] for r in removal.removed_rows(target)] == [project["id"]]
-    assert target.query("SELECT status FROM records WHERE id=:id", {"id": confirmed["id"]})[0]["status"] == "confirmed"
+    assert target.find("records", {"id": confirmed["id"]}, columns=["status"])[0]["status"] == "confirmed"
 
 
 def test_jobs_of_a_removed_project_are_not_claimed_until_it_is_back(world):
     store, project, root, extra, confirmed = world
-    for job in store.query("SELECT id FROM jobs WHERE project_id=:p", {"p": project["id"]}):
-        store.command("UPDATE jobs SET state='completed' WHERE id=:id AND dedupe_key!=:keep",
-                      {"id": job["id"], "keep": "job-1"})
+    for job in store.find("jobs", {"project_id": project["id"]}, columns=["id"]):
+        store.update_where("jobs", set_fields={"state": "completed"}, where=[eq("id", job["id"]), ne("dedupe_key", "job-1")])
     store.enqueue("other", None, {}, "unowned")
     remove(store, project)
     assert store.claim_job("w", kinds=["embed"]) is None
@@ -122,11 +122,11 @@ def test_dropping_an_extra_root_deletes_only_that_row(world):
     sources = store._count("sources", project["id"])
     result = remove(store, project, extra)
     assert result["applied"] and "removed_at" not in result
-    assert [r["path"] for r in store.query("SELECT FROM project_roots WHERE project_id=:p", {"p": project["id"]})] \
+    assert [r["path"] for r in store.find("project_roots", {"project_id": project["id"]})] \
         == [str(root)]
     assert store.resolve_project("app")["id"] == project["id"] and "removed_at" not in store.resolve_project("app")
     index_project(store, project["id"])
-    current = {r["uri"]: r["is_current"] for r in store.query("SELECT uri,is_current FROM sources WHERE kind='code'")}
+    current = {r["uri"]: r["is_current"] for r in store.find("sources", {"kind": "code"}, columns=["uri", "is_current"])}
     assert store._count("sources", project["id"]) == sources  # the rows stay as evidence
     assert [uri for uri, is_current in current.items() if is_current and uri.endswith("b.py")] == []
 
@@ -160,7 +160,7 @@ def test_transcripts_and_snapshots_of_a_removed_project_are_not_polled(world):
     assert poll_imports(store)["errors"] == []  # the cursor of its transcript is kept, not read
     ticked = MemoryManager(store).tick()
     assert ticked["projects"] == [] and ticked["errors"] == []
-    assert "last_checked_at" not in store.query("SELECT FROM memory_settings WHERE id=:id", {"id": pid})[0]
+    assert "last_checked_at" not in store.find("memory_settings", {"id": pid})[0]
     store.add_project("app", root)
     assert poll_imports(store)["errors"]  # back: the cursor is read again (its file is not there)
 
@@ -168,8 +168,8 @@ def test_transcripts_and_snapshots_of_a_removed_project_are_not_polled(world):
 def test_no_embedding_job_is_queued_for_a_removed_project(world):
     store, project, root, extra, confirmed = world
     assert schedule_embeddings(store, "test-namespace") > 0
-    for job in store.query("SELECT id FROM jobs WHERE kind='embed'"):
-        store.command("DELETE FROM jobs WHERE id=:id", {"id": job["id"]})
+    for job in store.find("jobs", {"kind": "embed"}, columns=["id"]):
+        store.delete_where("jobs", {"id": job["id"]})
     remove(store, project)
     assert schedule_embeddings(store, "test-namespace") == 0
 
@@ -192,7 +192,7 @@ def test_a_memory_package_of_a_removed_project_is_refused(world, tmp_path):
 def test_the_workspace_and_doctor_list_registered_projects_only(world):
     store, project, root, extra, confirmed = world
     entry = {"client": "claude", "kind": "tool_note", "note": "technical", "accepted_at": "2026-11-22T10:00:00+00:00"}
-    store.command(f"UPDATE projects SET {FIELD}=:entries WHERE id=:id", {"entries": [entry], "id": project["id"]})
+    store.update_where("projects", set_fields={FIELD: [entry]}, where={"id": project["id"]})
     assert [row["project_id"] for row in doctor_view(store)] == [project["id"]]  # the filter, not the data, hides it
     remove(store, project)
     assert doctor_view(store) == []
@@ -211,7 +211,7 @@ def test_sources_waiting_to_be_indexed_are_not_chunked_for_a_removed_project(wor
 def test_a_session_of_a_removed_project_names_the_removal_on_every_call(world):
     store, project, root, extra, confirmed = world
     sessions = SessionManager(store, store.settings)
-    session_id = store.query("SELECT id FROM sessions WHERE project_id=:p LIMIT 1", {"p": project["id"]})[0]["id"]
+    session_id = store.find("sessions", {"project_id": project["id"]}, columns=["id"], limit=1)[0]["id"]
     remove(store, project)
     for call in (lambda: sessions.resume_context(session_id), lambda: sessions.ack(session_id, "x", "y", {})):
         with pytest.raises(ValueError, match=r"^Unknown project: .*was removed from the registry"):
@@ -285,7 +285,7 @@ def test_cli_backup_and_restore_round_trip_with_the_project_removed_and_after_it
     from cairnmind.terminal import person_proof
     store, project, root, extra, confirmed = world
     entry = {"client": "claude", "kind": "tool_note", "note": "technical", "accepted_at": "2026-11-22T10:00:00+00:00"}
-    store.command(f"UPDATE projects SET {FIELD}=:entries WHERE id=:id", {"entries": [entry], "id": project["id"]})
+    store.update_where("projects", set_fields={FIELD: [entry]}, where={"id": project["id"]})
     other = tmp_path / "other"
     other.mkdir()
     kept = store.add_project("other", other)
@@ -317,7 +317,7 @@ def test_cli_backup_and_restore_round_trip_with_the_project_removed_and_after_it
     assert json.loads(invoke("restore", backup).stdout)["person_confirmations"] == "kept"
     final = Store(store.data_dir)
     assert {p["id"] for p in final.list_projects()} == {project["id"], kept["id"]} and removal.removed_rows(final) == []
-    assert final.query("SELECT status FROM records WHERE id=:id", {"id": confirmed["id"]})[0]["status"] == "confirmed"
+    assert final.find("records", {"id": confirmed["id"]}, columns=["status"])[0]["status"] == "confirmed"
 
 
 def test_the_memory_of_another_project_in_the_store_is_untouched_by_a_removal(world, monkeypatch, tmp_path):
@@ -336,7 +336,7 @@ def test_the_memory_of_another_project_in_the_store_is_untouched_by_a_removal(wo
     subprocess.run(["git", "-C", str(other), "config", "user.name", "t"], check=True)
     oid = store.add_project("other", other)["id"]
     index_project(store, oid)
-    source = store.query("SELECT id FROM sources WHERE project_id=:p LIMIT 1", {"p": oid})[0]["id"]
+    source = store.find("sources", {"project_id": oid}, columns=["id"], limit=1)[0]["id"]
     record = store.remember(oid, {"kind": "decision", "key": "o", "content": "Use Z."}, [source])
     from cairnmind.terminal.inspector import Inspector
     Inspector(store).review(oid, record["id"], "confirm", record["version"])

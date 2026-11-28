@@ -16,7 +16,6 @@ class AskBody(BaseModel):
     log: bool | None = None
     # Classes a hosted built-in run must not receive (#183); they can only shrink what the answer reads.
     held_classes: list[Literal["project", "conversation", "third_party"]] | None = None
-    verifier: Literal["llm", "nli"] = "llm"
 
 
 class RememberBody(BaseModel):

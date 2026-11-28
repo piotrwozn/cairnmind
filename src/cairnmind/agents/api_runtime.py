@@ -17,7 +17,7 @@ from cairnmind.agents.client_runtime import _ID, LIVE, NativeRuntime, _atomic
 from cairnmind.config import ENV_PREFIXES, Settings, tls_verify
 from cairnmind.mcp.mcp_servers import MAX_SERVERS
 from cairnmind.pal.path_spelling import lies_in
-from cairnmind.pal.private_files import ensure_private_dir, is_private_stat, open_no_follow
+from cairnmind.pal.private_files import ensure_private_dir, is_link, is_private_stat, open_no_follow
 
 AGENT_CLIENTS = {"api", "copilot"}
 NATIVE_CLIENTS = {"codex", "claude"}
@@ -160,17 +160,19 @@ class RuntimeSupervisor(NativeRuntime):
                 if not usable:
                     raise ValueError("credential_missing: configure the profile key")
             if client == "copilot":
-                from cairnmind.agents.copilot_adapter import runtime_status
+                from cairnmind.agents.copilot_adapter import SDK_MISSING, runtime_status
                 status = runtime_status(self.settings)
                 if not status.get("available"):
-                    raise ValueError(str(status.get("code", "copilot_runtime_missing")) + ": prepare the Copilot runtime")
+                    code = str(status.get("code", "copilot_runtime_missing"))
+                    raise ValueError(code + ": " + (SDK_MISSING if code == "copilot_sdk_missing"
+                                                    else "prepare the Copilot runtime"))
             previous = matches[-1] if matches and resume else None
             if resume and (not previous or not previous.get("session_id")):
                 raise ValueError("agent_resume_unavailable: choose a new agent session")
             if previous:
                 from cairnmind.agents.agent_journal import AgentJournal
                 journal = AgentJournal(self.settings, previous["session_id"])
-                if not journal.path.is_file() or journal.path.is_symlink():
+                if not journal.path.is_file() or is_link(journal.path):
                     raise ValueError("agent_resume_unavailable: local journal is missing; start a new session from shared memory")
                 try:
                     journal.events()

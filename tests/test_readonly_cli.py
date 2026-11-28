@@ -9,6 +9,7 @@ import re
 import socket
 
 import pytest
+from conftest import own_package
 
 from cairnmind import cli
 from cairnmind.config import Settings
@@ -71,7 +72,7 @@ def forbid_preparing(monkeypatch):
         pytest.fail("A command that only reads started something or prepared the store")
     monkeypatch.setattr("cairnmind.storage.engine.start_engine", forbidden)
     monkeypatch.setattr("cairnmind.storage.engine.ensure_engine", forbidden)
-    monkeypatch.setattr("subprocess.Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     monkeypatch.setattr(cli, "ensure_service", forbidden)
     monkeypatch.setattr(Store, "__init__", forbidden)
     original = Settings.load

@@ -70,7 +70,7 @@ def test_external_packet_says_unarchived_and_degraded_and_still_needs_an_ack(ses
     status = manager.status(result["session_id"])
     assert status["acknowledged"] is True and status["client"] == "external"
     assert (status["history"], status["evidence"]) == ("unarchived", "degraded")
-    session = store.query("SELECT FROM sessions WHERE id=:id", {"id": result["session_id"]})[0]
+    session = store.find("sessions", {"id": result["session_id"]})[0]
     assert session["native_session_id"] is None and session["transcript_targets"] == []
 
 

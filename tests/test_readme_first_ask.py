@@ -54,7 +54,7 @@ async def test_first_ask_with_models_hands_the_matching_passage_to_the_model_and
 
     model = FakeOllama([answer])
     agent = KnowledgeAgent(store, settings, model)
-    chunk = store.query("SELECT id FROM chunks WHERE project_id=:id", {"id": project["id"]})[0]["id"]
+    chunk = store.find("chunks", {"project_id": project["id"]}, columns=["id"])[0]["id"]
     # One chunk embedded, the other jobs still pending: right after `project add`.
     await agent.retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": chunk}})
     result = await agent.ask(project["id"], QUESTION)

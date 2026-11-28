@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import absolute
 
 from cairnmind.agents import agent_tools
 from cairnmind.agents.agent_journal import AgentJournal
@@ -253,12 +254,13 @@ def test_a_server_in_the_worktree_spelled_with_other_case_is_refused(caseless):
     worktree.mkdir()
     (worktree / "srv.py").write_text("print()\n")
     other = caseless / "WT"
+    ENV = absolute("/usr/bin/env")
 
-    def refused(command="/usr/bin/env", args=()):
+    def refused(command=ENV, args=()):
         return inside_worktree({"id": "x", "command": command, "args": list(args), "env": {}}, worktree)
     assert refused(sys.executable, [str(other / "srv.py")])
     assert refused(str(other / "srv.py"))
-    assert refused("/bin/sh", ["-c", f"cd {other} && ./srv"])
+    assert refused(absolute("/bin/sh"), ["-c", f"cd {other} && ./srv"])
     assert not refused(sys.executable, [str(caseless / "wt-other" / "srv.py")])
 
 
@@ -271,7 +273,7 @@ def test_a_short_alias_of_the_worktree_inside_a_shell_command_is_refused(caseles
         pytest.skip("This directory gives no short 8.3 alias (8.3 names are off on its volume)")
 
     def refused(script):
-        return inside_worktree({"id": "x", "command": "/bin/sh", "args": ["-c", script], "env": {}}, worktree)
+        return inside_worktree({"id": "x", "command": absolute("/bin/sh"), "args": ["-c", script], "env": {}}, worktree)
     for script in (f"cd {alias}&&python3 srv.py", f"cd {alias}||exit", f"python3 {alias}/srv.py|cat",
                    f"x=`ls {alias}`", f"x=$(cat {alias}/srv.py)", f"python3 <{alias}/srv.py", f"'{alias}'/srv.py"):
         assert refused(script), script
@@ -287,7 +289,7 @@ def test_a_directory_that_differs_only_in_case_stays_outside_where_case_counts(t
     (sibling / "srv.py").write_text("print()\n")
     definition = {"id": "x", "command": sys.executable, "args": [str(sibling / "srv.py")], "env": {}}
     assert not inside_worktree(definition, worktree)
-    assert not inside_worktree({**definition, "args": ["-c", f"cd {sibling} && ./srv"], "command": "/bin/sh"}, worktree)
+    assert not inside_worktree({**definition, "args": ["-c", f"cd {sibling} && ./srv"], "command": absolute("/bin/sh")}, worktree)
 
 
 # Memory and indexing exclusions ------------------------------------------------------------------------------
@@ -318,7 +320,7 @@ def test_memory_of_a_nested_project_registered_with_other_case_is_not_code_of_it
     assert nested_reserved(store, root) == tuple(Path("services/alpha") / directory
                                                  for directory in sorted(RESERVED_DIRECTORIES))
     index_project(store, parent["id"])
-    assert {Path(row["uri"]).name for row in store.query("SELECT * FROM sources")} == {"public.py"}
+    assert {Path(row["uri"]).name for row in store.find("sources")} == {"public.py"}
 
 
 def test_a_nested_project_keeps_its_place_where_case_counts(tmp_path):
@@ -358,7 +360,7 @@ def test_a_root_spelled_with_other_case_still_holds_the_data_directory(caseless,
     (data / "config.py").write_text("token = 'private'\n")
     monkeypatch.setattr(store, "data_dir", data)
     index_project(store, project["id"])
-    assert {Path(row["uri"]).name for row in store.query("SELECT * FROM sources")} == {"public.py"}
+    assert {Path(row["uri"]).name for row in store.find("sources")} == {"public.py"}
     spelled = root / "MEM" / "config.py"
     added = store.snapshot(project["id"], str(spelled), "old", kind="document", metadata={"path": str(spelled)})
     with pytest.raises(ValueError, match="excluded"):
@@ -376,7 +378,7 @@ def test_excluded_directories_are_compared_without_case(tmp_path):
         (folder / "config.json").write_text('{"token": "private"}')
     (root / "public.py").write_text("value = 1\n")
     index_project(store, project["id"])
-    assert {row["uri"] for row in store.query("SELECT * FROM sources")} == {str(root / "public.py")}
+    assert {row["uri"] for row in store.find("sources")} == {str(root / "public.py")}
     secret = root / ".SSH" / "config.json"
     added = store.snapshot(project["id"], str(secret), "old", kind="document", metadata={"path": str(secret)})
     with pytest.raises(ValueError, match="excluded"):

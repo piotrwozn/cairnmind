@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+from conftest import plain_words
 from typer.testing import CliRunner
 
 from cairnmind.cli import app
@@ -61,12 +62,10 @@ def workspace(tmp_path):
     index_project(store, pid)
 
     def source(name):
-        return store.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                           {"project": pid, "uri": str(root / name)})[0]["id"]
+        return store.find("sources", {"project_id": pid, "uri": str(root / name), "is_current": True}, columns=["id"])[0]["id"]
 
     def node(kind, label):
-        return store.query("SELECT id FROM nodes WHERE project_id=:project AND kind=:kind AND label=:label",
-                           {"project": pid, "kind": kind, "label": label})[0]["id"]
+        return store.find("nodes", {"project_id": pid, "kind": kind, "label": label}, columns=["id"])[0]["id"]
 
     note = store.snapshot(pid, "chat://session/1", "We agreed that sessions last 30 minutes.", kind="conversation")["id"]
     records = {
@@ -109,8 +108,7 @@ def test_a_changed_function_points_at_the_records_that_name_it_and_not_at_its_ne
 
 def test_a_changed_constant_points_at_the_records_that_name_it_through_its_own_definition(workspace):
     store, pid, root, records = workspace
-    constant = store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='symbol' AND label='SESSION_MINUTES'",
-                           {"project": pid})[0]["id"]
+    constant = store.find("nodes", {"project_id": pid, "kind": "symbol", "label": "SESSION_MINUTES"}, columns=["id"])[0]["id"]
     link(store, pid, records["rule"], constant, records["rule"]["source_ids"][0])
     (root / "src" / "auth.py").write_text(AUTH.replace("= 30", "= 45"))
     report = build_impact(store, pid, "HEAD")
@@ -161,7 +159,7 @@ def test_the_report_is_derived_and_writes_nothing(workspace):
     (root / "src" / "auth.py").write_text(AUTH.replace('":refreshed"', '":renewed"'))
 
     def everything():
-        return {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.query(f"SELECT FROM {name}"))
+        return {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.find(name))
                 for name in ("records", "record_revisions", "sources", "nodes", "edges", "jobs", "projects")}
 
     before = everything()
@@ -199,8 +197,7 @@ def test_text_from_the_repository_cannot_forge_report_lines(workspace):
     git(root, "add", ".")
     git(root, "commit", "-qm", "hostile name")
     index_project(store, pid)
-    node = store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='file' AND label=:label",
-                       {"project": pid, "label": str(root / "src" / hostile)})[0]["id"]
+    node = store.find("nodes", {"project_id": pid, "kind": "file", "label": str(root / "src" / hostile)}, columns=["id"])[0]["id"]
     link(store, pid, records["task"], node, records["task"]["source_ids"][0])
     (root / "src" / hostile).write_text("def refresh_token(token):\n    return None\n")
     text = build_impact(store, pid, "HEAD")["text"]
@@ -218,7 +215,7 @@ def test_the_command_prints_the_report_and_json(workspace, monkeypatch):
     as_json = runner.invoke(app, ["--data-dir", str(store.data_dir), "impact", "impact", "--since", "HEAD", "--json"])
     assert [row["title"] for row in json.loads(as_json.output)["records"]] == ["Sessions last 30 minutes.", "Rotate refresh tokens."]
     missing = runner.invoke(app, ["--data-dir", str(store.data_dir), "impact", "impact"])
-    assert missing.exit_code != 0
+    assert missing.exit_code == 2 and "Missing option" in plain_words(missing.output) and "--since" in plain_words(missing.output)
 
 
 def test_outside_a_git_worktree_the_command_says_so(workspace, tmp_path):
@@ -252,8 +249,7 @@ def test_a_form_feed_above_a_definition_does_not_shift_the_comparison(workspace)
 
 def test_a_renamed_file_still_points_at_the_records_that_name_its_definitions(workspace):
     store, pid, root, records = workspace
-    node = store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='symbol' AND label='charge'",
-                       {"project": pid})[0]["id"]
+    node = store.find("nodes", {"project_id": pid, "kind": "symbol", "label": "charge"}, columns=["id"])[0]["id"]
     link(store, pid, records["revoke"], node, records["revoke"]["source_ids"][0])
     git(root, "mv", "src/billing.py", "src/payments.py")
     report = build_impact(store, pid, "HEAD")
@@ -281,8 +277,7 @@ def test_a_file_git_does_not_track_yet_counts_as_changed(workspace):
     (root / ".gitignore").write_text("ignored.py\n")
     (root / "ignored.py").write_text("IGNORED = 1\n")
     index_project(store, pid)
-    node = store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='symbol' AND label='rotate'",
-                       {"project": pid})[0]["id"]
+    node = store.find("nodes", {"project_id": pid, "kind": "symbol", "label": "rotate"}, columns=["id"])[0]["id"]
     link(store, pid, records["task"], node, records["task"]["source_ids"][0])
     report = build_impact(store, pid, "HEAD")
     assert [entry["path"] for entry in report["changed_files"]] == [".gitignore", "src/tokens.py"]
@@ -293,8 +288,7 @@ def test_a_record_written_from_the_file_as_it_is_now_is_not_listed(workspace):
     store, pid, root, records = workspace
     (root / "docs" / "login.md").write_text("# Login\n\nA session lasts 60 minutes.\n")
     index_project(store, pid)
-    current = store.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                          {"project": pid, "uri": str(root / "docs" / "login.md")})[0]["id"]
+    current = store.find("sources", {"project_id": pid, "uri": str(root / "docs" / "login.md"), "is_current": True}, columns=["id"])[0]["id"]
     store.remember(pid, {"kind": "fact", "key": "sixty", "content": "Sessions last 60 minutes now."}, [current])
     report = build_impact(store, pid, "HEAD")
     # The record that cites the earlier version is listed; the one written from the edited file is not.
@@ -663,7 +657,7 @@ def test_looking_for_mentions_writes_nothing(workspace):
     touch_auth(root)
 
     def everything():
-        rows = {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.query(f"SELECT FROM {name}"))
+        rows = {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.find(name))
                 for name in ("records", "record_revisions", "sources", "nodes", "edges", "jobs", "projects")}
         files = {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*")
                  if path.is_file() and ".git" not in path.relative_to(root).parts}
@@ -739,8 +733,7 @@ def test_a_record_is_linked_through_a_plain_word_only_when_its_evidence_writes_i
     note = records["rule"]["source_ids"][0]
 
     def symbol(label):
-        return store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='symbol' AND label=:label",
-                           {"project": pid, "label": label})[0]["id"]
+        return store.find("nodes", {"project_id": pid, "kind": "symbol", "label": label}, columns=["id"])[0]["id"]
 
     prose = store.remember(pid, {"kind": "constraint", "key": "no-commit", "content": "Do not make a commit.",
                                  "metadata": {"evidence": "Stay on the current branch and keep the status quo."}}, [note])

@@ -12,7 +12,7 @@ import pytest
 from cairnmind.memory.integrations import _transcript_watermark
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip.ingest import import_history
-from cairnmind.storage.sql import insert_document, update_document, utc_now
+from cairnmind.storage.sql import insert_document, utc_now
 from cairnmind.store import Store
 
 NATIVE_ID = "70000000-0000-4000-8000-000000000007"
@@ -61,8 +61,7 @@ def seed_legacy(workspace, tmp_path, *, damage=None, measured=None, unknown=Fals
         stub["error"] = "Transcript EOF is unknown"
     if measured:
         stub.update(measured)
-    store.command("UPDATE sessions SET transcript_targets=:targets WHERE id=:id",
-                  {"targets": [stub], "id": origin["session_id"]})
+    store.update_where("sessions", set_fields={"transcript_targets": [stub]}, where={"id": origin["session_id"]})
 
     first = json.dumps(head or history_event("mode", root)) + "\n"
     remaining = "".join(json.dumps(history_event(kind, root)) + "\n"
@@ -81,29 +80,25 @@ def seed_legacy(workspace, tmp_path, *, damage=None, measured=None, unknown=Fals
              "session_id": NATIVE_ID, "devbrain_session_id": origin["session_id"],
              "transcript_path": str(path), "transcript_watermark": watermark}
     manager.note_event(later, "claude")
-    receipt = store.query("SELECT FROM session_events WHERE id=:id", {"id": later["event_id"]})[0]
+    receipt = store.find("session_events", {"id": later["event_id"]})[0]
     if damage == "no_original_binding":
-        store.command("DELETE FROM session_events WHERE id=:id", {"id": "initial-missing-start"})
+        store.delete_where("session_events", {"id": "initial-missing-start"})
     elif damage == "no_later_capture":
-        store.command("DELETE FROM session_events WHERE id=:id", {"id": later["event_id"]})
+        store.delete_where("session_events", {"id": later["event_id"]})
     elif damage == "wrong_native":
-        store.command("UPDATE session_events SET native_session_id=:native WHERE id=:id",
-                      {"native": str(uuid4()), "id": later["event_id"]})
+        store.update_where("session_events", set_fields={"native_session_id": str(uuid4())}, where={"id": later["event_id"]})
     elif damage == "wrong_project":
         other = tmp_path / "other"
         other.mkdir()
         other_project = store.add_project("other", other)
-        store.command("UPDATE session_events SET project_id=:project WHERE id=:id",
-                      {"project": other_project["id"], "id": later["event_id"]})
+        store.update_where("session_events", set_fields={"project_id": other_project["id"]}, where={"id": later["event_id"]})
     elif damage == "wrong_path":
-        store.command("UPDATE session_events SET transcript_path=:path WHERE id=:id",
-                      {"path": str(tmp_path / "unrelated.jsonl"), "id": later["event_id"]})
+        store.update_where("session_events", set_fields={"transcript_path": str(tmp_path / "unrelated.jsonl")}, where={"id": later["event_id"]})
     elif damage == "wrong_client":
-        store.command("UPDATE session_events SET client='codex' WHERE id=:id", {"id": later["event_id"]})
+        store.update_where("session_events", set_fields={"client": "codex"}, where={"id": later["event_id"]})
     elif damage == "invalid_capture":
         invalid = {**watermark, "size": -1}
-        store.command("UPDATE session_events SET transcript_watermark=:value WHERE id=:id",
-                      {"value": invalid, "id": later["event_id"]})
+        store.update_where("session_events", set_fields={"transcript_watermark": invalid}, where={"id": later["event_id"]})
 
     sid, now = str(uuid4()), utc_now()
     session = {"id": sid, "project_id": project["id"], "client": "claude", "worktree": str(root),
@@ -130,7 +125,7 @@ def seed_legacy(workspace, tmp_path, *, damage=None, measured=None, unknown=Fals
         insert_document(tx, "resume_packets", {"id": packet["id"], "project_id": project["id"], "session_id": sid,
                                        "epoch": 1, "hash": packet["hash"], "payload": packet,
                                        "created_at": packet["created_at"]})
-        update_document(tx, "sessions", {"packet_id": packet["id"]}, "id=:id", {"id": sid})
+        tx.update_where("sessions", set_fields={"packet_id": packet["id"]}, where={"id": sid})
     assert packet["status"] == "partial"
     return {"sid": sid, "origin_sid": origin["session_id"], "path": path, "project": project,
             "stub": stub, "bounded": bounded, "receipt": receipt, "packet": packet}
@@ -138,17 +133,17 @@ def seed_legacy(workspace, tmp_path, *, damage=None, measured=None, unknown=Fals
 
 def assert_old_rows_unchanged(store, table, before):
     for row in before:
-        assert store.query(f"SELECT FROM {table} WHERE id=:id", {"id": row["id"]}) == [row]
+        assert store.find(table, {"id": row["id"]}) == [row]
 
 
 @pytest.mark.parametrize("legacy_marker", [True, False], ids=["legacy-marker", "classified-missing-file"])
 def test_receipt_bound_uncaptured_reservation_recovers_existing_and_future_sessions(workspace, tmp_path, legacy_marker):
     store, project, _, manager = workspace
     old = seed_legacy(workspace, tmp_path, legacy_marker=legacy_marker)
-    packets = store.query("SELECT FROM resume_packets ORDER BY id")
-    events = store.query("SELECT FROM session_events ORDER BY id")
-    sources = store.query("SELECT FROM sources ORDER BY id")
-    cursor = store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(old["path"])})
+    packets = store.find("resume_packets", order_by=("id",))
+    events = store.find("session_events", order_by=("id",))
+    sources = store.find("sources", order_by=("id",))
+    cursor = store.find("import_cursors", {"path": str(old["path"])})
     raw = old["path"].read_bytes()
 
     recovered = manager.resume_context(old["sid"])
@@ -161,19 +156,19 @@ def test_receipt_bound_uncaptured_reservation_recovers_existing_and_future_sessi
     assert audit["resolution_event"]["id"] == "later-successful-stop"
     assert audit["native_session_id"] == NATIVE_ID
     assert audit["project_id"] == project["id"]
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     with pytest.raises(ValueError, match="resume_required"):
         manager.require_ack(old["sid"])
     assert_old_rows_unchanged(store, "resume_packets", packets)
     assert_old_rows_unchanged(store, "session_events", events)
     assert_old_rows_unchanged(store, "sources", sources)
-    assert store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(old["path"])}) == cursor
+    assert store.find("import_cursors", {"path": str(old["path"])}) == cursor
     assert old["path"].read_bytes() == raw
 
     # A Claude reservation must not poison the next consumer, including Codex.
     future = manager.prepare(project["id"], "codex", timeout=0)
     assert future["status"] == "ready", future["unknowns"]
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     assert all(row["status"] == "complete" for row in future["packet"]["archive_watermarks"])
     assert_old_rows_unchanged(store, "resume_packets", packets)
     assert_old_rows_unchanged(store, "session_events", events)
@@ -187,7 +182,7 @@ def test_rewritten_claude_head_with_leaf_only_last_prompt_still_recovers(workspa
     assert recovered["status"] == "ready", recovered["unknowns"]
     future = manager.prepare(project["id"], "codex", timeout=0)
     assert future["status"] == "ready", future["unknowns"]
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 @pytest.mark.parametrize("damage", ["no_original_binding", "no_later_capture", "wrong_native", "wrong_project",
@@ -197,7 +192,7 @@ def test_unproved_or_mismatched_capture_receipts_cannot_clear_an_unknown_horizon
     old = seed_legacy(workspace, tmp_path, damage=damage)
     result = manager.resume_context(old["sid"])
     assert result["status"] == "partial", result
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 @pytest.mark.parametrize("measured", [
@@ -211,43 +206,43 @@ def test_any_previously_observed_bounds_or_proof_are_never_treated_as_a_reservat
     old = seed_legacy(workspace, tmp_path, measured=measured)
     result = manager.resume_context(old["sid"])
     assert result["status"] == "partial", result
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_later_capture_cannot_hide_unknown_raw_records(workspace, tmp_path):
     store, _, _, manager = workspace
     old = seed_legacy(workspace, tmp_path, unknown=True)
-    before = store.query("SELECT FROM sources WHERE kind='transcript_unknown'")
+    before = store.find("sources", {"kind": "transcript_unknown"})
     assert len(before) == 1
     result = manager.resume_context(old["sid"])
     assert result["status"] == "partial"
     assert_old_rows_unchanged(store, "sources", before)
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_capture_resolution_waits_for_real_cursor_progress(workspace, tmp_path):
     store, project, _, manager = workspace
     old = seed_legacy(workspace, tmp_path, lag=True)
-    cursor = store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(old["path"])})[0]
+    cursor = store.find("import_cursors", {"path": str(old["path"])})[0]
     assert cursor["offset"] < old["path"].stat().st_size
     blocked = manager.resume_context(old["sid"])
     assert blocked["status"] == "partial"
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     imported = import_history(store, old["path"], project["id"], "claude")
     assert imported["archived"] == 2 and imported["unknown"] == 0
     recovered = manager.resume_context(old["sid"])
     assert recovered["status"] == "ready", recovered["unknowns"]
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_raw_hash_mismatch_blocks_even_with_matching_native_receipts(workspace, tmp_path):
     store, _, _, manager = workspace
     old = seed_legacy(workspace, tmp_path)
-    row = store.query("SELECT id FROM sources ORDER BY metadata.byte_offset LIMIT 1")[0]
-    store.command("UPDATE sources SET sha256=:digest WHERE id=:id", {"digest": "f" * 64, "id": row["id"]})
+    row = min(store.find("sources", columns=["id", "metadata"]), key=lambda source: (source.get("metadata") or {}).get("byte_offset", -1))
+    store.update_where("sources", set_fields={"sha256": "f" * 64}, where={"id": row["id"]})
     result = manager.resume_context(old["sid"])
     assert result["status"] == "partial"
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_a_known_permission_failure_is_not_treated_as_an_uncreated_transcript(workspace, tmp_path):
@@ -262,11 +257,11 @@ def test_a_known_permission_failure_is_not_treated_as_an_uncreated_transcript(wo
             for target in targets:
                 if target.get("error"):
                     target["error"] = "Transcript cannot be captured: PermissionError"
-            store.command(f"UPDATE sessions SET {field}=:targets WHERE id=:id", {"targets": targets, "id": sid})
+            store.update_where("sessions", set_fields={field: targets}, where={"id": sid})
     result = manager.resume_context(old["sid"])
     assert result["status"] == "partial"
     assert any("PermissionError" in reason for reason in result["unknowns"])
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 @pytest.mark.parametrize("auxiliary,can_recover", [
@@ -281,4 +276,4 @@ def test_reservation_auxiliary_fields_cannot_hide_another_archive_requirement(
     old = seed_legacy(workspace, tmp_path, measured=auxiliary)
     result = manager.resume_context(old["sid"])
     assert result["status"] == ("ready" if can_recover else "partial"), result
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])

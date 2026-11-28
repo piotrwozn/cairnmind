@@ -66,7 +66,7 @@ def counts(f):
 
 
 def record(f, record_id):
-    return f.store.query("SELECT FROM records WHERE id=:id", {"id": record_id})[0]
+    return f.store.find("records", {"id": record_id})[0]
 
 
 def test_the_plan_selects_only_untouched_older_proposals_and_the_dry_run_matches_the_queue(fixture):  # noqa: F811
@@ -82,14 +82,14 @@ def test_the_plan_selects_only_untouched_older_proposals_and_the_dry_run_matches
     shown = plan(f.store, pid, VERSION, VERSION)
     assert [(v["extractor_version"], v["records"], v["sources"]) for v in shown["versions"]] == [(0, 1, 1), (1, 1, 1)]
     assert shown["would_queue"] == [a["id"]] and shown["already_queued"] == []
-    assert f.store.query("SELECT FROM jobs WHERE kind='extract'") == []  # a plan queues nothing
+    assert f.store.find("jobs", {"kind": "extract"}) == []  # a plan queues nothing
     first = queue(f.store, pid, VERSION, VERSION)
     assert first["would_queue"] == shown["would_queue"] and first["queued"] == 1
-    [job] = f.store.query("SELECT FROM jobs WHERE kind='extract'")
+    [job] = f.store.find("jobs", {"kind": "extract"})
     assert job["dedupe_key"] == f"extract:{a['id']}:v{VERSION}"
     again = queue(f.store, pid, VERSION, VERSION)
     assert again["queued"] == 0 and again["already_queued"] == [a["id"]]
-    assert len(f.store.query("SELECT FROM jobs WHERE kind='extract'")) == 1
+    assert len(f.store.find("jobs", {"kind": "extract"})) == 1
 
 
 def test_a_commit_supersedes_the_untouched_older_proposals_and_nothing_else(fixture):  # noqa: F811
@@ -187,8 +187,8 @@ def test_an_old_task_whose_dependency_was_retired_is_still_superseded(fixture): 
 
 
 def stamp_of(f):
-    return f.store.query("SELECT metadata.extractor AS e FROM records WHERE metadata.extractor.version=:v",
-                         {"v": VERSION})[0]["e"]
+    return next(row["metadata"]["extractor"] for row in f.store.find("records", columns=["metadata"])
+                if (row["metadata"].get("extractor") or {}).get("version") == VERSION)
 
 
 def test_a_failed_reextraction_leaves_the_old_proposals_as_they_are(fixture):  # noqa: F811
@@ -198,7 +198,7 @@ def test_a_failed_reextraction_leaves_the_old_proposals_as_they_are(fixture):  #
     queue(f.store, pid, VERSION, VERSION)
     with pytest.raises(ValueError):
         run(f, None, Broken())
-    assert record(f, kept["id"]) == f.store.query("SELECT FROM records WHERE id=:id", {"id": kept["id"]})[0]
+    assert record(f, kept["id"]) == f.store.find("records", {"id": kept["id"]})[0]
     assert record(f, kept["id"])["status"] == "proposed" and record(f, kept["id"])["version"] == 1
     assert record(f, kept["id"])["metadata"].get("extraction_source_id") == a["id"]
     assert len(f.store.record_history(kept["id"])) == 1
@@ -234,13 +234,13 @@ def test_the_command_dry_runs_queues_once_and_refuses_without_models(fixture, tm
     dry = runner.invoke(cli.app, [*base, "--dry-run"])
     assert dry.exit_code == 0, dry.output or repr(dry.exception)
     assert json.loads(dry.stdout)["would_queue"] == [a["id"]]
-    assert f.store.query("SELECT FROM jobs WHERE kind='extract'") == []
+    assert f.store.find("jobs", {"kind": "extract"}) == []
     assert runner.invoke(cli.app, [*base, "--below-version", str(VERSION + 1)]).exit_code == 2
     first = runner.invoke(cli.app, base)
     assert first.exit_code == 0, first.output or repr(first.exception)
     assert json.loads(first.stdout)["queued"] == 1
     assert json.loads(runner.invoke(cli.app, base).stdout)["queued"] == 0
-    assert json_value(f.store.query("SELECT FROM jobs WHERE kind='extract'")[0]["payload"], {})["source_id"] == a["id"]
+    assert json_value(f.store.find("jobs", {"kind": "extract"})[0]["payload"], {})["source_id"] == a["id"]
     (tmp_path / "off").mkdir()
     disabled = _store_choice(tmp_path / "off", "disabled")
     refused = runner.invoke(cli.app, ["--data-dir", str(disabled), "memory", "reextract", "demo"])

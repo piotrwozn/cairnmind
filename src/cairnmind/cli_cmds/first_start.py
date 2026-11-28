@@ -178,6 +178,8 @@ STOP_NOT_RUNNING = "The Cairnmind service at {url} was not running, so nothing w
 STOP_REFUSED = "The Cairnmind service at {url} answered but did not stop; cairnmind status shows its state."
 ENGINE_LEFT_RUNNING = "The database engine is not stopped by this; cairnmind engine stop stops it."
 BROKER_LEFT_RUNNING = "The interface broker is not stopped by this; cairnmind cockpit stop stops it."
+WORKSPACE_RESTARTS_BROKER = ("A workspace of this data directory is open, and it starts the interface broker again "
+                             "within seconds. To keep the broker stopped, stop the workspace first with `{command}`.")
 ENGINE_STOPPED = "The database engine of {data_dir} was stopped; the next command that needs it starts it again."
 ENGINE_STOPPED_CONNECT = ("The engine this data directory started earlier was stopped; this installation only connects "
                           "to its database server, so nothing starts that engine again.")
@@ -238,6 +240,17 @@ DEGRADED_ORIGIN_NOTE = (
 NO_VERBATIM_EVIDENCE = (
     "unknown — no verbatim confirmation in the current project files."
 )
+
+SCIP_STALE = ("{count} file(s) edited since an indexer described them have no SCIP symbols or call edges until an "
+              "indexer runs again: run `cairnmind scip index PROJECT`.")
+SCIP_ENABLE_NOTE = ("Nothing runs yet. An indexer marked may_run_project_build runs the project's own build (build "
+                    "scripts, Gradle, Maven, MSBuild, cargo) in the background, with network access, whenever its files "
+                    "change. Repeat the command with --yes to turn this on for the project; `cairnmind scip disable` "
+                    "turns it off.")
+
+SCIP_IMPORT_NEEDS_TREE = ("An index is imported only with a manifest of the hashes of its files (--manifest PATH; "
+                          "`cairnmind scip manifest INDEX_FILE` makes one) or with your statement that it matches the "
+                          "current tree (--matches-current-tree).")
 
 MESSAGES = {
     WORKSPACE_NEEDS: "Środowisko terminalowe wymaga tmux 3.4 lub nowszego.",
@@ -433,6 +446,9 @@ MESSAGES[OWN_ENGINE_REFUSED] = ("Silnik bazy danych tego katalogu danych pod {ur
                                 "logowaniach ArcadeDB odrzuca każde przez około 30 sekund: poczekaj i uruchom polecenie "
                                 "ponownie. Jeśli dalej odmawia, logowanie z {data_dir}/config.json nie pasuje do tego "
                                 "silnika.")
+MESSAGES[WORKSPACE_RESTARTS_BROKER] = (
+    "Otwarte jest środowisko tego katalogu danych i uruchamia broker interfejsu ponownie w ciągu kilku sekund. Aby "
+    "broker pozostał zatrzymany, najpierw zatrzymaj środowisko poleceniem `{command}`.")
 MESSAGES[READER_ROLE] = "Baza: ta instalacja tylko ją czyta; usługa celowo tu nie działa."
 MESSAGES[JOBS_HELD_STOPPED] = ("Zadania ekstrakcji i osadzania w kolejce: {count}. Wykonuje je usługa Cairnmind, a ona "
                                "nie działa; project add jej nie uruchamia. cairnmind index {project} uruchamia ją "
@@ -464,6 +480,15 @@ MESSAGES[CLONE_SNAPSHOT_FOUND] = ("Wykryto przenośną pamięć projektu w {snap
 MESSAGES[CLONE_SNAPSHOT_NEXT] = ("Dalej: sprawdź ją poleceniem cairnmind memory inspect {snapshot} i zaimportuj przez "
                                  "cairnmind memory import {snapshot} --root {root} --dry-run (albo zarejestruj osobną "
                                  "tożsamość poleceniem cairnmind project add {project} {root}).")
+MESSAGES[SCIP_STALE] = ("{count} plik(ów) edytowanych po opisaniu przez indekser nie ma symboli SCIP ani krawędzi wywołań, "
+                        "dopóki indekser nie ruszy ponownie: uruchom `cairnmind scip index PROJEKT`.")
+MESSAGES[SCIP_ENABLE_NOTE] = ("Nic jeszcze nie działa. Indekser oznaczony may_run_project_build uruchamia w tle budowanie "
+                              "projektu (skrypty budowania, Gradle, Maven, MSBuild, cargo), z dostępem do sieci, "
+                              "przy każdej zmianie jego plików. Powtórz polecenie z --yes, aby włączyć to dla projektu; "
+                              "`cairnmind scip disable` wyłącza.")
+MESSAGES[SCIP_IMPORT_NEEDS_TREE] = ("Indeks importuje się tylko z manifestem skrótów jego plików (--manifest ŚCIEŻKA; "
+                                    "`cairnmind scip manifest PLIK_INDEKSU` go tworzy) albo z Twoim oświadczeniem, że "
+                                    "pasuje do bieżącego drzewa (--matches-current-tree).")
 MESSAGES[CLONE_PUBLISHED_FOUND] = ("Wykryto opublikowaną pamięć zespołu w {published}. Przejrzyj i zaimportuj ją "
                                    "poleceniem cairnmind memory import-published {quoted_published} --project {project} "
                                    "--dry-run.")

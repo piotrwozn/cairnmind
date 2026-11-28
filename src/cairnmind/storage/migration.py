@@ -5,8 +5,13 @@ Implements the 5-step crash-safe migration protocol (ADR-01, ADR-02, ADR-04, ADR
    version, free disk space (`>= 2x` source size), SQLite scale thresholds on reverse migration
    (unless `--force`), and non-empty target protection (unless `--overwrite` or `--target-namespace`).
 2. **Quiesce:** acquires exclusive `migration.lock`, writes `migration-in-progress` marker
-   (causing any running HTTP service to answer 503 `migration_in_progress`), and locks
-   `service.lock` when no service is active.
+   (causing any running HTTP service to answer 503 `migration_in_progress`), and holds
+   `database-writer.lock` until the configuration is saved: every writer of the installation, the
+   service's workers included, waits on it, and one that had the store open before the migration
+   is refused (StoreMoved) when it gets the lock, as the configuration then names another storage.
+   So no row reaches the source after the copy began, and none is written to the old one after.
+   The rows of `devbrain_meta` that belong to the data (the history of forgotten projects, the
+   one-time markers of upgrade steps) are copied and compared too.
 3. **Idempotent batched streaming (`batch_size=1000`):** streams all 28 collections in
    dependency-safe order (`nodes` before `edges`) with durable checkpoints in
    `data_dir/runtime/migration-state.json` supporting `--resume` and `--abort`, optional
@@ -28,8 +33,8 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,12 +45,13 @@ import httpx
 
 from cairnmind.config import Settings, resolved_backend, session_value, sqlite_db_path, tls_verify
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import make_private
+from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import store_writer
 from cairnmind.storage.restore_claims import BackupClaims
+from cairnmind.storage.restore_staged import MARK
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.sqlite_telemetry import DEFAULT_THRESHOLDS, evaluate_sqlite_health
-from cairnmind.storage.storage_backend import ALL_COLLECTIONS
+from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
 
 MIGRATION_LOCK_FILE = "migration.lock"
 log = logging.getLogger(__name__)
@@ -67,7 +73,8 @@ class MigrationError(ValueError):
 
 
 class MigrationRefused(MigrationError):
-    """Preflight or safety gate refused the migration without changing config or source data."""
+    """Preflight or safety gate refused the migration without changing source data (``source_in_use`` comes after
+    the cutover: the configuration is saved and only the cleanup of the old file is left to ``--resume``)."""
 
 
 class MigrationParityError(MigrationError):
@@ -260,6 +267,23 @@ def _sync_writer_meta(source_store: Any, target_store: Any, target_backend: str,
     target_store.backend.upsert_meta_row(writer_row)
 
 
+# The rows of devbrain_meta the target makes for itself or that name the source's own state.
+_META_NOT_CARRIED = frozenset({"schema_version", "lookup_indexes", "writer", MARK})
+
+
+def _carried_meta(store: Any) -> list[dict[str, Any]]:
+    """The rows of devbrain_meta that belong to the data and not to the engine: the history of forgotten projects,
+    the one-time markers of upgrade steps (#496). Sorted by name, in the canonical form the parity pass compares."""
+    from cairnmind.storage.storage_query import db_find
+    rows = [canonical_row(row) for row in db_find(store.client, META_COLLECTION) if row.get("name") not in _META_NOT_CARRIED]
+    return sorted(rows, key=lambda row: str(row.get("name")))
+
+
+def _carry_meta(source_store: Any, target_store: Any) -> None:
+    for row in _carried_meta(source_store):
+        target_store.backend.upsert_meta_row(row)
+
+
 def _verify_verdict_cache(data_dir: Path) -> dict[str, Any]:
     cache_path = data_dir / "verdict_cache.sqlite3"
     if not cache_path.is_file():
@@ -294,11 +318,27 @@ def _archive_sqlite_file(db_path: Path) -> Path | None:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:
                 conn.close()
-        except sqlite3.Error:
-            pass
-    os.replace(db_path, backup)
+        except sqlite3.Error as exc:
+            log.debug("The WAL of the migrated database was not checkpointed: %s", exc)
+    try:
+        os.replace(db_path, backup)
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) != 32:  # only a sharing violation means another process holds the file
+            raise
+        raise MigrationRefused(
+            f"The data are already in the new database, but {db_path.name} is still open in another process, so it "
+            "was not archived and nothing was lost. Close that process (stop the service), then run "
+            "`cairnmind migrate --resume` to finish the cleanup.",
+            code="source_in_use",
+        ) from exc
+    # A checkpoint that failed or was busy leaves commits only in the WAL: it travels with the copy, under its name,
+    # so the copy opens whole (#500).
+    if wal.is_file() and wal.stat().st_size:
+        os.replace(wal, Path(str(backup) + "-wal"))
     wal.unlink(missing_ok=True)
     shm.unlink(missing_ok=True)
+    make_private_best_effort(backup)
+    make_private_best_effort(str(backup) + "-wal")
     return backup
 
 
@@ -320,6 +360,18 @@ def _notify_service_reload(settings: Settings) -> dict[str, Any]:
             return {"reloaded": False, "status_code": resp.status_code}
     except (httpx.HTTPError, ValueError):
         return {"reloaded": False, "reason": "service_not_running"}
+
+
+@contextmanager
+def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
+    """Hold database-writer.lock of the data directory. Both stores of a migration lock that same file on every write
+    of their own (an index, a command), so the target counts it as held by this thread, as the source does."""
+    with source_store.held():
+        target_store._local.lock_held = True
+        try:
+            yield
+        finally:
+            target_store._local.lock_held = False
 
 
 def abort_migration(settings: Settings) -> dict[str, Any]:
@@ -346,6 +398,16 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
 
         if state is not None:
             direction = state.get("direction")
+            if resolved_backend(settings) == ("arcade" if direction == "sqlite_to_arcade" else "sqlite"):
+                # The configuration is saved only after the copy was verified, so a configuration that names the
+                # target means the cutover happened and the process stopped before its cleanup: the target is the
+                # live store, and wiping it as "partial" would leave an empty one (#495). Nothing is removed.
+                raise MigrationRefused(
+                    "The configuration already names the target of this migration: its copy was verified and the "
+                    "cutover happened, so there is no partial target to discard. Nothing was removed. Run "
+                    "`cairnmind migrate --resume` to finish the cleanup.",
+                    code="cutover_done",
+                )
             if direction == "arcade_to_sqlite":
                 target_db = state.get("target_db_path")
                 if target_db and target_db != ":memory:":
@@ -457,6 +519,7 @@ def migrate(
     marker_path = migration_marker_path(data_dir)
     source_store = None
     target_store = None
+    hold = ExitStack()
 
     with lock_path.open("a", encoding="utf-8") as lock:
         try:
@@ -468,6 +531,23 @@ def migrate(
             ) from exc
 
         try:
+            if resume and existing_state is not None and resolved_backend(settings) == target_backend:  # always set on resume
+                # The process stopped after the configuration was saved (verified copy, cutover done) and before the
+                # cleanup: the target is live, so only the cleanup is left (#495).
+                archived = None
+                if target_backend == "arcade":
+                    # The file the configuration named before the cutover (saved in the state), under the writer lock.
+                    with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
+                        lock_exclusive(writers)
+                        archived = _archive_sqlite_file(Path(existing_state.get("source_db_path") or data_dir / "state.db"))
+                migration_state_path(data_dir).unlink(missing_ok=True)
+                marker_path.unlink(missing_ok=True)
+                return {"migrated": True, "migration_id": migration_id, "direction": direction, "resumed_cleanup": True,
+                        "source_backend": source_backend, "target_backend": target_backend,
+                        "collections": len(MIGRATION_COLLECTIONS), "total_rows": existing_state.get("total_rows", 0),
+                        "sha256": existing_state.get("sha256", ""), "person_confirmations": "kept",
+                        "archived_sqlite": str(archived) if archived else None,
+                        "service_reload": _notify_service_reload(settings)}
             # --- Step 1: Preflight ---
             source_db_path = sqlite_db_path(settings) if source_backend == "sqlite" else None
             if source_backend == "sqlite" and (source_db_path is None or not Path(source_db_path).is_file()):
@@ -554,6 +634,10 @@ def migrate(
                 claims = BackupClaims(f"migration:{direction}", at=started_at)
 
             # --- Step 2: Quiesce ---
+            # Every writer of this installation (another command, the service's workers) goes through
+            # database-writer.lock: held from here to the saved configuration, no row can reach the source after
+            # the copy began, whatever the marker below says (#490). Released in `finally`.
+            hold.enter_context(_writers_excluded(source_store, target_store))
             _atomic_write_json(
                 marker_path,
                 {
@@ -574,6 +658,7 @@ def migrate(
                 "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
                 "include_cache": include_cache,
                 "overwrite": overwrite,
+                "source_db_path": str(source_db_path) if source_db_path is not None else None,
                 "source_role": source_role,
                 "person_confirmations": person_policy,
                 "completed_collections": sorted(completed_collections),
@@ -612,6 +697,7 @@ def migrate(
                 _atomic_write_json(migration_state_path(data_dir), state)
 
             _sync_writer_meta(source_store, target_store, target_backend, source_role, me.id)
+            _carry_meta(source_store, target_store)
 
             # --- Step 4: Canonical parity verification (BEFORE cutover!) ---
             # Fresh deterministic BackupClaims instance (same `started_at`) so source parity computes the
@@ -630,6 +716,10 @@ def migrate(
             )
 
             mismatches = []
+            # A row the target made for itself (a one-time marker its own opening wrote) is not a difference.
+            target_meta = {row["name"]: row for row in _carried_meta(target_store)}
+            if any(target_meta.get(row["name"]) != row for row in _carried_meta(source_store)):
+                mismatches.append(f"{META_COLLECTION}: the rows kept beside the collections differ")
             for col in MIGRATION_COLLECTIONS:
                 if src_counts[col] != dst_counts[col] or src_digests[col] != dst_digests[col]:
                     mismatches.append(
@@ -646,6 +736,9 @@ def migrate(
                 )
 
             cache_report = _verify_verdict_cache(data_dir) if include_cache else None
+            # What a resume that finds the configuration already saved reports (#495).
+            state.update(status="verified", sha256=dst_sha, total_rows=sum(dst_counts.values()))
+            _atomic_write_json(migration_state_path(data_dir), state)
 
             # --- Step 5: Atomic cutover & cleanup ---
             # Close ALL SQLite/Arcade handles BEFORE moving files (critical on Windows!).
@@ -672,6 +765,7 @@ def migrate(
             migration_state_path(data_dir).unlink(missing_ok=True)
             marker_path.unlink(missing_ok=True)
 
+            hold.close()  # the service reopens the store on this lock
             service_reload = _notify_service_reload(updated)
 
             result: dict[str, Any] = {
@@ -705,6 +799,7 @@ def migrate(
                 marker_path.unlink(missing_ok=True)
             raise
         finally:
+            hold.close()
             if source_store is not None:
                 try:
                     source_store.close()

@@ -27,8 +27,8 @@ from cairnmind.mcp.mcp_host import INHERITED
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata
 from cairnmind.pal.file_locks import lock_exclusive, unlock
 from cairnmind.pal.path_spelling import lies_in
-from cairnmind.pal.private_files import open_no_follow, write_durable_private
-from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs, terminate_group
+from cairnmind.pal.private_files import is_link, open_no_follow, write_durable_private
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.scip.ingest import _identifier, _now, _source_project, _write_chunks
 from cairnmind.storage.storage_query import db_upsert_document
 from cairnmind.storage.store_writer import require_writer
@@ -91,11 +91,10 @@ def _valid_text(value: Any, *, limit: int = MAX_TEXT) -> bool:
 def _is_absolute_command(command: str) -> bool:
     if ".." in re.split(r"[\\/]", command):
         return False
-    if command.startswith("/"):
-        return not command.startswith("//")
     if sys.platform == "win32":
+        # A path that starts with one slash is relative to the current drive: not an absolute one (#524).
         return bool(re.match(r"^[A-Za-z]:[\\/]", command))
-    return False
+    return command.startswith("/") and not command.startswith("//")
 
 
 def validate_name(name: Any) -> str:
@@ -152,7 +151,7 @@ def _read_registry(data_dir: Path) -> dict[str, dict[str, Any]]:
     path = _registry_path(data_dir)
     if not path.exists():
         return {}
-    if path.is_symlink():
+    if is_link(path):
         raise ValueError("Importer registry cannot be a symbolic link.")
     raw = path.read_text(encoding="utf-8")
     data = json.loads(raw) if raw.strip() else {}
@@ -362,10 +361,10 @@ def execute_converter(entry: dict[str, Any], input_path: Path) -> bytes:
                 stderr=subprocess.PIPE,
                 env=clean_converter_env(),
                 shell=False,
-                **group_popen_kwargs(),
+                **job_popen_kwargs(),
             )
             job = ProcessJob()
-            job.attach(process.pid)
+            job.adopt(process.pid)
         except OSError as exc:
             if job is not None:
                 job.close()

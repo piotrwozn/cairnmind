@@ -17,7 +17,7 @@ from cairnmind.storage.sql import IDENTIFIER, _arcade_ident, json_text, quote_na
 
 FIELD_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 VALID_OPS = frozenset({"=", "!=", "<", "<=", ">", ">=", "in", "not_in", "is_null", "is_not_null", "like"})
-# SQLite builds often cap SQLITE_MAX_VARIABLE_NUMBER at 999 or 32766; switch to TEMP TABLE well below both.
+# SQLite builds often cap SQLITE_MAX_VARIABLE_NUMBER at 999 or 32766; switch to one JSON parameter well below both.
 SQLITE_TEMP_TABLE_THRESHOLD = 400
 
 
@@ -268,23 +268,6 @@ def _sqlite_param_val(value: Any) -> Any:
     return value
 
 
-def populate_sqlite_temp_ids(
-    conn: sqlite3.Connection,
-    values: Sequence[Any],
-    *,
-    slot: int,
-) -> str:
-    """Populate a connection-local TEMP TABLE for large IN/NOT IN filters (> 400 items)."""
-    temp_name = f"_cm_in_{slot}"
-    conn.execute(f'CREATE TEMP TABLE IF NOT EXISTS "{temp_name}" (val TEXT PRIMARY KEY)')
-    conn.execute(f'DELETE FROM "{temp_name}"')
-    conn.executemany(
-        f'INSERT OR IGNORE INTO "{temp_name}"(val) VALUES (?)',
-        [(_sqlite_param_val(v),) for v in values],
-    )
-    return temp_name
-
-
 def sqlite_id_filter_sql(
     conn: sqlite3.Connection,
     expr: str,
@@ -293,7 +276,11 @@ def sqlite_id_filter_sql(
     negated: bool = False,
     slot: int = 0,
 ) -> tuple[str, list[Any]]:
-    """Build an IN / NOT IN SQLite predicate safe for arbitrarily large value lists."""
+    """Build an IN / NOT IN SQLite predicate safe for arbitrarily large value lists.
+
+    Above the threshold the list travels as one JSON parameter read by json_each: a TEMP TABLE would be a write,
+    which a read-only connection (``query_only``) refuses (#493)."""
+    del conn, slot
     items = list(values)
     if not items:
         return ("1=1" if negated else "0=1"), []
@@ -301,8 +288,7 @@ def sqlite_id_filter_sql(
     if len(items) <= SQLITE_TEMP_TABLE_THRESHOLD:
         placeholders = ", ".join("?" for _ in items)
         return f"{expr} {kw} ({placeholders})", [_sqlite_param_val(v) for v in items]
-    temp_name = populate_sqlite_temp_ids(conn, items, slot=slot)
-    return f'{expr} {kw} (SELECT val FROM "{temp_name}")', []
+    return f"{expr} {kw} (SELECT value FROM json_each(?))", [json_text([_sqlite_param_val(v) for v in items])]
 
 
 def compile_sqlite_where(
@@ -585,23 +571,26 @@ def db_count(target: Any, collection: str, where: WhereInput = ()) -> int:
 def db_group_counts(
     target: Any,
     collection: str,
-    group_by: Sequence[str],
+    group_by: Sequence[str | tuple[str, str] | ColumnSpec],
     where: WhereInput = (),
     *,
     count_alias: str = "total",
 ) -> list[dict[str, Any]]:
-    """Aggregate row counts grouped by one or more fields."""
+    """Aggregate row counts grouped by one or more fields; ``(field, alias)`` names the column of a nested field."""
     if callable(getattr(target, "group_counts", None)):
         return target.group_counts(collection, group_by, where, count_alias=count_alias)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "group_counts"):
         return backend.group_counts(collection, group_by, where, count_alias=count_alias, reader=target)
-    fields = [quote_arcade_field(f) for f in group_by]
+    specs = normalize_columns(group_by) or ()
+    fields = [quote_arcade_field(spec.field) for spec in specs]
     where_sql, params = compile_arcade_where(where)
     clause = f" WHERE {where_sql}" if where_sql else ""
     group_expr = ", ".join(fields)
+    named = ", ".join(f"{field} AS {_arcade_ident(spec.alias)}" if spec.alias else field
+                      for field, spec in zip(fields, specs, strict=True))
     sql = (
-        f"SELECT {group_expr}, count(*) AS {quote_name(count_alias)} "
+        f"SELECT {named}, count(*) AS {quote_name(count_alias)} "
         f"FROM {quote_name(collection)}{clause} GROUP BY {group_expr}"
     )
     return list(target.query(sql, params))

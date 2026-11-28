@@ -16,6 +16,7 @@ from cairnmind.config import Settings
 from cairnmind.scip import ingest
 from cairnmind.scip.ingest import forget_index_signature
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import is_in, like
 from cairnmind.store import Store
 
 
@@ -100,9 +101,9 @@ def test_an_answer_asked_with_log_is_kept_with_its_evidence_and_never_becomes_ev
     assert_private(answer_log.log_path(settings, pid))
     assert_private(answer_log.log_path(settings, pid).parent, directory=True)
     # A stored answer never becomes evidence: no source, chunk or embedding holds it.
-    assert not store.query("SELECT id FROM sources WHERE kind IN ['agent_answer','generated_answer']")
-    assert not store.query("SELECT id FROM sources WHERE content LIKE :text", {"text": "%handles login%"})
-    assert not store.query("SELECT id FROM chunks WHERE text LIKE :text", {"text": "%handles login%"})
+    assert not store.find("sources", is_in("kind", ["agent_answer", "generated_answer"]), columns=["id"])
+    assert not store.find("sources", like("content", "%handles login%"), columns=["id"])
+    assert not store.find("chunks", like("text", "%handles login%"), columns=["id"])
 
 
 def test_the_answer_log_setting_logs_every_answer_unless_a_request_says_no(workspace):

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import plain_words
+from conftest import own_module, own_package, plain_words
 from test_first_start_round2 import healthy
 from typer.testing import CliRunner
 
@@ -88,7 +88,7 @@ def test_the_installer_shows_one_line_for_a_good_install_and_uvs_own_output_for_
     def install(uv_body):
         stand_in(bin_dir / "uv", uv_body)
         # end_upgrade is defined earlier in the script; its EXIT trap calls it (#319).
-        prelude = (f'set -euo pipefail\npackage_dir=/p\nconstraints_file="{tmp_path}/constraints"\n: >"$constraints_file"\n'
+        prelude = (f'set -euo pipefail\npackage_dir=/p\npackage_spec=/p\nconstraints_file="{tmp_path}/constraints"\n: >"$constraints_file"\n'
                    'end_upgrade() { :; }\n')
         return subprocess.run([BASH, "-c", prelude + block + '\necho continued'],
                               env={"PATH": str(bin_dir), "TMPDIR": str(tmp_path)}, capture_output=True, text=True,
@@ -223,11 +223,11 @@ def test_project_help_describes_add_and_list(run):
 
 def test_the_workspace_refusal_names_run_only_with_a_coding_assistant(monkeypatch):
     found = {"available": False, "code": "tmux_missing"}
-    monkeypatch.setattr(first_start.shutil, "which", lambda name, *a, **k: None)
+    own_module(monkeypatch, first_start, "shutil", which=lambda name, *a, **k: None)
     without = first_start.workspace_refusal(found)
     assert without.endswith(first_start.WITHOUT_WORKSPACE_NO_CLIENT) and "cairnmind run" not in without
     for installed in ("codex", "claude"):
-        monkeypatch.setattr(first_start.shutil, "which", lambda name, installed=installed, **k: "/bin/x" if name == installed else None)
+        own_module(monkeypatch, first_start, "shutil", which=lambda name, installed=installed, **k: "/bin/x" if name == installed else None)
         assert first_start.workspace_refusal(found).endswith(first_start.WITHOUT_WORKSPACE)
     assert first_start.MESSAGES[first_start.WITHOUT_WORKSPACE_NO_CLIENT] != first_start.WITHOUT_WORKSPACE_NO_CLIENT
 
@@ -244,7 +244,7 @@ def answer(*matches):
 
 
 def test_ask_without_models_names_a_stored_finding_drops_the_lone_heading_and_ends_with_a_next_step(monkeypatch, run):
-    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)  # no coding assistant installed
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name, *a, **k: None)  # no coding assistant installed
     shown = ask_summary(answer(MATCH), str)
     lines = shown.splitlines()
     assert '- stored finding (unconfirmed): "Accounts lock after five failed logins."' in lines
@@ -253,7 +253,7 @@ def test_ask_without_models_names_a_stored_finding_drops_the_lone_heading_and_en
     pl = ask_summary(answer(MATCH), lambda text: tr(text, "pl"))
     assert "zapisane ustalenie (niepotwierdzone)" in pl and pl.splitlines()[-1] == tr(first_start.ASK_NEXT, "pl")
     # With an assistant installed, installing one is not the next step: the models are.
-    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: "/bin/x" if name == "claude" else None)
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name, *a, **k: "/bin/x" if name == "claude" else None)
     installed = ask_summary(answer(MATCH), str)
     assert installed.splitlines()[-1] == first_start.GET_MODELS and first_start.ASK_NEXT not in installed
     # A file match keeps its address; the JSON in a pipe is the answer as it was, byte for byte (status unavailable).

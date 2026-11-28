@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pathspec
 
+from cairnmind.pal.private_files import is_link
+
 CAIRNMINDIGNORE = ".cairnmindignore"
 GITIGNORE = ".gitignore"
 BINARY_PROBE_BYTES = 8192
@@ -81,7 +83,7 @@ def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = T
 
 def load_spec_file(path: Path) -> pathspec.GitIgnoreSpec | None:
     """Load one ignore file without following symlinks."""
-    if path.is_symlink() or not path.is_file():
+    if is_link(path) or not path.is_file():
         return None
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -102,13 +104,13 @@ class IgnoreMatcher:
     def _collect_specs(self, filename: str) -> dict[Path, pathspec.GitIgnoreSpec]:
         specs: dict[Path, pathspec.GitIgnoreSpec] = {}
         root_file = self.root / filename
-        if root_file.is_file() and not root_file.is_symlink():
+        if root_file.is_file() and not is_link(root_file):
             spec = load_spec_file(root_file)
             if spec is not None:
                 specs[self.root] = spec
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
             folder = Path(dirpath)
-            dirs[:] = [d for d in dirs if d != ".git" and not (folder / d).is_symlink()]
+            dirs[:] = [d for d in dirs if d != ".git" and not is_link(folder / d)]
             if folder == self.root:
                 continue
             if filename in names:

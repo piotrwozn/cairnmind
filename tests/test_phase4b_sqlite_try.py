@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -261,6 +262,26 @@ def test_try_sandbox_runs_in_readonly_cwd_and_cleans_up(tmp_path: Path, monkeypa
             readonly_cwd.chmod(0o755)
 
 
+def test_try_sandbox_prints_a_quote_only_if_it_stands_in_the_file(tmp_path: Path, monkeypatch):
+    sample = try_demo.locate_sample_project()
+
+    def step1(project: Path):
+        monkeypatch.setattr(try_demo, "locate_sample_project", lambda: project)
+        lines: list[str] = []
+        result = try_demo.run_try_sandbox(interactive=True, echo=lines.append, prompt=lambda _msg: "q")
+        return result["steps"][0]["grounded_quote"], lines
+
+    quote, lines = step1(sample)
+    assert quote and quote in (sample / "trail_notes" / "store.py").read_text(encoding="utf-8")
+    assert any(f"`{quote}`" in line for line in lines)
+    changed = tmp_path / "sample"
+    shutil.copytree(sample, changed, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    store_py = changed / "trail_notes" / "store.py"
+    store_py.write_text(store_py.read_text(encoding="utf-8").replace("setdefault", "get"), encoding="utf-8")
+    quote, lines = step1(changed)
+    assert quote == "" and any("no verbatim quote was found" in line for line in lines)
+
+
 def test_try_cli_command_json_output(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
@@ -280,7 +301,8 @@ def test_pyproject_optional_extras_and_sample_project_bundling():
     extras = doc["project"]["optional-dependencies"]
     assert not any(dep.startswith("github-copilot-sdk") for dep in base_deps)
     assert not any(dep.startswith("onnxruntime") for dep in base_deps)
+    assert "onnxruntime" not in json.dumps(extras)  # the NLI tier and its extra are gone (#534)
     assert any(dep.startswith("textual") for dep in base_deps)
-    assert "copilot" in extras and "nli" in extras and "all" in extras
+    assert "copilot" in extras and "all" in extras and "nli" not in extras
     force_include = doc["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
     assert force_include.get("examples/sample-project") == "cairnmind/sample_project"

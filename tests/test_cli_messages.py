@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 import typer
-from conftest import own_time, plain_words
+from conftest import own_package, own_time, plain_words
 from typer.testing import CliRunner
 
 from cairnmind import __version__, cli
@@ -51,7 +51,9 @@ def second_installation(tmp_path: Path, first: Store) -> Path:
     """Another installation whose configuration names the first one's database: it reads, never writes."""
     data_dir = tmp_path / "reader"
     data_dir.mkdir(mode=0o700)
-    (data_dir / "config.json").write_text(json.dumps({"arcade_database": first.settings.arcade_database}))
+    config = ({"storage_backend": "sqlite", "db_path": str(first.backend.db_path)} if first.backend.backend_kind == "sqlite"
+              else {"arcade_database": first.settings.arcade_database})
+    (data_dir / "config.json").write_text(json.dumps(config))
     Settings.load(data_dir, create=True)  # its own token, as `cairnmind init` gives it
     return data_dir
 
@@ -91,7 +93,7 @@ class StoppedService:
 def test_a_service_that_stops_at_start_is_a_refusal_without_the_services_own_prefix(tmp_path, monkeypatch):
     Settings.load(tmp_path / "memory", create=True)
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", StoppedService)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=StoppedService)
     said = no_usage_frame(runner.invoke(cli.app, ["--data-dir", str(tmp_path / "memory"), "index", "demo"]))
     assert said == ("Error: The service stopped at start: This installation only reads this store; "
                     "abc12345 writes it.")
@@ -103,7 +105,7 @@ def test_a_service_that_stops_at_start_is_a_refusal_without_the_services_own_pre
 def test_a_service_that_never_answers_is_a_refusal(tmp_path, monkeypatch):
     Settings.load(tmp_path / "memory", create=True)
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(poll=lambda: None))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(poll=lambda: None))
     own_time(monkeypatch, cli, sleep=lambda seconds: None)
     said = no_usage_frame(runner.invoke(cli.app, ["--data-dir", str(tmp_path / "memory"), "index", "demo"]))
     assert "The service did not start" in said and "may be in use" in said
@@ -173,7 +175,7 @@ def test_retry_jobs_says_what_it_retried(reader, tmp_path, monkeypatch, capsys):
     # On the reader the notice says why, and the store refuses the write: said once, nothing retried.
     code, shown = entry(monkeypatch, capsys, "--data-dir", str(data_dir), "retry-jobs")
     assert code == 1 and shown.out == "" and len(shown.err.strip().splitlines()) == 1, shown.err
-    assert first.query("SELECT state FROM jobs WHERE id=:id", {"id": job["id"]})[0]["state"] == "failed"
+    assert first.find("jobs", {"id": job["id"]}, columns=["state"])[0]["state"] == "failed"
     code, shown = entry(monkeypatch, capsys, "--data-dir", str(first.data_dir), "retry-jobs")
     assert json.loads(shown.out) == {"retried": True, "count": 1, "job_ids": [job["id"]]}
 

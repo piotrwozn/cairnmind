@@ -4,10 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from pathlib import Path
 import socket
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
@@ -15,8 +15,6 @@ if str(ROOT / "src") not in sys.path:
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
 
-from cairnmind.config import Settings  # noqa: E402
-from cairnmind.storage.engine import ensure_engine, install_engine, stop_engine  # noqa: E402
 from contract_store_fixture import (  # noqa: E402
     build_contract_environment,
     capture_cli_json_contracts,
@@ -24,6 +22,9 @@ from contract_store_fixture import (  # noqa: E402
     normalize_contract_payload,
     run_contract_service,
 )
+
+from cairnmind.config import Settings  # noqa: E402
+from cairnmind.storage.engine import ensure_engine, install_engine, stop_engine  # noqa: E402
 
 
 def _free_port() -> int:

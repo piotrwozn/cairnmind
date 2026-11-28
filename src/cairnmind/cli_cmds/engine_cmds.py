@@ -176,7 +176,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             yes: Annotated[bool, typer.Option("--yes", help="Delete without asking again.")] = False):
         """Delete old safety backups (before-schema-*, before-restore-*), keeping the newest K of each kind.
 
-        Shows what it would delete and asks first. Only a person in their own terminal can run it; scheduled backups and backups you named are never touched. Starts no engine (#190): a before-restore-* copy is deleted only while the engine answers (`cairnmind engine start`), because the mark of an unfinished restore is read from it (#362).
+        Shows what it would delete and asks first. Only a person in their own terminal can run it; scheduled backups and backups you named are never touched. Starts no engine (#190): a before-restore-* copy is deleted only while the store can be read (on ArcadeDB the engine must answer: `cairnmind engine start`; a SQLite file is read as it is), because the mark of an unfinished restore is read from it (#362).
         """
         from cairnmind.memory.confirmation import person_at_terminal
         from cairnmind.storage.store_prune import delete_backups, prune_plan
@@ -190,10 +190,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
             # A copy that the mark of an unfinished restore names is the only way back, however old it is (#362).
             # shortcut: no writer lock, so with --keep 0 a restore that has just written its copy but not yet its mark can
             # lose it here (it then fails closed as NO_UNDO); take database-writer.lock here if that ever matters.
+            from cairnmind.config import resolved_backend
             from cairnmind.pal.terminal_safe import safe_text
             from cairnmind.storage.store_prune import (
                 KEPT_FOR_A_RESTORE,
                 KEPT_FOR_AN_UNKNOWN_MARK,
+                KEPT_FOR_AN_UNREADABLE_FILE,
                 keep_what_a_restore_names,
                 named_by_a_restore,
             )
@@ -201,7 +203,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
             named = named_by_a_restore(ctx.obj)
             plan, held = keep_what_a_restore_names(plan, named)
             if held:
-                text = KEPT_FOR_AN_UNKNOWN_MARK if isinstance(named, str) else KEPT_FOR_A_RESTORE
+                unknown = KEPT_FOR_AN_UNREADABLE_FILE if resolved_backend(ctx.obj) == "sqlite" else KEPT_FOR_AN_UNKNOWN_MARK
+                text = unknown if isinstance(named, str) else KEPT_FOR_A_RESTORE
                 values = {"names": ", ".join(safe_text(name) for name in held), "reason": safe_text(str(named))}
                 said = {"kept_for_an_unfinished_restore": held, "note": tr(text, "en", **values),
                         "note_pl": tr(text, "pl", **values)}

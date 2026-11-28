@@ -119,11 +119,91 @@ def register(apps: dict[str, typer.Typer]) -> None:
             ),
         ],
         root: Annotated[Path | None, typer.Option("--root", help="Registered project folder the SCIP paths are relative to.")] = None,
+        manifest: Annotated[
+            Path | None,
+            typer.Option(
+                "--manifest", exists=True, dir_okay=False, readable=True,
+                help="JSON list of {path, sha256} for every file the index was built from (`cairnmind scip manifest` "
+                     "makes it). A document whose file differs, is absent or is not named is left out and listed.",
+            ),
+        ] = None,
+        matches_current_tree: Annotated[
+            bool,
+            typer.Option("--matches-current-tree", help="State that this index was built from the files as they are now "
+                                                        "(recorded in the result). Needed when there is no --manifest."),
+        ] = False,
     ):
-        """Import an externally generated index.scip into a project's ArcadeDB code graph."""
-        from cairnmind.scip.scip_ingest import apply_scip_index
+        """Import an externally generated index.scip into a project's ArcadeDB code graph; needs --manifest or --matches-current-tree."""
+        from cairnmind.cli_cmds.first_start import SCIP_IMPORT_NEEDS_TREE
+        from cairnmind.scip.scip_ingest import apply_scip_index, read_manifest
+        if manifest is None and not matches_current_tree:
+            _io.refuse(SCIP_IMPORT_NEEDS_TREE)
         store = _io.store_for(ctx.obj)
         proj = _io.resolve_project(store, project)
         target_root = root if root is not None else Path(proj["root"])
-        result = apply_scip_index(store, proj["id"], target_root, index_file.expanduser().resolve())
-        _io.output(result)
+        try:
+            hashes = read_manifest(manifest, target_root) if manifest is not None else None
+        except (OSError, ValueError) as exc:
+            _io.refuse(f"The manifest is refused: {exc}")
+        result = apply_scip_index(store, proj["id"], target_root, index_file.expanduser().resolve(),
+                                  content_hashes=hashes, stated_by_person=hashes is None)
+        _io.output({**result, "tree_match": "manifest"} if hashes is not None else result)  # the maker's claim, not our hashes
+
+    @scip_app.command("manifest")
+    def scip_manifest_cmd(
+        index_file: Annotated[
+            Path,
+            typer.Argument(metavar="INDEX_FILE", exists=True, dir_okay=False, readable=True,
+                           help="The binary SCIP index (index.scip) just made from the files in --root."),
+        ],
+        root: Annotated[Path | None, typer.Option("--root", help="The folder the index was built from; default: here.")] = None,
+    ):
+        """Write INDEX_FILE.manifest.json beside the index: the SHA-256 of each file it names, for `scip import --manifest`. Run it right after the indexer."""
+        from cairnmind.scip.scip_ingest import write_manifest
+        try:
+            written, count = write_manifest(index_file.expanduser().resolve(), root if root is not None else Path.cwd())
+        except (OSError, ValueError) as exc:
+            _io.refuse(f"The manifest cannot be made: {exc}")
+        _io.output({"manifest": str(written), "documents": count})
+
+    @scip_app.command("enable")
+    @initialized
+    def scip_enable_cmd(
+        ctx: typer.Context,
+        project: ProjectArg,
+        yes: Annotated[bool, typer.Option("--yes", help="Turn it on for the project; without it nothing changes.")] = False,
+    ):
+        """Say which indexers would run in the background for a project, from where, and that they may run its build; with --yes turn that on and install the pinned ones."""
+        from cairnmind.cli_cmds.first_start import SCIP_ENABLE_NOTE
+        from cairnmind.scip import scip_consent
+        from cairnmind.scip.scip_manager import ScipError, ensure_indexer
+        from cairnmind.scip.scip_registry import detect_project_languages, indexers_for_languages
+
+        proj = _io.resolve_project(_io.store_for_read(ctx.obj), project)
+        indexer_ids = indexers_for_languages([item["language"] for item in detect_project_languages(Path(proj["root"]))])
+        plan = [scip_consent.describe(indexer_id) for indexer_id in indexer_ids]
+        if not yes or not indexer_ids:
+            _io.output({"project": proj["name"], "enabled": False, "indexers": plan, "note": SCIP_ENABLE_NOTE})
+            return
+        installed = {}
+        for indexer_id in indexer_ids:
+            try:
+                installed[indexer_id] = ensure_indexer(ctx.obj, indexer_id, allow_download=True).to_dict()
+            except (ScipError, ValueError, OSError) as exc:
+                installed[indexer_id] = {"indexer_id": indexer_id, "status": "install_failed", "error": str(exc)}
+        failed = any(item.get("status") == "install_failed" for item in installed.values())
+        if not failed:  # a failed install records no consent: the output, the file and the exit code agree
+            scip_consent.set_allowed(ctx.obj, proj["id"], indexer_ids)
+        _io.output({"project": proj["name"], "enabled": not failed, "indexers": plan, "installed": installed})
+        if failed:
+            raise typer.Exit(1)
+
+    @scip_app.command("disable")
+    @initialized
+    def scip_disable_cmd(ctx: typer.Context, project: ProjectArg):
+        """Turn off background SCIP indexing for a project."""
+        from cairnmind.scip import scip_consent
+
+        proj = _io.resolve_project(_io.store_for_read(ctx.obj), project)
+        scip_consent.set_allowed(ctx.obj, proj["id"], [])
+        _io.output({"project": proj["name"], "enabled": False})

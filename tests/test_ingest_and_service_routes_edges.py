@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 from fastapi.testclient import TestClient
 
 from cairnmind import service
@@ -23,7 +24,8 @@ def test_ingest_helpers_reparse_and_import_edges(tmp_path, monkeypatch):
     assert ingest._metadata("{bad") == {}
 
     # _git handles OSError cleanly
-    monkeypatch.setattr(ingest.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no git")))
+    own_module(monkeypatch, "cairnmind.scip.ingest_walk", "subprocess",
+               run=lambda *a, **k: (_ for _ in ()).throw(OSError("no git")))
     assert ingest._git(tmp_path, "status") == ""
     monkeypatch.undo()
 

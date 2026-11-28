@@ -22,6 +22,7 @@ from cairnmind.memory.record_kinds import AcceptanceRefused, act_as_person, set_
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip import ingest
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import eq, like
 from cairnmind.store import Store
 
 SESSION_ID = "60000000-0000-4000-8000-000000000006"
@@ -153,8 +154,7 @@ def test_after_a_person_accepts_the_kind_this_project_is_ready_and_another_is_no
 
 
 def person_notes(fixture):
-    return fixture.store.query("SELECT count(*) AS n FROM sources WHERE project_id=:project AND uri LIKE 'person://%'",
-                               {"project": fixture.pid})[0]["n"]
+    return fixture.store.count("sources", [eq("project_id", fixture.pid), like("uri", "person://%")])
 
 
 def test_accepting_a_kind_that_is_already_accepted_writes_no_audit_note(fixture):
@@ -221,11 +221,11 @@ def test_a_record_that_is_not_an_object_or_names_another_session_still_blocks(fi
     ingest.import_history(fixture.store, path, fixture.pid, "claude")
     if line.startswith("{"):
         # The record names another session than the transcript's: stored under the transcript's.
-        rows = fixture.store.query("SELECT id,metadata FROM sources WHERE metadata.import_path=:path "
-                                   "AND metadata.byte_offset>0 ORDER BY metadata.byte_offset", {"path": str(path)})
+        rows = sorted((row for row in fixture.store.find("sources", columns=["id", "metadata"])
+                       if row["metadata"].get("import_path") == str(path) and row["metadata"].get("byte_offset", 0) > 0),
+                      key=lambda row: row["metadata"]["byte_offset"])
         metadata = {**rows[-1]["metadata"], "session_id": SESSION_ID}
-        fixture.store.command("UPDATE sources SET metadata=:value WHERE id=:id",
-                              {"value": metadata, "id": rows[-1]["id"]})
+        fixture.store.update_where("sources", set_fields={"metadata": metadata}, where={"id": rows[-1]["id"]})
     fixture.accept()
     result = fixture.prepare(fixture.pid)
     assert result["status"] == "partial"
@@ -236,9 +236,9 @@ def test_a_transcript_that_fails_its_integrity_checks_is_refused_after_an_accept
     # The accepted record's stored hash no longer matches the transcript's bytes.
     path = fixture.transcript(fixture.pid, MODE, FUTURE)
     fixture.accept()
-    source = fixture.store.query("SELECT id FROM sources WHERE metadata.import_path=:path AND kind='transcript_unknown'",
-                                 {"path": str(path)})[0]
-    fixture.store.command("UPDATE sources SET sha256=:value WHERE id=:id", {"value": "f" * 64, "id": source["id"]})
+    source = next(row for row in fixture.store.find("sources", {"kind": "transcript_unknown"}, columns=["id", "metadata"])
+                  if row["metadata"].get("import_path") == str(path))
+    fixture.store.update_where("sources", set_fields={"sha256": "f" * 64}, where={"id": source["id"]})
     result = fixture.prepare(fixture.pid)
     assert result["status"] == "partial"
     assert any("Missing durable source at transcript byte" in value for value in result["unknowns"])

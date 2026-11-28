@@ -42,12 +42,6 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
           'Tracks source lines across refactors using Git diffs, AST symbol context, SHA-256 validation, and CAS audit logs, plus opt-in @decision code-comment ADRs.',
         command: 'cairnmind memory heal-audit my-app --json',
       },
-      {
-        name: 'Optional NLI / VCR verification cascade (Preview)',
-        detail:
-          'Optional cairnmind[nli] ONNX verifier layer with verdict caching for local entailment diagnostics alongside the standard support gate.',
-        command: 'cairnmind ask my-app "…" --verifier-mode nli',
-      },
     ],
     docHref: '/docs/contracts/',
     docLabel: 'Read implementation contracts',

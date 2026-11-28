@@ -15,7 +15,7 @@ from cairnmind.scip.ingest import index_project
 from cairnmind.store import Store
 
 
-def test_windows_path_shapes_register_index_and_search(arcade_test_engine, tmp_path):
+def test_windows_path_shapes_register_index_and_search(tmp_path):
     """Register, index, and retrieve from drive-letter, space+Polish, and long (>260 char) paths (#444)."""
     settings = Settings.load(tmp_path / "data", create=True)
     store = Store(settings.data_dir, settings=settings)
@@ -30,7 +30,7 @@ def test_windows_path_shapes_register_index_and_search(arcade_test_engine, tmp_p
     )
     project = store.add_project("projekt-zażółć", polish_dir)
     index_project(store, project["id"])
-    sources = store.query("SELECT uri FROM sources WHERE project_id=:p", {"p": project["id"]})
+    sources = store.find("sources", {"project_id": project["id"]}, columns=["uri"])
     assert any("uwierzytelnianie.py" in (row.get("uri") or "") for row in sources)
 
     retriever = Retriever(store, settings)
@@ -59,7 +59,7 @@ def test_windows_path_shapes_register_index_and_search(arcade_test_engine, tmp_p
             raise
     long_project = store.add_project("long-path-project", long_dir)
     index_project(store, long_project["id"])
-    long_sources = store.query("SELECT uri FROM sources WHERE project_id=:p", {"p": long_project["id"]})
+    long_sources = store.find("sources", {"project_id": long_project["id"]}, columns=["uri"])
     assert any("deep_module.py" in (row.get("uri") or "") for row in long_sources)
 
 

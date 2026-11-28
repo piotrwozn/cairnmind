@@ -27,6 +27,7 @@ from cairnmind.memory.brief import _line, _title
 from cairnmind.memory.plans import PlanManager, _digest
 from cairnmind.memory.scope import drift_warning, scope_drift
 from cairnmind.memory.verification import _PROFILE_PATHS, _root, criteria_status, load_profiles
+from cairnmind.pal.private_files import is_link
 from cairnmind.storage.sql import PROFILE_NAME
 from cairnmind.storage.storage_query import db_find_one
 from cairnmind.store import valid_argv
@@ -208,7 +209,7 @@ def write_contract(store, project_id, code, plan_id=None, worktree=None):
                          "look at the diff again")
     path, root = Path(contract["profile_file"]), Path(contract["worktree"])
     folder = path.parent
-    if folder.is_symlink() or path.is_symlink() or (folder.exists() and not folder.is_dir()) \
+    if is_link(folder) or is_link(path) or (folder.exists() and not folder.is_dir()) \
             or not folder.resolve().is_relative_to(root):
         raise ValueError("Check profile configuration must be a regular file in a directory inside its worktree")
     folder.mkdir(exist_ok=True)

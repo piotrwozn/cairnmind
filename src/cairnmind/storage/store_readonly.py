@@ -56,8 +56,9 @@ class ReadOnlyClient:
 
     def __init__(self, client: Any, refusal: str | None = None):
         self._client = client
-        self.settings = client.settings
-        self.database = client.database
+        # A native transaction of a backend (SQLite's) has neither: it is wrapped for its refusals only.
+        self.settings = getattr(client, "settings", None)
+        self.database = getattr(client, "database", None)
         # Set for a store whose installation is not the writer (#70): a write is then the person's request,
         # refused with this reason (StoreNotWriter), not a programming error.
         self.refusal = refusal
@@ -268,11 +269,15 @@ def open_readonly(store_class, settings: Settings):
         if str(db_target) != ":memory:" and not Path(db_target).is_file():
             raise StoreNotReady(f"The Cairnmind SQLite database does not exist yet at {db_target}; create it with `cairnmind init --backend sqlite`.")
         from cairnmind.storage.sqlite_backend import SQLiteBackend
+        from cairnmind.storage.sqlite_schema import SchemaTooNew
         from cairnmind.store import SCHEMA_VERSION
         store = store_class.__new__(store_class)
         backend = SQLiteBackend(db_target, read_only=True, store=store)
         try:
-            collections = backend.list_collections()
+            try:
+                collections = backend.list_collections()
+            except SchemaTooNew as exc:
+                raise StoreNotReady(str(exc)) from None
             if "devbrain_meta" not in collections:
                 raise StoreNotReady("The Cairnmind database has no schema yet; create it with `cairnmind init --backend sqlite`.")
             meta_row = backend.find_one("devbrain_meta", {"name": "schema_version"}, columns=("value",))
@@ -282,6 +287,8 @@ def open_readonly(store_class, settings: Settings):
                     f"Database schema version is incompatible: the database has version {version!r} "
                     f"and this release reads version {SCHEMA_VERSION}."
                 )
+            from cairnmind.storage.restore_staged import refuse_if_unfinished
+            refuse_if_unfinished(backend)  # a restore that did not finish leaves part of a backup (#362)
             if "journal_state" not in collections or not backend.find_one("journal_state", {"id": "current"}, columns=("id",)):
                 raise StoreNotReady("The Cairnmind database has no journal state.")
         except BaseException:

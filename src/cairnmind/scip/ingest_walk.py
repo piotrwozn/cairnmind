@@ -15,6 +15,7 @@ import pathspec
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import is_memory_path, is_reserved_below, nested_reserved
 from cairnmind.pal.path_spelling import path_identity
+from cairnmind.pal.private_files import is_link
 from cairnmind.scip.parsing import parser_identity
 from cairnmind.storage.storage_query import db_find
 
@@ -161,7 +162,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 or (bool(excluded_ids) and path_identity(path) in excluded_ids))
 
     def link(item: Path) -> bool:
-        if not item.is_symlink():
+        if not is_link(item):
             return False
         if links is not None:
             # What the link says, one call: a chain, a loop and a broken link need no more, as every link inside the
@@ -194,11 +195,11 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             dirs[:] = []
             continue
         ignore = folder / ".gitignore"
-        if ignore.is_file() and not ignore.is_symlink():
+        if ignore.is_file() and not is_link(ignore):
             with suppress(OSError):
                 git_rules[folder] = pathspec.GitIgnoreSpec.from_lines(ignore.read_text(encoding="utf-8", errors="replace").splitlines())
         cm_ignore = folder / CAIRNMINDIGNORE
-        if cm_ignore.is_file() and not cm_ignore.is_symlink():
+        if cm_ignore.is_file() and not is_link(cm_ignore):
             with suppress(OSError):
                 cm_rules[folder] = pathspec.GitIgnoreSpec.from_lines(cm_ignore.read_text(encoding="utf-8", errors="replace").splitlines())
 
