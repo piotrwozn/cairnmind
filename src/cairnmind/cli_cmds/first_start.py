@@ -239,6 +239,13 @@ NO_VERBATIM_EVIDENCE = (
     "unknown — no verbatim confirmation in the current project files."
 )
 
+SCIP_STALE = ("{count} file(s) edited since an indexer described them have no SCIP symbols or call edges until an "
+              "indexer runs again: run `cairnmind scip index PROJECT`.")
+SCIP_ENABLE_NOTE = ("Nothing runs yet. An indexer marked may_run_project_build runs the project's own build (build "
+                    "scripts, Gradle, Maven, MSBuild, cargo) in the background, with network access, whenever its files "
+                    "change. Repeat the command with --yes to turn this on for the project; `cairnmind scip disable` "
+                    "turns it off.")
+
 MESSAGES = {
     WORKSPACE_NEEDS: "Środowisko terminalowe wymaga tmux 3.4 lub nowszego.",
     TMUX_NOT_FOUND: "Nie znaleziono tmux.",
@@ -464,6 +471,12 @@ MESSAGES[CLONE_SNAPSHOT_FOUND] = ("Wykryto przenośną pamięć projektu w {snap
 MESSAGES[CLONE_SNAPSHOT_NEXT] = ("Dalej: sprawdź ją poleceniem cairnmind memory inspect {snapshot} i zaimportuj przez "
                                  "cairnmind memory import {snapshot} --root {root} --dry-run (albo zarejestruj osobną "
                                  "tożsamość poleceniem cairnmind project add {project} {root}).")
+MESSAGES[SCIP_STALE] = ("{count} plik(ów) edytowanych po opisaniu przez indekser nie ma symboli SCIP ani krawędzi wywołań, "
+                        "dopóki indekser nie ruszy ponownie: uruchom `cairnmind scip index PROJEKT`.")
+MESSAGES[SCIP_ENABLE_NOTE] = ("Nic jeszcze nie działa. Indekser oznaczony may_run_project_build uruchamia w tle budowanie "
+                              "projektu (skrypty budowania, Gradle, Maven, MSBuild, cargo), z dostępem do sieci, "
+                              "przy każdej zmianie jego plików. Powtórz polecenie z --yes, aby włączyć to dla projektu; "
+                              "`cairnmind scip disable` wyłącza.")
 MESSAGES[CLONE_PUBLISHED_FOUND] = ("Wykryto opublikowaną pamięć zespołu w {published}. Przejrzyj i zaimportuj ją "
                                    "poleceniem cairnmind memory import-published {quoted_published} --project {project} "
                                    "--dry-run.")

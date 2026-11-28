@@ -259,9 +259,9 @@ class Settings:
     engine_log_bytes: int = 10 * 1024 * 1024
     engine_log_copies: int = 3
     job_history_days: int = 30
-    # Automatic SCIP multi-language code indexing: "auto" (enqueue on project add/change),
-    # "manual" (only on explicit `cairnmind scip index`/`import`), or "off".
-    scip_mode: str = "auto"
+    # SCIP multi-language code indexing in the background: never by default. "manual" and "auto" both index
+    # in the background only the projects a person turned on with `cairnmind scip enable`; "off" stops those too.
+    scip_mode: str = "manual"
     scip_timeout: float = 300.0
     scip_docker_fallback: bool = True
     scip_languages: list = field(default_factory=list)

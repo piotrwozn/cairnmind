@@ -127,3 +127,43 @@ def register(apps: dict[str, typer.Typer]) -> None:
         target_root = root if root is not None else Path(proj["root"])
         result = apply_scip_index(store, proj["id"], target_root, index_file.expanduser().resolve())
         _io.output(result)
+
+    @scip_app.command("enable")
+    @initialized
+    def scip_enable_cmd(
+        ctx: typer.Context,
+        project: ProjectArg,
+        yes: Annotated[bool, typer.Option("--yes", help="Turn it on for the project; without it nothing changes.")] = False,
+    ):
+        """Say which indexers would run in the background for a project, from where, and that they may run its build; with --yes turn that on and install the pinned ones."""
+        from cairnmind.cli_cmds.first_start import SCIP_ENABLE_NOTE
+        from cairnmind.scip import scip_consent
+        from cairnmind.scip.scip_manager import ScipError, ensure_indexer
+        from cairnmind.scip.scip_registry import detect_project_languages, indexers_for_languages
+
+        proj = _io.resolve_project(_io.store_for_read(ctx.obj), project)
+        indexer_ids = indexers_for_languages([item["language"] for item in detect_project_languages(Path(proj["root"]))])
+        plan = [scip_consent.describe(indexer_id) for indexer_id in indexer_ids]
+        if not yes or not indexer_ids:
+            _io.output({"project": proj["name"], "enabled": False, "indexers": plan, "note": SCIP_ENABLE_NOTE})
+            return
+        installed = {}
+        for indexer_id in indexer_ids:
+            try:
+                installed[indexer_id] = ensure_indexer(ctx.obj, indexer_id, allow_download=True).to_dict()
+            except (ScipError, ValueError, OSError) as exc:
+                installed[indexer_id] = {"indexer_id": indexer_id, "status": "install_failed", "error": str(exc)}
+        scip_consent.set_allowed(ctx.obj, proj["id"], indexer_ids)
+        _io.output({"project": proj["name"], "enabled": True, "indexers": plan, "installed": installed})
+        if any(item.get("status") == "install_failed" for item in installed.values()):
+            raise typer.Exit(1)
+
+    @scip_app.command("disable")
+    @initialized
+    def scip_disable_cmd(ctx: typer.Context, project: ProjectArg):
+        """Turn off background SCIP indexing for a project."""
+        from cairnmind.scip import scip_consent
+
+        proj = _io.resolve_project(_io.store_for_read(ctx.obj), project)
+        scip_consent.set_allowed(ctx.obj, proj["id"], [])
+        _io.output({"project": proj["name"], "enabled": False})

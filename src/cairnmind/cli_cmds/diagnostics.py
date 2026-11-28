@@ -271,6 +271,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
             result["projects"] = len(store.list_projects())
             from cairnmind.memory.project_folders import unavailable
             result["project_folders"] = unavailable(store)
+            from cairnmind.cli_cmds.first_start import SCIP_STALE
+            from cairnmind.scip.scip_ingest import stale_scip_files
+            result["scip_stale"] = stale_scip_files(store)  # edited since an indexer described them (#9005)
+            if result["scip_stale"]:
+                result["environment_notes"].append(SCIP_STALE.format(count=sum(result["scip_stale"].values())))
         except RestoreUnfinished as exc:
             # A required thing is missing: the store holds part of a backup. The sentence names the way out.
             result["restore_unfinished"] = exc.mark or {"unreadable": True}
