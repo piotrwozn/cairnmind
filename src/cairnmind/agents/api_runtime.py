@@ -160,10 +160,12 @@ class RuntimeSupervisor(NativeRuntime):
                 if not usable:
                     raise ValueError("credential_missing: configure the profile key")
             if client == "copilot":
-                from cairnmind.agents.copilot_adapter import runtime_status
+                from cairnmind.agents.copilot_adapter import SDK_MISSING, runtime_status
                 status = runtime_status(self.settings)
                 if not status.get("available"):
-                    raise ValueError(str(status.get("code", "copilot_runtime_missing")) + ": prepare the Copilot runtime")
+                    code = str(status.get("code", "copilot_runtime_missing"))
+                    raise ValueError(code + ": " + (SDK_MISSING if code == "copilot_sdk_missing"
+                                                    else "prepare the Copilot runtime"))
             previous = matches[-1] if matches and resume else None
             if resume and (not previous or not previous.get("session_id")):
                 raise ValueError("agent_resume_unavailable: choose a new agent session")

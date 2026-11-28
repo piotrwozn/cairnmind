@@ -166,7 +166,10 @@ PROVIDER_MESSAGES = {
     "The provider rejected the tool definitions.": "Dostawca odrzucił definicje narzędzi.",
     "The chosen window exceeds the Ollama model's limit. Lower it or choose a model with a larger context.":
         "Wybrane okno przekracza limit modelu Ollama. Zmniejsz je lub wybierz model z większym kontekstem.",
-    "Install Cairnmind's dependencies with Copilot support.": "Zainstaluj zależności Cairnmind z obsługą Copilota.",
+    ("The GitHub Copilot SDK is not installed; it is an optional part of Cairnmind. Install it with "
+     "`uv tool install --reinstall \"cairnmind[copilot]\"`."):
+        ("SDK GitHub Copilot nie jest zainstalowane; to opcjonalna część Cairnmind. Zainstaluj je poleceniem "
+         "`uv tool install --reinstall \"cairnmind[copilot]\"`."),
     "The pinned Copilot SDK version is required.": "Wymagana jest przypięta wersja SDK Copilota.",
     "Prepare the Copilot runtime in Cairnmind's settings.": "Przygotuj runtime Copilota w ustawieniach Cairnmind.",
     "The Copilot runtime changed; prepare it again.": "Runtime Copilota zmienił się; przygotuj go ponownie.",

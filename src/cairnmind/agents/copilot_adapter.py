@@ -35,8 +35,12 @@ RUNTIME_VERSION = "1.0.107"
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _SESSION = re.compile(r"^[A-Za-z0-9_-]{1,160}$")
 _MAX_TEXT = 2 * 1024 * 1024
+# The SDK is the optional extra `copilot` since 0.13.0 (0.12.0 installed it with the package): the one sentence that
+# names the command, for the client's error, doctor and the connection hint (Polish in terminal_i18n_messages).
+SDK_MISSING = ("The GitHub Copilot SDK is not installed; it is an optional part of Cairnmind. Install it with "
+               "`uv tool install --reinstall \"cairnmind[copilot]\"`.")
 _MESSAGES = {
-    "copilot_sdk_missing": "Install Cairnmind's dependencies with Copilot support.",
+    "copilot_sdk_missing": SDK_MISSING,
     "copilot_sdk_unsupported": "The pinned Copilot SDK version is required.",
     "copilot_runtime_missing": "Prepare the Copilot runtime in Cairnmind's settings.",
     "copilot_runtime_invalid": "The Copilot runtime changed; prepare it again.",

@@ -271,6 +271,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["store_writer"] = writer_role(ctx.obj)
         from cairnmind.agents.api_runtime import coding_profiles_status
         result["coding_profiles"] = coding_profiles_status(ctx.obj)
+        from cairnmind.agents.copilot_adapter import SDK_MISSING, runtime_status
+        if (any(row.get("client") == "copilot" for row in (result["coding_profiles"] or {}).get("profiles", []))
+                and runtime_status(ctx.obj)["code"] == "copilot_sdk_missing"):
+            # A Copilot connection that worked before the SDK became an extra (#474): the installer's last check shows it too.
+            result["environment_notes"].append(SDK_MISSING)
         from cairnmind.memory.record_kinds import doctor_view
         result["projects"] = None  # how many are registered; None when the store cannot be read
         result["restore_unfinished"] = None  # the mark of a restore that did not finish (#362); never None when unknown
