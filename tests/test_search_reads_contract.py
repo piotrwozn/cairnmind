@@ -180,18 +180,18 @@ def test_a_ranking_read_without_a_source_filter_is_the_filtered_one_and_ties_go_
     store = contract_store
     project, root = _seed_project(store, tmp_path)
     source, ids = _chunks_of_equal_text(store, project, root)
+    stored = list(reversed(ids))
     words = ["retry", "budget"]
     everything = store.backend.search_chunks_fts(project["id"], words, None, 5)
-    assert [row["id"] for row in everything] == ids[:5]  # equal scores: by chunk id, also at the cut
+    assert [row["id"] for row in everything] == stored[:5]  # equal scores: stored first, also at the cut
     assert everything == store.backend.search_chunks_fts(project["id"], words, [source["id"]], 5)
     assert store.backend.search_chunks_fts(project["id"], words, [], 5) == []  # no eligible source is not "all of them"
     assert store.backend.search_chunks_fts(project["id"], [], None, 5) == []
-    for number in range(6):
-        store.remember(project["id"], {"kind": "decision", "key": f"same-{number}", "content": "retry budget stays"},
-                       [source["id"]])
-    records = [row["id"] for row in store.list_records(project["id"])]
+    records = [store.remember(project["id"], {"kind": "decision", "key": f"same-{number}",
+                                              "content": "retry budget stays"}, [source["id"]])["id"]
+               for number in range(6)]
     found = store.backend.search_records_fts(project["id"], words, records, 4)
-    assert [row["id"] for row in found] == sorted(records)[:4]  # a tie of records: by record id
+    assert [row["id"] for row in found] == records[:4]  # a tie of records: stored first, also at the cut
 
 
 def test_vectors_read_without_a_source_filter_are_the_filtered_ones(contract_store, tmp_path):  # noqa: F811

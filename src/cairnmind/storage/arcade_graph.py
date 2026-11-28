@@ -49,8 +49,9 @@ class _ArcadeGraphMixin:
         eligible_sources: list[str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        """The best ``limit`` current chunks, a tie decided by the chunk id (#424), of ``eligible_sources``; ``None``
-        reads the ranking of the whole project (the caller keeps the chunks whose source it accepts)."""
+        """The best ``limit`` current chunks, a tie decided by the order they were stored in (#424), of
+        ``eligible_sources``; ``None`` reads the ranking of the whole project (the caller keeps the chunks whose
+        source it accepts). The record id (``@rid``) grows with every insert into the type's one bucket."""
         if not words or (eligible_sources is not None and not eligible_sources):
             return []
         expression = " OR ".join(words)
@@ -58,7 +59,7 @@ class _ArcadeGraphMixin:
             "SELECT *, $score AS search_score FROM chunks "
             "WHERE SEARCH_INDEX('chunks[text]', :query)=true AND project_id=:project AND is_current=true "
             + ("" if eligible_sources is None else "AND source_id IN :eligible_sources ")
-            + f"ORDER BY $score DESC, id LIMIT {int(limit)}",
+            + f"ORDER BY $score DESC, @rid LIMIT {int(limit)}",
             {"query": expression, "project": project_id}
             | ({} if eligible_sources is None else {"eligible_sources": eligible_sources}),
         )
@@ -76,7 +77,7 @@ class _ArcadeGraphMixin:
             "SELECT *, $score AS search_score FROM records "
             "WHERE SEARCH_INDEX('records[content]', :query)=true AND project_id=:project AND status<>'superseded' "
             "AND id IN :eligible_records "
-            f"ORDER BY $score DESC, id LIMIT {int(limit)}",  # a tie is decided by the record id (#424)
+            f"ORDER BY $score DESC, @rid LIMIT {int(limit)}",  # a tie: the record stored first (#424)
             {"query": " OR ".join(words), "project": project_id, "eligible_records": eligible_records},
         )
 

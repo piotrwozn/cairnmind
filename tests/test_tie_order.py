@@ -1,8 +1,10 @@
 """Hits with an equal score come in an order that does not depend on the process (issue #424).
 
 Their order was the engine's (it promises none at a tie, also at its own LIMIT) and the order was not a stated rule.
-The rule now: in each ranking, after the score, by the id of the chunk (of a definition, the id of its node), applied
-where the ranking is made, so that the cut to the limit is stable too. The fusion keeps its old rule: a hit of the
+The rule now: in each full-text ranking, after the score, the chunk or record that was stored first (the record id of the
+engine, the rowid of SQLite: each grows with every insert; not the random uuid, which would give a store of the same
+content another order every time), applied where the ranking is made, so that the cut to the limit is stable too. A
+definition goes by the id of its node, the vector ranking by chunk id. The fusion keeps its old rule: a hit of the
 full-text ranking beats a vector hit of the same score, and that one a record. The vector stand-in below is ordered
 by a set to show that the code sorts whatever order the index gives; the parent was not shown to differ between seeds.
 """
@@ -56,7 +58,7 @@ def _project(workspace):  # noqa: F811
     root = Path(project["root"])
     source = store.snapshot(project["id"], str(root / "same.py"), TEXT, "code", metadata={"path": str(root / "same.py")})
     ids = sorted(str(uuid4()) for _ in range(12))
-    for chunk_id in reversed(ids):  # stored in the opposite order to the rule: the engine's own order is not by id
+    for chunk_id in reversed(ids):  # stored in the opposite order to the ids: the rule is the order of storing, not the id
         store.command("INSERT INTO chunks CONTENT :doc", {"doc": {
             "id": chunk_id, "project_id": project["id"], "source_id": source["id"], "text": TEXT,
             "line_start": 1, "line_end": 2, "metadata": {}, "is_current": True}})
@@ -66,10 +68,10 @@ def _project(workspace):  # noqa: F811
     return store, project, settings, ids
 
 
-def test_chunks_with_an_equal_score_are_cut_and_ordered_by_id(workspace):  # noqa: F811
+def test_chunks_with_an_equal_score_are_cut_and_ordered_as_stored(workspace):  # noqa: F811
     store, project, settings, ids = _project(workspace)
     found = Retriever(store, settings, FakeOllama()).search(project["id"], QUESTION, 5)
-    assert [hit["id"] for hit in found] == ids[:5]
+    assert [hit["id"] for hit in found] == list(reversed(ids))[:5]
 
 
 def test_a_fused_tie_goes_to_the_full_text_hit_not_to_the_smaller_id(workspace):  # noqa: F811
@@ -83,7 +85,7 @@ def test_a_fused_tie_goes_to_the_full_text_hit_not_to_the_smaller_id(workspace):
     store.query = lambda sql, params=None, *a, **k: (
         [{"chunk_id": smaller, "distance": 0.1}] if "vector.neighbors" in sql else real(sql, params, *a, **k))
     found = Retriever(store, settings, FakeOllama()).search(project["id"], QUESTION, 1, [1.0, 0.0, 0.0], "ns")
-    assert [hit["id"] for hit in found] == [ids[0]]  # both score 1/61; the full-text ranking came first
+    assert [hit["id"] for hit in found] == [ids[-1]]  # both score 1/61; the full-text ranking came first (stored first: ids[-1])
 
 
 def test_definitions_with_every_key_equal_are_ordered_by_node_id():
@@ -104,4 +106,4 @@ def test_the_same_search_in_two_processes_with_other_hash_seeds_gives_the_same_o
         assert done.returncode == 0, done.stderr[-2000:]
         runs.append(json.loads(done.stdout.strip().splitlines()[-1]))
     assert runs[0] == runs[1]
-    assert runs[0]["text"] == ids[:5] and len(runs[0]["fused"]) == 5
+    assert runs[0]["text"] == list(reversed(ids))[:5] and len(runs[0]["fused"]) == 5

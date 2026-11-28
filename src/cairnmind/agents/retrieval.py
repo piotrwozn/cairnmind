@@ -651,7 +651,7 @@ class Retriever:
                 key = str(hit["id"])
                 fused.setdefault(key, {**hit, "score": 0.0})["score"] += 1.0 / (60 + rank + 1)
         # Equal scores keep the order the hits came in: full-text chunks, vector chunks, records (the sort is stable),
-        # each ranking being ordered by id at its own ties; the cut to the limit follows the same rule.
+        # each ranking being ordered by the order of storing at its own ties (vectors: by id); the cut follows the same rule.
         result = sorted(fused.values(), key=lambda hit: hit["score"], reverse=True)[:limit]
         for hit in result:
             hit.pop("_path", None)

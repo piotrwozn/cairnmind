@@ -50,8 +50,9 @@ class _SQLiteGraphMixin:
         eligible_sources: list[str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        """The best ``limit`` current chunks, a tie decided by the chunk id (#424), of ``eligible_sources``; ``None``
-        reads the ranking of the whole project (the caller keeps the chunks whose source it accepts)."""
+        """The best ``limit`` current chunks, a tie decided by the order they were stored in (#424), of
+        ``eligible_sources``; ``None`` reads the ranking of the whole project (the caller keeps the chunks whose
+        source it accepts). The rowid grows with every insert."""
         if not words or (eligible_sources is not None and not eligible_sources):
             return []
         fts_query = quote_fts5_query(words)
@@ -67,7 +68,7 @@ class _SQLiteGraphMixin:
             f"FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.id "
             f"WHERE chunks_fts MATCH ? AND c.project_id = ? AND c.is_current = 1 "
             f"AND {src_clause} "
-            f"ORDER BY bm25(chunks_fts) ASC, c.id ASC LIMIT ?",
+            f"ORDER BY bm25(chunks_fts) ASC, c.rowid ASC LIMIT ?",
             [fts_query, project_id, *src_params, int(limit)],
         ).fetchall()
         self._fts_latencies_ms.append((time.monotonic() - t0) * 1000.0)
@@ -94,7 +95,7 @@ class _SQLiteGraphMixin:
             f"FROM records_fts JOIN records r ON r.id = records_fts.id "
             f"WHERE records_fts MATCH ? AND r.project_id = ? AND r.status <> 'superseded' "
             f"AND {rec_clause} "
-            f"ORDER BY bm25(records_fts) ASC, r.id ASC LIMIT ?",  # a tie is decided by the record id (#424)
+            f"ORDER BY bm25(records_fts) ASC, r.rowid ASC LIMIT ?",  # a tie: the record stored first (#424)
             [fts_query, project_id, *rec_params, int(limit)],
         ).fetchall()
         self._fts_latencies_ms.append((time.monotonic() - t0) * 1000.0)
