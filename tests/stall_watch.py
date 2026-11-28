@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 from cairnmind.pal import file_locks, process_identity
 
 STALL_AFTER = 20.0
+SLOW_AFTER = 10.0  # a request that takes longer is named in the run's summary, answered or not (#558)
 DUMP_EVERY = 10.0  # at most one thread dump in this many seconds for all workers sharing the engine
 LOG_LINES = 100
 
@@ -146,7 +147,28 @@ def _report_stream():
     return stream
 
 
-def watch(settings, original, after: float = STALL_AFTER):
+def note_slow(slow_log: Path, method, path, kwargs, started, outcome: str) -> None:
+    """Append what a request that took longer than SLOW_AFTER was, and how it ended; the run's summary prints them (#558).
+
+    One short line per request, appended whole by each worker to the run's file: workers share no memory."""
+    row = {"seconds": round(time.monotonic() - started, 1), "request": f"{method} {path}", "pid": os.getpid(),
+           "statement": statement((kwargs.get("json") or {}).get("command", ""), path), "outcome": outcome}
+    with slow_log.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
+def slow_summary(slow_log: Path) -> list[str]:
+    """The lines of the summary section: every request that took longer than SLOW_AFTER, slowest first."""
+    try:
+        rows = [json.loads(line) for line in slow_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return []
+    rows.sort(key=lambda row: -row["seconds"])
+    return [f"{row['seconds']:.1f}s {row['outcome']}: {row['request']} {row['statement']!r} (worker pid {row['pid']})"
+            for row in rows]
+
+
+def watch(settings, original, after: float = STALL_AFTER, slow_log: Path | None = None):
     """Wrap ArcadeClient._request: a timer per request, cancelled and joined when it ends, so no thread outlives it."""
     def request(client, method, path, **kwargs):
         record = []
@@ -159,11 +181,15 @@ def watch(settings, original, after: float = STALL_AFTER):
         timer = threading.Timer(after, fire)
         timer.daemon = True
         timer.start()
+        outcome = "failed"
         try:
             response = original(client, method, path, **kwargs)
+            outcome = "answered"
         finally:
             timer.cancel()
             timer.join()
+            if slow_log is not None and time.monotonic() - started > SLOW_AFTER:
+                note_slow(slow_log, method, path, kwargs, started, outcome)
         if record:  # a passing test shows no stderr: a warning reaches the summary
             warnings.warn(
                 f"SLOW REQUEST, answered after {time.monotonic() - started:.0f}s, not lost:\n{record[0]}",

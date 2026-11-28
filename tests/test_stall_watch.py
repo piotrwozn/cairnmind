@@ -1,4 +1,5 @@
 """A request of the test engine that has no answer for a while is recorded while it is still pending (#221)."""
+import json
 import re
 import socket
 import threading
@@ -104,8 +105,6 @@ def test_one_thread_dump_for_requests_that_stall_together(tmp_path, monkeypatch)
 
 
 def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path):
-    import json
-
     import typer
     from typer.testing import CliRunner
 
@@ -126,3 +125,61 @@ def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path):
         result = CliRunner().invoke(app)
     assert result.exit_code == 0
     assert json.loads(result.output) == {"ok": True}
+
+
+def test_a_request_over_the_limit_is_named_in_the_summary_answered_or_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
+    answers = iter([0.4, 0.0, 0.4])
+
+    def handler(request):
+        time.sleep(next(answers))
+        if request.url.path.endswith("/broken"):
+            return httpx.Response(500, json={"error": "no"})
+        return httpx.Response(200, json={"result": []})
+
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
+    slow_log = tmp_path / "slow-requests.jsonl"
+    request = stall_watch.watch(settings, ArcadeClient._request, after=60, slow_log=slow_log)
+    sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
+    assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200  # slow, answered
+    assert request(client, "GET", "/api/v1/databases").status_code == 200  # fast: not named
+    with pytest.raises(ArcadeError):
+        request(client, "POST", "/api/v1/command/broken", **sql)  # slow, failed
+    lines = stall_watch.slow_summary(slow_log)
+    assert len(lines) == 2
+    assert "answered: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in "\n".join(lines)
+    assert "failed: POST /api/v1/command/broken" in "\n".join(lines)
+    assert "SECRET-VALUE" not in "\n".join(lines)
+    assert stall_watch.slow_summary(tmp_path / "none.jsonl") == []  # a run without a slow request prints nothing
+
+
+def test_the_controller_prints_the_slow_requests_of_the_run(tmp_path):
+    import conftest
+
+    class Factory:
+        def getbasetemp(self):
+            return tmp_path
+
+    class Config:
+        _tmp_path_factory = Factory()
+
+    class Reporter:
+        def __init__(self):
+            self.written = []
+
+        def section(self, title):
+            self.written.append(title)
+
+        def write_line(self, line):
+            self.written.append(line)
+
+    row = {"seconds": 31.0, "request": "POST /api/v1/query/db", "pid": 7, "statement": "SELECT 1", "outcome": "failed"}
+    (tmp_path / conftest.SLOW_REQUESTS).write_text(json.dumps(row) + "\n", encoding="utf-8")
+    reporter = Reporter()
+    conftest.pytest_terminal_summary(reporter, Config())
+    assert "more than 10 s" in reporter.written[0]
+    assert reporter.written[1] == "31.0s failed: POST /api/v1/query/db 'SELECT 1' (worker pid 7)"
+    (tmp_path / conftest.SLOW_REQUESTS).unlink()
+    quiet = Reporter()
+    conftest.pytest_terminal_summary(quiet, Config())
+    assert quiet.written == []
