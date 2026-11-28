@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import ensure_private_dir, is_link, write_durable_private
+from cairnmind.pal.private_files import ensure_private_dir, is_link, read_text_shared, write_durable_private
 
 # Environment variables are spelled CAIRNMIND_<NAME>. The earlier spelling DEVBRAIN_<NAME> is
 # still read, and still set for child processes, so that sessions, project files and shell
@@ -309,7 +309,7 @@ class Settings:
                 if changed:
                     obj.save()
                 return obj
-        values = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        values = json.loads(read_text_shared(path)) if path.exists() else {}
         values.pop("data_dir", None)
         values = {k: v for k, v in values.items() if k in cls.__dataclass_fields__ and not k.startswith("_")}
         if path.exists():

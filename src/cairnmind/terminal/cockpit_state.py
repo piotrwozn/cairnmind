@@ -26,6 +26,7 @@ from cairnmind.pal.private_files import (
     is_reparse_point,
     make_private,
     open_no_follow,
+    read_text_shared,
 )
 from cairnmind.terminal.stages import validate_project_stages
 
@@ -105,7 +106,7 @@ class CockpitState:
             return defaults
         if is_link(self.path):
             raise ValueError("The cockpit settings file must not be a link.")
-        value = json.loads(self.path.read_text(encoding="utf-8"))
+        value = json.loads(read_text_shared(self.path))
         if not isinstance(value, dict) or value.get("version") not in {1, 2}:
             raise ValueError("Unsupported version of the cockpit settings.")
         defaults.update(value)

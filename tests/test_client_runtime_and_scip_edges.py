@@ -138,7 +138,7 @@ def test_scip_manager_java_redirect_process_and_ecosystem_error_paths(tmp_path, 
             pass
 
     monkeypatch.setattr(sm.subprocess, "Popen", lambda *a, **k: _TimeoutProc())
-    monkeypatch.setattr(sm, "ProcessJob", lambda: SimpleNamespace(attach=lambda p: True, terminate=lambda: None, close=lambda: None))
+    monkeypatch.setattr(sm, "ProcessJob", lambda: SimpleNamespace(adopt=lambda p: None, terminate=lambda: None, close=lambda: None))
     with pytest.raises(sm.ScipRunError, match="timed out"):
         sm._run_managed_process(["slow"], timeout=1)
 

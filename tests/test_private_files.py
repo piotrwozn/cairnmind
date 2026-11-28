@@ -98,13 +98,14 @@ def test_windows_dacl_checker_rejects_non_owner_sids(tmp_path, monkeypatch):
             sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)
         )
 
-        def fake_get_named(name, obj_type, sec_info, out_owner, out_group, out_dacl, out_sacl, out_sd):
+        def fake_get_named(handle, obj_type, sec_info, out_owner, out_group, out_dacl, out_sacl, out_sd):
             out_owner._obj.value = owner.value
             out_dacl._obj.value = dacl.value
             out_sd._obj.value = sd.value
             return 0
 
-        monkeypatch.setattr(private_files._advapi32, "GetNamedSecurityInfoW", fake_get_named)
+        # The list is read through a handle on the file (GetSecurityInfo), no longer by its name.
+        monkeypatch.setattr(private_files._advapi32, "GetSecurityInfo", fake_get_named)
         # _check_private_dacl calls LocalFree(sd) in finally
         return private_files._check_private_dacl(target)
 
