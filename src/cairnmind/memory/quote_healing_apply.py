@@ -633,6 +633,7 @@ def heal_snapshot_package_impl(
             abs_path = str((plan.root / outcome.new_path).resolve())
             content = action.new_file_content
             digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            # A package carries no chunks (import derives them for each current source), so this source needs none.
             # Deactivate any existing current source with the same URI in the package.
             for existing_src in updated_payload["sources"]:
                 if existing_src.get("uri") == abs_path and existing_src.get("is_current"):

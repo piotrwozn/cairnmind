@@ -392,7 +392,12 @@ def locate_and_validate_quote(
                 reason="Quote location and content are unchanged.",
             )
         cand_scope = ast_enclosing_scope(target_path, norm_new, cand_start, cand_end)
-        if trust_alignment and not overlapped and (cand_start, cand_end) == (proj_start, proj_end):
+        # The place the diff maps to is trusted only if it is still the same symbol, or, where there is no symbol,
+        # if a line the quote stood next to is still in the file: a renamed symbol or a replaced file is not a move.
+        same_place = cand_scope == old_scope if old_scope else (
+            not (old_before or old_after) or bool({*old_before, *old_after} & {line.strip() for line in new_lines})
+        )
+        if trust_alignment and not overlapped and (cand_start, cand_end) == (proj_start, proj_end) and same_place:
             strategy = "git_diff+hunk_projection"
         elif old_scope and cand_scope == old_scope:
             strategy = "git_diff+ast+context"

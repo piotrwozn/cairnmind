@@ -165,7 +165,8 @@ jobs:
             tests/test_store_growth.py \
             tests/test_quick_finding.py \
             tests/test_acts_after_project_switch.py \
-            tests/test_reload_after_saved_act.py
+            tests/test_reload_after_saved_act.py \
+            tests/test_heal_package_source.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite

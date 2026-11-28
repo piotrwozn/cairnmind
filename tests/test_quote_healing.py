@@ -268,6 +268,25 @@ def test_deleted_file_and_completely_replaced_block_mark_stale_ref():
     assert replaced.status == "stale_ref" and replaced.stale_ref is True and replaced.requires_intervention is True
 
 
+@pytest.mark.parametrize(("path", "old", "new", "quote", "line"), [
+    # the symbol is renamed, the line stays
+    ("auth.py", "import os\n\ndef verify_session(token):\n    return len(token) == 64\n",
+     "import os\n\ndef check_token(token):\n    return len(token) == 64\n", "    return len(token) == 64", 4),
+    # the file is replaced and the line sits where the old one was
+    ("auth.py", "import os\n\ndef verify_session(token):\n    return len(token) == 64\n",
+     "import sys\n\ndef other(token):\n    return len(token) == 64\n", "    return len(token) == 64", 4),
+    # a document of another subject keeps the sentence at the same line
+    ("AUTH.md", "# Auth\nTokens are checked on login.\nLength must be 64.\n",
+     "# Billing\nInvoices are sent monthly.\nLength must be 64.\n", "Length must be 64.", 3),
+])
+def test_a_quote_in_another_symbol_or_a_replaced_file_is_not_healed_at_the_projected_line(path, old, new, quote, line):
+    outcome = locate_and_validate_quote(
+        old_content=old, new_content=new, quote_text=quote, old_line_start=line, old_line_end=line,
+        old_path=path, old_commit_sha="1" * 40, new_commit_sha="2" * 40,
+    )
+    assert outcome.status == "stale_ref" and outcome.requires_intervention is True
+
+
 def test_edge_case_partial_line_modification_rejects_repair_as_validation_failed():
     old_code = (
         "def connect(host: str, port: int = 5432, timeout: int = 10):\n"
