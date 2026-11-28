@@ -30,7 +30,7 @@ def test_the_definitions_of_an_answer_take_a_few_requests_of_which_none_lists_th
                    for sql in requests_made), requests_made  # the list of sources
     print(f"definitions: {len(requests_made)} requests for {len(found)} definitions")
     # the scope, one read of the nodes, their sources, and about a dozen requests for each file checked on disk
-    # (18 in all today, for this project)
+    # (20 in all today, for this project; 18 before main's storage layer)
     assert len(requests_made) <= 30, requests_made
 
 

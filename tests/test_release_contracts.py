@@ -23,7 +23,7 @@ from cairnmind.memory.memory_published_check import check_directory
 from cairnmind.memory.memory_published_import import PublishedImporter
 from cairnmind.storage.arcade import ArcadeClient
 from cairnmind.storage.sql import insert_document, quote_name
-from cairnmind.store import EXPORT_TYPES, SCHEMA_VERSION, Store
+from cairnmind.store import EXPORT_TYPES, LOOKUP_INDEX_SET, SCHEMA_VERSION, Store
 
 FIXTURES_ROOT = Path(__file__).resolve().parent / "fixtures"
 RELEASES_DIR = FIXTURES_ROOT / "releases"
@@ -145,7 +145,10 @@ def test_upgrade_from_published_release_preserves_every_row_and_records_backup(t
         for row in store.query("SELECT FROM devbrain_meta WHERE name IN ['schema_version','lookup_indexes']")
     }
     assert meta["schema_version"] == SCHEMA_VERSION
-    assert meta["lookup_indexes"] == 1
+    # Set 2 adds nodes.kind (#408); 0.12.0 and older recorded 1. A store another installation writes (the 0.11.0 and
+    # 0.12.0 fixtures name one) is only read here, and a reader builds and records nothing.
+    assert LOOKUP_INDEX_SET == 2
+    assert meta["lookup_indexes"] == (1 if store.read_only else LOOKUP_INDEX_SET)
 
     # Schema upgrades from older schema versions must create exactly one safety backup before altering DDL.
     before_backups = list((data_dir / "backups").glob("before-schema-*.cairnmind.json.gz")) if (data_dir / "backups").exists() else []

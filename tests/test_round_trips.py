@@ -49,7 +49,7 @@ def test_a_search_takes_the_same_requests_for_a_few_hits_and_for_many(workspace,
     requests_made.clear()
     many = retriever.search(project["id"], "retry budget", 8)
     assert len(few) == 2 and len(many) == 8
-    assert len(requests_made) == in_a_search <= 12, requests_made  # 9 today; it was 36 to 41 in a real project
+    assert len(requests_made) == in_a_search <= 12, requests_made  # 7 today (9 before main's storage layer); it was 36 to 41 in a real project
     assert not any("FROM sources WHERE id=:id" in sql or ("FROM sources" in sql and "metadata.root AS root" in sql)
                    for sql in requests_made), requests_made  # no source read per hit, no list of every source
     print(f"search: {in_a_search} requests")
