@@ -439,68 +439,63 @@ class _KnowledgeValidationMixin:
 
         escalated_from_nli = False
         if verifier == "nli":
-            nli_key = verdict_cache_key(
-                stage="support_nli",
-                question=question,
-                claim=result["answer"],
-                sources=result["sources"],
-                model_id=getattr(nli_scorer, "model_id", "local-nli"),
-                prompt_hash="tier1-nli-v1",
-                verification_mode="nli",
-                evidence=evidence,
-                source_text_fn=source_text,
-            ) if vcache is not None and nli_scorer is None else None
-            cached_nli = vcache.get(nli_key) if (vcache is not None and nli_key is not None) else None
-            if cached_nli is not None and cached_nli.get("decision") in {"accept", "reject"}:
-                diagnostics["verdict_cache"] = "hit"
-                diagnostics["verification_tier"] = 1
-                diagnostics["nli"] = cached_nli
-                if cached_nli["decision"] == "accept":
-                    diagnostics["support_check"] = "nli_supported"
-                    diagnostics["names_check_skipped"] = "tier1_nli_fast"
-                    return {**result, "elapsed_seconds": round(self._monotonic() - started, 3)}
-                diagnostics["support_check"] = "nli_contradicted"
-                return self._result("partial", "The model's answer could not be verified in the sources.",
-                                    evidence, [*result.get("unknowns", []),
-                                               f"The quotes do not support the answer: {cached_nli.get('reason', 'NLI contradiction.')}"],
-                                    started, result["sources"], code="answer_unsupported")
-
-            nli = await asyncio.to_thread(
-                evaluate_tier1_nli,
-                question,
-                result["answer"],
-                result["sources"],
-                evidence=evidence,
-                source_text_fn=source_text,
-                scorer=nli_scorer,
-                data_dir=getattr(self.settings, "data_dir", None),
-            )
-            nli_info = {
-                "decision": nli.decision,
-                "reason": nli.reason,
-                "entailment": round(nli.entailment, 4),
-                "contradiction": round(nli.contradiction, 4),
-                "model_id": nli.model_id,
-            }
-            diagnostics["nli"] = nli_info
-            if nli.decision == "accept":
-                diagnostics["verification_tier"] = 1
-                diagnostics["support_check"] = "nli_supported"
-                diagnostics["names_check_skipped"] = "tier1_nli_fast"
-                if vcache is not None and nli_key is not None:
-                    vcache.put(nli_key, "support_nli", nli_info)
-                return {**result, "elapsed_seconds": round(self._monotonic() - started, 3)}
-            if nli.decision == "reject":
-                diagnostics["verification_tier"] = 1
-                diagnostics["support_check"] = "nli_contradicted"
-                if vcache is not None and nli_key is not None:
-                    vcache.put(nli_key, "support_nli", nli_info)
-                return self._result("partial", "The model's answer could not be verified in the sources.",
-                                    evidence, [*result.get("unknowns", []),
-                                               f"The quotes do not support the answer: {nli.reason}"],
-                                    started, result["sources"], code="answer_unsupported")
-            escalated_from_nli = True
-            diagnostics["nli_escalated"] = nli.reason
+            # The NLI model may only add a refusal: whatever it says, the judge and the names checks below still run.
+            from cairnmind.agents.nli_verifier import NliUnavailable, load_nli_scorer
+            active_nli, unavailable = nli_scorer, None
+            if active_nli is None:
+                try:
+                    active_nli = await asyncio.to_thread(load_nli_scorer, getattr(self.settings, "data_dir", None))
+                except NliUnavailable as exc:
+                    unavailable = str(exc)
+            if unavailable is not None:
+                diagnostics["nli_unavailable"] = unavailable  # not verified by NLI, said by name; the judge decides
+                escalated_from_nli = True
+            else:
+                nli_key = verdict_cache_key(
+                    stage="support_nli",
+                    question=question,
+                    claim=result["answer"],
+                    sources=result["sources"],
+                    model_id=str(getattr(active_nli, "model_id", "custom-nli")),
+                    prompt_hash="tier1-nli-v2",
+                    verification_mode="nli",
+                    evidence=evidence,
+                    source_text_fn=source_text,
+                ) if vcache is not None and nli_scorer is None else None
+                cached_nli = vcache.get(nli_key) if (vcache is not None and nli_key is not None) else None
+                nli_info = cached_nli if cached_nli is not None and cached_nli.get("decision") == "reject" else None
+                if nli_info is not None:
+                    diagnostics["verdict_cache"] = "hit"
+                else:
+                    nli = await asyncio.to_thread(
+                        evaluate_tier1_nli,
+                        question,
+                        result["answer"],
+                        result["sources"],
+                        evidence=evidence,
+                        source_text_fn=source_text,
+                        scorer=active_nli,
+                    )
+                    nli_info = {
+                        "decision": nli.decision,
+                        "reason": nli.reason,
+                        "entailment": round(nli.entailment, 4),
+                        "contradiction": round(nli.contradiction, 4),
+                        "model_id": nli.model_id,
+                    }
+                    if nli.decision == "reject" and vcache is not None and nli_key is not None:
+                        vcache.put(nli_key, "support_nli", nli_info)
+                diagnostics["nli"] = nli_info
+                if nli_info["decision"] == "reject":
+                    diagnostics["verification_tier"] = 1
+                    diagnostics["support_check"] = "nli_contradicted"
+                    return self._result("partial", "The model's answer could not be verified in the sources.",
+                                        evidence, [*result.get("unknowns", []),
+                                                   f"The quotes do not support the answer: {nli_info['reason']}"],
+                                        started, result["sources"], code="answer_unsupported")
+                if nli_info["decision"] != "accept":
+                    escalated_from_nli = True
+                    diagnostics["nli_escalated"] = nli_info["reason"]
 
         diagnostics["verification_tier"] = 2
         support_key = verdict_cache_key(

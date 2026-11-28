@@ -21,7 +21,7 @@ from cairnmind.agents.nli_verifier import (
     resolve_nli_model_dir,
 )
 from cairnmind.agents.ollama import OllamaUnavailable
-from cairnmind.agents.support import support_citations, support_messages
+from cairnmind.agents.support import NAMES_SYSTEM, support_citations, support_messages
 from cairnmind.config import Settings
 
 runner = CliRunner()
@@ -152,8 +152,15 @@ def test_support_gate_tier1_accept_skips_llm_reject_blocks_and_offline_escalatio
         "diagnostics": {"code": "ok"},
     }
 
-    # Case 1: Tier-1 accept skips BOTH Tier-2 LLM calls (0 LLM calls!)
-    llm1 = CountingOllama()
+    # Case 1: Tier-1 entailment releases nothing (#9003): the support judge and the names call still run.
+    class JudgeAndNames(CountingOllama):
+        async def chat(self, messages, tools=None, **kwargs):
+            self.calls += 1
+            if messages[0]["content"] == NAMES_SYSTEM:
+                return {"message": {"content": json.dumps({"names": []})}}
+            return {"message": {"content": json.dumps({"supported": True, "reason": "Confirmed by Tier-2 LLM."})}}
+
+    llm1 = JudgeAndNames()
     agent1 = KnowledgeAgent(MinimalStore(), settings, ollama=llm1)
     diag1 = {"model_calls": []}
     out1 = asyncio.run(agent1._support_gate(
@@ -161,10 +168,9 @@ def test_support_gate_tier1_accept_skips_llm_reject_blocks_and_offline_escalatio
         verifier="nli", nli_scorer=lambda p, h: NliScores(0.96, 0.03, 0.01),
     ))
     assert out1["status"] == "complete"
-    assert llm1.calls == 0
-    assert diag1["verification_tier"] == 1
-    assert diag1["support_check"] == "nli_supported"
-    assert diag1["names_check_skipped"] == "tier1_nli_fast"
+    assert llm1.calls == 2
+    assert diag1["verification_tier"] == 2
+    assert "names_check_skipped" not in diag1
 
     # Case 2: Tier-1 contradiction rejects with 0 LLM calls
     llm2 = CountingOllama()

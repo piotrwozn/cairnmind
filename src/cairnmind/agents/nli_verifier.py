@@ -2,14 +2,14 @@
 
 Design invariants:
 - Completely optional: `onnxruntime` and `tokenizers` are imported lazily; base installation never requires them.
-- Offline-safe: loads local ONNX artifacts from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/` without
-  making unsolicited network downloads; validates optional `sha256.txt` before loading.
-- Fail-closed triage (ADR-11):
-  - `secondary_file=True` (test, fixture, lock, minified file) ALWAYS escalates to Tier-2 LLM.
-  - `contradiction >= 0.90` rejects immediately at Tier 1 without invoking any LLM.
-  - `entailment >= 0.90` on primary files only accepts at Tier 1 (skipping Tier-2 support & names LLM calls).
-  - Uncertain scores (`< 0.90` for both) or unavailable ONNX model escalate to Tier-2 LLM; if Tier-2 is also
-    unavailable, the caller fails closed with `status="partial"`, `code="needs_llm_review"`.
+- Offline-safe: loads the local ONNX model a person names in `CAIRNMIND_MODEL_DIR` (model.onnx, tokenizer.json and a
+  config.json with id2label; Cairnmind names and ships no model, and none is searched for) without making
+  unsolicited network downloads; validates optional `sha256.txt` before loading.
+- The tier may only ADD a refusal; the support judge and the names checks always run after it:
+  - `contradiction >= 0.90` on any citation rejects the answer without invoking any LLM.
+  - Entailment, uncertain scores, `secondary_file=True` or a missing runtime or model do not release anything:
+    the answer goes on to the ordinary checks (a missing model is reported as `nli_unavailable`, not verified),
+    and when the LLM judge is also unavailable the caller fails closed with `code="needs_llm_review"`.
 - Premise uses the ±4-line context window around each citation so negations (`if False:`, `# deprecated`)
   just outside the quote are evaluated rather than dropped.
 """
@@ -62,18 +62,19 @@ def _softmax(logits: list[float]) -> list[float]:
 
 
 def resolve_nli_model_dir(data_dir: str | Path | None = None) -> Path | None:
-    """Locate the local ONNX NLI model directory from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli`."""
+    """The local ONNX NLI model directory a person named in `CAIRNMIND_MODEL_DIR`; None when none is named.
+
+    No model is searched for or assumed (`data_dir` is not looked in): Cairnmind ships and names none.
+    """
     override = os.environ.get("CAIRNMIND_MODEL_DIR", "").strip()
-    if override:
-        base = Path(override).expanduser()
-        if (base / "model.onnx").is_file():
-            return base
-        if (base / "nli" / "model.onnx").is_file():
-            return base / "nli"
+    if not override:
+        return None
+    base = Path(override).expanduser()
+    if (base / "model.onnx").is_file():
         return base
-    if data_dir is not None:
-        return Path(data_dir).expanduser() / "models" / "nli"
-    return None
+    if (base / "nli" / "model.onnx").is_file():
+        return base / "nli"
+    return base
 
 
 def _verify_optional_sha256(model_dir: Path, model_file: Path) -> str:
@@ -116,28 +117,26 @@ class OnnxNliScorer:
         self._label_map = self._load_label_map()
 
     def _load_label_map(self) -> dict[str, int]:
-        # Default DeBERTa-v3 / MNLI ordering: 0=contradiction, 1=neutral, 2=entailment
-        mapping = {"contradiction": 0, "neutral": 1, "entailment": 2}
-        config_file = self.model_dir / "config.json"
-        if config_file.is_file():
-            try:
-                cfg = json.loads(config_file.read_text(encoding="utf-8"))
-                id2label = cfg.get("id2label")
-                if isinstance(id2label, dict):
-                    parsed: dict[str, int] = {}
-                    for idx_str, label in id2label.items():
-                        key = str(label).strip().lower()
-                        if "entail" in key:
-                            parsed["entailment"] = int(idx_str)
-                        elif "contra" in key:
-                            parsed["contradiction"] = int(idx_str)
-                        elif "neut" in key:
-                            parsed["neutral"] = int(idx_str)
-                    if len(parsed) == 3:
-                        return parsed
-            except (OSError, ValueError, TypeError):
-                pass
-        return mapping
+        # The order of the labels differs between models and is never assumed: config.json must name all three.
+        try:
+            id2label = json.loads((self.model_dir / "config.json").read_text(encoding="utf-8")).get("id2label")
+            parsed: dict[str, int] = {}
+            for idx_str, label in (id2label or {}).items():
+                key = str(label).strip().lower()
+                if "entail" in key:
+                    parsed["entailment"] = int(idx_str)
+                elif "contra" in key:
+                    parsed["contradiction"] = int(idx_str)
+                elif "neut" in key:
+                    parsed["neutral"] = int(idx_str)
+            if len(parsed) == 3 and sorted(parsed.values()) == [0, 1, 2]:
+                return parsed
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        raise NliUnavailable(
+            f"The NLI model in {self.model_dir} has no config.json that names its entailment, neutral and "
+            "contradiction labels (id2label); the label order is not guessed."
+        )
 
     def score(self, premise: str, hypothesis: str) -> NliScores:
         encoded = self._tokenizer.encode(premise, hypothesis)
@@ -163,7 +162,7 @@ _SCORER_CACHE: dict[str, OnnxNliScorer] = {}
 def load_nli_scorer(data_dir: str | Path | None = None) -> OnnxNliScorer:
     model_dir = resolve_nli_model_dir(data_dir)
     if model_dir is None:
-        raise NliUnavailable("No NLI model directory configured.")
+        raise NliUnavailable("No NLI model is named: set CAIRNMIND_MODEL_DIR to a local model folder.")
     key = str(model_dir.resolve())
     cached = _SCORER_CACHE.get(key)
     if cached is not None:
