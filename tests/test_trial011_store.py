@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 
 import pytest
+from conftest import own_module
 
 from cairnmind.store import Store
 
@@ -270,7 +271,7 @@ def test_a_log_or_copy_the_owner_cannot_open_or_chmod_is_still_rotated(tmp_path,
         def refuse(*args, **kwargs):
             raise PermissionError(1, "Operation not permitted")
         if hasattr(engine.os, "fchmod"):
-            monkeypatch.setattr(engine.os, "fchmod", refuse)
+            own_module(monkeypatch, "cairnmind.pal.private_files", "os", fchmod=refuse)
         else:
             from cairnmind.pal import private_files
             monkeypatch.setattr(private_files, "make_private_fd", refuse)

@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import copilot_adapter as ca
 from cairnmind.agents.copilot_adapter import CopilotAdapter, CopilotError
@@ -22,20 +22,21 @@ def test_runtime_status_prepare_and_worker_edge_cases(tmp_path, monkeypatch):
     def raise_not_found(_name):
         raise importlib.metadata.PackageNotFoundError("github-copilot-sdk")
 
-    monkeypatch.setattr(importlib.metadata, "version", raise_not_found)
+    own_module(monkeypatch, ca, "importlib.metadata", version=raise_not_found)
     st = ca.runtime_status(settings)
     assert st["available"] is False and st["code"] == "copilot_sdk_missing"
 
     # 2. SDK unsupported version
-    monkeypatch.setattr(importlib.metadata, "version", lambda _name: "0.0.1")
+    own_module(monkeypatch, ca, "importlib.metadata", version=lambda _name: "0.0.1")
     st2 = ca.runtime_status(settings)
     assert st2["available"] is False and st2["code"] == "copilot_sdk_unsupported"
 
     # 3. _prepare_runtime_locked failure paths (non-zero rc, OSError)
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="err"),
+    own_module(
+        monkeypatch,
+        ca,
+        "subprocess",
+        run=lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="err"),
     )
     with pytest.raises(CopilotError, match="copilot_prepare_failed"):
         ca._prepare_runtime_locked(settings)
@@ -43,7 +44,7 @@ def test_runtime_status_prepare_and_worker_edge_cases(tmp_path, monkeypatch):
     def raise_oserror(*_a, **_k):
         raise OSError("spawn failed")
 
-    monkeypatch.setattr(subprocess, "run", raise_oserror)
+    own_module(monkeypatch, ca, "subprocess", run=raise_oserror)
     with pytest.raises(CopilotError, match="copilot_prepare_failed"):
         ca._prepare_runtime_locked(settings)
 

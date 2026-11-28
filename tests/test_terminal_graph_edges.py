@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 from test_terminal_graph import ControlledBroker, eventually
 
 from cairnmind.config import Settings
@@ -69,16 +70,10 @@ def test_tmux_visible_paths(tmp_path, monkeypatch):
     assert tmux_visible(settings) is False
 
     monkeypatch.setattr("cairnmind.terminal.terminal_graph.resolve_tmux", lambda s: "tmux")
-    monkeypatch.setattr(
-        "cairnmind.terminal.terminal_graph.subprocess.run",
-        lambda *a, **k: SimpleNamespace(stdout="1:1:80:24\n"),
-    )
+    own_module(monkeypatch, "cairnmind.terminal.terminal_graph", "subprocess", run=lambda *a, **k: SimpleNamespace(stdout="1:1:80:24\n"))
     assert tmux_visible(settings) is True
 
-    monkeypatch.setattr(
-        "cairnmind.terminal.terminal_graph.subprocess.run",
-        lambda *a, **k: SimpleNamespace(stdout="bad-output"),
-    )
+    own_module(monkeypatch, "cairnmind.terminal.terminal_graph", "subprocess", run=lambda *a, **k: SimpleNamespace(stdout="bad-output"))
     assert tmux_visible(settings) is False
 
 

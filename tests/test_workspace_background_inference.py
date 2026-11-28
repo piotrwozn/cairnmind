@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import own_package
 from fastapi.testclient import TestClient
 
 from cairnmind.config import Settings
@@ -201,7 +202,7 @@ def test_tui_service_autostart_is_deferred_and_existing_service_is_never_restart
     commands = []
     alive = iter([False, True])
     monkeypatch.setattr(cli, "service_alive", lambda settings: next(alive))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **kwargs: commands.append(command) or SimpleNamespace())
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda command, **kwargs: commands.append(command) or SimpleNamespace())
     cli.ensure_service(settings, background_inference=False)
     assert commands[0][-2:] == ["serve", "--defer-background-inference"]
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)

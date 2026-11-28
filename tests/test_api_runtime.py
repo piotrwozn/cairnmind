@@ -3,6 +3,7 @@ import json
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.agents.api_credentials import CredentialStore
 from cairnmind.agents.api_profiles import normalize_profile
@@ -125,7 +126,7 @@ def test_start_work_reports_a_partial_packet_by_its_code_under_the_supervisor(ru
     info = {'verified_resume': True, 'mcp_configured': True, 'hooks_configured': True, 'instructions_configured': True}
     monkeypatch.setattr(integrations, 'install_integrations',
                         lambda settings, current, clients=(): {'clients': {c: info for c in clients}, 'warnings': []})
-    monkeypatch.setattr(integrations.shutil, 'which', lambda name: '/bin/true')
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: '/bin/true')
     monkeypatch.setattr(integrations, '_prepare_session', lambda *a: {'status': 'partial', 'unknowns': ['x']})
     started = runner.start_project(project, slots=[{'id': 'one', 'client': 'claude', 'profile_id': 'claude'}])
     assert started['runs'] == [] and not spawned

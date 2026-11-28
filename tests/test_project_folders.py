@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 from fastapi.testclient import TestClient
 from test_service import LocalModelFixture
 
@@ -500,7 +501,7 @@ def test_a_mac_whose_ioreg_fails_is_not_asked_by_every_folder_check(monkeypatch)
     monkeypatch.setattr(store_writer.sys, "platform", "darwin")
     monkeypatch.setattr(store_writer, "_known_platform_uuid", None)
     monkeypatch.setattr(store_writer, "_ioreg_failed_at", float("-inf"))
-    monkeypatch.setattr(store_writer.subprocess, "run", fail)
+    own_module(monkeypatch, store_writer, "subprocess", run=fail)
     assert project_folders.this_machine() is None and project_folders.this_machine() is None
     assert len(calls) == 1
 

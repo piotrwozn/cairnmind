@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import own_time
+from conftest import own_module, own_time
 from fastapi.testclient import TestClient
 
 from cairnmind.agents.support import NAMES_SYSTEM, SUPPORT_SYSTEM
@@ -346,14 +346,17 @@ def test_a_directory_that_cannot_be_listed_is_an_error_and_deactivates_nothing(w
     _, store, project, root = workspace
     pid = project["id"]
     index_project(store, pid)
-    original = os.scandir
+    original = os.walk
 
-    def scandir(path="."):
-        if Path(path).name == "pkg":
-            raise PermissionError(13, "Permission denied", str(path))
-        return original(path)
+    def walk(top, *args, onerror=None, **kwargs):
+        # What os.walk does when scandir cannot list a directory: onerror is told, and the directory is not entered.
+        for current, dirs, names in original(top, *args, onerror=onerror, **kwargs):
+            if "pkg" in dirs:
+                dirs.remove("pkg")
+                onerror(PermissionError(13, "Permission denied", str(Path(current) / "pkg")))
+            yield current, dirs, names
 
-    monkeypatch.setattr(os, "scandir", scandir)
+    own_module(monkeypatch, "cairnmind.scip.ingest_walk", "os", walk=walk)
     forget_index_signature(store, pid)
     result = index_project_if_changed(store, pid)
     assert result["deleted"] == 0 and any("Cannot list" in error and "pkg" in error for error in result["errors"])

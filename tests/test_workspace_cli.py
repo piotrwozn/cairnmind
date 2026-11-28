@@ -50,7 +50,7 @@ def test_terminal_entry_is_global_from_any_directory_and_never_opens_browser(tmp
     calls = []
     workspace_stub(monkeypatch, calls)
     monkeypatch.setattr(cli, "_interactive_terminal", lambda: True)
-    monkeypatch.setattr("webbrowser.open", lambda *a, **kw: pytest.fail("Terminal launcher opened a browser"))
+    monkeypatch.setattr("webbrowser.open", lambda *a, **kw: pytest.fail("Terminal launcher opened a browser"))  # process-wide on purpose: the command imports webbrowser inside its function, so no module name holds it
     elsewhere = tmp_path / "unrelated"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)

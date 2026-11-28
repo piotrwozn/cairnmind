@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import plain_words
+from conftest import own_module, own_package, plain_words
 
 from cairnmind.config import Settings
 from cairnmind.mcp.mcp_server import ServiceClient, create_server
@@ -452,8 +452,8 @@ def test_probe_detects_codex_hooks_feature_without_launching_a_session(monkeypat
             output = "hooks stable true\nother stable false\n"
         return subprocess.CompletedProcess(command, 0, output, "")
 
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(integrations.subprocess, "run", fake_run)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/bin/{name}")
+    own_module(monkeypatch, integrations, "subprocess", run=fake_run)
     info = integrations._probe_cli("codex")
     assert info["hooks"] and info["mcp"] and info["verified_resume"]
     assert all(command[-1] in {"--version", "--help", "list"} for command in calls)
@@ -469,8 +469,8 @@ def test_probe_does_not_claim_verified_binding_for_unknown_or_shared_process(mon
         output = version if command[-1] == "--version" else help_text if command[-1] == "--help" else "hooks stable true"
         return subprocess.CompletedProcess(command, 0, output, "")
 
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(integrations.subprocess, "run", fake_run)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/bin/{name}")
+    own_module(monkeypatch, integrations, "subprocess", run=fake_run)
     assert not integrations._probe_cli("codex")["verified_resume"]
 
 
@@ -478,7 +478,7 @@ def test_native_launch_preserves_args_stdio_and_permissions(settings, project, i
                                                            native_backend, monkeypatch):
     from cairnmind.scip import ingest
 
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: copy.deepcopy(prepared))
     monkeypatch.setattr(ingest, "register_default_histories", lambda *a: {})
     calls = []
@@ -487,7 +487,7 @@ def test_native_launch_preserves_args_stdio_and_permissions(settings, project, i
         calls.append((command, kwargs))
         return 7
 
-    monkeypatch.setattr(integrations.subprocess, "call", fake_call)
+    own_module(monkeypatch, integrations, "subprocess", call=fake_call)
     result = integrations.run_client(settings, project, "codex", ["resume", "--last"])
     assert result == 7
     command, kwargs = calls[0]
@@ -515,7 +515,7 @@ def test_each_native_launch_binds_new_ids_without_persisting_them(settings, proj
         sequence.append(current)
     packets = iter(sequence)
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: next(packets))
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     captured = []
     path = Path(project["root"]) / (".codex/config.toml" if client == "codex" else ".mcp.json")
 
@@ -523,7 +523,7 @@ def test_each_native_launch_binds_new_ids_without_persisting_them(settings, proj
         captured.append(({name: kwargs["env"][name] for name in integrations.SESSION_ENV_VARS}, path.read_bytes()))
         return 0
 
-    monkeypatch.setattr(integrations.subprocess, "call", launch)
+    own_module(monkeypatch, integrations, "subprocess", call=launch)
     assert integrations.run_client(settings, project, client) == 0
     assert integrations.run_client(settings, project, client) == 0
     assert captured[0][0] != captured[1][0]
@@ -546,7 +546,7 @@ def test_first_native_launch_installs_project_memory_before_client_starts(settin
         return real_probe(*args, **kwargs)
 
     monkeypatch.setattr(integrations, "_probe_cli", counted_probe)
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: copy.deepcopy(prepared))
     monkeypatch.setattr(ingest, "register_default_histories", lambda *a: {})
 
@@ -564,7 +564,7 @@ def test_first_native_launch_installs_project_memory_before_client_starts(settin
         assert "--dangerously" not in str(command)
         return 0
 
-    monkeypatch.setattr(integrations.subprocess, "call", check_launch)
+    own_module(monkeypatch, integrations, "subprocess", call=check_launch)
     assert integrations.run_client(settings, project, "codex") == 0
     assert len(probes) == 1
     assert "Cairnmind answers no trust question for you" in capsys.readouterr().err  # TRUST_NOTE, reworded in #287
@@ -574,9 +574,9 @@ def test_failed_hook_install_refuses_verified_launch(settings, project, installe
     root = Path(project["root"])
     (root / ".codex").mkdir()
     (root / ".codex/hooks.json").write_text("malformed")
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: pytest.fail("Unsupported launch prepared a session"))
-    monkeypatch.setattr(integrations.subprocess, "call", lambda *a, **kw: pytest.fail("Unsupported client started"))
+    own_package(monkeypatch, "cairnmind", "subprocess", call=lambda *a, **kw: pytest.fail("Unsupported client started"))
     with pytest.raises(ValueError, match="launch refused"):
         integrations.run_client(settings, project, "codex")
     assert (root / ".codex/hooks.json").read_text() == "malformed"
@@ -584,17 +584,17 @@ def test_failed_hook_install_refuses_verified_launch(settings, project, installe
 
 @pytest.mark.parametrize("status", ["partial", "unavailable"])
 def test_unready_preflight_blocks_native_process(settings, project, installed, prepared, monkeypatch, status):
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     prepared.update(status=status, unknowns=["known transcript EOF is not archived"])
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: prepared)
-    monkeypatch.setattr(integrations.subprocess, "call", lambda *a, **kw: pytest.fail("Native process started before ready"))
+    own_package(monkeypatch, "cairnmind", "subprocess", call=lambda *a, **kw: pytest.fail("Native process started before ready"))
     with pytest.raises(ValueError, match="native launch blocked"):
         integrations.run_client(settings, project, "codex")
     assert not (settings.data_dir / "contexts").exists()
 
 
 def test_partial_preflight_message_at_the_command_line_has_no_stable_code(settings, project, installed, prepared, monkeypatch):
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     prepared.update(status="partial", unknowns=["a gap"])
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: prepared)
     with pytest.raises(ValueError) as refused:
@@ -605,7 +605,7 @@ def test_partial_preflight_message_at_the_command_line_has_no_stable_code(settin
 
 
 def test_run_client_keeps_the_type_of_other_launch_errors(settings, project, installed, monkeypatch):
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
 
     def refuse(*a):
         raise StoreNotWriter("reader")
@@ -618,17 +618,17 @@ def test_run_client_keeps_the_type_of_other_launch_errors(settings, project, ins
 def test_unverified_capability_refuses_before_preparation(settings, project, installed, monkeypatch):
     installed["verified_resume"] = False
     installed["packet_passing"] = False
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: pytest.fail("Unknown client prepared a session"))
-    monkeypatch.setattr(integrations.subprocess, "call", lambda *a, **kw: pytest.fail("Unknown client started"))
+    own_package(monkeypatch, "cairnmind", "subprocess", call=lambda *a, **kw: pytest.fail("Unknown client started"))
     with pytest.raises(ValueError, match="launch refused"):
         integrations.run_client(settings, project, "codex")
 
 
 def test_verified_launch_refuses_remote_server_before_preparing(settings, project, installed, monkeypatch):
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/native/{name}")
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: pytest.fail("Remote client prepared a local session"))
-    monkeypatch.setattr(integrations.subprocess, "call", lambda *a, **kw: pytest.fail("Remote client started"))
+    own_package(monkeypatch, "cairnmind", "subprocess", call=lambda *a, **kw: pytest.fail("Remote client started"))
     with pytest.raises(ValueError, match="remote/shared"):
         integrations.run_client(settings, project, "codex", ["--remote", "ws://other:1234"])
 
@@ -1006,7 +1006,7 @@ def test_doctor_reports_arcadedb_without_lifecycle_work_or_credentials(settings,
     monkeypatch.setattr(settings, "java_executable", "")
     monkeypatch.setattr(store, "Store", lambda *a: pytest.fail("Doctor initialized a database"))
     monkeypatch.setattr(integrations, "_probe_cli", lambda *a: {"installed": False})
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    own_package(monkeypatch, "cairnmind", "shutil", which=lambda name: None)
     real_client = httpx.Client
     calls = []
 
@@ -1278,8 +1278,8 @@ def test_golden_client_outputs_satisfy_every_capability_check(monkeypatch, fixtu
     def fake_run(command, **kwargs):
         return subprocess.CompletedProcess(command, 0, (folder / files[command[-1]]).read_text(encoding="utf-8"), "")
 
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(integrations.subprocess, "run", fake_run)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/bin/{name}")
+    own_module(monkeypatch, integrations, "subprocess", run=fake_run)
     info = integrations._probe_cli(client)
     failed = {name: check for name, check in info["checks"].items() if not check["ok"]}
     assert not failed and info["verified_resume"]
@@ -1295,8 +1295,8 @@ def _golden_probe(monkeypatch, fixture, *, version=None):
         text = (folder / files[command[-1]]).read_text(encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, version if version and command[-1] == "--version" else text, "")
 
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(integrations.subprocess, "run", fake_run)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/bin/{name}")
+    own_module(monkeypatch, integrations, "subprocess", run=fake_run)
     return integrations._probe_cli(fixture.split("-")[0])
 
 
@@ -1322,7 +1322,7 @@ def test_contract_text_renders_one_aligned_line_per_client_and_check_from_golden
 
 def test_contract_text_names_what_a_failed_check_needed_and_found(monkeypatch):
     old = _golden_probe(monkeypatch, "claude-2.1.319", version="1.0.100 (Claude Code)\x1b[31m\nforged  line  ok")
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: None)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: None)
     missing = integrations._probe_cli("codex")
     broken = {"installed": True, "version": None, "verified_resume": False, "checks": {},
               "notes": ["Capability probe failed: TimeoutExpired"]}
@@ -1350,8 +1350,8 @@ def test_contract_text_shows_what_a_failed_pattern_check_found_and_cuts_long_evi
         return subprocess.CompletedProcess(command, code, text, "")
 
     assert folder.is_dir()
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(integrations.subprocess, "run", fake_run)
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: f"/bin/{name}")
+    own_module(monkeypatch, integrations, "subprocess", run=fake_run)
     probe = integrations._probe_cli("codex")
     rows = {tuple(line.split(None, 3)[:3]): line.split(None, 3)[3]
             for line in integrations.contract_text({"codex": probe}).splitlines()}

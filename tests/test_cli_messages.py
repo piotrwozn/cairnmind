@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 import typer
-from conftest import own_time, plain_words
+from conftest import own_package, own_time, plain_words
 from typer.testing import CliRunner
 
 from cairnmind import __version__, cli
@@ -91,7 +91,7 @@ class StoppedService:
 def test_a_service_that_stops_at_start_is_a_refusal_without_the_services_own_prefix(tmp_path, monkeypatch):
     Settings.load(tmp_path / "memory", create=True)
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", StoppedService)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=StoppedService)
     said = no_usage_frame(runner.invoke(cli.app, ["--data-dir", str(tmp_path / "memory"), "index", "demo"]))
     assert said == ("Error: The service stopped at start: This installation only reads this store; "
                     "abc12345 writes it.")
@@ -103,7 +103,7 @@ def test_a_service_that_stops_at_start_is_a_refusal_without_the_services_own_pre
 def test_a_service_that_never_answers_is_a_refusal(tmp_path, monkeypatch):
     Settings.load(tmp_path / "memory", create=True)
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(poll=lambda: None))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(poll=lambda: None))
     own_time(monkeypatch, cli, sleep=lambda seconds: None)
     said = no_usage_frame(runner.invoke(cli.app, ["--data-dir", str(tmp_path / "memory"), "index", "demo"]))
     assert "The service did not start" in said and "may be in use" in said

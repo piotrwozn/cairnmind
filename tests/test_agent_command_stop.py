@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import agent_tools
 from cairnmind.agents.agent_journal import AgentJournal
@@ -223,7 +224,7 @@ async def test_a_cancellation_during_a_spawn_that_then_fails_is_not_lost(executo
         await gate.wait()
         raise OSError(24, "Too many open files")
 
-    monkeypatch.setattr(agent_tools.asyncio, "create_subprocess_exec", failing_spawn)
+    own_module(monkeypatch, agent_tools, "asyncio", create_subprocess_exec=failing_spawn)
     task = asyncio.create_task(executor.execute("run_command", {"command": "true"}))
     deadline = time.monotonic() + 5
     while not executor._starting:

@@ -8,6 +8,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+from conftest import own_module
 from consent_steps import form_ready, form_state
 from test_terminal_panels import FakeBroker, settle, setup
 from test_trial011_workspace import wait_until
@@ -249,7 +250,7 @@ def test_taken_ids_accepts_ids_and_file_names_and_refuses_the_rest():
 @pytest.mark.skipif(__import__("sys").platform == "win32", reason="WSL wslpath conversion is not used on native Windows")
 def test_a_typed_windows_drive_path_is_a_full_path_and_is_sent_translated(monkeypatch):
     from cairnmind.terminal import cockpit_state
-    monkeypatch.setattr(cockpit_state.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no wslpath")))
+    own_module(monkeypatch, cockpit_state, "subprocess", run=lambda *a, **k: (_ for _ in ()).throw(OSError("no wslpath")))
     typed = "C:\\Users\\me\\repo\\.memory\\cairnmind-published"
     assert folder_error(typed) is None
     assert published.full_path(typed) == "/mnt/c/Users/me/repo/.memory/cairnmind-published"

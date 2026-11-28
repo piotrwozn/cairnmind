@@ -7,6 +7,7 @@ import json
 
 import httpx
 import pytest
+from conftest import own_package
 from test_external_mcp_start import Network
 from typer.testing import CliRunner
 
@@ -61,7 +62,7 @@ def invoke(settings, *arguments):
 def test_a_command_sends_nothing_to_a_service_of_another_version(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data", create=True)
     seen = old_service(monkeypatch, settings)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     result = invoke(settings, "index", "demo")
     assert result.exit_code == 2, result.output
     assert " ".join(result.output.split()).startswith("Error: " + " ".join(sentence(settings).split())[:80])
@@ -144,7 +145,7 @@ def test_the_workspace_refuses_a_service_of_another_version_before_a_broker_star
     from cairnmind.terminal import cockpit
     settings = Settings.load(tmp_path / "data", create=True)
     old_service(monkeypatch, settings)
-    monkeypatch.setattr(cockpit.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     with pytest.raises(cli.ServiceOfOtherVersion) as refused:
         cockpit.ensure_cockpit(settings)
     assert isinstance(refused.value, cli.ServiceDidNotStart) and str(refused.value) == sentence(settings)
@@ -153,7 +154,7 @@ def test_the_workspace_refuses_a_service_of_another_version_before_a_broker_star
 def test_run_refuses_before_anything_starts(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data", create=True)
     old_service(monkeypatch, settings)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     monkeypatch.setattr(cli, "store_for", forbidden)
     result = invoke(settings, "run", "demo", "claude")
     assert result.exit_code == 2, result.output

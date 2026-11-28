@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import typer
+from conftest import own_module
 
 from cairnmind.cli import app
 from cairnmind.config import Settings
@@ -43,7 +44,7 @@ def local_engine_command(tmp_path, monkeypatch) -> list[str]:
         captured.extend(command)
         raise Captured
 
-    monkeypatch.setattr(engine.subprocess, "Popen", popen)
+    own_module(monkeypatch, engine, "subprocess", Popen=popen)
     with pytest.raises(Captured):
         engine.start_engine(settings)
     return captured

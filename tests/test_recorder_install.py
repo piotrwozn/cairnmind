@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import recorder_agent
 from cairnmind.config import Settings
@@ -411,7 +412,7 @@ def test_a_session_that_comes_back_already_acknowledged_is_refused_and_not_kept(
 
 
 def test_a_launch_does_not_repeat_that_the_recorder_is_off(settings, project, capsys, monkeypatch):
-    monkeypatch.setattr(integrations.shutil, "which", lambda name: "/usr/bin/claude")
+    own_module(monkeypatch, integrations, "shutil", which=lambda name: "/usr/bin/claude")
     installation = {"warnings": [recorder_agent.RECORDER_OFF, "another note"], "clients": {"claude": {}}}
     with pytest.raises(ValueError):  # nothing is connected in this installation, so the launch refuses after its notes
         integrations.prepare_client_launch(settings, project, "claude", installation=installation)

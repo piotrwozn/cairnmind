@@ -219,7 +219,7 @@ class Spawned:
                     spawned.directories.append(Path(path))
             return path
 
-        tempfile.mkdtemp = mkdtemp
+        tempfile.mkdtemp = mkdtemp  # process-wide on purpose: this is the guard that sees every process and folder of the run
 
         def __init__(self, *args, **kwargs):
             socket = None
@@ -237,12 +237,12 @@ class Spawned:
                 if socket:
                     spawned.sockets.setdefault(socket[1], socket[0])
 
-        subprocess.Popen.__init__ = __init__
+        subprocess.Popen.__init__ = __init__  # process-wide on purpose: this is the guard that sees every process and folder of the run
 
     def uninstall(self):
         if self.original_init is not None:
-            subprocess.Popen.__init__ = self.original_init
-            tempfile.mkdtemp = self.original_mkdtemp
+            subprocess.Popen.__init__ = self.original_init  # process-wide on purpose: this is the guard that sees every process and folder of the run
+            tempfile.mkdtemp = self.original_mkdtemp  # process-wide on purpose: this is the guard that sees every process and folder of the run
             self.original_init = None
 
     def take_directories(self) -> list[Path]:

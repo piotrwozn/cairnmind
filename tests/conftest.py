@@ -21,6 +21,7 @@ CAIRNMIND_TEST_SCHEMA_TEMPLATE=0 builds every database from nothing instead.
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import os
 import re
@@ -58,7 +59,7 @@ pytest_plugins = ("run_guard",)
 
 # Verified on 2026-11-09: each passes in full with no ArcadeDB engine available.
 NO_ARCADE_MODULES = frozenset({
-    "test_agent_journal", "test_agent_tools", "test_answer_contract", "test_api_broker",
+    "test_agent_journal", "test_environment_empty", "test_copilot_sdk_missing", "test_cockpit_stop_workspace_note", "test_release_fixture_builder", "test_agent_tools", "test_answer_contract", "test_api_broker",
     "test_api_credentials", "test_api_panels", "test_api_profiles", "test_api_providers",
     "test_api_runtime", "test_api_worker", "test_arcade_transport", "test_client_auth", "test_repository_evaluation",
     "test_client_runtime", "test_json_wait", "test_pty_drain", "test_cockpit_cli", "test_cockpit_server", "test_cockpit_state",
@@ -374,12 +375,54 @@ def workspace_person(monkeypatch):
     return {person_proof.KEY_HEADER: TEST_KEY, person_proof.SOCKET_HEADER: TEST_SOCKET}
 
 
-def own_time(monkeypatch, module, **replaced):
-    """Replace ``module``'s own ``time`` name by a copy of the clock with ``replaced`` functions changed (#417).
+class _SharedModuleView:
+    """A shared module as one module of ours sees it: ``replaced`` are the stand-ins, every other name is the real one's."""
 
-    ``monkeypatch.setattr(module.time, "sleep", ...)`` would change the one ``time`` module the whole process shares."""
-    clock = {name: getattr(time, name) for name in dir(time) if not name.startswith("_")}
-    monkeypatch.setattr(module, "time", types.SimpleNamespace(**{**clock, **replaced}))
+    def __init__(self, real, replaced):
+        object.__setattr__(self, "_real", real)
+        object.__setattr__(self, "_replaced", replaced)
+
+    def __getattr__(self, name):
+        replaced = object.__getattribute__(self, "_replaced")
+        if name in replaced:
+            return replaced[name]
+        return getattr(object.__getattribute__(self, "_real"), name)
+
+
+def own_module(monkeypatch, module, shared, /, **replaced):
+    """Replace ``module``'s own name for the shared module ``shared`` by a view with ``replaced`` changed (#417, #429).
+
+    ``monkeypatch.setattr(module.subprocess, "run", ...)`` would change the one ``subprocess`` module the whole process
+    shares: the engine's helper thread, a background worker and every other module get the stand-in too. This changes
+    only what ``module`` reaches through its own name (``module`` may be a dotted name). A name that is not a keyword
+    (``os.name``) is fine: ``module`` and ``shared`` are positional only."""
+    if isinstance(module, str):
+        module = importlib.import_module(module)
+    head, *rest = shared.split(".")  # "urllib.request": the submodule is replaced inside the view of its parent
+    chain = [getattr(module, head)]
+    for name in rest:
+        chain.append(getattr(chain[-1], name))
+    view = _SharedModuleView(chain[-1], replaced)
+    for parent, name in zip(reversed(chain[:-1]), reversed(rest), strict=True):
+        view = _SharedModuleView(parent, {name: view})
+    monkeypatch.setattr(module, head, view)
+
+
+def own_package(monkeypatch, package, shared, /, **replaced):
+    """``own_module`` for every loaded module of ``package`` that has the name ``shared``.
+
+    For a test that says nothing in the product starts or reads something (a stand-in that must never be reached), where
+    the module that would is not named by the test: the whole product sees it, the standard library and other packages
+    do not (#429)."""
+    for name, module in list(sys.modules.items()):
+        if ((name == package or name.startswith(package + "."))
+                and isinstance(getattr(module, shared, None), (types.ModuleType, _SharedModuleView))):
+            own_module(monkeypatch, module, shared, **replaced)
+
+
+def own_time(monkeypatch, module, **replaced):
+    """``own_module`` for ``time`` (#417)."""
+    own_module(monkeypatch, module, "time", **replaced)
 
 
 def counted_waits(monkeypatch, module):

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import make_symlink_or_skip
+from conftest import make_symlink_or_skip, own_module
 
 from cairnmind.agents import agent_tools
 from cairnmind.agents.agent_journal import AgentJournal, JournalError
@@ -312,7 +312,7 @@ async def test_command_enters_its_directory_without_a_proc_path(executor, monkey
         # Name the directory descriptor in the command: the shell must not hold it.
         descriptor = kwargs["pass_fds"][0]
         return await real(*args[:-1], args[-1].replace("FD", str(descriptor)), **kwargs)
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", recording)
+    own_module(monkeypatch, "cairnmind.agents.agent_tools", "asyncio", create_subprocess_exec=recording)
     executor.approve = lambda request: True
     result = await executor.execute("run_command", {"cwd": "nested", "command":
         "pwd -P; if [ -e /dev/fd/FD ]; then echo held; else echo closed; fi"})
@@ -550,7 +550,7 @@ async def test_interrupt_during_subprocess_startup_cannot_lose_owned_child(execu
         created.set()
         await release.wait()
         return process
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_spawn)
+    own_module(monkeypatch, "cairnmind.agents.agent_tools", "asyncio", create_subprocess_exec=delayed_spawn)
     executor.approve = lambda request: True
     cmd = _ps_child_sleeper() if IS_WINDOWS else "sleep 30 & echo $! > child.pid; wait"
     task = asyncio.create_task(executor.execute("run_command", {"command": cmd}))

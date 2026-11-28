@@ -14,6 +14,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.pal.private_files import IS_WINDOWS
@@ -202,7 +203,7 @@ def test_download_sha256_verification_and_archive_formats(tmp_path, monkeypatch)
 def test_docker_fallback_windows_clang_and_ruby_security_flags(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data", create=True)
     settings.scip_docker_fallback = True
-    monkeypatch.setattr("cairnmind.scip.scip_manager.shutil.which", lambda name: "/usr/bin/docker" if name == "docker" else None)
+    own_module(monkeypatch, "cairnmind.scip.scip_manager", "shutil", which=lambda name: "/usr/bin/docker" if name == "docker" else None)
 
     clang_win = ensure_indexer(settings, "scip-clang", allow_download=False, platform_override=("windows", "x64"))
     assert clang_win.status == "docker"
@@ -276,7 +277,7 @@ def test_registry_platform_compdb_header_only_and_dedupe(tmp_path, monkeypatch):
         ("linux", "x86_64", ("linux", "x64")),
     ):
         monkeypatch.setattr(sr.sys, "platform", plat)
-        monkeypatch.setattr(sr.platform, "machine", lambda m=mach: m)
+        own_module(monkeypatch, sr, "platform", machine=lambda m=mach: m)
         assert sr.host_platform() == expected
 
     # Non-existent dir -> []
@@ -384,7 +385,7 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
 
     # 3. Ecosystem installers (go, dotnet, composer) mocked cleanly
     settings = Settings.load(tmp_path / "data", create=True)
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: f"/fake/{tool}")
+    own_module(monkeypatch, sm, "shutil", which=lambda tool: f"/fake/{tool}")
 
     def fake_install_proc(argv, *, cwd=None, env=None, timeout=300.0):
         if argv[0].endswith("go"):
@@ -416,11 +417,11 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="Unknown SCIP indexer"):
         ensure_indexer(settings, "scip-unknown")
     assert ensure_indexer(settings, "rust-analyzer", allow_download=False, platform_override=("linux", "x64")).status == "download_disabled"
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: None)
+    own_module(monkeypatch, sm, "shutil", which=lambda tool: None)
     assert ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64")).status == "missing_toolchain"
 
     # 4. _indexer_command for all 7 indexers + Docker + errors
-    monkeypatch.setattr(sm.shutil, "which", lambda tool: f"/fake/{tool}")
+    own_module(monkeypatch, sm, "shutil", which=lambda tool: f"/fake/{tool}")
     monkeypatch.setattr(sm, "_resolve_java_for_scip", lambda s: "/fake/java")
     proj = tmp_path / "proj"
     proj.mkdir()
