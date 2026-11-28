@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import ast
 import itertools
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable
 
 import pytest
-from conftest import plain_words
+from conftest import plain_words, scrolled_to_end
 from consent_steps import consent_drawn, early_enter_sends_nothing
 from test_inspector_plan_confirm import plan_app
 from test_inspector_published_import import published_app
@@ -28,18 +28,26 @@ from test_project_forget_workspace import ui as forget_ui
 from test_record_kinds_workspace import ACCEPTED, BLOCKING
 from test_record_kinds_workspace import ui as kinds_ui
 from test_terminal_impact import VERDICT, Impact, open_impact
-from test_terminal_panels import setup, settle
+from test_terminal_panels import settle, setup
 from test_terminal_ux080 import CONFLICT, screen_text, setup_ui
 from test_workspace_stage_scope import wait_until
 from textual.widgets import Button, Select, Static, TextArea
 
-from cairnmind import (person_proof, project_forget, terminal_person_act, terminal_plan_confirm,
-                       terminal_project_forget, terminal_record_kinds, terminal_release, terminal_replace)
-from cairnmind.terminal_i18n import CATALOG, tr
-from cairnmind.terminal_inspector import InspectorApp
-from cairnmind.terminal_panels import ConfirmModal, SidebarApp
-from cairnmind.terminal_person_act import NOT_GIVEN, agreed, record_line, typed
-from cairnmind.terminal_ui import ChoiceModal, FormModal
+from cairnmind.memory import project_forget
+from cairnmind.terminal import (
+    person_proof,
+    terminal_person_act,
+    terminal_plan_confirm,
+    terminal_project_forget,
+    terminal_record_kinds,
+    terminal_release,
+    terminal_replace,
+)
+from cairnmind.terminal.terminal_i18n import CATALOG, tr
+from cairnmind.terminal.terminal_inspector import InspectorApp
+from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+from cairnmind.terminal.terminal_person_act import NOT_GIVEN, agreed, record_line, typed
+from cairnmind.terminal.terminal_ui import ChoiceModal, FormModal
 
 REASON = "Read the source."
 NEW = "Validate tokens with the shared helper."
@@ -76,7 +84,7 @@ def posts_of(broker, suffix):
 
 def make_review(tmp_path, monkeypatch, language):
     settings, broker, workspace = setup(tmp_path, monkeypatch)
-    monkeypatch.setattr("cairnmind.terminal_ui.language_for", lambda settings: language)
+    monkeypatch.setattr("cairnmind.terminal.terminal_ui.language_for", lambda settings: language)
     return InspectorApp(settings, broker=broker, workspace=workspace), workspace, posts_of(broker, "/review")
 
 
@@ -123,7 +131,7 @@ async def reach_conflict(app, pilot, text):
 
 def make_apply(tmp_path, monkeypatch, language):
     settings, broker, workspace = setup(tmp_path, monkeypatch, project=False)
-    monkeypatch.setattr("cairnmind.terminal_ui.language_for", lambda settings: language)
+    monkeypatch.setattr("cairnmind.terminal.terminal_ui.language_for", lambda settings: language)
     return InspectorApp(settings, broker=broker, workspace=workspace), workspace, posts_of(broker, "/api/memory/import")
 
 
@@ -257,7 +265,7 @@ async def reach_forget(app, pilot, text):
 
 def make_sidebar_import(tmp_path, monkeypatch, language):
     settings, broker, workspace = setup(tmp_path, monkeypatch)
-    monkeypatch.setattr("cairnmind.terminal_ui.language_for", lambda settings: language)
+    monkeypatch.setattr("cairnmind.terminal.terminal_ui.language_for", lambda settings: language)
     return SidebarApp(settings, broker=broker, workspace=workspace), workspace, posts_of(broker, "/api/memory/import")
 
 
@@ -416,8 +424,7 @@ async def test_the_dialog_fits_and_scrolls_at_80_by_24(tmp_path, monkeypatch, ac
         if act.text:
             body = modal.query_one(".cm-dialog-body")
             assert body.max_scroll_y > 0
-            body.scroll_end(animate=False)
-            await pilot.pause()
+            await scrolled_to_end(pilot, body)
             assert LAST in words(app)
         await pilot.click("#confirm-no")
         await wait_until(pilot, lambda: not isinstance(app.screen, ConfirmModal))
@@ -482,7 +489,7 @@ def _person_paths(call, names, filename):
         return []
     body = next((k.value for k in call.keywords if k.arg == "json"), None)
     if isinstance(body, ast.Dict) and any(getattr(k, "value", None) == "dry_run" and getattr(v, "value", None) is True
-                                          for k, v in zip(body.keys, body.values)):
+                                          for k, v in zip(body.keys, body.values, strict=False)):
         return []
     return [path for path in _strings(args[1], names)
             if person_proof.PERSON_BROKER_PATH.fullmatch(path) and (filename, path) not in EXCEPTIONS]
