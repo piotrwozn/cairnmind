@@ -167,6 +167,7 @@ jobs:
             tests/test_acts_after_project_switch.py \
             tests/test_reload_after_saved_act.py \
             tests/test_heal_package_source.py \
+            tests/test_restore_staged.py::test_a_store_with_the_mark_is_refused_by_every_opening_but_a_restore \
             tests/test_evidence.py \
             tests/test_evidence_state_truth.py \
             tests/test_symbol_evidence_and_decisions.py \
