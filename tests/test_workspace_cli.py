@@ -7,6 +7,7 @@ import sys
 from types import ModuleType
 
 import pytest
+import source_walk
 from conftest import plain_words
 from typer.testing import CliRunner
 
@@ -187,25 +188,21 @@ def test_no_message_in_the_command_line_module_is_polish():
 
 def test_no_message_in_non_i18n_modules_is_polish():
     """Guard cli.py, the 12 modules of #60, and all other non-i18n modules against Polish literals."""
-    from pathlib import Path
-    pkg_dir = Path(cli.__file__).parent
-    all_modules = {
-        p.name: p for p in sorted(pkg_dir.rglob("*.py")) if p.name != "__init__.py"
-    }
-    assert set(all_modules) >= ENGLISH_ONLY_GUARDED_MODULES
+    pkg_dir = source_walk.SRC  # all of src/cairnmind (tests/test_guards_see_subpackages.py: the folder of cli.py is that)
+    # Every module at any depth, each one read: two modules of one name in two subpackages are both scanned (#9006).
+    files = [p for p in source_walk.modules(pkg_dir) if p.name != "__init__.py"]
+    names = {p.name for p in files}
+    assert names >= ENGLISH_ONLY_GUARDED_MODULES
     assert ENGLISH_ONLY_GUARDED_MODULES.isdisjoint(POLISH_ALLOWED_MODULES)
 
-    unexpected: dict[str, list[tuple[int, str]]] = {}
-    stale_allowed: list[str] = []
-    for name, path in all_modules.items():
-        hits = _polish_literals(path)
-        if name in POLISH_ALLOWED_MODULES:
-            if not hits:
-                stale_allowed.append(name)
-        elif hits:
-            unexpected[name] = hits[:5]
+    found: dict[str, list[tuple[int, str]]] = {}
+    for path in files:
+        if hits := _polish_literals(path):
+            found.setdefault(path.name, []).extend(hits)
+    unexpected = {name: hits[:5] for name, hits in found.items() if name not in POLISH_ALLOWED_MODULES}
+    stale_allowed = sorted(name for name in POLISH_ALLOWED_MODULES if name in names and name not in found)
 
-    missing_allowed = sorted(POLISH_ALLOWED_MODULES - set(all_modules))
+    missing_allowed = sorted(POLISH_ALLOWED_MODULES - names)
     assert not missing_allowed, f"POLISH_ALLOWED_MODULES names missing files: {missing_allowed}"
     assert not stale_allowed, f"POLISH_ALLOWED_MODULES lists modules with no Polish literals: {stale_allowed}"
     assert not unexpected, (

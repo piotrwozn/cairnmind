@@ -11,6 +11,7 @@ import string
 from pathlib import Path
 
 import pytest
+import source_walk
 import typer.main
 from conftest import plain_words
 from consent_steps import consent_drawn, early_enter_sends_nothing, form_ready
@@ -300,10 +301,12 @@ def test_nothing_starts_a_change_except_after_the_consent_dialog_agreed():
     workspace key), so test_person_acts_consent does not see it. This is the same check for it: the helper starts in
     one place, and only after `if not await agreed(...): return` in the same function."""
     package = Path(terminal_setup.__file__).parent
-    starters = [(file.name, node.lineno) for file in sorted(package.glob("*.py"))
+    files = source_walk.modules()  # all of src/cairnmind, not terminal/ alone (#9006)
+    starters = [(file.name, node.lineno) for file in files
                 for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))  # passed to to_thread, not called
                 if isinstance(node, ast.Attribute) and node.attr == "begin" and getattr(node.value, "id", "") == "setup_change"]
     assert [name for name, _ in starters] == ["terminal_setup_change.py"]
+    source_walk.assert_saw(len(files))
     tree = ast.parse((package / "terminal_setup_change.py").read_text(encoding="utf-8"))
     function = next(node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef) and node.name == "change_setup")
     guard = [statement.lineno for statement in function.body if isinstance(statement, ast.If)
