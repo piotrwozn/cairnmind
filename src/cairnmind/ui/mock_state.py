@@ -152,7 +152,7 @@ class MockCockpitMixin:
     detected_decisions: list[dict[str, Any]]
     version_history: dict[str, list[dict[str, Any]]]
 
-    def _file_sha(self, path: str) -> str:  # pragma: no cover - provided by MockUiState
+    def _file_sha(self, path: str) -> str:  # provided by MockUiState
         raise NotImplementedError
 
     def _init_cockpit_data(self) -> None:

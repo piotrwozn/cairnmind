@@ -192,9 +192,8 @@ def test_the_scope_script_is_what_every_job_uses_to_decide():
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]
 
 # Python modules of src/cairnmind that carry a `pragma: no cover` marker, with how many. The configuration does not
-# honour the marker (exclude_lines below), so these lines are measured; the markers are left for the stream that owns
-# ui/. This list may only shrink (counted on 28 November 2026).
-PRAGMA_MARKERS = {"ui/live_adapter.py": 3, "ui/mock_state.py": 1}
+# honour the marker (exclude_lines below), and none is left: a new one fails the test below.
+PRAGMA_MARKERS: dict[str, int] = {}
 
 
 def test_coverage_measures_all_of_the_package_and_hides_no_code():

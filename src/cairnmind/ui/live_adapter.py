@@ -53,13 +53,13 @@ class LiveCockpitMixin(_LivePlansMixin, _LiveOpsMixin):
     bus: Any
     read_only: bool = False
 
-    def _resolve_project(self, project_arg: str | None) -> dict[str, Any]:  # pragma: no cover
+    def _resolve_project(self, project_arg: str | None) -> dict[str, Any]:
         raise NotImplementedError
 
-    def _state_rev(self, project_id: str) -> int:  # pragma: no cover
+    def _state_rev(self, project_id: str) -> int:
         raise NotImplementedError
 
-    def snapshot(self, project_arg: str | None = None) -> dict[str, Any]:  # pragma: no cover
+    def snapshot(self, project_arg: str | None = None) -> dict[str, Any]:
         raise NotImplementedError
 
     def _writable_status(self) -> tuple[bool, str | None]:
