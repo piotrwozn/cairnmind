@@ -42,6 +42,7 @@ from cairnmind.memory.quote_healing_apply import (
 )
 from cairnmind.memory.quote_healing_apply import (
     heal_snapshot_package_impl,
+    hold_moves_the_index_lacks,
 )
 from cairnmind.memory.quote_healing_git import (
     _AST_SCOPE_KINDS as _AST_SCOPE_KINDS,
@@ -241,6 +242,11 @@ def heal_project_quotes(
     ):
         raise ValueError("expected_versions must map record IDs to positive integer versions")
 
+    if not dry_run:
+        # The store's version of every file is the one on disk before a quote is moved onto it: healing writes no
+        # source over another one.
+        from cairnmind.scip.ingest import index_project
+        index_project(store, pid)
     records = [r for r in store.list_records(pid) if record_ids is None or r["id"] in set(record_ids)]
     source_ids = sorted({
         sid for r in records for sid in (
@@ -281,6 +287,7 @@ def heal_project_quotes(
         nested=nested,
     )
     if dry_run:
+        hold_moves_the_index_lacks(plan)
         return {"project_id": pid, "worktree": str(root), "dry_run": True, **plan.preview()}
 
     # Validate explicit expected_versions even when no actions remain (strict CAS check).
@@ -301,6 +308,8 @@ def heal_project_quotes(
             expected_snapshot_id=expected_snapshot_id,
             actor=actor,
         )
+    from cairnmind.scip.ingest import forget_index_signature
+    forget_index_signature(store, pid)  # a source healing wrote is read again by the next indexing
     return {"project_id": pid, "worktree": str(root), "dry_run": False, **applied}
 
 

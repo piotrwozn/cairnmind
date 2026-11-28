@@ -249,8 +249,12 @@ def locate_and_validate_quote(
     old_commit_sha: str | None = None,
     new_commit_sha: str | None = None,
     diff_hunks: list[DiffHunk] | None = None,
+    trust_alignment: bool = True,
 ) -> HealOutcome:
-    """Phase 1 + Phase 2 pure engine: relocate a quote and validate SHA-256 content integrity."""
+    """Phase 1 + Phase 2 pure engine: relocate a quote and validate SHA-256 content integrity.
+
+    `trust_alignment=False`: the hunks are a text comparison of an edited file or of an unreachable commit, which
+    aligns a line with any identical one, so they place nothing and only the quote's symbol can show a move."""
     norm_old = normalize_newlines(old_content)
     norm_quote = normalize_newlines(quote_text)
     quote_sha = sha256_quote(norm_quote)
@@ -335,7 +339,13 @@ def locate_and_validate_quote(
     old_before, old_after = _context_lines(old_lines, old_line_start, old_line_end)
 
     # Step A: Exact verbatim occurrences in new_content.
-    exact_matches = _find_exact_occurrences(norm_new, norm_quote, full_lines=full_lines)
+    # A copy counts only as the same line(s) as the original, up to indentation: a quote that now sits inside a longer,
+    # edited line (`= 500` in `= 5000`) is a changed statement, not a copy.
+    orig_lines = [line.strip() for line in old_lines[old_line_start - 1 : old_line_end]]
+    exact_matches = [
+        hit for hit in _find_exact_occurrences(norm_new, norm_quote, full_lines=full_lines)
+        if [line.strip() for line in new_lines[hit[0] - 1 : hit[1]]] == orig_lines
+    ]
 
     if len(exact_matches) == 1:
         cand_start, cand_end, cand_text = exact_matches[0]
@@ -382,12 +392,36 @@ def locate_and_validate_quote(
                 reason="Quote location and content are unchanged.",
             )
         cand_scope = ast_enclosing_scope(target_path, norm_new, cand_start, cand_end)
-        if not overlapped and (cand_start, cand_end) == (proj_start, proj_end):
+        if trust_alignment and not overlapped and (cand_start, cand_end) == (proj_start, proj_end):
             strategy = "git_diff+hunk_projection"
         elif old_scope and cand_scope == old_scope:
             strategy = "git_diff+ast+context"
         else:
-            strategy = "git_diff+exact_unique"
+            # The only other copy of the text, outside the place the diff maps the quote to and outside its
+            # symbol, is not proof of the same statement: a person decides.
+            return HealOutcome(
+                status="stale_ref",
+                ref_status="stale_ref",
+                stale_ref=True,
+                validation_status="needs_person",
+                requires_intervention=True,
+                old_path=old_path,
+                new_path=target_path,
+                old_commit_sha=old_commit_sha,
+                new_commit_sha=new_commit_sha,
+                old_line_start=old_line_start,
+                old_line_end=old_line_end,
+                new_line_start=None,
+                new_line_end=None,
+                quote_sha256=quote_sha,
+                candidate_sha256=cand_sha,
+                candidate_lines=((cand_start, cand_end),),
+                strategy="unique_copy_elsewhere",
+                reason=(
+                    f"The quoted text occurs once, at lines {cand_start}-{cand_end}, but not where the change "
+                    "moved it nor in its symbol; not moved without a person."
+                ),
+            )
         return HealOutcome(
             status="healed",
             ref_status="valid",
@@ -429,7 +463,8 @@ def locate_and_validate_quote(
             scored.append((score, cand))
         best_score = max(item[0] for item in scored)
         winners = [item for item in scored if item[0] == best_score]
-        if len(winners) == 1 and best_score > (0, 0, 0, 0):
+        # Only the same enclosing symbol tells copies apart; neighbouring lines alone never move a quote.
+        if len(winners) == 1 and best_score[0]:
             cand_start, cand_end, cand_text = winners[0][1]
             ok, cand_sha = validate_quote_checksum(quote_sha, cand_text)
             if ok:

@@ -57,7 +57,7 @@ Every item below names where it is specified and the automated test(s) that guar
 The following features ship on `main` and are tested in CI, but their storage schemas, flags, and JSON/HTTP response shapes are **not** locked by the `1.x` stability promise until explicitly promoted in a release note and moved into [Stable in 1.x](#stable-in-1x):
 
 - **Embedded SQLite storage backend and migration:** `cairnmind try`, `cairnmind init --backend sqlite`, the local `state.db` SQLite schema, and `cairnmind migrate` (`tests/test_phase4b_sqlite_try.py`).
-- **NLI / VCR verification layer:** optional `cairnmind[nli]` extras and the opt-in tier of `ask` (`--fast`, `--verifier nli`) (`tests/test_phase3b_nli_cascade.py`).
+- **NLI / VCR verification layer:** optional `cairnmind[nli]` extras and the opt-in tier of `ask` (`--fast`, `--verifier nli`) (`tests/test_phase3b_nli_cascade.py`). Cairnmind ships and names no NLI model: the tier runs only on a local folder a person names in `CAIRNMIND_MODEL_DIR` (`model.onnx`, `tokenizer.json`, and a `config.json` whose `id2label` names the entailment, neutral and contradiction labels). The tier can only add a refusal (a strong contradiction by any citation); the support judge and the names checks always still run, and a missing model or runtime is reported as `nli_unavailable`, never as a pass.
 - **Local web Engineer Cockpit (`cairnmind ui`):** loopback HTTP and SSE endpoints (`/api/ui/*`, `/api/*`) and frontend bundle contract (`tests/test_ui_server.py`).
 
 ## Not part of the stable contract

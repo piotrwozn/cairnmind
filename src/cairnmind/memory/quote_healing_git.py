@@ -350,6 +350,23 @@ def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
         return None
 
 
+def read_worktree_file(root: Path, relative_path: str) -> str | None:
+    """Read a UTF-8 regular file as it is on disk under `root`, or None (never through a link out of `root`)."""
+    from cairnmind.pal.path_spelling import lies_in
+    if not relative_path or relative_path.startswith("/") or ".." in PurePosixPath(relative_path).parts:
+        return None
+    if is_reserved_memory(relative_path):
+        return None
+    path = root / relative_path
+    try:
+        if not lies_in(path.resolve(), root.resolve()) or not path.is_file() or path.stat().st_size > MAX_HEAL_FILE_BYTES:
+            return None
+        raw = path.read_bytes()
+        return None if b"\0" in raw else raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def project_line_range(
     line_start: int, line_end: int, hunks: list[DiffHunk]
 ) -> tuple[int, int, bool, tuple[int, int] | None]:
