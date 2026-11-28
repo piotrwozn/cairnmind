@@ -45,13 +45,14 @@ def test_a_stored_server_that_is_no_longer_valid_does_not_block_an_unrelated_pre
 
 
 def test_the_autostart_fallback_command_runs_the_module_that_has_a_main(tmp_path, monkeypatch):
-    import shutil
     import subprocess
+
+    from conftest import own_module
 
     from cairnmind.config import Settings
     from cairnmind.pal import service_autostart
 
-    monkeypatch.setattr(shutil, "which", lambda name: None)
+    own_module(monkeypatch, service_autostart, "shutil", which=lambda name: None)
     command, arguments = service_autostart.resolve_service_command(Settings.load(tmp_path / "data", create=True))
     assert command == sys.executable and arguments.startswith("-m cairnmind --data-dir ")
     # `cairnmind.cli` has no main guard: run that way it imports and exits 0 without serving anything.

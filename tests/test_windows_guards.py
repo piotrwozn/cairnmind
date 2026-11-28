@@ -205,7 +205,9 @@ def test_tests_hidden_on_windows_do_not_grow():
                 hidden += tests_in(node) if isinstance(node, ast.ClassDef) else int(node.name.startswith("test_"))
         hidden += sum("pytest.skip(" in line and bool(windows.search("\n".join(lines[max(0, number - 3):number + 1])))
                       for number, line in enumerate(lines))
-    assert hidden <= 194, f"{hidden} tests are hidden on Windows (budget 194): run a new one there, or justify it"
+    # 194 + the two POSIX-mode tests of the SQLite file's privacy (#497): they judge chmod modes, and the Windows ACL of a
+    # SQLite file and its -wal/-shm is a check for a real Windows machine, not one these tests can make.
+    assert hidden <= 196, f"{hidden} tests are hidden on Windows (budget 196): run a new one there, or justify it"
 
 
 @pytest.mark.asyncio
