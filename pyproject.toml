@@ -36,7 +36,9 @@ dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "pytest-xdist>=3.6,<4", "pyte
        "coverage>=7.10,<8", "diff-cover>=9.3.2,<11", "ruff>=0.11,<1", "pyright>=1.1.390,<2",
        "github-copilot-sdk==1.0.29",
        # The test client of FastAPI/Starlette; plain httpx with it is deprecated (#61).
-       "httpx2>=2,<3"]
+       "httpx2>=2,<3",
+       # Reads .github/workflows in tests/test_workflows_parse.py (#568).
+       "pyyaml>=6,<7"]
 
 [project.urls]
 Homepage = "https://github.com/piotrwozn/cairnmind"
