@@ -109,7 +109,7 @@ def test_the_windows_guards_read_a_subpackage(tmp_path, monkeypatch, guard, bad,
 
 def test_the_time_guard_reads_a_subfolder(tmp_path, monkeypatch):
     fails_only_with_the_plant(
-        tmp_path, monkeypatch, (time_guard, "TESTS"), time_guard.test_no_test_patches_an_attribute_of_a_modules_time,
+        tmp_path, monkeypatch, (time_guard, "TESTS"), time_guard.test_no_test_patches_an_attribute_of_a_shared_module,
         "sub/deeper/test_x.py", "def test_x(monkeypatch):\n    monkeypatch.setattr(cli.time, 'sleep', None)\n", match="time")
 
 
