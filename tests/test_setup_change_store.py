@@ -105,12 +105,14 @@ def service_pids(settings) -> list[int]:
             if f"--data-dir {settings.data_dir} serve" in line]
 
 
-def service_identity(settings) -> tuple[int, str | None]:
+def service_identity(settings) -> tuple[int, str]:
     """The process id of the service and when the process began: Windows hands a freed id to the next process at once,
     so a service started again can have the id of the one before, never its birth."""
     found = service_pids(settings)
     assert len(found) == 1, found
-    return found[0], process_identity.start(found[0])
+    birth = process_identity.start(found[0])
+    assert birth is not None, "the birth of the service process could not be read, so a restart would prove nothing"
+    return found[0], birth
 
 
 @pytest.fixture
