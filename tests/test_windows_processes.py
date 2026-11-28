@@ -44,6 +44,21 @@ def test_a_kill_that_is_not_verified_for_the_process_it_holds_ends_nothing():
 
 
 @windows_only
+def test_a_closed_job_never_ends_a_process_by_the_number_it_remembers():
+    bystander = _sleeper()
+    job = ProcessJob()
+    try:
+        job.close()
+        job._pid = bystander.pid  # what a leader's id becomes once its process is gone and the number is reused
+        job.terminate()
+        time.sleep(0.3)
+        assert bystander.poll() is None and process_identity.alive(bystander.pid)
+    finally:
+        bystander.kill()
+        bystander.wait()
+
+
+@windows_only
 def test_the_job_holds_a_process_before_it_runs_and_ends_the_tree_it_started_at_once(tmp_path):
     marker, child_pid = tmp_path / "ran", tmp_path / "child.pid"
     code = ("import subprocess, sys, time\n"

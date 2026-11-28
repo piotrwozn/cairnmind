@@ -299,9 +299,8 @@ class ProcessJob:
             return
         if self._handle:
             _kernel32.TerminateJobObject(self._handle, 1)
-        elif self._pid is not None:
-            with suppress(ProcessLookupError):
-                terminate_pid(self._pid, force=True)
+        # A closed job holds nothing: closing it ended its tree (KILL_ON_JOB_CLOSE), and the leader's id may
+        # name another process by now, so it is never signalled by number (#487).
 
     def close(self) -> None:
         if sys.platform == "win32" and self._handle:
