@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,7 +99,7 @@ def measured(store, scratch: Path, step: str, units: int, unit: str, settle=None
 
 def per_unit(steps: list[dict]) -> None:
     """Add to each step what it added per unit: the difference to the step before, over its units."""
-    for earlier, later in zip(steps, steps[1:], strict=False):
+    for earlier, later in pairwise(steps):
         def value(step, key):
             return step["collections"][key]["rows"] if key in step["collections"] else step[key]
         later["per_unit"] = {key: (value(later, key) - value(earlier, key)) / later["units"] for key in PER_UNIT}

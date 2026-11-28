@@ -270,7 +270,7 @@ def _inner_driver_code() -> str:
             "tables": sorted(tables),
         }
         (out / "_summary.json").write_text(json.dumps(summary, indent=2) + "\\n", encoding="utf-8")
-    """).strip() + "\n"  # noqa: S608 - the table names in the driver come from the engine's own schema
+    """).lstrip()
 
 
 def _start_ephemeral_engine(settings):
