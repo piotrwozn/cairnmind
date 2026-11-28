@@ -180,6 +180,8 @@ def test_a_killed_holder_is_not_alive_until_its_lock_is_free(tmp_path):
             real_pid = int(holder.stdout.readline().split()[1])
             process_control.terminate_pid(real_pid, force=True)
             holder.kill()
+            if sys.platform != "win32":
+                holder.wait(timeout=15)  # a zombie is alive until reaped; on Windows real_pid is not holder's own pid
             deadline = time.monotonic() + 15.0
             while process_identity.alive(real_pid) and time.monotonic() < deadline:
                 pass
