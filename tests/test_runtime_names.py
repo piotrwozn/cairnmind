@@ -68,7 +68,7 @@ def test_a_spooled_event_of_this_or_an_earlier_hook_keeps_its_logical_session(tm
     prepared = manager.prepare(project["id"], "codex", timeout=0)
     manager.note_event({"hook_event_name": "SessionStart", "session_id": "native-one", "cwd": str(root),
                         key: prepared["session_id"], "event_id": "event-one"}, "codex")
-    bound = store.query("SELECT native_session_id FROM sessions WHERE id=:id", {"id": prepared["session_id"]})
+    bound = store.find("sessions", {"id": prepared["session_id"]}, columns=["native_session_id"])
     assert bound[0]["native_session_id"] == "native-one"
 
 

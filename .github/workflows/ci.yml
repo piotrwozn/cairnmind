@@ -275,7 +275,9 @@ jobs:
             tests/test_verdict_kept.py \
             tests/test_windows_paths.py \
             tests/test_workspace_background_inference.py \
-            tests/test_workspace_stage.py
+            tests/test_workspace_stage.py \
+            tests/test_runtime_names.py \
+            tests/test_cli_messages.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite

@@ -6,7 +6,7 @@ import time
 
 import pytest
 from test_index_batching import counted, tree
-from test_store_writer import second_installation
+from test_store_both_backends import other_installation
 
 from cairnmind.scip import ingest
 from cairnmind.service import schedule_embeddings
@@ -18,8 +18,13 @@ NAMESPACE = "embedding-model@idle"
 
 
 def requests(monkeypatch, store):
-    """The requests sent to the ArcadeDB engine; a test that counts them is engine only."""
-    seen = counted(monkeypatch, store)
+    """The requests sent to the ArcadeDB engine; None on SQLite, so a test that also checks behaviour counts only if a list."""
+    return counted(monkeypatch, store)
+
+
+def engine_requests(monkeypatch, store):
+    """The same, for a test that only counts: it is engine only."""
+    seen = requests(monkeypatch, store)
     if seen is None:
         pytest.skip("counts the HTTP requests sent to the ArcadeDB engine")
     return seen
@@ -50,7 +55,7 @@ def test_the_repair_grows_by_batches_of_keys_not_by_rows(tmp_path, monkeypatch):
     for count in (25, 100):
         rows = [{"id": f"x{count}-{n}", "project_id": pid} for n in range(count)]
         embed_jobs.repair_embed_jobs(store, rows, NAMESPACE)  # the jobs exist, all pending
-        seen = requests(monkeypatch, store)
+        seen = engine_requests(monkeypatch, store)
         embed_jobs.repair_embed_jobs(store, rows, NAMESPACE)
         sizes[count] = len(seen)
     assert sizes[25] == 3 and sizes[100] - sizes[25] == 7  # ceil(100/10) - ceil(25/10): a bounded batch term
@@ -64,7 +69,7 @@ def test_an_idle_repair_writes_nothing(tmp_path, monkeypatch):
     head = journal_head(store)
     seen = requests(monkeypatch, store)
     assert schedule_embeddings(store, NAMESPACE) == 30
-    assert "begin" not in seen and journal_head(store) == head
+    assert (seen is None or "begin" not in seen) and journal_head(store) == head
 
 
 def test_a_reader_installation_refuses_the_repair_even_when_every_job_exists(tmp_path):
@@ -72,9 +77,7 @@ def test_a_reader_installation_refuses_the_repair_even_when_every_job_exists(tmp
     pid = first.add_project("p", tmp_path)["id"]
     chunk_rows(first, pid, 3)
     assert schedule_embeddings(first, NAMESPACE) == 3  # every job exists and is pending
-    if first.backend.backend_kind == "sqlite":
-        pytest.skip("a second installation on the first one's ArcadeDB database; a SQLite file has no such sharing")
-    reader = Store(second_installation(tmp_path, first))
+    reader = Store(other_installation(tmp_path, first.backend.backend_kind, first))
     with pytest.raises(StoreNotWriter):
         schedule_embeddings(reader, NAMESPACE)
 
@@ -179,7 +182,7 @@ def test_an_appended_transcript_line_is_archived_by_the_next_poll(tmp_path, monk
     assert ingest.poll_imports(store)["archived"] == 0  # looked at in full once, then remembered
     seen = requests(monkeypatch, store)
     assert ingest.poll_imports(store) == {"files": 0, "archived": 0, "chunks": 0, "inbox": 0, "unknown": 0, "errors": []}
-    assert len(seen) == 2  # the cursors and the removed projects: the file is not read again
+    assert seen is None or len(seen) == 2  # the cursors and the removed projects: the file is not read again
     with history.open("a") as handle:
         handle.write(transcript(root, "hello 2"))
     assert ingest.poll_imports(store)["archived"] == 1
@@ -306,7 +309,7 @@ def test_an_idle_round_costs_the_same_on_a_store_four_times_larger(tmp_path, mon
     for store, pid, _ in (small, large):
         warm(store, pid)
         warm(store, pid)
-        seen = requests(monkeypatch, store)
+        seen = engine_requests(monkeypatch, store)
         idle_round(store, pid)
         costs.append(len(seen))
         monkeypatch.undo()
@@ -330,7 +333,7 @@ def test_an_idle_round_of_a_project_whose_folder_is_unavailable_costs_no_work_pe
             monkeypatch.setattr(ingest, "parser_identity", lambda: "another-release")
         warm(store, pid)  # the round that names the folder; the next ones only repeat it
         warm(store, pid)
-        seen = requests(monkeypatch, store)
+        seen = engine_requests(monkeypatch, store)
         idle_round(store, pid)
         costs.append(len(seen))
         again = ingest.index_project_if_changed(store, pid)
@@ -362,6 +365,8 @@ def test_a_new_process_reindexing_nothing_reads_the_jobs_of_a_file_at_once(tmp_p
     seen = requests(monkeypatch, store)
     result = ingest.index_project(store, pid)
     assert result["files"] >= 40 and not result["changed"]
+    if seen is None:
+        return
     documents = 1  # the README queues an extraction job, which is looked up alone
     assert seen.count("SELECT id FROM jobs WHERE job_key=:key") <= documents  # no job read per passage
     assert seen.count("begin") <= result["files"] + documents, seen.count("begin")

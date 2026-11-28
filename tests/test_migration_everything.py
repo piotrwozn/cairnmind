@@ -3,6 +3,8 @@
 The checks do not use the product's own parity pass: every collection is counted and every row compared by this file,
 there and back, over a store that holds one row of each collection, an edge, a revision, a confirmation, a vector, the
 journal and the rows of devbrain_meta that belong to the data.
+
+ArcadeDB only: it is a migration between ArcadeDB and SQLite, so it needs the engine.
 """
 import json
 import sqlite3

@@ -57,7 +57,9 @@ def second_installation(tmp_path, first, name="second"):
     """A data directory of another installation whose configuration names the first one's database."""
     data_dir = tmp_path / name
     data_dir.mkdir(mode=0o700)
-    (data_dir / "config.json").write_text(json.dumps({"arcade_database": first.settings.arcade_database}))
+    config = ({"storage_backend": "sqlite", "db_path": str(first.backend.db_path)} if first.backend.backend_kind == "sqlite"
+              else {"arcade_database": first.settings.arcade_database})
+    (data_dir / "config.json").write_text(json.dumps(config))
     return data_dir
 
 
@@ -111,8 +113,6 @@ def indexed(tmp_path, name="cairnmind", folder="proj-b"):
 
 def test_the_service_of_a_machine_without_the_folder_changes_nothing_of_the_project(tmp_path):
     first, pid, mac, record = indexed(tmp_path)
-    if first.backend.backend_kind == "sqlite":
-        pytest.skip("a second installation on the first one's ArcadeDB database; a SQLite file has no such sharing")
     before = counts(first, pid, [record])
     assert before["graph_nodes"] > 0 and before["graph_edges"] > 0 and before["embeddings"] > 0
     assert before["evidence"][record["id"]], "the record's evidence is read"

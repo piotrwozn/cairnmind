@@ -1,4 +1,4 @@
-"""Same-transaction durable invalidations, on both backends (the tests that read ArcadeDB's own requests stay on the engine)."""
+"""Same-transaction durable invalidations, on both backends."""
 from __future__ import annotations
 
 import json
@@ -10,14 +10,9 @@ import pytest
 
 from cairnmind.memory.memory import MemoryManager
 from cairnmind.storage import journal as module
-from cairnmind.storage.arcade import ArcadeClient
+from cairnmind.storage import storage_query
 from cairnmind.storage.journal import Journal
 from cairnmind.store import Store
-
-
-def engine_only(store, why):
-    if store.backend.backend_kind == "sqlite":
-        pytest.skip(why)
 
 
 @pytest.fixture
@@ -67,16 +62,15 @@ def test_rollback_reads_and_final_noops_emit_nothing(workspace):
 
 def test_outbox_failure_rolls_back_the_domain_and_cursor(workspace, monkeypatch):
     store, project, _, journal = workspace
-    engine_only(store, "fails the INSERT statement ArcadeDB's client sends")
-    before, command = journal.cursor(), ArcadeClient.command
+    before, insert = journal.cursor(), storage_query.db_insert_documents
 
-    def fail_event(client, sql, params=None):
-        if sql.startswith("INSERT INTO journal_events "):
+    def fail_event(target, collection, rows):
+        if collection == "journal_events":
             raise RuntimeError("outbox unavailable")
-        return command(client, sql, params)
+        return insert(target, collection, rows)
 
     with monkeypatch.context() as patch:
-        patch.setattr(ArcadeClient, "command", fail_event)
+        patch.setattr(storage_query, "db_insert_documents", fail_event)
         with pytest.raises(RuntimeError, match="outbox"):
             store.snapshot(project["id"], "manual://atomic", "must roll back")
     assert journal.cursor() == before
@@ -85,15 +79,14 @@ def test_outbox_failure_rolls_back_the_domain_and_cursor(workspace, monkeypatch)
 
 def test_the_events_of_a_transaction_are_stored_by_a_few_statements_or_not_at_all(workspace, monkeypatch):
     store, project, _, journal = workspace
-    engine_only(store, "counts the INSERT statements ArcadeDB's client sends")
-    before, command, statements = journal.cursor(), ArcadeClient.command, []
+    before, insert, statements = journal.cursor(), storage_query.db_insert_documents, []
 
-    def counting(client, sql, params=None):
-        if sql.startswith("INSERT INTO journal_events "):
-            statements.append(len(params["rows"]))
-        return command(client, sql, params)
+    def counting(target, collection, rows):
+        if collection == "journal_events":
+            statements.append(len(rows))
+        return insert(target, collection, rows)
     with monkeypatch.context() as patch:
-        patch.setattr(ArcadeClient, "command", counting)
+        patch.setattr(storage_query, "db_insert_documents", counting)
         with store.transaction() as tx:
             for index in range(300):
                 Journal.touch(tx, project["id"], "record", f"r{index}")
@@ -105,11 +98,11 @@ def test_the_events_of_a_transaction_are_stored_by_a_few_statements_or_not_at_al
     # An engine that answered with fewer rows than it was sent would lose events without a word: refused.
     after = journal.cursor()
 
-    def dropping(client, sql, params=None):
-        stored = command(client, sql, params)
-        return stored[:-1] if sql.startswith("INSERT INTO journal_events ") else stored
+    def dropping(target, collection, rows):
+        stored = insert(target, collection, rows)
+        return stored[:-1] if collection == "journal_events" else stored
     with monkeypatch.context() as patch:
-        patch.setattr(ArcadeClient, "command", dropping)
+        patch.setattr(storage_query, "db_insert_documents", dropping)
         with pytest.raises(RuntimeError, match="did not store every event"):
             store.snapshot(project["id"], "manual://lost", "must roll back")
     assert journal.cursor() == after
