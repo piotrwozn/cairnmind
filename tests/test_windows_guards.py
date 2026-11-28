@@ -205,7 +205,9 @@ def test_tests_hidden_on_windows_do_not_grow():
                 hidden += tests_in(node) if isinstance(node, ast.ClassDef) else int(node.name.startswith("test_"))
         hidden += sum("pytest.skip(" in line and bool(windows.search("\n".join(lines[max(0, number - 3):number + 1])))
                       for number, line in enumerate(lines))
-    assert hidden <= 194, f"{hidden} tests are hidden on Windows (budget 194): run a new one there, or justify it"
+    # 195: the upgrade test of the bash installer (test_install_macos.py) cannot run on Windows; its Windows
+    # counterpart in test_install_windows.py does run there.
+    assert hidden <= 195, f"{hidden} tests are hidden on Windows (budget 195): run a new one there, or justify it"
 
 
 @pytest.mark.asyncio
