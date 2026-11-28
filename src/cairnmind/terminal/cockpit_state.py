@@ -21,6 +21,7 @@ from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
     fsync_directory,
+    is_link,
     is_private_stat,
     is_reparse_point,
     make_private,
@@ -102,7 +103,7 @@ class CockpitState:
                     "reduced_motion": False, "activity_column": True}
         if not self.path.exists():
             return defaults
-        if self.path.is_symlink():
+        if is_link(self.path):
             raise ValueError("The cockpit settings file must not be a link.")
         value = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(value, dict) or value.get("version") not in {1, 2}:

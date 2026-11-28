@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import ensure_private_dir, write_durable_private
+from cairnmind.pal.private_files import ensure_private_dir, is_link, write_durable_private
 
 # Environment variables are spelled CAIRNMIND_<NAME>. The earlier spelling DEVBRAIN_<NAME> is
 # still read, and still set for child processes, so that sessions, project files and shell
@@ -141,7 +141,7 @@ def session_conflicts(environ=None) -> list[str]:
 
 def _holds_a_store(path: Path) -> bool:
     """Whether an earlier version left anything there, even a store that lost its configuration file."""
-    if path.is_symlink():
+    if is_link(path):
         return True  # also a dangling link: stay on it and fail there, as before
     try:
         return any(path.iterdir())

@@ -35,7 +35,7 @@ from cairnmind.cli_cmds import topology
 from cairnmind.config import Settings, derived_database, env_names, env_value
 from cairnmind.memory import memory_egress, memory_models
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import atomic_replace, make_private
+from cairnmind.pal.private_files import atomic_replace, is_link, make_private
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import database_credentials, database_mode, engine, engine_docker, store_writer
 from cairnmind.storage.arcade import ArcadeError
@@ -558,7 +558,7 @@ def _storage_plan(settings, request, result) -> dict | None:
         plan = {"fields": local_storage(settings), "target": None}
         if request.backup:
             target = Path(request.backup).expanduser().absolute()
-            if target.exists() or target.is_symlink():  # a person's earlier backup is never overwritten
+            if target.exists() or is_link(target):  # a person's earlier backup is never overwritten
                 raise SetupRefused(BACKUP_EXISTS, path=target)
             _test_readable(settings, result)
             plan["target"] = target

@@ -32,6 +32,7 @@ from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
     ensure_private_dir,
+    is_link,
     is_reparse_point,
     make_private,
     make_private_best_effort,
@@ -84,7 +85,7 @@ def rotate_log(path: Path, limit, copies) -> bool:
         info = os.lstat(path)
     except FileNotFoundError:
         return False
-    if info.st_size < limit and not path.is_symlink() and not is_reparse_point(path):
+    if info.st_size < limit and not is_link(path) and not is_reparse_point(path):
         return False
     numbered = [path.with_name(f"{path.name}.{number}") for number in range(1, max(copies, MAX_LOG_COPIES) + 1)]
     for old in numbered[max(copies, 1) - 1:]:

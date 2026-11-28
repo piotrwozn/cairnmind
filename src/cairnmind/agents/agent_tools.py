@@ -25,7 +25,7 @@ from cairnmind.agents.agent_journal import AgentJournal, JournalError
 from cairnmind.agents.agent_write_guard import ChangeLedger, change_of, change_preview, configures_execution
 from cairnmind.config import ENV_PREFIXES
 from cairnmind.pal.path_spelling import entry_identity, identity, is_alias
-from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_reparse_point, open_no_follow
+from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_link, is_reparse_point, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs
 from cairnmind.pal.process_identity import group_running, recorded
 from cairnmind.pal.process_identity import start as process_start
@@ -225,7 +225,7 @@ class ToolExecutor:
                  approve=None, command_timeout_seconds=120):
         self.settings = settings
         supplied = Path(worktree).expanduser()
-        if supplied.is_symlink():
+        if is_link(supplied):
             raise ToolError("outside_worktree", "The selected worktree cannot be a symlink")
         self.worktree = supplied.resolve()
         if not self.worktree.is_dir():

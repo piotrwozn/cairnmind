@@ -45,6 +45,7 @@ from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
     fsync_directory,
+    is_link,
     make_private,
     open_no_follow,
     pread_at,
@@ -734,7 +735,7 @@ _PRE_COMMIT_ENTRY = """  - repo: local
 def install_pre_commit_hook(root: Path) -> bool:
     """Add `cairnmind-memory-audit` to `<root>/.pre-commit-config.yaml` idempotently."""
     path = root / ".pre-commit-config.yaml"
-    if path.is_symlink():
+    if is_link(path):
         raise ValueError(f"{path} must not be a symbolic link")
     if path.exists():
         text = path.read_text(encoding="utf-8")

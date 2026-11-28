@@ -39,6 +39,7 @@ from cairnmind.pal.file_locks import locked_path
 from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
+    is_link,
     is_reparse_point,
     make_executable,
     make_private,
@@ -154,7 +155,7 @@ def _ecosystem_binary_path(install_dir: Path, spec: IndexerSpec, os_name: str) -
 
 def _is_usable_file(path: Path) -> bool:
     try:
-        return path.is_file() and not path.is_symlink() and not is_reparse_point(path)
+        return path.is_file() and not is_link(path) and not is_reparse_point(path)
     except OSError:
         return False
 

@@ -27,7 +27,7 @@ from cairnmind.mcp.mcp_host import INHERITED
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata
 from cairnmind.pal.file_locks import lock_exclusive, unlock
 from cairnmind.pal.path_spelling import lies_in
-from cairnmind.pal.private_files import open_no_follow, write_durable_private
+from cairnmind.pal.private_files import is_link, open_no_follow, write_durable_private
 from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs, terminate_group
 from cairnmind.scip.ingest import _identifier, _now, _source_project, _write_chunks
 from cairnmind.storage.storage_query import db_upsert_document
@@ -152,7 +152,7 @@ def _read_registry(data_dir: Path) -> dict[str, dict[str, Any]]:
     path = _registry_path(data_dir)
     if not path.exists():
         return {}
-    if path.is_symlink():
+    if is_link(path):
         raise ValueError("Importer registry cannot be a symbolic link.")
     raw = path.read_text(encoding="utf-8")
     data = json.loads(raw) if raw.strip() else {}

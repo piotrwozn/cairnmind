@@ -96,6 +96,35 @@ def test_no_direct_os_pread_outside_private_files():
     assert not violations, f"Direct os.pread calls outside private_files.py: {violations}"
 
 
+def test_no_bare_is_symlink_outside_pal():
+    """A guard that refuses a link asks pal's is_link: Path.is_symlink() is False for an NTFS junction (#516)."""
+    violations = []
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        if path.relative_to(SRC_DIR).parts[0] == "pal":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in {"is_symlink", "islink"}:
+                violations.append(f"{path.relative_to(SRC_DIR)}:{node.lineno}")
+    assert not violations, "Use cairnmind.pal.private_files.is_link, not is_symlink/islink:\n" + "\n".join(violations)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction exists only on NTFS")
+def test_a_junction_is_a_link_for_every_guard_and_memory_publication_refuses_it(tmp_path):
+    from cairnmind.memory.memory import _write_whole
+
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    junction = tmp_path / "published"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(target)],
+                          capture_output=True, text=True, check=False)
+    assert made.returncode == 0, made.stderr
+    assert not junction.is_symlink() and private_files.is_link(junction)
+    with pytest.raises(ValueError, match="symbolic links"):
+        _write_whole(junction / "object.json", b"{}")
+    assert list(target.iterdir()) == []
+
+
 def test_explicit_utf8_encoding_on_all_text_file_io():
     """Every text-mode read_text/write_text/open in src/cairnmind/ must pass encoding= (#445)."""
     violations = []

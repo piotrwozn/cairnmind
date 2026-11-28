@@ -33,6 +33,7 @@ from pathlib import Path
 
 from cairnmind.config import BACKUP_SUFFIXES
 from cairnmind.memory.brief import _line
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import IDENTIFIER
 from cairnmind.storage.store_backup import TEMPORARY_PREFIX
@@ -224,9 +225,9 @@ def _collections(store, project_id):
 def _tree(path: Path) -> dict:
     """The size of the files under a path (or of the file), without following links; sizes only."""
     total = files = 0
-    if path.is_file() and not path.is_symlink():
+    if path.is_file() and not is_link(path):
         return {"path": str(path), "exists": True, "files": 1, "bytes": path.stat().st_size}
-    if not path.is_dir() or path.is_symlink():
+    if not path.is_dir() or is_link(path):
         return {"path": str(path), "exists": False, "files": 0, "bytes": 0}
     for root, _directories, names in os.walk(path, followlinks=False):
         for name in names:
@@ -241,10 +242,10 @@ def _tree(path: Path) -> dict:
 
 def _backups(directory: Path) -> dict:
     groups = {name: {"count": 0, "bytes": 0} for name in ("scheduled", "before_schema", "before_restore", "other")}
-    if directory.is_dir() and not directory.is_symlink():
+    if directory.is_dir() and not is_link(directory):
         for path in directory.iterdir():
             # A backup still being written, or left by a killed one, takes space too: it counts as other.
-            if (not path.is_file() or path.is_symlink()
+            if (not path.is_file() or is_link(path)
                     or path.name.startswith(".") and not path.name.startswith(TEMPORARY_PREFIX)):
                 continue
             stem = next((path.name[:-len(suffix)] for suffix in BACKUP_SUFFIXES if path.name.endswith(suffix)), None)
@@ -262,7 +263,7 @@ def _backups(directory: Path) -> dict:
 def _old_engine_logs(log: Path) -> dict:
     """The engine.log.<n> copies that engine.rotate_log keeps beside engine.log (#190); links are not counted."""
     files = total = 0
-    if log.parent.is_dir() and not log.parent.is_symlink():
+    if log.parent.is_dir() and not is_link(log.parent):
         for path in log.parent.iterdir():
             suffix = path.name[len(log.name) + 1:]
             if not path.name.startswith(log.name + ".") or not suffix.isdigit():
@@ -281,7 +282,7 @@ def _disk(settings) -> dict:
     data = Path(settings.data_dir)
     agents = data / "runtime" / "agents"
     journals = _tree(agents)
-    sessions = sum(1 for path in agents.iterdir() if path.is_dir() and not path.is_symlink()) \
+    sessions = sum(1 for path in agents.iterdir() if path.is_dir() and not is_link(path)) \
         if journals["exists"] else 0
     journals = {"path": journals["path"], "exists": journals["exists"], "sessions": sessions,
                 "files": journals["files"], "bytes": journals["bytes"]}

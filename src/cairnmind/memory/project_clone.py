@@ -29,6 +29,7 @@ from cairnmind.cli_cmds.first_start import PROJECT_NAME_TAKEN, PROJECT_ROOT_TAKE
 from cairnmind.config import is_own_variable
 from cairnmind.memory.memory_paths import PUBLISHED_RELATIVE, snapshot_directory
 from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_control import quote_arg
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.storage_query import db_find
@@ -286,7 +287,7 @@ def prepare_destination(destination: Path, data_dir: Path) -> Path:
     if (data_root / "credentials" / "api-keys.json").exists() and lies_in(str(data_root), str(resolved)):
         raise ValueError(CREDENTIAL_STORE_REFUSED)
     shown = safe_text(str(resolved))
-    if expanded.is_symlink() or resolved.is_symlink():
+    if is_link(expanded) or is_link(resolved):
         raise ValueError(DEST_SYMLINK.format(root=shown))
     if resolved.exists():
         if not resolved.is_dir():
@@ -337,7 +338,7 @@ def inspect_cloned_memory(root: Path) -> dict[str, str | None]:
     published = root / PUBLISHED_RELATIVE
     return {
         "memory_snapshot": str(snapshot) if snapshot is not None else None,
-        "published_memory": str(published) if published.is_dir() and not published.is_symlink() else None,
+        "published_memory": str(published) if published.is_dir() and not is_link(published) else None,
     }
 
 

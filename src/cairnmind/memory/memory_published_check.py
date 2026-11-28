@@ -30,6 +30,7 @@ from cairnmind.memory.memory_published_format import (
     sha256_text,
 )
 from cairnmind.memory.memory_published_parse import parse_file
+from cairnmind.pal.private_files import is_link
 
 STATIC_FILES = ("FORMAT.json", ".gitattributes", ".gitignore")
 DIRECTORIES = (*RECORD_KINDS, "plan")
@@ -54,18 +55,18 @@ def read_tree(directory):
     A refused entry is named by its path, unless that name itself holds a secret (#171)."""
     from cairnmind.memory.memory import _read
     directory, files, errors, total = Path(directory), {}, [], 0
-    if directory.is_symlink() or not directory.is_dir():
+    if is_link(directory) or not directory.is_dir():
         return files, [(str(directory), "not a directory (or a symbolic link)")]
     for entry in sorted(directory.iterdir()):
         name = entry.name
-        if entry.is_symlink():
+        if is_link(entry):
             errors.append((_shown(name), "symbolic links are not allowed"))
         elif entry.is_file() and name in STATIC_FILES:
             files[name] = _read(entry, MAX_FILE_BYTES)
         elif entry.is_dir() and name in DIRECTORIES:
             for child in sorted(entry.iterdir()):
                 relative = f"{name}/{child.name}"
-                if child.is_symlink() or child.is_dir():
+                if is_link(child) or child.is_dir():
                     errors.append((_shown(relative), "only files are allowed here, no links or directories"))
                 elif not (child.name.endswith(".md") and canonical_uuid(child.name[:-3])):
                     errors.append((_shown(relative), "unknown entry"))

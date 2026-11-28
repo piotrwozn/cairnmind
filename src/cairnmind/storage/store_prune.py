@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cairnmind.config import BACKUP_SUFFIXES
+from cairnmind.pal.private_files import is_link
 
 JOBS_PER_TRANSACTION = 200  # below the journal's limit, under which every changed row is still named
 DEFAULT_JOB_HISTORY_DAYS = 30
@@ -128,7 +129,7 @@ def safety_backups(directory) -> list[dict]:
     Only regular files named ``before-schema-*`` or ``before-restore-*`` with a backup suffix; a link or a
     directory with such a name is not listed, and so never deleted."""
     directory, found = Path(directory), []
-    if not directory.is_dir() or directory.is_symlink():
+    if not directory.is_dir() or is_link(directory):
         return []
     for path in directory.iterdir():
         kind = next((name for prefix, name in SAFETY_KINDS.items() if path.name.startswith(prefix)), None)
@@ -138,7 +139,7 @@ def safety_backups(directory) -> list[dict]:
             info = os.lstat(path)
         except OSError:
             continue  # removed meanwhile
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or is_link(path):
             continue
         found.append({"name": path.name, "kind": kind, "bytes": info.st_size, "mtime": info.st_mtime,
                       "modified": datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")})

@@ -18,6 +18,7 @@ from pathlib import Path
 from cairnmind.memory.memory_paths import PUBLISHED_RELATIVE, RESERVED_DIRECTORIES
 from cairnmind.memory.memory_published_format import canonical_uuid
 from cairnmind.pal.path_spelling import lies_in, path_identity
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import insert_document, utc_now
@@ -114,7 +115,7 @@ def packages_in(checkout, *, besides=None):
     """The publication identities of packages in a checkout (directories named by a UUID with a FORMAT.json)."""
     found = []
     for entry in sorted(Path(checkout).iterdir()):
-        if (entry.name != besides and canonical_uuid(entry.name) and not entry.is_symlink() and entry.is_dir()
+        if (entry.name != besides and canonical_uuid(entry.name) and not is_link(entry) and entry.is_dir()
                 and (entry / "FORMAT.json").is_file()):
             found.append(entry.name)
     return found
@@ -166,7 +167,7 @@ def carrier_status(store, project, root):
 def package_at(folder):
     """{destination, files} of a package left at a directory, or None when nothing is there."""
     folder = Path(folder)
-    if folder.is_symlink() or not folder.is_dir():
+    if is_link(folder) or not folder.is_dir():
         return None
     files = sum(1 for path in folder.rglob("*") if path.is_file())
     return {"destination": str(folder), "files": files} if files else None

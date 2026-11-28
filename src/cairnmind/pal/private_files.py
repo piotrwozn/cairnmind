@@ -728,6 +728,13 @@ else:
         return status.st_ctime_ns
 
 
+def is_link(path: os.PathLike[str] | str) -> bool:
+    """True for a symlink and, on Windows, for a directory junction. Every guard that refuses a link asks this
+    and never `Path.is_symlink()`, which is False for a junction, a link any user can make (#516)."""
+    target = Path(path)
+    return target.is_symlink() or target.is_junction()
+
+
 def write_durable_private(path: Path | str, data: bytes | str, *, mode: int = 0o600,
                           prefix: str = ".cairnmind-") -> Path:
     """Atomically write a private file (zero-window creation, flush, fsync, replace, dir fsync)."""
