@@ -5,8 +5,11 @@ Implements the 5-step crash-safe migration protocol (ADR-01, ADR-02, ADR-04, ADR
    version, free disk space (`>= 2x` source size), SQLite scale thresholds on reverse migration
    (unless `--force`), and non-empty target protection (unless `--overwrite` or `--target-namespace`).
 2. **Quiesce:** acquires exclusive `migration.lock`, writes `migration-in-progress` marker
-   (causing any running HTTP service to answer 503 `migration_in_progress`), and locks
-   `service.lock` when no service is active.
+   (causing any running HTTP service to answer 503 `migration_in_progress`), and holds
+   `database-writer.lock` until the configuration is saved: every writer of the installation, the
+   service's workers included, waits on it, so no row reaches the source after the copy began.
+   The rows of `devbrain_meta` that belong to the data (the history of forgotten projects, the
+   one-time markers of upgrade steps) are copied and compared too.
 3. **Idempotent batched streaming (`batch_size=1000`):** streams all 28 collections in
    dependency-safe order (`nodes` before `edges`) with durable checkpoints in
    `data_dir/runtime/migration-state.json` supporting `--resume` and `--abort`, optional
