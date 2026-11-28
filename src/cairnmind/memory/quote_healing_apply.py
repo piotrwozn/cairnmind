@@ -5,6 +5,7 @@ import hashlib
 import os
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
@@ -23,13 +24,16 @@ from cairnmind.memory.quote_healing_git import (
     git_diff_hunks,
     git_read_file,
     normalize_newlines,
+    read_worktree_file,
     resolve_commit,
     scan_git_changes,
 )
 from cairnmind.memory.quote_healing_locate import locate_and_validate_quote
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import json_text, utc_now
-from cairnmind.storage.storage_query import db_find_one, db_update_where, desc
+from cairnmind.storage.storage_query import db_find_one, desc
+
+MAX_HEALED_FILE_CHUNKS = 90  # chunks and their jobs stay far below the events one transaction may carry
 
 
 def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> str | None:
@@ -186,7 +190,10 @@ def _plan_records_healing(
                     committed_old = read_blob(old_commit, old_path)
                     if committed_old is not None and normalize_newlines(committed_old) == old_norm:
                         hunks = read_hunks(old_commit, old_path, new_path)
-        new_content = read_blob(target_sha, new_path) if new_path is not None else None
+        # The file as it is on disk, never the committed text: an evidence state is a statement about the file.
+        new_content = read_worktree_file(resolved_root, new_path) if new_path is not None else None
+        if hunks is not None and new_content != read_blob(target_sha, new_path):
+            hunks = None  # the diff between commits does not describe an edited file
 
         # If target file has identical content to the cited archived source, nothing drifted.
         if new_content is not None and new_path == old_path:
@@ -339,10 +346,14 @@ def _build_quote_ref(
 
 
 def _ensure_healed_file_source(
-    store, tx, project_id: str, root: Path, action: PlannedHealAction
-) -> dict[str, Any]:
-    """Create or reuse the current file source row for a healed quote location inside `tx`."""
+    store, tx, project_id: str, root: Path, action: PlannedHealAction, budget: list[int]
+) -> dict[str, Any] | None:
+    """The current file source of a healed quote location, reused or, for a file the store has not read, created
+    with its chunks inside `tx`. None when the store holds another version of the file: healing never replaces a
+    source (indexing does, with its graph and chunks) and never leaves one without chunks."""
+    from cairnmind.scip.ingest_walk import _chunks, _identifier
     from cairnmind.scip.parsing import analyze_code, parser_identity
+    from cairnmind.storage.storage_query import db_insert_document
 
     if action.new_file_content is None or action.outcome.new_path is None:
         raise ValueError("Healed file source requires new_file_content and new_path")
@@ -352,12 +363,12 @@ def _ensure_healed_file_source(
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     current_key = json_text([project_id, uri])
     existing = db_find_one(tx, "sources", {"current_key": current_key, "is_current": True})
-    if existing and existing.get("sha256") == digest:
-        return existing
     if existing:
-        db_update_where(tx, "sources", set_fields={"is_current": False, "current_key": None}, where={"id": existing["id"]})
-        store.drop_chunks(tx, [existing["id"]])
-        store._delete_old_vectors(tx, [existing["id"]])
+        return existing if existing.get("sha256") == digest else None
+    pieces = list(_chunks(content, uri))
+    if len(pieces) > budget[0]:
+        return None  # too much for the one transaction that also writes the records: indexing reads the file
+    budget[0] -= len(pieces)
     analysis = analyze_code(abs_path, content)
     kind = "code" if analysis["language"] != "text" else (action.new_file_kind if action.new_file_kind in _FILE_KINDS else "document")
     metadata = {
@@ -369,9 +380,17 @@ def _ensure_healed_file_source(
         "analysis": analysis,
         "analysis_version": parser_identity(),
         "language": analysis["language"],
-        "snapshot": "git_commit",
+        "snapshot": "working_tree",
     }
-    return store.new_source(tx, project_id, uri, content, kind, metadata)
+    source = store.new_source(tx, project_id, uri, content, kind, metadata)
+    for number, (text, first, last) in enumerate(pieces):
+        chunk_id = _identifier(project_id, source["id"], number, first, last, text)
+        db_insert_document(tx, "chunks", {
+            "id": chunk_id, "project_id": project_id, "source_id": source["id"], "text": text,
+            "line_start": first, "line_end": last, "metadata": {"language": analysis["language"]}, "is_current": True,
+        })
+        store.enqueue_new(tx, "embed", project_id, {"chunk_id": chunk_id}, f"embed:{chunk_id}")
+    return source
 
 
 def apply_healing_plan(
@@ -411,6 +430,7 @@ def apply_healing_plan(
         "healed": [], "stale_ref": [], "validation_failed": [], "ambiguous_context": [],
     }
     audit_entries: list[dict[str, Any]] = []
+    chunk_budget = [MAX_HEALED_FILE_CHUNKS]
 
     for action in plan.actions:
         outcome = action.outcome
@@ -433,10 +453,21 @@ def apply_healing_plan(
         new_source_id: str | None = None
         sources = list(dict.fromkeys(old.get("source_ids") or []))
         if outcome.status == "healed" and action.new_file_content is not None and outcome.new_path is not None:
-            new_source = _ensure_healed_file_source(store, tx, project_id, plan.root, action)
-            new_source_id = new_source["id"]
-            if new_source_id not in sources:
-                sources.append(new_source_id)
+            new_source = _ensure_healed_file_source(store, tx, project_id, plan.root, action, chunk_budget)
+            if new_source is None:
+                # The store holds another version of the file than the one on disk: no move, a person decides.
+                outcome = replace(
+                    outcome, status="stale_ref", ref_status="stale_ref", stale_ref=True,
+                    validation_status="checksum_mismatch", requires_intervention=True,
+                    new_line_start=None, new_line_end=None,
+                    candidate_lines=((outcome.new_line_start, outcome.new_line_end),),
+                    strategy="store_differs_from_disk",
+                    reason="The indexed version of the file is not the one on disk; index the project and heal again.",
+                )
+            else:
+                new_source_id = new_source["id"]
+                if new_source_id not in sources:
+                    sources.append(new_source_id)
 
         audit_doc = _build_audit_doc(
             outcome=outcome, record_id=old["id"], project_id=project_id, snapshot_id=plan.snapshot_id,

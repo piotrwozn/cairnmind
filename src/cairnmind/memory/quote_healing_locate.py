@@ -387,7 +387,31 @@ def locate_and_validate_quote(
         elif old_scope and cand_scope == old_scope:
             strategy = "git_diff+ast+context"
         else:
-            strategy = "git_diff+exact_unique"
+            # The only other copy of the text, outside the place the diff maps the quote to and outside its
+            # symbol, is not proof of the same statement: a person decides.
+            return HealOutcome(
+                status="stale_ref",
+                ref_status="stale_ref",
+                stale_ref=True,
+                validation_status="checksum_mismatch",
+                requires_intervention=True,
+                old_path=old_path,
+                new_path=target_path,
+                old_commit_sha=old_commit_sha,
+                new_commit_sha=new_commit_sha,
+                old_line_start=old_line_start,
+                old_line_end=old_line_end,
+                new_line_start=None,
+                new_line_end=None,
+                quote_sha256=quote_sha,
+                candidate_sha256=cand_sha,
+                candidate_lines=((cand_start, cand_end),),
+                strategy="unique_copy_elsewhere",
+                reason=(
+                    f"The quoted text occurs once, at lines {cand_start}-{cand_end}, but not where the change "
+                    "moved it nor in its symbol; not moved without a person."
+                ),
+            )
         return HealOutcome(
             status="healed",
             ref_status="valid",
@@ -429,7 +453,8 @@ def locate_and_validate_quote(
             scored.append((score, cand))
         best_score = max(item[0] for item in scored)
         winners = [item for item in scored if item[0] == best_score]
-        if len(winners) == 1 and best_score > (0, 0, 0, 0):
+        # Only the same enclosing symbol tells copies apart; neighbouring lines alone never move a quote.
+        if len(winners) == 1 and best_score[0]:
             cand_start, cand_end, cand_text = winners[0][1]
             ok, cand_sha = validate_quote_checksum(quote_sha, cand_text)
             if ok:

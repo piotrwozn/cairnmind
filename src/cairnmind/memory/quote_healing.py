@@ -241,6 +241,11 @@ def heal_project_quotes(
     ):
         raise ValueError("expected_versions must map record IDs to positive integer versions")
 
+    if not dry_run:
+        # The store's version of every file is the one on disk before a quote is moved onto it: healing writes no
+        # source over another one.
+        from cairnmind.scip.ingest import index_project
+        index_project(store, pid)
     records = [r for r in store.list_records(pid) if record_ids is None or r["id"] in set(record_ids)]
     source_ids = sorted({
         sid for r in records for sid in (
@@ -301,6 +306,8 @@ def heal_project_quotes(
             expected_snapshot_id=expected_snapshot_id,
             actor=actor,
         )
+    from cairnmind.scip.ingest import forget_index_signature
+    forget_index_signature(store, pid)  # a source healing wrote is read again by the next indexing
     return {"project_id": pid, "worktree": str(root), "dry_run": False, **applied}
 
 
