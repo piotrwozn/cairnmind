@@ -102,6 +102,16 @@ function End-Upgrade {
     }
 }
 
+# Whether the configuration of the installed version has a Copilot profile, read by that version itself (the SDK is an
+# optional extra, #573): yes, no (also with no installed version or no configuration), or unreadable (it cannot say).
+function Get-CopilotProfileState {
+    param([string]$PythonExe)
+    if (-not (Test-Path -LiteralPath $PythonExe)) { return "no" }
+    $answer = & $PythonExe -I -c "from cairnmind.config import Settings; from cairnmind.terminal.cockpit_state import CockpitState; print('yes' if any(p['client'] == 'copilot' for p in CockpitState(Settings.load()).load()['profiles']) else 'no')" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $answer) { return "unreadable" }
+    return "$answer".Trim()
+}
+
 function Find-Java21 {
     $javaBin = $null
     $javaSource = ""
@@ -314,8 +324,24 @@ try {
     if (-not $installPython) { $installPython = $env:DEVBRAIN_INSTALL_PYTHON }
     if (-not $installPython) { $installPython = "3.12" }
 
+    $packageSpec = $packageDir
+    $installedPython = Join-Path (Join-Path (Join-Path $toolDir "cairnmind") "Scripts") "python.exe"
+    $copilotState = if ($toolList -match '(?m)^cairnmind ') { Get-CopilotProfileState $installedPython } else { "no" }
+    if ($copilotState -eq "yes") {
+        $packageSpec = "$packageDir[copilot]"
+        & uv export --directory $packageDir --locked --no-dev --no-emit-project --extra copilot `
+            --format requirements-txt --output-file $constraintsFile | Out-Null  # the SDK's own dependencies stay locked
+        if ($LASTEXITCODE -ne 0) {
+            Write-Err "uv export failed (exit code $LASTEXITCODE)."
+            exit $LASTEXITCODE
+        }
+        Write-Output "Your configuration has a Copilot profile, so the Copilot extra is installed with the package."
+    } elseif ($copilotState -eq "unreadable") {
+        Write-Output "The configuration of the installed version could not be read, so the Copilot extra is not installed. If you use Copilot, add it afterwards: uv tool install --python 3.12 --reinstall `"$packageDir[copilot]`""
+    }
+
     Write-Output "Installing Cairnmind from $packageDir..."
-    & uv tool install --python $installPython --reinstall --constraints $constraintsFile $packageDir *> $installLog
+    & uv tool install --python $installPython --reinstall --constraints $constraintsFile $packageSpec *> $installLog
     if ($LASTEXITCODE -ne 0) {
         $code = $LASTEXITCODE
         Get-Content -LiteralPath $installLog -ErrorAction SilentlyContinue | ForEach-Object { Write-Err $_ }

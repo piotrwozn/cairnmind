@@ -729,6 +729,45 @@ def test_a_stored_docker_mode_is_read_from_the_installed_version(tmp_path, monke
     assert stored('{"engine_mode": "banana"}') == ""  # unreadable: as before, init names the problem
 
 
+def test_an_upgrade_with_a_copilot_profile_installs_the_copilot_extra_and_says_so(tmp_path):
+    """#573: the installed version tells whether its configuration has a Copilot profile; only then the extra is added."""
+    script = SCRIPT.read_text()
+    start = script.index("copilot_profile_state() {")
+    function = script[start:script.index("\n}\n", start) + 3]
+    tool_dir = tmp_path / "uvtool"
+    uv = tool(tmp_path / "bin" / "uv", f'echo "{tool_dir}"')
+    python = tool_dir / "cairnmind" / "bin" / "python"
+
+    def state(preferences: str | None, installed: bool = True) -> str:
+        home = tmp_path / "home"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / "cockpit").mkdir(parents=True)
+        if preferences is not None:
+            (home / "cockpit" / "preferences.json").write_text(preferences)
+        if installed:
+            tool(python, f'exec "{sys.executable}" "$@"')
+        elif python.exists():
+            python.unlink()
+        result = subprocess.run([BASH, "-c", "set -euo pipefail\n" + function + "\ncopilot_profile_state"],
+                                env={**os.environ, "PATH": f"{uv.parent}:{os.environ['PATH']}",
+                                     "CAIRNMIND_HOME": str(home)},
+                                capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+    profile = '{"id": "gh", "client": "copilot", "label": "Copilot"}'
+    codex = '{"id": "codex", "client": "codex", "label": "Codex"}'
+    assert state(f'{{"version": 2, "profiles": [{codex}, {profile}]}}') == "yes"
+    assert state(f'{{"version": 2, "profiles": [{codex}]}}') == "no"
+    assert state(None) == "no"  # no configuration yet
+    assert state(f'{{"version": 2, "profiles": [{profile}]}}', installed=False) == "no"  # a fresh install
+    assert state("{not json") == "unreadable"
+    assert state('{"version": 9, "profiles": []}') == "unreadable"
+    # The installer acts on the answer once, before it installs, and names the way to add the extra when it cannot say.
+    assert script.index("copilot_profile_state)") < script.index('"$package_spec" >"$install_log"')
+    assert 'package_spec="$package_dir[copilot]"' in script and "--extra copilot" in script
+    assert "uv tool install --python 3.12 --reinstall \"%s[copilot]\"" in script
+
+
 def test_on_linux_java_home_does_not_replace_the_java_on_path(mac):
     """On Linux the engine runs java on PATH whatever JAVA_HOME says, so that is the one the installer checks."""
     run, state, bin_dir, tmp_path = mac

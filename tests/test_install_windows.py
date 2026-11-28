@@ -55,6 +55,37 @@ def test_install_windows_help_exits_zero_and_mentions_pull_models():
     assert "CAIRNMIND_ARCADE_CONNECT_URL" in res.stdout
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell runtime checks run on Windows")
+def test_install_windows_adds_the_copilot_extra_only_when_the_installed_configuration_has_a_profile(tmp_path):
+    """#573: Get-CopilotProfileState asks the installed version; yes, no, or unreadable."""
+    ps = _powershell()
+    assert ps
+    text = SCRIPT.read_text(encoding="utf-8")
+    start = text.index("function Get-CopilotProfileState {")
+    function = text[start:text.index("\n}\n", start) + 3]
+    profile = '{"id": "gh", "client": "copilot", "label": "Copilot"}'
+    codex = '{"id": "codex", "client": "codex", "label": "Codex"}'
+
+    def state(preferences: str | None, python: str = sys.executable) -> str:
+        home = tmp_path / "home"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / "cockpit").mkdir(parents=True)
+        if preferences is not None:
+            (home / "cockpit" / "preferences.json").write_text(preferences)
+        res = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", function + f"\nGet-CopilotProfileState '{python}'"],
+                             env={**os.environ, "CAIRNMIND_HOME": str(home)}, capture_output=True, text=True, timeout=60)
+        assert res.returncode == 0, res.stderr
+        return res.stdout.strip()
+    assert state(f'{{"version": 2, "profiles": [{codex}, {profile}]}}') == "yes"
+    assert state(f'{{"version": 2, "profiles": [{codex}]}}') == "no"
+    assert state(None) == "no"
+    assert state(f'{{"version": 2, "profiles": [{profile}]}}', python=str(tmp_path / "missing.exe")) == "no"
+    assert state("{not json") == "unreadable"
+    # The installer acts on the answer once, before it installs.
+    assert text.index("Get-CopilotProfileState $installedPython") < text.index("$packageSpec *> $installLog")
+    assert '"$packageDir[copilot]"' in text and "--extra copilot" in text
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Upgrade-mark path check on Windows")
 def test_install_windows_upgrade_mark_path_agrees_with_python(tmp_path):
     ps = _powershell()
