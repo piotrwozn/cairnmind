@@ -86,6 +86,11 @@ def workspace(tmp_path):
     return store, project, settings
 
 
+def engine_only(store, why):
+    if store.backend.backend_kind == "sqlite":
+        pytest.skip(why)
+
+
 def document(store, project, text, uri="notes://decision", kind="document", metadata=None):
     source = store.snapshot(project["id"], uri, text, kind, metadata=metadata)
     chunk_id = str(uuid4())
@@ -135,7 +140,7 @@ async def test_semantic_search_cross_language_and_model_namespace(workspace):
     assert hits[0]["source_id"] == source["id"]
     await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": chunk}})
     assert len(model.embedding_calls) == 2  # one chunk + one query; duplicate job performs no inference
-    assert store.query("SELECT count(*) AS total FROM embeddings")[0]["total"] == 1
+    assert store.count("embeddings") == 1
 
     async def changed_identity(name):
         return name + "@other-weights"
@@ -546,8 +551,7 @@ async def test_citation_catalog_never_expands_other_worktree_record_pointers(wor
     public_text = "VISIBLE_BRANCH_B_POLICY = 'current'"
     (second / "policy.py").write_text(public_text + "\n")
     index_project(store, project["id"])
-    sources = store.query("SELECT id,uri FROM sources WHERE project_id=:project AND is_current=true",
-                          {"project": project["id"]})
+    sources = store.find("sources", {"project_id": project["id"], "is_current": True}, columns=["id", "uri"])
     source_a = next(row for row in sources if row["uri"] == str(first / "branch_private.py"))
     source_b = next(row for row in sources if row["uri"] == str(second / "policy.py"))
     record = as_person(store, project["id"], {"kind": "fact",
@@ -584,7 +588,7 @@ async def test_final_repair_never_accepts_code_changed_during_generation(workspa
     quote = 'POLICY = "original"'
     path.write_text(quote + "\n")
     index_project(store, project["id"])
-    source = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true", {"uri": str(path)})[0]
+    source = store.find("sources", {"uri": str(path), "is_current": True}, columns=["id"])[0]
 
     def changed_reply(messages, tools):
         path.write_text('POLICY = "changed"\n')
@@ -606,7 +610,7 @@ async def test_current_read_clears_earlier_historical_intent_before_final_freshn
     quote = 'POLICY = "original"'
     path.write_text(quote + "\n")
     index_project(store, project["id"])
-    source = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true", {"uri": str(path)})[0]
+    source = store.find("sources", {"uri": str(path), "is_current": True}, columns=["id"])[0]
 
     def changed_reply(messages, tools):
         path.write_text('POLICY = "changed"\n')
@@ -870,7 +874,7 @@ async def test_typed_contract_repair_keeps_current_source_freshness_guard(worksp
     quote = 'REVISION = "original"'
     path.write_text(quote + "\n")
     index_project(store, project["id"])
-    source = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true", {"uri": str(path)})[0]
+    source = store.find("sources", {"uri": str(path), "is_current": True}, columns=["id"])[0]
 
     def edit_then_repair(messages, tools):
         path.write_text('REVISION = "changed"\n')
@@ -1000,7 +1004,7 @@ async def test_current_code_is_refreshed_before_answer(workspace):
     path.write_text('POLICY = "secure-cookie"\n')
 
     def reply(messages, tools):
-        current = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true", {"uri": str(path)})[0]
+        current = store.find("sources", {"uri": str(path), "is_current": True}, columns=["id"])[0]
         return final(current["id"], 'POLICY = "secure-cookie"')
 
     result = await KnowledgeAgent(store, settings, FakeOllama([reply])).ask(project["id"], "POLICY cookie")
@@ -1163,10 +1167,9 @@ async def test_missing_key_and_existing_key_conflict_are_preserved_as_proposals(
     assert conflict["metadata"]["possible_conflicts"] == [original["id"]]
     task = next(r for r in records if r["kind"] == "task")
     assert task["metadata"]["state"] == "needs_test" and task["key"]
-    node = store.query("SELECT FROM nodes WHERE id=:id", {"id": f"record:{task['id']}"})[0]
+    node = store.find("nodes", {"id": f"record:{task['id']}"})[0]
     assert node["metadata"]["state"] == "needs_test"
-    assert store.query("SELECT count(*) AS total FROM edges WHERE from_id=:id AND kind='supported_by'",
-                       {"id": f"record:{task['id']}"})[0]["total"] == 1
+    assert store.count("edges", {"from_id": f"record:{task['id']}", "kind": "supported_by"}) == 1
 
 
 async def test_model_digest_change_reembeds_but_old_sources_are_skipped(workspace):
@@ -1186,8 +1189,7 @@ async def test_model_digest_change_reembeds_but_old_sources_are_skipped(workspac
     model.model_identity = changed_identity
     await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": new_chunk}})
     assert len(model.embedding_calls) == 2
-    assert store.query("SELECT count(*) AS total FROM embeddings WHERE chunk_id=:id",
-                       {"id": new_chunk})[0]["total"] == 2
+    assert store.count("embeddings", {"chunk_id": new_chunk}) == 2
 
 
 async def test_crlf_code_quote_uses_text_view_and_preserves_raw_snapshot(workspace):
@@ -1198,7 +1200,7 @@ async def test_crlf_code_quote_uses_text_view_and_preserves_raw_snapshot(workspa
     raw = b'FIRST = "first"\r\nSECOND = "second"\r\n'
     path.write_bytes(raw)
     index_project(store, project["id"])
-    source = store.query("SELECT FROM sources WHERE uri=:uri AND is_current=true", {"uri": str(path)})[0]
+    source = store.find("sources", {"uri": str(path), "is_current": True})[0]
     quote = 'FIRST = "first"\nSECOND = "second"'
     model = FakeOllama([final(source["id"], quote)])
     result = await KnowledgeAgent(store, settings, model).ask(project["id"], "FIRST SECOND")
@@ -1215,7 +1217,7 @@ async def test_missing_current_code_is_not_reported_complete_but_history_is_read
     quote = 'LEGACY_AUTH = "cookie"'
     path.write_text(quote + "\n")
     index_project(store, project["id"])
-    source_id = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true", {"uri": str(path)})[0]["id"]
+    source_id = store.find("sources", {"uri": str(path), "is_current": True}, columns=["id"])[0]["id"]
     path.unlink()
     result = await KnowledgeAgent(store, settings, FakeOllama([final(source_id, quote)])).ask(project["id"], "LEGACY_AUTH")
     assert result["status"] != "complete"
@@ -1304,9 +1306,11 @@ async def test_native_ann_source_replacement_and_project_isolation(workspace, tm
     await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": old_chunk}})
     assert (await retriever.asearch(project["id"], "uwierzytelnianie"))[0]["source_id"] == old["id"]
     current, new_chunk = document(store, project, "New authentication", "file://native-ann")
-    registry = store.query("SELECT FROM vector_indexes WHERE project_id=:project", {"project": project["id"]})[0]
-    # Invalidation removes old documents from the actual native HNSW index type.
-    assert store.query(f"SELECT count(*) AS total FROM {registry['type_name']}")[0]["total"] == 0
+    assert store.count("embeddings", {"source_id": old["id"]}) == 0
+    if store.backend.backend_kind != "sqlite":  # the HNSW index type is ArcadeDB's own
+        registry = store.find("vector_indexes", {"project_id": project["id"]})[0]
+        # Invalidation removes old documents from the actual native HNSW index type.
+        assert store.count(registry["type_name"]) == 0
     await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": new_chunk}})
     other = store.add_project("foreign-ann", tmp_path / "foreign-ann")
     _, foreign_chunk = document(store, other, "Private authentication", "file://foreign-ann")
@@ -1326,8 +1330,10 @@ def test_native_traversal_does_not_follow_inactive_edge(workspace):
     store.upsert_edge({"id": "changing-edge", "project_id": project["id"], "from_id": "entry-node",
                        "to_id": "unreachable", "kind": "imports", "source_id": edge_source["id"], "status": "observed"})
     store.snapshot(project["id"], "graph://changed", "Import removed", "code")
-    native_edge = store.query("SELECT FROM edges WHERE id=:id", {"id": "changing-edge"})[0]
-    assert native_edge["is_current"] is False and native_edge["@cat"] == "e"
+    native_edge = store.find("edges", {"id": "changing-edge"})[0]
+    assert native_edge["is_current"] is False
+    if store.backend.backend_kind != "sqlite":  # an ArcadeDB native edge, as the engine itself names it
+        assert store.query("SELECT FROM edges WHERE id=:id", {"id": "changing-edge"})[0]["@cat"] == "e"
     graph = Retriever(store, settings, FakeOllama()).graph(project["id"], "entry-node")
     assert {node["id"] for node in graph["nodes"]} == {"entry-node"}
     assert graph["edges"] == []
@@ -1347,7 +1353,7 @@ async def test_embedding_cancels_when_project_is_forgotten_during_inference(work
         {"project_id": project["id"], "payload": {"chunk_id": chunk}},
     )
     for collection in ("projects", "embeddings", "vector_indexes"):
-        assert store.query(f"SELECT count(*) AS total FROM {collection}")[0]["total"] == 0
+        assert store.count(collection) == 0
     payload = store.export()
     assert payload["projects"] == [] and payload["vector_indexes"] == []
     backup = store.backup(tmp_path / "cancelled.devbrain.json.gz")
@@ -1356,6 +1362,7 @@ async def test_embedding_cancels_when_project_is_forgotten_during_inference(work
 
 def test_registry_publication_cancels_when_project_is_forgotten_during_ddl(workspace, tmp_path, monkeypatch):
     store, project, settings = workspace
+    engine_only(store, "races the CREATE DOCUMENT TYPE statement of ArcadeDB")
     retriever = Retriever(store, settings, FakeOllama())
     original_command = store.command
     forgotten = False
@@ -1371,8 +1378,8 @@ def test_registry_publication_cancels_when_project_is_forgotten_during_ddl(works
     monkeypatch.setattr(store, "command", race_after_ddl)
     assert retriever._ensure_vector_index(project["id"], "model@digest", 3) is None
     assert forgotten is True
-    assert store.query("SELECT FROM vector_indexes") == []
-    assert store.query("SELECT FROM embeddings") == []
+    assert store.find("vector_indexes") == []
+    assert store.find("embeddings") == []
     backup = store.backup(tmp_path / "ddl-cancelled.devbrain.json.gz")
     assert Store._validated_backup(backup)["projects"] == []
 
@@ -1416,7 +1423,7 @@ async def test_reported_test_flags_and_done_progress_are_never_fresh_machine_pro
     assert not advertised.intersection({"run_check", "shell", "save_plan", "remember"})
     with pytest.raises(ValueError, match="not permitted"):
         await agent._tool("run_check", {"task_id": task["id"]}, project["id"], {})
-    assert store.query("SELECT id FROM check_runs") == []
+    assert store.find("check_runs", columns=["id"]) == []
 
 
 async def test_check_status_reads_real_run_sources_and_current_worktree_scope(workspace, tmp_path):
@@ -1455,7 +1462,7 @@ async def test_check_status_reads_real_run_sources_and_current_worktree_scope(wo
     other = store.add_project("private", tmp_path / "private")
     with pytest.raises(ValueError, match="does not exist in this project"):
         await agent._tool("check_status", {"task_id": task["id"]}, other["id"], {})
-    assert len(store.query("SELECT id FROM check_runs")) == 1
+    assert len(store.find("check_runs", columns=["id"])) == 1
 
 
 async def test_workflow_projects_managed_metadata_with_explicit_bounds(workspace):
@@ -1541,7 +1548,7 @@ async def test_current_worktree_filters_native_fts_ann_graph_and_direct_source_r
         (root_a / f"a_{index}.py").write_text(text_a)
     (root_b / "app.py").write_text(text_b)
     assert not index_project(store, project["id"])["errors"]
-    code_rows = store.query("SELECT FROM sources WHERE project_id=:project AND kind='code'", {"project": project["id"]})
+    code_rows = store.find("sources", {"project_id": project["id"], "kind": "code"})
     source_b = next(source for source in code_rows if source["metadata"]["root"] == str(root_b))
     sources_a = [source for source in code_rows if source["metadata"]["root"] == str(root_a)]
     shared, _ = document(store, project, "Organization keeps public API compatibility.", "manual://shared", kind="manual")
@@ -1554,7 +1561,7 @@ async def test_current_worktree_filters_native_fts_ann_graph_and_direct_source_r
                                   "metadata": {"root": str(root_a)}}, [scoped["id"]])
     model = FakeOllama(vector=[1.0, 0.0, 0.0])
     retriever = Retriever(store, settings, model)
-    for chunk in store.query("SELECT FROM chunks WHERE project_id=:project", {"project": project["id"]}):
+    for chunk in store.find("chunks", {"project_id": project["id"]}):
         source = store.get_source(chunk["source_id"])
         model.vector = ([1.0, 0.0, 0.0] if source["id"] in {s["id"] for s in sources_a}
                         else [0.6, 0.8, 0.0] if source["id"] == source_b["id"] else [0.0, 1.0, 0.0])
@@ -1566,7 +1573,7 @@ async def test_current_worktree_filters_native_fts_ann_graph_and_direct_source_r
     assert retriever.search(project["id"], "alpha", worktree=root_b) == []
     assert retriever.search(project["id"], "Alpha deployment", worktree=root_b) == []
     assert shared["id"] in {hit["source_id"] for hit in retriever.search(project["id"], "Organization", worktree=root_b)}
-    symbols = store.query("SELECT id,source_id FROM nodes WHERE kind='symbol' AND label='shared_function'")
+    symbols = store.find("nodes", {"kind": "symbol", "label": "shared_function"}, columns=["id", "source_id"])
     for symbol in symbols:
         store.upsert_edge({"id": f"shared-link-{symbol['id']}", "project_id": project["id"],
                            "from_id": f"record:{fact['id']}", "to_id": symbol["id"],
