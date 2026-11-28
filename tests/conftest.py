@@ -109,6 +109,7 @@ NO_ARCADE_MODULES = frozenset({
     "test_ui_packaging", "test_storage_dal_guard", "test_import_graph",
     "test_sqlite_vec_ann",
     "test_sqlite_backup_during_writes", "test_sqlite_schema_upgrade",
+    "test_sqlite_newer_schema", "test_ui_mock_person_acts",
 })
 
 TMUX_MODULES = frozenset({

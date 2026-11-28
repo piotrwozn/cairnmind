@@ -1081,52 +1081,30 @@ class MockCockpitMixin:
             raise HTTPException(404, f"Version v{req.source_version} not found for {entity_kind}:{entity_id}")
 
         snap = deepcopy(chosen["snapshot"])
-        now = utc_now()
         suffix = req.title_suffix or f"(restored from v{req.source_version})"
-        origin = cockpit_origin()
 
         if entity_kind == "plan":
             raise person_act_refused()  # as the service: a plan is made in the workspace
 
+        # As the service: a clone is a new standalone proposal, not a copy of the source's plan, evidence or gate.
         if entity_kind == "claim":
-            with self._lock:
-                new_id = f"clm-draft-{uuid4().hex[:6]}"
-                draft_claim = {
-                    **snap,
-                    "id": new_id,
-                    "key": f"{snap.get('key', entity_id)}.v{req.source_version}-draft",
-                    "title": f"{snap.get('title', entity_id)} {suffix}",
-                    "status": "proposed",
-                    "provenance_status": "UNVERIFIED",
-                    "version": 1,
-                    "origin": origin,
-                    "updated_at": now,
-                }
-                self.claims.insert(0, draft_claim)
-                self.state_rev += 1
-                self.updated_at = now
-                rev = self.state_rev
-            self.bus.publish("state.updated", {"state_rev": rev, "reason": "version_cloned_draft", "claim_id": new_id})
-            return {"ok": True, "source_version": req.source_version, "draft_claim": draft_claim, "state_rev": rev}
+            created = self.create_fact(CreateFactRequest(
+                kind="decision" if snap.get("kind") == "decision" else "constraint" if snap.get("kind") == "constraint" else "fact",
+                key=f"{snap.get('key', entity_id)}.v{req.source_version}-draft",
+                title=f"{snap.get('title', entity_id)} {suffix}",
+                content=str(snap.get("content") or ""),
+                source_path=snap.get("source_path") or None,
+                verbatim_quote=str(snap.get("verbatim_quote") or ""),
+            ))
+            return {"ok": True, "source_version": req.source_version, "draft_claim": created["claim"], "state_rev": created["state_rev"]}
 
-        with self._lock:
-            new_id = f"TSK-D{len(self.tasks) + 101}"
-            draft_task = {
-                **snap,
-                "id": new_id,
-                "title": f"{snap.get('title', entity_id)} {suffix}",
-                "status": "draft",
-                "state": "draft",
-                "version": 1,
-                "origin": origin,
-                "updated_at": now,
-            }
-            self.tasks.insert(0, draft_task)
-            self.state_rev += 1
-            self.updated_at = now
-            rev = self.state_rev
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "version_cloned_draft", "task_id": new_id})
-        return {"ok": True, "source_version": req.source_version, "draft_task": draft_task, "state_rev": rev}
+        created = self.create_task(CreateTaskRequest(
+            title=f"{snap.get('title', entity_id)} {suffix}",
+            scope=list(snap.get("source_paths") or []),
+            acceptance_criteria=list(snap.get("acceptance_criteria") or []),
+            status="draft",
+        ))
+        return {"ok": True, "source_version": req.source_version, "draft_task": created["task"], "state_rev": created["state_rev"]}
 
     def reindex(self) -> dict[str, Any]:
         self._require_writable()

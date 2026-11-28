@@ -847,53 +847,37 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
     const chosen = history.versions.find((v) => v.version === sourceVersion);
     if (!chosen) throw new Error(`Version v${sourceVersion} not found`);
 
-    const now = new Date().toISOString();
     const suffix = titleSuffix || `(restored from v${sourceVersion})`;
-    const origin = ORIGIN_MCP_DEGRADED('cockpit');
 
     if (entityKind === 'plan') {
       // The back end refuses to create a plan in the cockpit; the mock must not do what the product refuses.
       throw new ApiReadOnlyError(WORKSPACE_PLAN_NOTE);
     }
 
+    // As the service: a clone is a new standalone proposal, not a copy of the source's plan, evidence or gate.
     if (entityKind === 'claim') {
       const snap = structuredClone(chosen.snapshot) as unknown as EvidenceClaim;
-      const newId = `clm-draft-${Math.random().toString(36).slice(2, 8)}`;
-      const draftClaim: EvidenceClaim = {
-        ...snap,
-        id: newId,
+      const created = await this.createFact({
+        kind: snap.kind === 'decision' || snap.kind === 'constraint' ? snap.kind : 'fact',
         key: `${snap.key ?? entityId}.v${sourceVersion}-draft`,
         title: `${snap.title ?? entityId} ${suffix}`,
-        status: 'proposed',
-        provenance_status: 'UNVERIFIED',
-        version: 1,
-        origin,
-        updated_at: now,
-      };
-      this.data.claims.unshift(draftClaim);
-      this.data.stateRev += 1;
-      this.data.updatedAt = now;
-      mockEventBus.publish('state.updated', { state_rev: this.data.stateRev, reason: 'version_cloned_draft', claim_id: newId });
-      return { ok: true, source_version: sourceVersion, draft_claim: structuredClone(draftClaim), state_rev: this.data.stateRev };
+        content: snap.content ?? '',
+        source_path: snap.source_path || undefined,
+        verbatim_quote: snap.verbatim_quote ?? '',
+        expected_version: 0,
+      });
+      return { ok: true, source_version: sourceVersion, draft_claim: created.claim, state_rev: created.state_rev };
     }
 
     const snap = structuredClone(chosen.snapshot) as unknown as PlanTask;
-    const newId = `TSK-D${this.data.tasks.length + 101}`;
-    const draftTask: PlanTask = {
-      ...snap,
-      id: newId,
+    const created = await this.createTask({
       title: `${snap.title ?? entityId} ${suffix}`,
+      scope: snap.source_paths ?? [],
+      acceptance_criteria: snap.acceptance_criteria ?? [],
       status: 'draft',
-      state: 'draft',
-      version: 1,
-      origin,
-      updated_at: now,
-    };
-    this.data.tasks.unshift(draftTask);
-    this.data.stateRev += 1;
-    this.data.updatedAt = now;
-    mockEventBus.publish('state.updated', { state_rev: this.data.stateRev, reason: 'version_cloned_draft', task_id: newId });
-    return { ok: true, source_version: sourceVersion, draft_task: structuredClone(draftTask), state_rev: this.data.stateRev };
+      expected_version: 0,
+    });
+    return { ok: true, source_version: sourceVersion, draft_task: created.task, state_rev: created.state_rev };
   }
 
   async triggerReindex(): Promise<ReindexResponse> {

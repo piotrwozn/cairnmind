@@ -81,7 +81,13 @@ def test_what_the_cockpit_saves_is_a_degraded_proposal(state):
     claim = state.claims[1]
     claim_clone = state.clone_version_as_draft("claim", claim["id"], CloneVersionRequest(source_version=claim["version"]))["draft_claim"]
     task_clone = state.clone_version_as_draft("task", state.tasks[-1]["id"], CloneVersionRequest(source_version=state.tasks[-1]["version"]))["draft_task"]
+    # a clone is a standalone proposal with nothing carried over from the source's plan, evidence or gate
+    assert state.tasks[-1]["plan_id"] != "standalone-drafts"
+    assert task_clone["plan_id"] == "standalone-drafts" and task_clone["claim_ids"] == [] and task_clone["depends_on"] == []
+    assert task_clone["evidence_status"] == "UNVERIFIED" and task_clone["evidence_verified"] == 0
+    assert task_clone["test_gate"]["status"] == "MISSING"
+    assert claim_clone["task_ids"] == [] and claim_clone["drift_kind"] == "MATCH"
     for saved in (fact, task, claim_clone, task_clone):
-        assert saved["status"] in {"proposed", "draft"}
+        assert saved["status"] == "proposed"
         assert saved["origin"]["category"] == "MCP_DEGRADED" and saved["origin"]["origin_evidence"] == "degraded"
     assert fact["provenance_status"] == claim_clone["provenance_status"] == "UNVERIFIED"
