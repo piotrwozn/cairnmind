@@ -380,7 +380,8 @@ jobs:
               env.write(f"CAIRNMIND_ARCADE_DIST={path}\n")
           PY
       # The standard Linux runner of a public repository has 4 vCPUs: one test process for each,
-''s tracer must never decide a merge.
+      # all sharing one ArcadeDB engine (see tests/conftest.py). No coverage here: this decides the
+      # required check, and a hiccup of coverage's tracer must never decide a merge.
       - run: uv run pytest -n 4 -q --shard ${{ matrix.shard }}/6
 
   full-tests:
