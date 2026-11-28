@@ -5,13 +5,12 @@ model, request paid inference, or open a browser.
 """
 from __future__ import annotations
 
-import base64
 import asyncio
-from dataclasses import dataclass
+import base64
+import contextlib
 import inspect
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import socket
@@ -20,6 +19,9 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
 from uuid import uuid4
 
 if sys.platform != "win32":
@@ -28,18 +30,18 @@ if sys.platform != "win32":
 
 import httpx
 import pytest
+import run_guard
 import uvicorn
+from conftest import status_flags, terminal_attributes, time_budget
 from websockets.sync.client import connect
 
-from conftest import status_flags, terminal_attributes, time_budget
-from cairnmind import client_auth
-from cairnmind.client_runtime import NativeRuntime
-from cairnmind.cockpit import _birth, create_cockpit_app, instance_id
-from cairnmind.cockpit_state import _atomic
+from cairnmind.agents import client_auth
+from cairnmind.agents.client_runtime import NativeRuntime
 from cairnmind.config import Settings
 from cairnmind.service import create_app
 from cairnmind.store import Store
-
+from cairnmind.terminal.cockpit import _birth, create_cockpit_app, instance_id
+from cairnmind.terminal.cockpit_state import _atomic, _private_lock
 
 AUTH_CANARY = "QA060_PRIVATE_DEVICE_CODE_MUST_NOT_BE_ARCHIVED"
 FAKE_NATIVE = r'''
@@ -156,7 +158,7 @@ class TerminalStack:
         self.base, self.patch = Path(base), monkeypatch
         self.tmux = available_tmux()
         self.settings = Settings.load(self.base / "data", create=True)
-        from cairnmind.cockpit_state import CockpitState
+        from cairnmind.terminal.cockpit_state import CockpitState
         # These geometry/resize scenarios exercise the optional full cockpit.
         # Focus mode is verified separately and intentionally stays compact.
         CockpitState(self.settings).update({"view": "cockpit"})
@@ -215,6 +217,14 @@ class TerminalStack:
             "version": __import__("cairnmind").__version__})
         self.login()
 
+    def restart_broker(self):
+        """Stop the broker and start it again while holding the product's own launch lock: a panel that finds the
+        broker gone waits for it, then finds this one, and starts no broker of its own (#457)."""
+        with _private_lock(self.settings.data_dir / "cockpit" / "launch.lock"):
+            self.broker.stop()
+            self.start_broker()
+        assert not [row for row in run_guard.processes_under(self.settings.data_dir) if row[1].endswith(" cockpit serve")]
+
     def login(self):
         if self.http:
             self.http.close()
@@ -251,11 +261,41 @@ class TerminalStack:
         rows = [json.loads(line) for line in self.trace_path.read_text().splitlines()] if self.trace_path.exists() else []
         return [row for row in rows if event is None or row["event"] == event]
 
+    def stop_what_the_product_started(self):
+        """While this stack's broker is stopped, a panel of an open workspace starts a broker of its own, detached
+        by design (BrokerClient.reconnect): it is nobody's child, and only `cockpit stop` or this stops it (#457).
+        The same goes for the knowledge service a panel starts when a health probe of the stack's own, in-process
+        one is late (a slow run): it is detached too, and a panel ended while it started leaves it starting."""
+        def started(args):
+            return args.endswith((" serve", " serve --defer-background-inference"))
+        found = [(pid, args) for pid, args in run_guard.processes_under(self.settings.data_dir) if started(args)]
+        brokers = [pid for pid, _ in found]
+        # A broker is expected (#457); a second service is not: the stack's own runs in this process, so it is
+        # said, as the guard says what it stops.
+        services = [f"process {pid} ({args})" for pid, args in found if not args.endswith(" cockpit serve")]
+        if services:
+            warnings.warn(run_guard.LeftRunning("A panel started a second service for this stack, and it was stopped: "
+                                                + "; ".join(services)), stacklevel=2)
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            # Its identity is read again before each signal, as the guard does.
+            brokers = [pid for pid, args in run_guard.processes_under(self.settings.data_dir)
+                       if pid in brokers and started(args)]
+            for pid in brokers:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, number)
+            deadline = time.monotonic() + (time_budget(10) if number == signal.SIGTERM else 0)
+            while time.monotonic() < deadline:
+                brokers = [pid for pid in brokers if pane_process_alive(pid)]
+                if not brokers:
+                    return
+                time.sleep(.05)
+
     def close(self):
         if self.http:
             self.http.close()
         if self.broker:
             self.broker.stop()
+        self.stop_what_the_product_started()
         for row in self.runtime.list_runs():
             if row["lifecycle"] in {"running", "starting", "stopping"}:
                 self.runtime.stop(row["id"], row["generation"])
@@ -338,9 +378,8 @@ def test_real_broker_paired_native_unicode_interrupt_resize_and_restart(terminal
         two.send(json.dumps({"type": "input", "text": "size\n"}))
         receive_until(two, "SIZE 103x34")
     before = {row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
-    stack.broker.stop()
-    stack.start_broker()
-    after = {row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
+    stack.restart_broker()
+    after ={row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
     assert after == before
     with stack.terminal(first) as one:
         receive_until(one, "NATIVE_READY codex")
@@ -415,8 +454,8 @@ async def read_pty_until(fd, expected, timeout=8):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ending", ["native_exit", "signal"])
 async def test_raw_bridge_real_pty_input_paste_resize_and_terminal_restore(terminal_stack, ending):
-    from cairnmind.terminal_bridge import RawTerminalBridge
-    from cairnmind.terminal_client import BrokerClient
+    from cairnmind.terminal.terminal_bridge import RawTerminalBridge
+    from cairnmind.terminal.terminal_client import BrokerClient
 
     stack = terminal_stack
     run = stack.start_clients()[0]
@@ -461,16 +500,36 @@ async def test_raw_bridge_real_pty_input_paste_resize_and_terminal_restore(termi
         os.close(slave)
 
 
+def pane_process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 @pytest.fixture
 def outer_workspace(terminal_stack):
-    from cairnmind.workspace import WorkspaceManager
+    from cairnmind.terminal.workspace import WorkspaceManager
 
     manager = WorkspaceManager(terminal_stack.settings, tmux_binary=terminal_stack.tmux)
     manager.create(start_supervisor=False)
     try:
         yield manager
     finally:
+        # A panel that is still ending when the stack's broker stops would start a broker of its own, which
+        # nobody stops (#457): the workspace's panes are gone before the stack closes.
+        pids = [int(pid) for pid in manager.tmux("list-panes", "-a", "-F", "#{pane_pid}", check=False).stdout.split()]
         manager.tmux("kill-server", check=False)
+        deadline = time.monotonic() + time_budget(10)
+        while time.monotonic() < deadline:
+            pids = [pid for pid in pids if pane_process_alive(pid)]
+            if not pids:
+                break
+            time.sleep(.05)
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         manager.broker.close()
 
 
@@ -507,8 +566,7 @@ def test_real_outer_workspace_project_switch_and_broker_restart_preserve_native_
     manager.refresh()
     wait_pane(manager, manager.panes()["client1"], "NATIVE_READY codex")
     assert before == {row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
-    stack.broker.stop()
-    stack.start_broker()
+    stack.restart_broker()
     manager.broker.reconnect()
     manager.refresh()
     first = manager.panes()["client1"]
@@ -554,9 +612,9 @@ async def wait_async(predicate, timeout=10, seen=None):
 
 @pytest.mark.asyncio
 async def test_actual_textual_graph_live_source_selection_opens_exact_inspector_source(terminal_stack):
-    from cairnmind.terminal_graph import GraphApp
-    from cairnmind.terminal_inspector import InspectorApp
-    from cairnmind.workspace_state import WorkspaceState
+    from cairnmind.terminal.terminal_graph import GraphApp
+    from cairnmind.terminal.terminal_inspector import InspectorApp
+    from cairnmind.terminal.workspace_state import WorkspaceState
 
     stack = terminal_stack
     project = stack.projects[0]
@@ -593,8 +651,8 @@ async def test_actual_textual_graph_live_source_selection_opens_exact_inspector_
 
 @pytest.mark.asyncio
 async def test_actual_sidebar_clone_snapshot_preflight_requires_confirmation_and_preserves_scope(terminal_stack, tmp_path):
-    from cairnmind.terminal_panels import SidebarApp
-    from cairnmind.terminal_published_import import archive_replaced
+    from cairnmind.terminal.terminal_panels import SidebarApp
+    from cairnmind.terminal.terminal_published_import import archive_replaced
 
     source = terminal_stack
     project = source.projects[0]
@@ -683,7 +741,7 @@ async def test_attached_outer_terminal_prefix_unicode_paste_compact_resize_and_d
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 55, 180, 0, 0))
     attributes = terminal_attributes(slave)
     environment = {**os.environ, "TERM": "xterm-256color"}
-    process = subprocess.Popen([sys.executable, "-I", "-m", "cairnmind.native_worker", "--attach",
+    process = subprocess.Popen([sys.executable, "-I", "-m", "cairnmind.terminal.native_worker", "--attach",
         "--tmux-bin", stack.tmux, "--socket", str(manager.socket), "--session", "cairnmind-ui"],
         stdin=slave, stdout=slave, stderr=slave, env=environment, start_new_session=True)
     drain = None
@@ -718,7 +776,7 @@ async def test_attached_outer_terminal_prefix_unicode_paste_compact_resize_and_d
                     "input": [row.get("text") for row in stack.trace("input")][-6:],
                     # A focus process still running is a slow focus, not a lost key.
                     "focus_processes": [line for line in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout.splitlines()
-                                        if "cairnmind.workspace" in line and "--focus" in line],
+                                        if "cairnmind.terminal.workspace" in line and "--focus" in line],
                     "client1_tail": manager.tmux("capture-pane", "-p", "-t", panes["client1"], check=False).stdout.rstrip()[-300:]}
 
         def root_table():
@@ -799,7 +857,7 @@ class OuterTerminalClient:
         script = """import fcntl, sys, termios
 from pathlib import Path
 from cairnmind.config import Settings
-from cairnmind.workspace import WorkspaceManager
+from cairnmind.terminal.workspace import WorkspaceManager
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 manager = WorkspaceManager(Settings.load(Path(sys.argv[1])), tmux_binary=sys.argv[2])
 raise SystemExit(manager.attach(takeover=sys.argv[3] == 'yes'))

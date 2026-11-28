@@ -2,18 +2,24 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from cairnmind.config import Settings
-from cairnmind.ollama import OllamaUnavailable
-from cairnmind.repository_evaluation import (
-    NOT_INDEXED, answer_is_right, case_result, load_questions, naming_files, run_repository_evaluation, summarize,
+from cairnmind.agents.ollama import OllamaUnavailable
+from cairnmind.agents.repository_evaluation import (
+    NOT_INDEXED,
+    answer_is_right,
+    case_result,
+    load_questions,
+    naming_files,
+    run_repository_evaluation,
+    summarize,
     tracked_files,
 )
+from cairnmind.config import Settings
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 QUESTIONS = REPOSITORY / "docs" / "evaluation" / "repository-questions.json"
@@ -116,7 +122,7 @@ def test_fake_answers_give_complete_right_and_wrong_counts(tmp_path):
         {"status": "partial", "answer": "7", "sources": [], "diagnostics": {"code": "answer_unsupported"}},
         {"status": "partial", "answer": "unknown", "sources": [], "diagnostics": {"code": "insufficient_evidence"}},
     ]
-    rows = [case_result(case, result, tmp_path, 2, 1.25) for case, result in zip(cases, results)]
+    rows = [case_result(case, result, tmp_path, 2, 1.25) for case, result in zip(cases, results, strict=False)]
     assert rows[0]["citations"] == [{"path": "a.py", "line_start": 3, "quote": "LIMIT = 7"}]
     assert [row["right"] for row in rows] == [True, True, False, False, False]  # a partial answer is never right
     assert summarize(rows) == {"asked": 5, "complete": 3, "complete_and_right": 2, "complete_and_wrong": 1,
@@ -172,7 +178,7 @@ def test_without_a_model_server_nothing_is_copied_or_measured(tmp_path):
 
 
 def test_without_a_running_engine_nothing_is_copied(tmp_path, monkeypatch):
-    import cairnmind.engine as engine
+    import cairnmind.storage.engine as engine
     root = tmp_path / "repo"
     root.mkdir()
     (root / "a.py").write_text("LIMIT = 7\n")
@@ -185,7 +191,7 @@ def test_without_a_running_engine_nothing_is_copied(tmp_path, monkeypatch):
 
     copied = []
     monkeypatch.setattr(engine, "engine_status", lambda settings: {"available": False})
-    monkeypatch.setattr("cairnmind.repository_evaluation._copy", lambda *args: copied.append(args))
+    monkeypatch.setattr("cairnmind.agents.repository_evaluation._copy", lambda *args: copied.append(args))
     report = run_repository_evaluation(Settings(data_dir=tmp_path / "user-data"), root, questions,
                                        report_dir=tmp_path / "reports", ollama=Models())
     assert report["status"] == "not_run" and "cairnmind engine start" in report["reason"]
@@ -193,9 +199,9 @@ def test_without_a_running_engine_nothing_is_copied(tmp_path, monkeypatch):
 
 
 def test_a_database_that_cannot_be_dropped_fails_the_run_and_is_named(tmp_path, monkeypatch, capsys):
-    import cairnmind.engine as engine
-    import cairnmind.repository_evaluation as evaluation
-    from cairnmind.arcade import ArcadeError
+    import cairnmind.agents.repository_evaluation as evaluation
+    import cairnmind.storage.engine as engine
+    from cairnmind.storage.arcade import ArcadeError
     root = tmp_path / "repo"
     root.mkdir()
     (root / "a.py").write_text("LIMIT = 7\n")
@@ -230,8 +236,8 @@ def test_a_database_that_cannot_be_dropped_fails_the_run_and_is_named(tmp_path, 
 
 
 def test_an_interrupted_run_still_drops_its_database_and_writes_its_report(tmp_path, monkeypatch):
-    import cairnmind.engine as engine
-    import cairnmind.repository_evaluation as evaluation
+    import cairnmind.agents.repository_evaluation as evaluation
+    import cairnmind.storage.engine as engine
     root = tmp_path / "repo"
     root.mkdir()
     (root / "a.py").write_text("LIMIT = 7\n")
@@ -352,8 +358,8 @@ def test_a_file_names_a_product_by_its_path_or_its_text_as_a_whole_word_in_any_c
 
 
 def test_the_copy_leaves_out_the_files_that_name_a_product_of_an_absent_question_and_says_so(tmp_path, monkeypatch):
-    import cairnmind.engine as engine
-    import cairnmind.repository_evaluation as evaluation
+    import cairnmind.agents.repository_evaluation as evaluation
+    import cairnmind.storage.engine as engine
     root = tmp_path / "repo"
     (root / "tests").mkdir(parents=True)
     (root / "a.py").write_text("LIMIT = 7\n")
