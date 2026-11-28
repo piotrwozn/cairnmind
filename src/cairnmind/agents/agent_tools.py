@@ -111,6 +111,10 @@ def _bounded_int(value, default, minimum, maximum):
     return value
 
 
+_NOT_A_WINDOWS_NAME = re.compile(
+    r"[\\:<>\"|?*\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])(?:\.|$)", re.I)
+
+
 def _windows_reading(parts):
     """The casefolded parts as a Windows file system would read them, for the protected-name comparison only.
 
@@ -135,6 +139,10 @@ def _parts(value, *, allow_root=False):
     if path.is_absolute() or re.match(r"^[A-Za-z]:", value) or ".." in path.parts:
         raise ToolError("outside_worktree", "Path must stay inside the selected worktree")
     parts = tuple(part for part in path.parts if part not in {"", "."})
+    if IS_WINDOWS and any(_NOT_A_WINDOWS_NAME.search(part) for part in parts):
+        # Windows reads a backslash as a separator, a colon as a drive or stream, a UNC or device prefix as a
+        # route out, a trailing dot or space as nothing, and CON or NUL as a device: none is a name in the tree.
+        raise ToolError("outside_worktree", "Path must stay inside the selected worktree")
     if not parts and not allow_root:
         raise ToolError("invalid_path", "A regular file path is required")
     # Compared without case, as memory_paths does: on a case-insensitive file system `.GIT/hooks` is
@@ -301,7 +309,7 @@ class ToolExecutor:
                 if leaf is not None:
                     self._spelled(current, leaf)
                     self._not_protected(current, entry_identity(leaf, current), in_memory)
-                if not current.resolve().is_relative_to(self.worktree):
+                if not (current if leaf is None else current / leaf).resolve().is_relative_to(self.worktree):
                     raise ToolError("outside_worktree", "Path escaped the selected worktree")
                 yield current
                 return

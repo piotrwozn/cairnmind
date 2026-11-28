@@ -1,0 +1,70 @@
+"""The built-in agent's file tools on native Windows: a model's path is read with Windows' own rules (#514, #515)."""
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from cairnmind.agents.agent_journal import AgentJournal
+from cairnmind.agents.agent_tools import ToolExecutor
+from cairnmind.config import Settings
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the paths are read by Windows rules")
+
+
+def _tools(tmp_path, asked):
+    settings = Settings.load(tmp_path / "data", create=True)
+    worktree = tmp_path / "worktree"
+    (worktree / "sub").mkdir(parents=True)
+    (worktree / ".github" / "workflows").mkdir(parents=True)
+    (worktree / "CLAUDE.md").write_text("rules\n", encoding="utf-8")
+    journal = AgentJournal(settings, "windows-paths")
+    return ToolExecutor(settings, worktree, session_id="windows-paths", run_id="run", generation=1, journal=journal,
+                        approve=lambda request: asked.append(request) or False)
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_path_that_windows_reads_as_leaving_the_worktree_is_refused(tmp_path):
+    secret = tmp_path / "outside.txt"
+    secret.write_text("SECRET-OUTSIDE", encoding="utf-8")
+    asked: list = []
+    tools = _tools(tmp_path, asked)
+    spellings = [
+        "..\\outside.txt", "sub\\..\\..\\outside.txt", "sub/..\\..\\outside.txt", f"sub/{secret}",
+        f"sub/{str(secret).replace(chr(92), '/')}", "\\\\127.0.0.1\\share\\x", "\\\\?\\C:\\Windows\\win.ini",
+        "\\\\.\\C:\\Windows\\win.ini", "C:outside.txt", "sub/NUL", "sub/con.txt", "sub/name.", "sub/name ",
+        "sub/a:b", "sub/x\u0001y",
+    ]
+    for spelling in spellings:
+        read = await tools.execute("read_file", {"path": spelling})
+        assert read["ok"] is False and "SECRET" not in str(read), spelling
+        write = await tools.execute("write_file", {"path": spelling, "content": "pwned", "expected_sha256": None})
+        assert write["ok"] is False, spelling
+        patch = await tools.execute("apply_patch", {"path": spelling, "expected_sha256": "0" * 64,
+                                                    "old_text": "SECRET-OUTSIDE", "new_text": "changed"})
+        assert patch["ok"] is False, spelling
+        deleted = await tools.execute("delete_file", {"path": spelling, "expected_sha256": "0" * 64})
+        assert deleted["ok"] is False, spelling
+    assert secret.read_text(encoding="utf-8") == "SECRET-OUTSIDE"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["data", "outside.txt", "worktree"]
+    assert not any((tmp_path / "worktree" / "sub").iterdir())
+
+
+@windows_only
+@pytest.mark.asyncio
+async def test_a_spelling_that_windows_reads_as_a_configuring_file_asks_like_the_plain_name(tmp_path):
+    asked: list = []
+    tools = _tools(tmp_path, asked)
+    plain = await tools.execute("write_file", {"path": ".github/workflows/ci.yml", "content": "x\n",
+                                               "expected_sha256": None})
+    assert plain["error_code"] == "approval_denied" and len(asked) == 1
+    for spelling in (".github\\workflows\\ci.yml", ".GitHub\\workflows\\ci2.yml", "CLAUDE.md.", "CLAUDE.md ",
+                     ".claude./settings.json", ".vscode/tasks.json."):
+        before = len(asked)
+        result = await tools.execute("write_file", {"path": spelling, "content": "x\n", "expected_sha256": None})
+        assert result["ok"] is False, spelling
+        assert not (tmp_path / "worktree" / ".github" / "workflows" / "ci2.yml").exists()
+        assert len(asked) == before or result["error_code"] == "approval_denied", spelling
+    assert (tmp_path / "worktree" / "CLAUDE.md").read_text(encoding="utf-8") == "rules\n"
+    assert not (tmp_path / "worktree" / ".github" / "workflows" / "ci.yml").exists()
