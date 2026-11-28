@@ -108,6 +108,7 @@ def _inner_driver_code() -> str:
     return textwrap.dedent("""
         from __future__ import annotations
         import gzip
+        import importlib
         import json
         import shutil
         import subprocess
@@ -115,10 +116,27 @@ def _inner_driver_code() -> str:
         from pathlib import Path
 
         from cairnmind.config import Settings
-        from cairnmind.scip.ingest import index_project
-        from cairnmind.memory.memory import MemoryManager
-        from cairnmind.storage.sql import clean_row
         from cairnmind.store import Store
+
+
+        def module(*paths, required=True):
+            # This code runs inside the PUBLISHED release: the flat modules of 0.10.0 to 0.12.0 (cairnmind.ingest,
+            # cairnmind.memory, cairnmind.sql, cairnmind.inspector, cairnmind.memory_published) or, from 0.13.0 on, the
+            # subpackages. Every path is listed, and a missing dependency is never taken for a moved module (#9007).
+            for path in paths:
+                try:
+                    return importlib.import_module(path)
+                except ModuleNotFoundError as error:
+                    if not path.startswith(error.name or "-"):
+                        raise
+            if required:
+                raise ModuleNotFoundError("none of these modules exists: " + ", ".join(paths))
+            return None
+
+
+        index_project = module("cairnmind.scip.ingest", "cairnmind.ingest").index_project
+        MemoryManager = module("cairnmind.memory.memory", "cairnmind.memory").MemoryManager
+        clean_row = module("cairnmind.storage.sql", "cairnmind.sql").clean_row
 
         work = Path(sys.argv[1])
         out = Path(sys.argv[2])
@@ -173,10 +191,10 @@ def _inner_driver_code() -> str:
             },
             [src_note["id"], src_app["id"]],
         )
+        inspector = module("cairnmind.terminal.inspector", "cairnmind.inspector", required=False)
         try:
-            from cairnmind.terminal.inspector import Inspector
-            Inspector(store).review(pid, rec["id"], "confirm", rec["version"])
-        except (ImportError, AttributeError, ValueError):
+            inspector.Inspector(store).review(pid, rec["id"], "confirm", rec["version"])
+        except (AttributeError, ValueError):  # no Inspector: a release without it; refused: the record stays proposed
             pass
         store.remember(
             pid,
@@ -199,17 +217,15 @@ def _inner_driver_code() -> str:
 
         # Published team memory (added in 0.11.0 / #170)
         has_published = False
-        try:
-            from cairnmind.memory.memory_published import Publisher
-            published_res = Publisher(store).publish(pid, repo)
+        published = module("cairnmind.memory.memory_published", "cairnmind.memory_published", required=False)
+        if published is not None:
+            published_res = published.Publisher(store).publish(pid, repo)
             assert published_res["records"] >= 1, published_res
             published_dst = out / "published_memory"
             if published_dst.exists():
                 shutil.rmtree(published_dst)
             shutil.copytree(repo / ".memory" / "cairnmind-published", published_dst)
             has_published = True
-        except ImportError:
-            pass
 
         # Backup and export
         backup_dst = out / "backup.cairnmind.json.gz"
