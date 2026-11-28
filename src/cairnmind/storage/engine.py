@@ -13,7 +13,6 @@ import tarfile
 import tempfile
 import time
 import urllib.request
-from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
@@ -523,13 +522,17 @@ def _stop_windows(settings: Settings, pid: int, state: Path) -> None:
     """Where POSIX sends SIGTERM and the JVM closes its databases, a Windows engine has no console to signal:
     the server is asked to shut down through its own command, and ended by force only if it is still running
     after a bounded wait (#517). The kill re-reads the identity once the process is held by a handle."""
-    client = ArcadeClient(settings)
+    asked = False
     try:
-        with suppress(Exception):  # an engine that does not answer is ended below
+        client = ArcadeClient(settings)
+        try:
             client.server_command("shutdown")
-    finally:
-        client.close()
-    deadline = time.monotonic() + WINDOWS_STOP_SECONDS
+            asked = True
+        finally:
+            client.close()
+    except (ArcadeError, OSError, ValueError):
+        pass  # a server that does not take the command is ended below, without waiting for it
+    deadline = time.monotonic() + (WINDOWS_STOP_SECONDS if asked else 0)
     while process_identity.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
     if process_identity.alive(pid):

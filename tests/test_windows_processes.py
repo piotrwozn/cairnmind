@@ -2,9 +2,13 @@
 instruction, and `engine stop` asks the server to stop first (#487, #517, #521)."""
 from __future__ import annotations
 
+import json
+import os
+import socket
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from types import SimpleNamespace
 
 import pytest
@@ -141,3 +145,39 @@ def test_engine_stop_asks_the_server_to_shut_down_and_forces_only_after_the_wait
     alive["value"] = True  # one that does not leave is forced, with its identity re-read at the kill
     engine._stop_windows(settings, 4242, tmp_path)
     assert asked == ["shutdown", "shutdown"] and killed == [(4242, True, True)]
+
+
+@windows_only
+@pytest.mark.arcade
+def test_a_real_engine_stops_when_asked_and_is_never_ended_by_force(arcade_test_engine, tmp_path, monkeypatch):
+    """The server's own shutdown command closes the engine on Windows: no process is ended by TerminateProcess (#517)."""
+    from cairnmind.config import Settings
+    from cairnmind.pal import private_files, process_control
+
+    source = engine.runtime_dir(arcade_test_engine[0])
+    if not (source / "lib").is_dir():
+        pytest.skip("Managed local ArcadeDB runtime not installed (server mode)")
+    data_dir = private_files.ensure_private_dir(tmp_path / "asked-engine")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    settings = Settings.load(data_dir, create=True)
+    settings.arcade_url = f"http://127.0.0.1:{port}"
+    settings.save()
+    target = engine.runtime_dir(settings)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(target), str(source)], capture_output=True, text=True)
+    assert made.returncode == 0, made.stderr
+    forced = []
+    real = process_control.terminate_pid
+    monkeypatch.setattr(engine, "terminate_pid", lambda *a, **k: forced.append(a) or real(*a, **k))
+    try:
+        assert engine.start_engine(settings)["available"] is True
+        pid = int(json.loads((data_dir / "arcade" / "process.json").read_text(encoding="utf-8"))["pid"])
+        engine.stop_engine(settings)
+        assert not process_identity.alive(pid) and forced == []
+        assert engine.engine_status(settings)["available"] is False
+    finally:
+        with suppress(Exception):
+            engine.stop_engine(settings)
+        os.rmdir(target)

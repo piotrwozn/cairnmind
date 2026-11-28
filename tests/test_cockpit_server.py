@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sys
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -538,7 +539,7 @@ def test_only_the_person_route_writes_mcp_servers(cockpit):
     """The settings route needs the cookie, the exact Origin and the CSRF token; the service bearer is not one (#126)."""
     from cairnmind.terminal.cockpit_state import CockpitState
     settings, app, client, runtime, project, requests, _ = cockpit
-    body = {"project_mcp_servers": {project["id"]: [{"id": "tracker", "command": "/usr/bin/env",
+    body = {"project_mcp_servers": {project["id"]: [{"id": "tracker", "command": sys.executable,
                                                      "args": ["tracker-mcp"], "env": {}}]}}
     state = CockpitState(settings)
     bearer = {"Authorization": "Bearer " + settings.token}
