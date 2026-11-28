@@ -126,7 +126,7 @@ cairnmind ui --port 4310 --read-only        # strictly read-only inspection (dis
 cairnmind ui --port 4310 --mock             # preview all states with deterministic sample data (no database needed)
 ```
 
-Pass `--no-open` to skip opening a browser tab automatically. Each launch generates a fresh 256-bit bootstrap URL (`/auth/bootstrap?token=...`) that issues an `HttpOnly; SameSite=Strict` session cookie and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, respects `person_proof` for confirmed acts, streams live updates over SSE (`/api/ui/events`), and provides `Ctrl+K` search and `j`/`k`/`1`–`4`/`Esc` keyboard navigation.
+Pass `--no-open` to skip opening a browser tab automatically. Each launch prints a one-time bootstrap URL (`/auth/bootstrap?ticket=...`, valid for two minutes, never logged) that issues an `HttpOnly; SameSite=Strict` session cookie of another secret that expires after 12 hours and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, never confirms, supersedes or rewrites what a person decided (an agent proposes; the cockpit stores only proposals through the Store, and the review is made in the workspace), streams live updates over SSE (`/api/ui/events`), and provides `Ctrl+K` search and `j`/`k`/`1`–`4`/`Esc` keyboard navigation.
 
 ## How it compares
 

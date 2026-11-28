@@ -129,7 +129,7 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   try {
-    // 3. Visit /auth/bootstrap?token=... -> redirects to / and sets HttpOnly session + Strict CSRF cookies
+    // 3. Visit /auth/bootstrap?ticket=... -> redirects to / and sets HttpOnly session + Strict CSRF cookies
     await page.goto(bootstrapUrl, { waitUntil: 'domcontentloaded' });
     expect(page.url()).toBe(`${baseUrl}/`);
 
