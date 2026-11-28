@@ -6,7 +6,6 @@ to be called records it, so a test can say that nothing was.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import string
@@ -16,22 +15,32 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import make_symlink_or_skip, make_world_readable, plain_words
 from typer.testing import CliRunner
 
-from conftest import plain_words
-from cairnmind import (backup_reader, cli, database_credentials, engine, engine_docker, memory_models, person_proof,
-                       setup_profiles, store_writer)
-from cairnmind import topology as topology_module
-from cairnmind.arcade import ArcadeError
+from cairnmind import cli
+from cairnmind.agents.ollama import Ollama, OllamaUnavailable
+from cairnmind.cli_cmds import topology as topology_module
 from cairnmind.config import Settings, derived_database, is_own_variable
-from cairnmind.database_mode import connect_only
-from cairnmind.restore_claims import BackupClaims, restore_notice
+from cairnmind.memory import memory_models
+from cairnmind.memory.memory_openai import OpenAICompatible
+from cairnmind.pal import file_locks
+from cairnmind.storage import backup_reader, database_credentials, engine, engine_docker, store_writer
+from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.database_mode import connect_only
+from cairnmind.storage.restore_claims import BackupClaims, restore_notice
+from cairnmind.storage.store_readonly import StoreNotReady
 from cairnmind.store import Store
-from cairnmind.store_readonly import StoreNotReady
-from cairnmind.memory_openai import OpenAICompatible
-from cairnmind.ollama import Ollama, OllamaUnavailable
-from cairnmind.setup_profiles import (
-    MESSAGES, Request, render, render_one, run, SetupRefused, TEST_STORAGE_OK)
+from cairnmind.terminal import person_proof, setup_profiles
+from cairnmind.terminal.setup_profiles import (
+    MESSAGES,
+    TEST_STORAGE_OK,
+    Request,
+    SetupRefused,
+    render,
+    render_one,
+    run,
+)
 
 REMOTE = {"provider": "openai_compatible", "base_url": "https://models.example/v1", "allow_remote": True}
 DB = "https://db.example:2490"
@@ -185,9 +194,10 @@ def config(tmp_path) -> dict:
 
 
 def private(tmp_path, name, text):
+    from cairnmind.pal import private_files
     path = tmp_path / name
-    path.write_text(text + "\n")
-    path.chmod(0o600)
+    path.write_text(text + "\n", encoding="utf-8")
+    private_files.make_private(path)
     return str(path)
 
 
@@ -221,8 +231,7 @@ def refused(result, *words):
 def test_a_profile_is_refused_while_the_service_runs(tmp_path, world, monkeypatch):
     make(tmp_path)
     before = config_bytes(tmp_path)
-    with (tmp_path / "data" / "service.lock").open("a") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with file_locks.locked_path(tmp_path / "data" / "service.lock"):
         locked = invoke(tmp_path, "setup", "remote-db", *db_options(tmp_path), "--yes")
     refused(locked, "The knowledge service of this data directory is running; run `cairnmind stop` first")
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)
@@ -315,9 +324,9 @@ def test_a_password_file_that_is_not_private_is_refused_before_any_request(tmp_p
     before = config_bytes(tmp_path)
     path = private(tmp_path, "db-password", "PRIVATE_DB_MARKER")
     if how == "mode":
-        os.chmod(path, 0o644)
+        make_world_readable(Path(path))
     elif how == "link":
-        os.symlink(path, tmp_path / "linked")
+        make_symlink_or_skip(tmp_path / "linked", Path(path))
         path = str(tmp_path / "linked")
     else:
         path = str(tmp_path / "none")
@@ -363,7 +372,7 @@ def test_the_admin_password_file_creates_the_user_only_with_yes(tmp_path, world)
     before = config_bytes(tmp_path)
     admin = private(tmp_path, "root-password", "PRIVATE_ADMIN_MARKER")
     weak = private(tmp_path, "weak-password", "PRIVATE_ADMIN_MARKER")
-    os.chmod(weak, 0o644)
+    make_world_readable(Path(weak))
     refused(invoke(tmp_path, "setup", "remote-db", *db_options(tmp_path), "--admin-password-file", weak),
             "--admin-password-file names")
     assert world.log == []
@@ -569,7 +578,7 @@ def connect_only_installation(tmp_path, **fields):
          arcade_password_file=private(tmp_path, "db-password", "PRIVATE_DB_MARKER"), **fields)
     stored = config(tmp_path)
     stored.pop("arcade_password", None)
-    (tmp_path / "data" / "config.json").write_text(json.dumps(stored, indent=2))
+    (tmp_path / "data" / "config.json").write_text(json.dumps(stored, indent=2), encoding="utf-8", newline="\n")
     return stored
 
 
@@ -1063,7 +1072,7 @@ def test_an_applied_change_can_be_put_back_with_what_it_left(tmp_path, world):
 
 
 def test_every_setup_sentence_has_polish_with_the_same_placeholders():
-    from cairnmind.terminal_i18n import tr
+    from cairnmind.terminal.terminal_i18n import tr
     names = {name for name, value in vars(setup_profiles).items()
              if isinstance(value, str) and name.isupper() and " " in value}
     sentences = {getattr(setup_profiles, name) for name in names}

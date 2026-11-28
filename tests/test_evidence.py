@@ -5,19 +5,19 @@ import json
 import subprocess
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-import pytest
 from typer.testing import CliRunner
 
 from cairnmind import cli
-from cairnmind.evidence import evidence_states, unanchored
-from cairnmind.ingest import current_source, index_project
-from cairnmind.inspector import Inspector
-from cairnmind.inspector_api import attach_inspector_routes
-from cairnmind.plans import PlanManager
-from cairnmind.sessions import MAX_PACKET_BYTES, SessionManager
+from cairnmind.memory.evidence import evidence_states, unanchored
+from cairnmind.memory.plans import PlanManager
+from cairnmind.memory.sessions import MAX_PACKET_BYTES, SessionManager
+from cairnmind.scip.ingest import current_source, index_project
 from cairnmind.store import Store
+from cairnmind.terminal.inspector import Inspector
+from cairnmind.terminal.inspector_api import attach_inspector_routes
 
 PASSAGE = "LOGIN_ERRORS = {'expired': 401, 'locked': 423}"
 ORIGINAL = f"# login errors\n{PASSAGE}\n"
@@ -32,8 +32,8 @@ def repository(root):
     git(root, "init", "-b", "main")
     git(root, "config", "user.email", "fixture@example.invalid")
     git(root, "config", "user.name", "Fixture")
-    (root / "errors.py").write_text(ORIGINAL)
-    (root / "app.py").write_text("VALUE = 1\n")
+    (root / "errors.py").write_text(ORIGINAL, encoding="utf-8", newline="\n")
+    (root / "app.py").write_text("VALUE = 1\n", encoding="utf-8", newline="\n")
     git(root, "add", ".")
     git(root, "commit", "-m", "initial")
     return root
@@ -94,7 +94,7 @@ def test_deleting_the_only_supporting_file_orphans_the_record_and_restoring_the_
     (root / "errors.py").write_text("# the mapping moved to another service\n")
     index_project(store, project["id"])
     assert state(store, project, record) == verdict("evidence_replaced", False, replaced=1)
-    (root / "errors.py").write_text(ORIGINAL)
+    (root / "errors.py").write_text(ORIGINAL, encoding="utf-8", newline="\n")
     index_project(store, project["id"])
     # The supporting version is current again, although it is a new snapshot row.
     assert state(store, project, record) == verdict("anchored", current=1)
@@ -134,7 +134,7 @@ def test_one_standing_source_anchors_a_record_and_the_others_are_counted(workspa
     (root / "app.py").write_text("VALUE = 2\n")
     index_project(store, project["id"])
     assert state(store, project, record) == verdict("evidence_replaced", replaced=1, gone=1)
-    (root / "app.py").write_text("VALUE = 1\n")
+    (root / "app.py").write_text("VALUE = 1\n", encoding="utf-8", newline="\n")
     index_project(store, project["id"])
     assert state(store, project, record) == verdict("anchored", current=1, gone=1)
 

@@ -8,11 +8,10 @@ import subprocess
 
 import pytest
 
-from cairnmind import ingest
-from cairnmind.retrieval import Retriever
-from cairnmind.sessions import SessionManager
+from cairnmind.agents.retrieval import Retriever
+from cairnmind.memory.sessions import SessionManager
+from cairnmind.scip import ingest
 from cairnmind.store import Store
-
 
 SESSION_ID = "10000000-0000-4000-8000-000000000001"
 CLAUDE_TYPES = (
@@ -81,7 +80,7 @@ def seed_legacy(workspace, tmp_path, monkeypatch, suffix=""):
     store, project, root, manager = workspace
     path = tmp_path / "claude-session.jsonl"
     path.write_text("".join(json.dumps(technical(kind, root), ensure_ascii=False) + "\n"
-                            for kind in CLAUDE_TYPES) + suffix)
+                            for kind in CLAUDE_TYPES) + suffix, encoding="utf-8", newline="\n")
     actual = ingest._event_text
 
     def previous_parser(event, client):

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import json
 import copy
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -13,13 +13,12 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from conftest import plain_words
 
 from cairnmind.config import Settings
-from cairnmind import integrations
-from cairnmind.store_writer import StoreNotWriter
-from cairnmind.mcp_server import ServiceClient, create_server
+from cairnmind.mcp.mcp_server import ServiceClient, create_server
+from cairnmind.memory import integrations
+from cairnmind.storage.store_writer import StoreNotWriter
 
 TOOLS = {"ask", "remember", "checkpoint", "save_plan", "next_task", "resume_context", "ack_resume", "check_status"}
 
@@ -30,6 +29,7 @@ def settings(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     for name in ("DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID", "DEVBRAIN_PROJECT", "DEVBRAIN_CLIENT",
                  "DEVBRAIN_CONTEXT_FILE"):
         monkeypatch.delenv(name, raising=False)
@@ -63,7 +63,8 @@ def prepared(project):
 
 @pytest.fixture
 def native_backend(monkeypatch):
-    from cairnmind import ingest, store
+    from cairnmind import store
+    from cairnmind.scip import ingest
     monkeypatch.setattr(store, "Store", lambda *a: object())
     monkeypatch.setattr(ingest, "register_default_histories", lambda *a: {})
 
@@ -131,7 +132,7 @@ def test_unmarked_owned_codex_config_without_live_binding_is_refused(settings, p
     path.parent.mkdir()
     original = ('model = "keep"\n[mcp_servers.devbrain]\ncommand = ' + json.dumps(sys.executable)
                 + '\nargs = ' + json.dumps(integrations._command(settings, "mcp")[1:]) + '\n' + extra)
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     result = integrations.install_integrations(settings, project, clients=("codex",))
     assert path.read_text() == original
     assert result["clients"]["codex"]["mcp_configured"] is False
@@ -145,7 +146,7 @@ def test_unmarked_owned_codex_config_with_live_binding_preserves_user_options(se
                 + '\nargs = ' + json.dumps(integrations._command(settings, "mcp")[1:])
                 + '\nenv_vars = ["MY_OTHER_SETTING", "DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID"]\n'
                 'tool_timeout_sec = 99\n')
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     result = integrations.install_integrations(settings, project, clients=("codex",))
     assert result["clients"]["codex"]["mcp_configured"] is True
     assert path.read_text() == original
@@ -182,12 +183,13 @@ def test_legacy_native_approval_fixture_upgrades_isolation_once_preserving_permi
     expected["mcp_servers"]["cairnmind"]["args"].insert(0, "-I")
     assert expected["mcp_servers"]["cairnmind"]["args"][2] == "devbrain"
     expected["mcp_servers"]["cairnmind"]["args"][2] = "cairnmind"
+    expected["mcp_servers"]["cairnmind"]["args"][4] = str(settings.data_dir)
     expected["mcp_servers"]["cairnmind"]["env_vars"] = [*integrations.EARLIER_SESSION_ENV_VARS,
                                                          *integrations.CURRENT_SESSION_ENV_VARS]
-    assert tomllib.loads(path.read_text()) == expected
+    assert tomllib.loads(path.read_text(encoding="utf-8")) == expected
     assert set(expected["mcp_servers"]["cairnmind"]["tools"]) == {"resume_context", "ack_resume", "checkpoint"}
-    assert path.read_text().startswith("# BEGIN CAIRNMIND\n[mcp_servers.cairnmind]\n")
-    assert path.read_text().rstrip().endswith("# END CAIRNMIND") and "DEVBRAIN --" not in path.read_text()
+    assert path.read_text(encoding="utf-8").startswith("# BEGIN CAIRNMIND\n[mcp_servers.cairnmind]\n")
+    assert path.read_text(encoding="utf-8").rstrip().endswith("# END CAIRNMIND") and "DEVBRAIN --" not in path.read_text(encoding="utf-8")
     backups = list(path.parent.glob("config.toml.cairnmind-backup-*"))
     assert len(backups) == 1 and backups[0].read_bytes() == raw
     upgraded = path.read_bytes()
@@ -195,8 +197,9 @@ def test_legacy_native_approval_fixture_upgrades_isolation_once_preserving_permi
     assert integrations.install_integrations(settings, project, clients=("codex",))["changed"] == []
     after = path.stat()
     assert path.read_bytes() == upgraded
-    assert (after.st_ino, after.st_mtime_ns, after.st_ctime_ns, stat.S_IMODE(after.st_mode)) == (
-        before.st_ino, before.st_mtime_ns, before.st_ctime_ns, 0o600)
+    assert (after.st_ino, after.st_mtime_ns, after.st_ctime_ns) == (before.st_ino, before.st_mtime_ns, before.st_ctime_ns)
+    if sys.platform != "win32":
+        assert stat.S_IMODE(after.st_mode) == 0o600
     assert list(path.parent.glob("config.toml.cairnmind-backup-*")) == backups
 
 
@@ -210,7 +213,7 @@ def test_managed_mcp_update_preserves_native_approvals_options_and_permissions(s
         '[mcp_servers.devbrain]\n',
         '[mcp_servers.devbrain]\nenabled = false\nnotes = """keep \'quotes\'\nand lines"""\n')
         + '\n[mcp_servers.devbrain.env]\nEXTRA_SETTING = "keep"\n' + unrelated)
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     path.chmod(mode)
     previous = tomllib.loads(original)
     executable = '/new folder/py"thon\nnext-line'
@@ -225,11 +228,12 @@ def test_managed_mcp_update_preserves_native_approvals_options_and_permissions(s
         command=executable, args=integrations._command(settings, "mcp")[1:],
         env_vars=[*integrations.EARLIER_SESSION_ENV_VARS, *integrations.CURRENT_SESSION_ENV_VARS])
     assert updated == expected
-    assert unrelated in path.read_text()
-    assert stat.S_IMODE(path.stat().st_mode) == mode
+    assert unrelated in path.read_text(encoding="utf-8")
     backups = list(path.parent.glob("config.toml.cairnmind-backup-*"))
     assert len(backups) == 1 and backups[0].read_bytes() == original.encode()
-    assert stat.S_IMODE(backups[0].stat().st_mode) == mode
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+        assert stat.S_IMODE(backups[0].stat().st_mode) == mode
     before = path.stat()
     assert not integrations._merge_toml_mcp(path, settings)
     assert path.stat().st_ino == before.st_ino
@@ -246,7 +250,7 @@ def test_managed_mcp_quoted_keys_multiline_arrays_and_extra_forwarded_environmen
                 'env_vars = ["NATIVE_EXTRA", "DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID"]\n'
                 'startup_timeout_sec = 15\ntool_timeout_sec = 75\n'
                 '[mcp_servers.devbrain.tools."checkpoint"]\napproval_mode = "approve"\n# END DEVBRAIN\n')
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     assert integrations._merge_toml_mcp(path, settings)
     assert "devbrain" not in tomllib.loads(path.read_text())["mcp_servers"]
     assert '["mcp_servers"."cairnmind"]' in path.read_text()  # the quoting of the header is kept
@@ -264,12 +268,13 @@ def test_managed_mcp_literal_session_override_is_refused_without_changing_native
     path = Path(project["root"]) / ".codex/config.toml"
     path.parent.mkdir()
     original = _native_approved_codex_config() + f'\n[mcp_servers.devbrain.env]\n{name} = "stale"\n'
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     path.chmod(0o600)
     with pytest.raises(ValueError, match="must forward the launch environment"):
         integrations._merge_toml_mcp(path, settings)
-    assert path.read_text() == original
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_text(encoding="utf-8") == original
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert not list(path.parent.glob("config.toml.cairnmind-backup-*"))
 
 
@@ -288,7 +293,7 @@ def test_managed_mcp_literal_session_override_is_refused_without_changing_native
 def test_invalid_managed_mcp_shapes_are_not_overwritten(settings, project, original):
     path = Path(project["root"]) / ".codex/config.toml"
     path.parent.mkdir()
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     with pytest.raises(ValueError):
         integrations._merge_toml_mcp(path, settings)
     assert path.read_text() == original
@@ -303,7 +308,7 @@ def test_toml_marker_strings_cannot_claim_an_unrelated_mcp_server(settings, proj
     original = fake_markers + '[mcp_servers.cairnmind]\ncommand = "unrelated"\nargs = ["other"]\n'
     if marked:
         original = '# BEGIN CAIRNMIND\n' + original + '# END CAIRNMIND\n'
-    path.write_text(original)
+    path.write_text(original, encoding="utf-8", newline="\n")
     with pytest.raises(ValueError, match="unrelated server"):
         integrations._merge_toml_mcp(path, settings)
     assert path.read_text() == original
@@ -317,14 +322,16 @@ def test_new_native_configuration_is_private_while_new_instructions_follow_umask
     finally:
         os.umask(previous_umask)
     root = Path(project["root"])
+    from conftest import assert_private
     for relative in (".codex/config.toml", ".codex/hooks.json", ".mcp.json", ".claude/settings.local.json"):
-        assert stat.S_IMODE((root / relative).stat().st_mode) == 0o600
-    for relative in ("AGENTS.md", "CLAUDE.md"):
-        assert stat.S_IMODE((root / relative).stat().st_mode) == 0o644
+        assert_private(root / relative)
+    if sys.platform != "win32":
+        for relative in ("AGENTS.md", "CLAUDE.md"):
+            assert stat.S_IMODE((root / relative).stat().st_mode) == 0o644
 
 
 def test_new_empty_scope_recognizes_exact_session_forwarding_config(settings, project, installed):
-    from cairnmind.sessions import _managed_empty_file
+    from cairnmind.memory.sessions import _managed_empty_file
 
     integrations.install_integrations(settings, project)
     root = Path(project["root"])
@@ -469,7 +476,7 @@ def test_probe_does_not_claim_verified_binding_for_unknown_or_shared_process(mon
 
 def test_native_launch_preserves_args_stdio_and_permissions(settings, project, installed, prepared,
                                                            native_backend, monkeypatch):
-    from cairnmind import ingest
+    from cairnmind.scip import ingest
 
     monkeypatch.setattr(integrations.shutil, "which", lambda name: f"/native/{name}")
     monkeypatch.setattr(integrations, "_prepare_session", lambda *a: copy.deepcopy(prepared))
@@ -528,7 +535,7 @@ def test_each_native_launch_binds_new_ids_without_persisting_them(settings, proj
 
 def test_first_native_launch_installs_project_memory_before_client_starts(settings, project, installed, prepared, native_backend,
                                                                          monkeypatch, capsys):
-    from cairnmind import ingest
+    from cairnmind.scip import ingest
 
     root = Path(project["root"])
     probes = []
@@ -627,7 +634,8 @@ def test_verified_launch_refuses_remote_server_before_preparing(settings, projec
 
 
 def test_prepare_session_ensures_service_and_preserves_selected_worktree(settings, project, prepared, monkeypatch):
-    from cairnmind import cli, sessions, store
+    from cairnmind import cli, store
+    from cairnmind.memory import sessions
 
     calls = []
     root = Path(project["root"])
@@ -654,7 +662,8 @@ def test_saved_packet_is_exact_immutable_and_session_scoped(settings, project, p
     path = integrations._packet_file(settings, prepared, project, "codex", Path(project["root"]))
     assert json.loads(path.read_text()) == prepared["packet"]
     assert path.parent.name == prepared["session_id"]
-    assert path.stat().st_mode & 0o777 == 0o600
+    from conftest import assert_private
+    assert_private(path)
     assert integrations._packet_file(settings, prepared, project, "codex", Path(project["root"])) == path
     changed = copy.deepcopy(prepared)
     changed["packet"]["hash"] = "different-hash"
@@ -766,7 +775,7 @@ def test_end_hook_retains_explicit_watermark_capture_failure(settings, tmp_path,
 
 
 def test_spool_drain_records_logical_receipt_before_removing_event(settings, tmp_path, monkeypatch):
-    from cairnmind import sessions
+    from cairnmind.memory import sessions
     from cairnmind.store import Store
 
     root = tmp_path / "repo"
@@ -797,8 +806,8 @@ def test_spool_drain_records_logical_receipt_before_removing_event(settings, tmp
 
 
 def test_end_hook_survives_unavailable_backend_and_restart(settings, tmp_path, monkeypatch):
-    from cairnmind.store import Store
     from cairnmind import store as store_module
+    from cairnmind.store import Store
 
     root = tmp_path / "repo"
     root.mkdir()
@@ -848,8 +857,9 @@ def test_session_start_returns_exact_prepared_packet(settings, project, prepared
 
 def test_start_hook_exact_http_read_preserves_packet_when_project_state_changed(settings, project, monkeypatch):
     from fastapi.testclient import TestClient
+
+    from cairnmind.memory.sessions import SessionManager
     from cairnmind.service import create_app
-    from cairnmind.sessions import SessionManager
 
     root = Path(project["root"])
     (root / "app.py").write_text("VALUE = 1\n")
@@ -1094,12 +1104,11 @@ async def test_actual_stdio_mcp_initialization_is_protocol_clean(settings):
 
     server = StdioServerParameters(command=sys.executable,
                                   args=["-m", "cairnmind", "--data-dir", str(settings.data_dir), "mcp"])
-    async with stdio_client(server) as (reader, writer):
-        async with ClientSession(reader, writer) as session:
-            result = await session.initialize()
-            assert result.serverInfo.name == "cairnmind"
-            tools = await session.list_tools()
-            assert {tool.name for tool in tools.tools} == TOOLS
+    async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as session:
+        result = await session.initialize()
+        assert result.serverInfo.name == "cairnmind"
+        tools = await session.list_tools()
+        assert {tool.name for tool in tools.tools} == TOOLS
 
 
 @pytest.mark.asyncio
@@ -1115,7 +1124,7 @@ async def test_service_bridge_uses_bearer_and_local_transport(settings, monkeypa
         assert kwargs["trust_env"] is False
         return real_client(**kwargs, transport=httpx.MockTransport(handler))
 
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", client_factory)
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", client_factory)
     result = await ServiceClient(settings).post("/ask", {"project": "demo", "question": "what?"})
     assert result["status"] == "complete"
     assert seen[0].headers["Authorization"] == f"Bearer {settings.token}"
@@ -1125,7 +1134,7 @@ async def test_service_bridge_uses_bearer_and_local_transport(settings, monkeypa
 @pytest.mark.asyncio
 async def test_service_bridge_reports_http_error_without_token(settings, monkeypatch):
     real_client = httpx.AsyncClient
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", lambda **kwargs: real_client(
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(lambda req: httpx.Response(401, json={"detail": "Unauthorized"}))))
     with pytest.raises(RuntimeError, match="401") as error:
         await ServiceClient(settings, session_id="logical-session", packet_id="packet-one").post("/remember", {})
@@ -1135,14 +1144,14 @@ async def test_service_bridge_reports_http_error_without_token(settings, monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["/remember", "/checkpoint", "/plans/save", "/sessions/context", "/sessions/ack"])
 async def test_unbound_mcp_cannot_use_manual_admin_write_path(settings, monkeypatch, endpoint):
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", lambda **kw: pytest.fail("Unbound client reached HTTP"))
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", lambda **kw: pytest.fail("Unbound client reached HTTP"))
     with pytest.raises(RuntimeError, match="resume_required"):
         await ServiceClient(settings).post(endpoint, {})
 
 
 @pytest.mark.asyncio
 async def test_bound_bridge_rejects_forged_session_identity(settings, monkeypatch):
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", lambda **kw: pytest.fail("Forged session reached HTTP"))
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", lambda **kw: pytest.fail("Forged session reached HTTP"))
     client = ServiceClient(settings, session_id="logical-session", packet_id="packet-one")
     with pytest.raises(RuntimeError, match="Session mismatch"):
         await client.post("/checkpoint", {"session_id": "different", "state": {}})
@@ -1163,7 +1172,7 @@ async def test_bound_project_reads_include_session_scope_without_requiring_ack(s
         assert payload["session_id"] == "logical-session"
         return httpx.Response(200, json={"ok": True})
 
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", lambda **kwargs: real_client(
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(backend)))
     client = ServiceClient(settings, session_id="logical-session", packet_id="packet-one")
     body = {"project": "demo", "question": "What differs on this branch?"}
@@ -1196,7 +1205,7 @@ async def test_bound_bridge_refreshes_packet_then_requires_explicit_real_ack(set
         assert kwargs["timeout"] in {15, 45}
         return real_client(**kwargs, transport=httpx.MockTransport(backend))
 
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", factory)
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", factory)
     client = ServiceClient(settings, session_id="logical-session", packet_id="packet-one")
     await client.post("/sessions/context", {})
     assert client.packet_id == "packet-new"
@@ -1214,7 +1223,7 @@ async def test_bound_bridge_refreshes_packet_then_requires_explicit_real_ack(set
 @pytest.mark.asyncio
 async def test_bound_bridge_rejects_cross_session_context_response(settings, monkeypatch):
     real_client = httpx.AsyncClient
-    monkeypatch.setattr("cairnmind.mcp_server.httpx.AsyncClient", lambda **kwargs: real_client(
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.httpx.AsyncClient", lambda **kwargs: real_client(
         **kwargs, transport=httpx.MockTransport(lambda req: httpx.Response(200, json={
             "session_id": "another-session", "packet": {"id": "bad", "hash": "bad"}}))))
     client = ServiceClient(settings, session_id="logical-session", packet_id="packet-one")
@@ -1224,7 +1233,7 @@ async def test_bound_bridge_rejects_cross_session_context_response(settings, mon
 
 
 def test_plan_tool_views_bound_context_without_echoing_source_contents():
-    from cairnmind.mcp_server import _next_task_view, _saved_plan_view
+    from cairnmind.mcp.mcp_server import _next_task_view, _saved_plan_view
 
     tasks = [{"id": f"task-{n}", "version": 1, "content": "code" * 10000,
               "source_ids": ["source-a"], "metadata": {"state": "todo", "step_key": str(n),
@@ -1357,6 +1366,7 @@ def test_contract_text_shows_what_a_failed_pattern_check_found_and_cuts_long_evi
 
 def test_doctor_contract_prints_text_on_request_and_json_by_default(tmp_path, monkeypatch):
     from typer.testing import CliRunner
+
     from cairnmind import cli
     probes = {"codex": _golden_probe(monkeypatch, "codex-0.166.0"), "claude": _golden_probe(monkeypatch, "claude-2.1.319")}
     monkeypatch.setattr(integrations, "_probe_cli", lambda name: probes[name])
@@ -1393,7 +1403,7 @@ def test_mcp_capability_requires_the_command_word_not_a_flag(help_text, expected
 
 
 def test_a_block_of_an_earlier_version_converted_by_install_still_counts_as_generated(settings, project, installed):
-    from cairnmind.sessions import _managed_empty_file
+    from cairnmind.memory.sessions import _managed_empty_file
 
     path = Path(project["root"]) / ".codex/config.toml"
     path.parent.mkdir()
@@ -1409,7 +1419,7 @@ def test_a_block_of_an_earlier_version_converted_by_install_still_counts_as_gene
 
 
 def test_codex_waits_for_a_tool_as_long_as_the_question_budget_allows(settings, project, installed):
-    from cairnmind.sessions import _managed_empty_file
+    from cairnmind.memory.sessions import _managed_empty_file
 
     path = Path(project["root"]) / ".codex/config.toml"
     integrations.install_integrations(settings, project, clients=("codex",))
@@ -1435,3 +1445,74 @@ def test_a_table_renamed_by_hand_under_the_earlier_markers_is_accepted(settings,
     assert path.read_text().startswith("# BEGIN CAIRNMIND\n") and "DEVBRAIN\n" not in path.read_text().replace("_SESSION", "")
     assert tomllib.loads(path.read_text())["mcp_servers"]["cairnmind"]["command"] == sys.executable
     assert not integrations._merge_toml_mcp(path, settings)
+
+
+def _earlier_args(arguments):
+    return ["devbrain" if value == "cairnmind" else value for value in arguments]
+
+
+def test_new_entries_start_the_new_module_and_entries_of_both_names_are_recognised(settings):
+    command = integrations._command(settings, "mcp")
+    assert command[1:4] == ["-I", "-m", "cairnmind"]
+    assert integrations._is_ours({"args": command[1:]}) and integrations._is_ours({"args": _earlier_args(command[1:])})
+    assert not integrations._is_ours({"args": ["-m", "another_tool", "mcp"]})
+    hook = " ".join(integrations._command(settings, "hook", "--client", "codex"))
+    assert integrations._managed_hook({"command": hook}, "codex")
+    assert integrations._managed_hook({"command": hook.replace("-m cairnmind ", "-m devbrain ")}, "codex")
+    assert not integrations._managed_hook({"command": hook.replace("-m cairnmind ", "-m another_tool ")}, "codex")
+
+
+def test_install_rewrites_entries_written_under_the_earlier_name(settings, tmp_path):
+    mcp = tmp_path / "project" / ".mcp.json"
+    mcp.parent.mkdir()
+    old_args = _earlier_args(integrations._command(settings, "mcp")[1:])
+    mcp.write_text(json.dumps({"mcpServers": {"devbrain": {"command": "/old/python", "args": old_args},
+                                              "other": {"command": "keep"}}}))
+    assert integrations._merge_json_mcp(mcp, settings) is True
+    written = json.loads(mcp.read_text())["mcpServers"]
+    assert list(written) == ["cairnmind", "other"]
+    assert written["cairnmind"]["args"] == integrations._command(settings, "mcp")[1:] and written["other"] == {"command": "keep"}
+
+    hooks = tmp_path / "project" / "hooks.json"
+    old_hook = " ".join(_earlier_args(integrations._command(settings, "hook", "--client", "claude")))
+    hooks.write_text(json.dumps({"hooks": {"SessionStart": [
+        {"hooks": [{"type": "command", "command": old_hook}, {"type": "command", "command": "echo user hook"}]}]}}))
+    assert integrations._merge_hooks(hooks, settings, "claude") is True
+    commands = [handler["command"] for group in json.loads(hooks.read_text())["hooks"]["SessionStart"]
+                for handler in group["hooks"]]
+    assert "echo user hook" in commands and old_hook not in commands
+    assert sum("-m cairnmind " in command for command in commands) == 1
+
+
+def test_untouched_files_generated_under_the_earlier_name_still_count_as_ours(settings, tmp_path):
+    from cairnmind.memory.sessions import _managed_empty_file
+    project = {"id": "project-a", "name": "Example", "root": str(tmp_path / "project")}
+    for builder in (integrations._command, integrations._earlier_command):
+        command = builder(settings, "mcp")
+        for key, forwarded in (("cairnmind", integrations.SESSION_ENV_VARS),
+                               ("devbrain", integrations.EARLIER_SESSION_ENV_VARS)):
+            generated = json.dumps({"mcpServers": {key: {
+                "command": command[0], "args": command[1:], "env": {name: "${" + name + ":-}" for name in forwarded}}}})
+            assert _managed_empty_file(".mcp.json", generated.encode(), settings, project) is True
+            toml = (("# BEGIN CAIRNMIND\n" if key == "cairnmind" else "# BEGIN DEVBRAIN\n") + f"[mcp_servers.{key}]\n"
+                    f"command = {json.dumps(command[0])}\nargs = {json.dumps(command[1:])}\n"
+                    f"env_vars = {json.dumps(list(forwarded))}\nstartup_timeout_sec = 15\ntool_timeout_sec = 75\n"
+                    + ("# END CAIRNMIND\n" if key == "cairnmind" else "# END DEVBRAIN\n"))
+            assert _managed_empty_file(".codex/config.toml", toml.encode(), settings, project) is True
+    mixed = json.dumps({"mcpServers": {"devbrain": {"command": command[0], "args": command[1:], "env": {
+        name: "${" + name + ":-}" for name in integrations.SESSION_ENV_VARS}}}})
+    assert _managed_empty_file(".mcp.json", mixed.encode(), settings, project) is False
+    foreign = json.dumps({"mcpServers": {"devbrain": {"command": sys.executable, "args": ["-m", "another_tool"]}}})
+    assert _managed_empty_file(".mcp.json", foreign.encode(), settings, project) is False
+    assert _managed_empty_file(".mcp.json", b"not json", settings, project) is False
+
+
+def test_an_unmarked_codex_entry_under_the_earlier_name_is_left_working(settings, tmp_path):
+    path = tmp_path / "project" / ".codex" / "config.toml"
+    path.parent.mkdir(parents=True)
+    original = ('model = "keep"\n[mcp_servers.devbrain]\ncommand = ' + json.dumps(sys.executable)
+                + "\nargs = " + json.dumps(_earlier_args(integrations._command(settings, "mcp")[1:]))
+                + '\nenv_vars = ["DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID"]\n')
+    path.write_text(original)
+    assert integrations._merge_toml_mcp(path, settings) is False
+    assert path.read_text() == original

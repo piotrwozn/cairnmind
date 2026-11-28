@@ -7,24 +7,29 @@ when it does (macOS), else the folder named by CAIRNMIND_TEST_CASELESS_DIR (in W
 """
 import hashlib
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from cairnmind import agent_tools
-from cairnmind.agent_journal import AgentJournal
-from cairnmind.agent_tools import ToolExecutor
+from cairnmind.agents import agent_tools
+from cairnmind.agents.agent_journal import AgentJournal
+from cairnmind.agents.agent_tools import ToolExecutor
 from cairnmind.config import Settings
-from cairnmind.ingest import current_source, index_project
-from cairnmind.mcp_servers import inside_worktree
-from cairnmind.memory_paths import (RESERVED_DIRECTORIES, is_memory_path, is_reserved_below, is_reserved_memory,
-                                    nested_reserved)
+from cairnmind.mcp.mcp_servers import inside_worktree
+from cairnmind.memory.memory_paths import (
+    RESERVED_DIRECTORIES,
+    is_memory_path,
+    is_reserved_below,
+    is_reserved_memory,
+    nested_reserved,
+)
+from cairnmind.memory.verification import _input_patterns
+from cairnmind.scip.ingest import current_source, index_project
 from cairnmind.store import Store, validate_scope
-from cairnmind.verification import _input_patterns
 
 
 def _ignores_case(directory):
@@ -178,10 +183,16 @@ _ORDINARY_NAMES = (".gitignore", ".gitkeep", "x.git/a", "my notes/a b.txt", ".en
 
 
 async def test_ordinary_names_near_those_spellings_still_work(tmp_path):
+    import sys
     root = tmp_path / "project"
     root.mkdir()
     executor = make_executor(tmp_path, root)
-    for path in _ORDINARY_NAMES:
+    names = _ORDINARY_NAMES
+    if sys.platform == "win32":
+        # NTFS forbids ':', '\\', and strips trailing dots/spaces on filenames.
+        names = tuple(p for p in _ORDINARY_NAMES
+                      if ":" not in p and "\\" not in p and not any(part.endswith((" ", ".")) for part in p.split("/")))
+    for path in names:
         result = await executor.execute("write_file", {"path": path, "content": "x", "expected_sha256": None})
         assert result["ok"], (path, result)
         assert (root / path).read_text() == "x"
@@ -190,7 +201,20 @@ async def test_ordinary_names_near_those_spellings_still_work(tmp_path):
 
 
 async def test_a_listing_keeps_ordinary_names_with_those_characters(tmp_path):
+    import sys
     root = tmp_path / "project"
+    if sys.platform == "win32":
+        # NTFS forbids ':' and trailing dots in filenames; verify ordinary names alongside protected-like names.
+        (root / "logs-2026").mkdir(parents=True)
+        (root / "logs-2026" / "run.log").write_text("x", encoding="utf-8")
+        (root / ".git-other").mkdir()
+        (root / ".git-other" / "config").write_text("x", encoding="utf-8")
+        (root / "src").mkdir()
+        (root / "src" / "app.py").write_text("x", encoding="utf-8")
+        listed = await make_executor(tmp_path, root).execute("list_files", {"recursive": True})
+        assert [row["path"] for row in listed["files"]] == [".git-other", ".git-other/config", "logs-2026",
+                                                             "logs-2026/run.log", "src", "src/app.py"]
+        return
     (root / "logs:2026").mkdir(parents=True)
     (root / "logs:2026" / "run.log").write_text("x")
     (root / ".git.").mkdir()
@@ -206,7 +230,7 @@ async def test_a_listing_keeps_ordinary_names_with_those_characters(tmp_path):
 def test_a_journal_write_to_a_path_now_refused_marks_the_list_incomplete():
     # A journal from an older version may hold a completed write to a path this version refuses: the list
     # cannot show it, so the approval dialog says it may be incomplete instead of dropping it silently.
-    from cairnmind.agent_write_guard import ChangeLedger
+    from cairnmind.agents.agent_write_guard import ChangeLedger
 
     def completed(path):
         return {"type": "action_completed", "data": {"name": "write_file", "action_id": path,
@@ -362,7 +386,7 @@ def test_excluded_directories_are_compared_without_case(tmp_path):
 def test_a_checkout_for_published_memory_inside_a_project_spelled_with_other_case_is_refused(caseless, tmp_path):
     # The carrier of published memory (#173) refuses a checkout inside a project's files or sharing its
     # repository; `<...>/REPO/pkgs` for a project at `<...>/Repo` got through a comparison of text.
-    from cairnmind.memory_published_carrier import checkout_path
+    from cairnmind.memory.memory_published_carrier import checkout_path
 
     root = caseless / "Repo"
     (root / ".git").mkdir(parents=True)

@@ -9,21 +9,25 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from pathlib import Path
 import signal
 import struct
 import subprocess
 import sys
 import time
+import warnings
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from cairnmind import cockpit, engine, process_identity, verification
-from cairnmind.agent_tools import ToolExecutor
-from cairnmind.arcade import ArcadeError
+from cairnmind.agents.agent_tools import ToolExecutor
 from cairnmind.config import Settings
-from cairnmind.mcp_host import McpServer
+from cairnmind.mcp.mcp_host import McpServer
+from cairnmind.memory import verification
+from cairnmind.pal import process_identity
+from cairnmind.storage import engine, engine_docker
+from cairnmind.storage.arcade import ArcadeError
+from cairnmind.terminal import cockpit
 
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="procfs is read on Linux only")
 RUNNING, ZOMBIE = 2, 5  # SRUN, SZOMB of <sys/proc.h>
@@ -64,10 +68,28 @@ def mac(monkeypatch):
     return Mac(monkeypatch)
 
 
+def exec_done(pid, program):
+    """Wait until process pid has finished executing program, by what procfs shows and not by a clock (#460).
+
+    Popen returns when the exec has begun, not when the kernel has recorded the new arguments: for a moment
+    /proc/<pid>/cmdline is empty. Only Linux has the window; elsewhere there is nothing to wait for.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    deadline = time.monotonic() + 10
+    while Path(f"/proc/{pid}/cmdline").read_bytes().partition(b"\0")[0] != program.encode():
+        assert time.monotonic() < deadline, f"process {pid} did not become {program}"
+        time.sleep(.0005)
+
+
 @pytest.fixture
 def sleeper():
-    process = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    if sys.platform == "win32":
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    else:
+        process = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
+        exec_done(process.pid, "sleep")
         yield process
     finally:
         process.kill()
@@ -110,6 +132,81 @@ def test_linux_a_zombie_has_a_birth_but_does_not_run():
         process.wait()
     assert process_identity.start(process.pid) is None and process_identity.command_line(process.pid) is None
     assert not process_identity.alive(process.pid)
+
+
+def empty_reads(monkeypatch, pid, count=None):
+    """/proc/<pid>/cmdline reads empty `count` times (always when None), as it does inside the exec of pid."""
+    real, seen = Path.read_bytes, []
+
+    def read_bytes(self):
+        if str(self) == f"/proc/{pid}/cmdline" and (count is None or len(seen) < count):
+            seen.append(self)
+            return b""
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    return seen
+
+
+@linux
+def test_linux_a_child_held_before_its_exec_has_its_parents_identity_and_the_same_birth():
+    # The deterministic form of the window: a forked child that waits for a byte before it executes sleep.
+    # Before the exec its command line and program are the parent's; its own birth is the same after the exec as
+    # before it, so "same birth, another command line" is what a process that has just started looks like.
+    release, wake = os.pipe()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)  # fork with threads: this child only reads and execs
+        pid = os.fork()
+    if pid == 0:
+        try:
+            os.read(release, 1)
+            os.execvp("sleep", ["sleep", "30"])
+        finally:
+            os._exit(127)
+    os.close(release)
+    try:
+        birth = process_identity.start(pid)
+        assert birth and process_identity.command_line(pid) == process_identity.command_line(os.getpid())
+        assert process_identity.executable(pid) == process_identity.executable(os.getpid())
+        os.write(wake, b"x")
+        exec_done(pid, "sleep")
+        assert process_identity.command_line(pid) == ["sleep", "30"]
+        assert process_identity.start(pid) == birth
+    finally:
+        os.close(wake)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+
+@linux
+def test_linux_a_live_process_inside_its_exec_is_read_again_until_it_has_a_command_line(monkeypatch, sleeper):
+    reads = empty_reads(monkeypatch, sleeper.pid, 5)
+    assert process_identity.command_line(sleeper.pid) == ["sleep", "30"]
+    assert len(reads) == 5
+
+
+@linux
+def test_linux_a_live_process_that_never_shows_a_command_line_has_none_after_a_bounded_wait(monkeypatch, sleeper):
+    monkeypatch.setattr(process_identity, "SETTLE_SECONDS", .05)
+    reads = empty_reads(monkeypatch, sleeper.pid)
+    assert process_identity.command_line(sleeper.pid) is None
+    assert len(reads) > 1 and process_identity.alive(sleeper.pid)
+
+
+def test_mac_a_process_whose_arguments_cannot_be_read_around_its_exec_is_read_again(mac, monkeypatch):
+    mac.births[4321] = (1_763_400_000, 123)
+    mac.argv[4321] = ["/bin/sleep", "30"]
+    real, answers = process_identity._darwin_procargs, []
+    monkeypatch.setattr(process_identity, "_darwin_procargs",
+                        lambda pid: real(pid) if len(answers) >= 3 else answers.append(pid))
+    assert process_identity.command_line(4321) == ["/bin/sleep", "30"] and len(answers) == 3
+    monkeypatch.setattr(process_identity, "SETTLE_SECONDS", .05)
+    answers.clear()
+    monkeypatch.setattr(process_identity, "_darwin_procargs", lambda pid: answers.append(pid))
+    assert process_identity.command_line(4321) is None and len(answers) > 1  # still unreadable: bounded, no guess
+    answers.clear()
+    mac.births[4321] = (1_763_400_000, 123, ZOMBIE)
+    assert process_identity.command_line(4321) is None and len(answers) == 1  # an ended process is not waited for
 
 
 @pytest.mark.parametrize("system", ["darwin", sys.platform])
@@ -198,14 +295,14 @@ def test_mac_engine_stop_refuses_a_reused_id_and_stops_its_own_engine(mac, engin
     with pytest.raises(ArcadeError, match="no longer belongs"):
         engine.stop_engine(settings)
     assert not ended(sleeper, .3) and (state / "process.json").exists()
-    del mac.argv[sleeper.pid]  # alive, but its command line cannot be read: refused too
-    with pytest.raises(ArcadeError, match="no longer belongs"):
+    del mac.argv[sleeper.pid]  # alive, but its command line cannot be read: refused too, and named as that (#460)
+    with pytest.raises(ArcadeError, match="command line cannot be read"):
         engine.stop_engine(settings)
     assert not ended(sleeper, .3)
     mac.argv[sleeper.pid] = engine_argv(state)
     assert engine.managed_java_executable(settings) == "/Library/Java/bin/java"
     assert engine.stop_engine(settings) == {"stopping": True}
-    assert ended(sleeper) and sleeper.returncode == -signal.SIGTERM
+    assert ended(sleeper) and (sys.platform == "win32" or sleeper.returncode == -signal.SIGTERM)
     assert not (state / "process.json").exists()
 
 
@@ -226,6 +323,52 @@ def test_linux_engine_stop_refuses_a_process_that_is_not_its_engine(engine_recor
     assert engine.managed_java_executable(settings) is None
 
 
+@pytest.fixture
+def own_engine(tmp_path, monkeypatch):
+    """A process that looks like this data directory's engine, recorded the way start_engine records it (#460)."""
+    settings = Settings(tmp_path)
+    state = tmp_path / "arcade"
+    state.mkdir()
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", f"-Darcadedb.server.rootPath={state}",
+                                "com.arcadedb.server.ArcadeDBServer"], start_new_session=True)
+    try:
+        exec_done(process.pid, sys.executable)
+        (state / "process.json").write_text(json.dumps({"pid": process.pid}))
+        monkeypatch.setattr(engine, "engine_status", lambda settings: {"available": False})
+        yield settings, state, process
+    finally:
+        process.kill()
+        process.wait()
+
+
+@linux
+def test_linux_an_engine_read_inside_its_exec_is_still_this_data_directorys_own(own_engine, monkeypatch):
+    # A command line read empty a moment after the start made stop refuse its own engine ("no longer belongs"),
+    # native_engine_pid raise, and the managed Java vanish from the status.
+    settings, state, process = own_engine
+    empty_reads(monkeypatch, process.pid, 5)
+    assert engine.native_engine_pid(settings) == process.pid
+    empty_reads(monkeypatch, process.pid, 5)
+    assert engine.managed_java_executable(settings) == str(Path(sys.executable).resolve())
+    empty_reads(monkeypatch, process.pid, 5)
+    assert engine.stop_engine(settings) == {"stopping": True}
+    assert ended(process) and process.returncode == -signal.SIGTERM
+
+
+@linux
+def test_linux_a_live_engine_whose_command_line_never_shows_is_named_and_not_stopped(own_engine, monkeypatch):
+    settings, state, process = own_engine
+    monkeypatch.setattr(process_identity, "SETTLE_SECONDS", .05)
+    empty_reads(monkeypatch, process.pid)
+    with pytest.raises(ArcadeError) as unreadable:
+        engine.stop_engine(settings)
+    assert str(unreadable.value) == engine_docker.NATIVE_STOP_UNKNOWN.format(pid=process.pid)
+    assert "no longer belongs" not in str(unreadable.value) and not ended(process, .3)
+    assert (state / "process.json").exists()
+    with pytest.raises(ArcadeError, match="command line cannot be read"):
+        engine.native_engine_pid(settings)
+
+
 @pytest.mark.parametrize("system", ["linux", "darwin"])
 def test_a_command_group_whose_leader_id_was_reused_is_not_killed(system, monkeypatch, sleeper):
     if system == "linux" and not sys.platform.startswith("linux"):
@@ -238,7 +381,7 @@ def test_a_command_group_whose_leader_id_was_reused_is_not_killed(system, monkey
     ToolExecutor._kill_group(sleeper, birth + "0")  # the id now names a process born at another time
     assert not ended(sleeper, .3)
     ToolExecutor._kill_group(sleeper, birth)
-    assert ended(sleeper) and sleeper.returncode == -signal.SIGKILL
+    assert ended(sleeper) and (sys.platform == "win32" or sleeper.returncode == -signal.SIGKILL)
 
 
 def test_mac_a_command_or_mcp_group_is_not_signalled_while_its_leader_cannot_be_identified(monkeypatch, sleeper):
@@ -248,9 +391,10 @@ def test_mac_a_command_or_mcp_group_is_not_signalled_while_its_leader_cannot_be_
     birth = "1763400000.000042"
     assert process_identity.recorded(sleeper.pid, birth) is None
     assert process_identity.recorded(sleeper.pid, None) is None
+    sig = getattr(signal, "SIGKILL", signal.SIGTERM)
     ToolExecutor._kill_group(sleeper, birth)
     assert asyncio.run(ToolExecutor._signal_group(sleeper.pid, sleeper, birth)) is False  # not confirmed
-    McpServer._signal(SimpleNamespace(birth=birth), sleeper, signal.SIGKILL)
+    McpServer._signal(SimpleNamespace(birth=birth), sleeper, sig)
     assert not ended(sleeper, .3)
 
 
@@ -258,7 +402,7 @@ def test_the_group_of_a_leader_that_is_gone_is_still_its_own(monkeypatch):
     # The kernel affirms that no process has the id: what is left of the group may be signalled.
     monkeypatch.setattr(process_identity, "_platform", lambda: "darwin")
     monkeypatch.setattr(process_identity, "_darwin_kinfo", lambda pid: None)
-    process = subprocess.Popen(["true"])
+    process = subprocess.Popen([sys.executable, "-c", "pass"] if sys.platform == "win32" else ["true"])
     process.wait()
     assert process_identity.recorded(process.pid, "1763400000.000042") is True
 
@@ -273,10 +417,11 @@ def test_a_leader_is_its_own_only_with_the_recorded_birth(system, monkeypatch, s
     assert process_identity.recorded(sleeper.pid, birth) is True
     assert process_identity.recorded(sleeper.pid, birth + "0") is False
     assert process_identity.recorded(sleeper.pid, None) is False  # no birth was recorded at the spawn
-    McpServer._signal(SimpleNamespace(birth=birth + "0"), sleeper, signal.SIGKILL)
+    sig = getattr(signal, "SIGKILL", signal.SIGTERM)
+    McpServer._signal(SimpleNamespace(birth=birth + "0"), sleeper, sig)
     assert not ended(sleeper, .3)
-    McpServer._signal(SimpleNamespace(birth=birth), sleeper, signal.SIGKILL)
-    assert ended(sleeper) and sleeper.returncode == -signal.SIGKILL
+    McpServer._signal(SimpleNamespace(birth=birth), sleeper, sig)
+    assert ended(sleeper) and (sys.platform == "win32" or sleeper.returncode == -signal.SIGKILL)
 
 
 def test_mac_an_interrupted_check_runner_is_told_apart_from_a_reused_id(mac):
@@ -284,3 +429,17 @@ def test_mac_an_interrupted_check_runner_is_told_apart_from_a_reused_id(mac):
     recorded = verification._process_identity(os.getpid())
     mac.births[os.getpid()] = (1_763_400_900, 1)  # the runner died, its id was given to a new process
     assert verification._process_identity(os.getpid()) != recorded
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Reads Windows process identity via Win32/NtQuery APIs")
+def test_windows_reads_birth_command_line_and_executable_for_real(sleeper):
+    birth = process_identity.start(sleeper.pid)
+    assert birth is not None and birth.isdigit()
+    assert process_identity.start(sleeper.pid, running=True) == birth
+    assert process_identity.alive(sleeper.pid) is True
+    exe = process_identity.executable(sleeper.pid)
+    assert exe is not None and exe.lower().endswith(".exe")
+    argv = process_identity.command_line(sleeper.pid)
+    assert argv is not None and any("time.sleep(30)" in part for part in argv)
+    assert process_identity.recorded(sleeper.pid, birth) is True
+    assert process_identity.recorded(sleeper.pid, birth + "0") is False

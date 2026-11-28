@@ -17,8 +17,8 @@ from uuid import uuid4
 
 from test_knowledge import FakeOllama, workspace  # noqa: F401  (workspace is a fixture)
 
-from cairnmind.definitions import rank_definitions
-from cairnmind.retrieval import Retriever
+from cairnmind.agents.retrieval import Retriever
+from cairnmind.scip.definitions import rank_definitions
 
 TEXT = "def retry_limit():\n    return 'retry budget'\n"
 QUESTION = "retry budget"
@@ -28,7 +28,7 @@ SCRIPT = '''
 import json, sys
 from pathlib import Path
 from cairnmind.config import Settings
-from cairnmind.retrieval import Retriever
+from cairnmind.agents.retrieval import Retriever
 from cairnmind.store import Store
 
 store = Store(Path(sys.argv[1]))

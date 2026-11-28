@@ -5,20 +5,20 @@ whole graph would produce. Every scenario here ends by comparing the two.
 """
 from __future__ import annotations
 
-from pathlib import Path
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from cairnmind import ingest
-from cairnmind.arcade import ArcadeClient
 from cairnmind.config import Settings
-from cairnmind.ingest import forget_index_signature, index_project, index_project_if_changed
-from cairnmind.journal import Journal, JournalTransaction
+from cairnmind.scip import ingest
+from cairnmind.scip.ingest import forget_index_signature, index_project, index_project_if_changed
+from cairnmind.storage.arcade import ArcadeClient
+from cairnmind.storage.journal import Journal, JournalTransaction
+from cairnmind.storage.sql import clean_row
 from cairnmind.store import Store
-from cairnmind.sql import clean_row
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +35,8 @@ def workspace(tmp_path):
     (root / "pkg" / "__init__.py").write_text("")
     (root / "pkg" / "auth.py").write_text(
         "from pkg.limits import LIMIT, allowed\n\n\ndef authenticate(token):\n    return allowed(token) and LIMIT > 0\n")
-    (root / "pkg" / "limits.py").write_text("LIMIT = 3\n\n\ndef allowed(token):\n    return token == 'valid'\n")
+    (root / "pkg" / "limits.py").write_text("LIMIT = 3\n\n\ndef allowed(token):\n    return token == 'valid'\n",
+                                            encoding="utf-8", newline="\n")
     (root / "app.py").write_text(
         "import missing_module\nfrom pkg.auth import authenticate\n\n\ndef main():\n    return authenticate('valid')\n")
     (root / "test_app.py").write_text("from app import main\n\n\ndef test_main():\n    assert main()\n")
@@ -280,6 +281,17 @@ def test_what_is_remembered_belongs_to_one_store_and_to_existing_projects(worksp
     assert key not in ingest._REMEMBERED and key not in ingest._INDEXED
 
 
+def test_a_pass_that_indexed_gives_its_freed_memory_back_and_a_skipped_one_does_not(workspace, monkeypatch):
+    store, pid, root = workspace
+    from cairnmind.pal import memory_release
+    released = []
+    monkeypatch.setattr(memory_release, "release_freed", lambda: released.append(1))
+    index_project_if_changed(store, pid)
+    assert len(released) == 1
+    index_project_if_changed(store, pid)  # nothing changed: no pass, so nothing built to give back
+    assert len(released) == 1
+
+
 def test_a_stored_graph_is_remembered_only_after_it_was_compared(workspace):
     store, pid, root = workspace
     first = index_project(store, pid)
@@ -423,7 +435,8 @@ def test_a_pass_after_one_edit_asks_the_database_and_computes_graph_rows_in_prop
     monkeypatch.undo()
     # 62 requests for 19 files; a pass that walked and looked the project up three times asked 64 (#409), and none of
     # them grows with the project. Digests are made of the nodes that were computed, not of every node.
-    assert len(asked) <= 63, len(asked)
+    # Two more since #456: the counts of the project's vertices and edges by id, after a pass that wrote rows.
+    assert len(asked) <= 65, len(asked)
     assert 0 < len(digested) <= 8 < first["nodes"] / 4, (len(digested), first["nodes"])
 
 
@@ -444,15 +457,15 @@ def test_a_walk_made_before_waiting_for_another_indexing_is_not_used(workspace, 
     listing = {}
     walk = (0, time.time_ns(), ingest._tree_state(store, pid, listing), listing)
     (root / "pkg" / "fresh.py").write_text("FRESH = 1\n")
-    blocked, real, results = threading.Event(), ingest.fcntl.flock, []
+    blocked, real, results = threading.Event(), ingest.lock_exclusive, []
 
-    def flock(descriptor, operation):
+    def lock_exclusive(file_or_fd, *, blocking=True):
         try:
-            return real(descriptor, operation)
+            return real(file_or_fd, blocking=blocking)
         except BlockingIOError:
             blocked.set()
             raise
-    monkeypatch.setattr(ingest.fcntl, "flock", flock)
+    monkeypatch.setattr(ingest, "lock_exclusive", lock_exclusive)
     with ingest._ingestion_lock(store, "project", pid):
         waiting = threading.Thread(target=lambda: results.append(index_project(store, pid, walk)))
         waiting.start()

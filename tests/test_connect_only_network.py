@@ -7,22 +7,22 @@ whole transactions only, and the same command run again finishes the work.
 """
 from __future__ import annotations
 
-from contextlib import closing
 import hashlib
+from contextlib import closing
 
 import pytest
-
-from cairnmind import ingest
-from cairnmind.arcade import ArcadeClient, ArcadeError
-from cairnmind.config import Settings
-from cairnmind.sql import clean_row
-from cairnmind.restore_staged import RestoreFailed, RestoreUnfinished
-from cairnmind.store import SCHEMA_VERSION, Store
-from cairnmind.store_readonly import StoreNotReady
 from database_relay import Relay
 from test_connect_only import connect, data_directory, no_engine_files, test_engine  # noqa: F401 - a fixture
 from test_index_batching import dump, tree
 from test_migrations import assert_legacy_preserved, schema_one_fixture
+
+from cairnmind.config import Settings
+from cairnmind.scip import ingest
+from cairnmind.storage.arcade import ArcadeClient, ArcadeError
+from cairnmind.storage.restore_staged import RestoreFailed, RestoreUnfinished
+from cairnmind.storage.sql import clean_row
+from cairnmind.storage.store_readonly import StoreNotReady
+from cairnmind.store import SCHEMA_VERSION, Store
 
 
 @pytest.fixture
@@ -219,7 +219,7 @@ def test_a_new_store_cut_while_its_schema_is_created_is_not_ready_and_the_next_s
                     arcade_database=settings.arcade_database)
     with closing(ArcadeClient(root)) as client:
         client.ensure_database()
-    relay.cut_at(40, matching=b"/api/v1/command/")
+    relay.cut_at(2, matching=b"/api/v1/command/")
     with pytest.raises(ArcadeError, match="is unavailable"):
         Store(data)
     relay.heal()

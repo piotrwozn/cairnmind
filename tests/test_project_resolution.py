@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
+from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -62,6 +62,7 @@ def test_ids_names_and_written_paths_still_resolve(store, project, monkeypatch):
     for written in (".", "..", "./", "../src"):
         assert store.resolve_project(written)["id"] == project["id"]
     monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("USERPROFILE", str(root))
     assert store.resolve_project("~/src")["id"] == project["id"]
 
 

@@ -1,26 +1,35 @@
 """`memory diff`: what a change to published memory says, read from Git with no store or model (#172)."""
 from __future__ import annotations
 
-from copy import deepcopy
 import itertools
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import uuid
+from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from cairnmind import cli
-from cairnmind.memory_published_check import format_bytes
-from cairnmind.memory_published_diff import MARKER, compare, render_markdown, render_text
-from cairnmind.memory_published_format import (
-    GITATTRIBUTES, GITIGNORE, TASK_DEFAULTS, J, definition_hash, identity_hash, path_of, plan_hash, render,
+from cairnmind.memory.memory_published_check import format_bytes
+from cairnmind.memory.memory_published_diff import MARKER, compare, render_markdown, render_text
+from cairnmind.memory.memory_published_format import (
+    GITATTRIBUTES,
+    GITIGNORE,
+    TASK_DEFAULTS,
+    J,
+    definition_hash,
+    identity_hash,
+    path_of,
+    plan_hash,
+    render,
     sha256_text,
 )
-from cairnmind.memory_published_git import published_files, resolve
+from cairnmind.memory.memory_published_git import published_files, resolve
 
 TEAM = "5a1f0c3e-8b2d-4e6f-9a7c-1d3b5e7f9a20"
 _COUNTER = itertools.count(1)
@@ -349,6 +358,7 @@ def test_a_revert_of_a_memory_merge_is_reported_and_passes(tmp_path):
 
 
 def test_a_linked_published_directory_in_a_commit_is_refused_not_read_as_empty(tmp_path):
+    from conftest import make_symlink_or_skip
     root = tmp_path / "repository"
     start = repository(root)
     elsewhere = root / "elsewhere"
@@ -356,7 +366,7 @@ def test_a_linked_published_directory_in_a_commit_is_refused_not_read_as_empty(t
         (elsewhere / path).parent.mkdir(parents=True, exist_ok=True)
         (elsewhere / path).write_bytes(data)
     (root / ".memory").mkdir()
-    os.symlink("../elsewhere", root / ".memory" / "cairnmind-published")
+    make_symlink_or_skip(root / ".memory" / "cairnmind-published", Path("../elsewhere"))
     git(root, "add", "-A", ".")
     git(root, "commit", "-qm", "A linked directory")
     commit, files, errors = published_files(root, "HEAD")
@@ -419,6 +429,7 @@ def run_comment_script(tmp_path, body, ids=""):
     return result, log.read_text().splitlines()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Tests POSIX bash script scripts/memory_pr_comment.sh")
 def test_the_comment_is_posted_once_then_updated_and_never_posted_for_no_memory(tmp_path):
     changed = render_markdown(compare({}, files_of([record("decision", "Use cookies.", "auth")])), "1" * 40, "2" * 40)
     unchanged = render_markdown(compare({}, {}), "1" * 40, "2" * 40)

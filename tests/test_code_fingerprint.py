@@ -9,17 +9,18 @@ import builtins
 import io
 import mmap
 import os
-from pathlib import Path
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
-from cairnmind import verification
-from cairnmind.memory_paths import is_reserved_memory
-from cairnmind.sessions import SessionManager
+from cairnmind.memory import verification
+from cairnmind.memory.memory_paths import is_reserved_memory
+from cairnmind.memory.sessions import SessionManager
+from cairnmind.memory.verification import capture_code_state
 from cairnmind.store import Store
-from cairnmind.verification import capture_code_state
 
 
 def git(root, *args):
@@ -102,10 +103,11 @@ def test_every_kind_of_edit_changes_the_fingerprint(workspace):
     replacement = root / "pkg" / "util.tmp"
     replacement.write_text("LIMIT = 5\n")
     os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
-    replacement.rename(target)  # another inode, the same size and modification time
+    replacement.replace(target)  # another inode, the same size and modification time
     changed()
-    target.chmod(0o755)
-    changed()
+    if sys.platform != "win32":
+        target.chmod(0o755)
+        changed()
     (root / "untracked.txt").write_text("still not committed\n")
     changed()
     (root / "new.py").write_text("NEW = 1\n")

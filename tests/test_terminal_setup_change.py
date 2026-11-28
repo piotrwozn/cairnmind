@@ -11,23 +11,32 @@ import string
 import types
 
 import pytest
+from consent_steps import consent_drawn, early_enter_sends_nothing, form_ready
+from test_setup_change import Rig, clean_environment  # noqa: F401 - clean_environment is an autouse fixture: an engine test leaves its variables set
+from test_setup_profiles import (
+    DB,
+    MODELS,
+    RELEASE_CHAT,
+    RELEASE_EMBEDDING,
+    config_bytes,
+    connect_only_installation,
+    make,
+    private,
+)
+from test_terminal_panels import settle
+from test_terminal_ux080 import UIBroker, screen_text, setup_ui
 from textual import work
 from textual.css.query import NoMatches
 from textual.widgets import Button, Input, Static
 
-from cairnmind import database_credentials, setup_change, setup_mark, setup_profiles, terminal_setup_change
-from cairnmind.arcade import ArcadeError
 from cairnmind.config import Settings
-from cairnmind.terminal_i18n import CATALOG, tr
-from cairnmind.terminal_panels import ConfirmModal, SidebarApp
-from cairnmind.terminal_setup_change import MESSAGES, change_setup, consent_text
-from cairnmind.terminal_ui import ChoiceModal, FormModal, MessageModal
-from consent_steps import consent_drawn, early_enter_sends_nothing, form_ready
-from test_setup_change import Rig, clean_environment  # noqa: F401 - clean_environment is an autouse fixture: an engine test leaves its variables set
-from test_setup_profiles import (DB, MODELS, RELEASE_CHAT, RELEASE_EMBEDDING, config_bytes, connect_only_installation,
-                                 make, private)
-from test_terminal_panels import settle
-from test_terminal_ux080 import UIBroker, screen_text, setup_ui
+from cairnmind.storage import database_credentials
+from cairnmind.storage.arcade import ArcadeError
+from cairnmind.terminal import setup_change, setup_mark, setup_profiles, terminal_setup_change
+from cairnmind.terminal.terminal_i18n import CATALOG, tr
+from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+from cairnmind.terminal.terminal_setup_change import MESSAGES, change_setup, consent_text
+from cairnmind.terminal.terminal_ui import ChoiceModal, FormModal, MessageModal
 
 
 class Broker(UIBroker):
@@ -254,7 +263,7 @@ def test_a_typed_form_becomes_a_request_with_the_consent_of_the_dialog_for_remot
     values = {"url": DB, "user": "u", "database": "d", "password_file": "~/p", "ca_file": "", "admin_password_file": ""}
     request = terminal_setup_change._request("remote-db", values)
     assert request.ca_file is None and request.admin_password_file is None and request.allow_remote is False
-    assert request.password_file.endswith("/p") and not request.password_file.startswith("~")
+    assert request.password_file.replace("\\", "/").endswith("/p") and not request.password_file.startswith("~")
     assert terminal_setup_change._request("remote", values).allow_remote is True
     assert terminal_setup_change._request("local", {}, empty=True).empty is True
 
@@ -675,11 +684,14 @@ async def test_the_flow_fits_at_80_by_24(ui):
         inside(app, "#choice-cancel")
         await until(pilot, lambda: "(remote)" in screen_text(app), what="the choice of profiles")
         await pilot.press("down", "down", "enter")  # remote: the longest form
-        await until(pilot, on_screen(app, FormModal))
+        await form_ready(app, pilot)
+        await pilot.pause()  # let FormModal.on_mount's call_after_refresh(scroll_home) complete before scrolling
         inside(app, "#form-submit", "#form-cancel")
         last = app.screen.query_one("#field-credential_ref", Input)
-        app.screen.query_one("#form-fields").scroll_end(animate=False)
-        await until(pilot, lambda: 0 <= last.region.y and last.region.bottom <= 24, what="the last field scrolled into view")
+        fields = app.screen.query_one("#form-fields")
+        await until(pilot, lambda: fields.max_scroll_y > 0, what="the form fields to be scrollable")
+        fields.scroll_end(animate=False)
+        await until(pilot, lambda: last.region.y >= 0 and last.region.bottom <= 24, what="the last field scrolled into view")
         for name, value in remote(tmp).items():
             app.screen.query_one("#field-" + name, Input).value = value
         await pilot.press("ctrl+s")
@@ -702,7 +714,7 @@ async def test_the_flow_fits_at_80_by_24(ui):
 # The status row, the sentences -----------------------------------------------------------------------------------------
 
 def test_the_status_row_rereads_config_json_when_it_changes(tmp_path):
-    from cairnmind.workspace import WorkspaceManager
+    from cairnmind.terminal.workspace import WorkspaceManager
     make(tmp_path)
     manager = types.SimpleNamespace(settings=Settings.load(tmp_path / "data"))
     first = WorkspaceManager._place(manager)
@@ -718,7 +730,7 @@ def test_the_status_row_rereads_config_json_when_it_changes(tmp_path):
 
 def test_the_status_row_keeps_its_last_answer_while_config_json_does_not_parse(tmp_path):
     """The call site too: what the supervisor draws each moment is built from _place, which never raises."""
-    from cairnmind.workspace import WorkspaceManager
+    from cairnmind.terminal.workspace import WorkspaceManager
     make(tmp_path)
     path = tmp_path / "data" / "config.json"
     manager = types.SimpleNamespace(settings=Settings.load(tmp_path / "data"), panes=lambda: {}, _border_language="en",

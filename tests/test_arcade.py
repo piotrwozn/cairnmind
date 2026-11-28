@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 
 import httpx
 import pytest
 
-from cairnmind.arcade import ArcadeClient, ArcadeError
 from cairnmind.config import Settings
+from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 
 
 def test_client_uses_readonly_endpoint_and_named_json_parameters(tmp_path):
@@ -59,7 +60,11 @@ def test_a_request_the_test_engine_does_not_answer_says_what_it_waited_for(tmp_p
     assert "ENGINE UNAVAILABLE after " in shown and "CREATE PROPERTY probe.name" in shown
     assert "load average" in shown and "engine.log ends:" in shown
     # The engine's own threads, asked of the real test engine: what it was doing is the cause when it stalls.
-    assert "engine threads:" in shown and "Full thread dump" in shown
+    assert "engine threads:" in shown
+    if sys.platform == "win32":
+        assert "Full thread dump" in shown or "(not captured on Windows" in shown
+    else:
+        assert "Full thread dump" in shown
 
 
 def test_the_engine_fixture_wraps_requests_in_the_stall_watch():
@@ -71,11 +76,10 @@ def test_the_engine_fixture_wraps_requests_in_the_stall_watch():
 def test_native_transaction_rolls_back_and_query_rejects_writes(tmp_path):
     from cairnmind.store import Store
     store = Store(tmp_path)
-    with pytest.raises(RuntimeError, match="abort"):
-        with store.transaction() as tx:
-            tx.command("INSERT INTO projects CONTENT :doc", {"doc": {
-                "id": "rollback-project", "name": "rollback", "root": "/tmp/rollback"}})
-            raise RuntimeError("abort")
+    with pytest.raises(RuntimeError, match="abort"), store.transaction() as tx:
+        tx.command("INSERT INTO projects CONTENT :doc", {"doc": {
+            "id": "rollback-project", "name": "rollback", "root": "/tmp/rollback"}})
+        raise RuntimeError("abort")
     assert store.query("SELECT FROM projects WHERE id=:id", {"id": "rollback-project"}) == []
     with pytest.raises(ArcadeError):
         store.query("DELETE FROM projects")

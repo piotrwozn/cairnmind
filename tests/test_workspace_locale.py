@@ -2,19 +2,22 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import os
 import select
 import struct
 import subprocess
 import sys
-import termios
 import threading
 import time
 
-import pytest
+if sys.platform != "win32":
+    import fcntl
+    import termios
 
+import pytest
 from test_workspace import manager as manager
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Tests POSIX tmux/PTY locale handling")
 
 
 def _drain_pty(master, stopped, output, output_lock, errors):
@@ -64,7 +67,7 @@ def test_c_locale_formats_and_actual_attach_keep_exact_terminal_lease(manager, m
     script = """import fcntl, os, sys, termios
 from pathlib import Path
 from cairnmind.config import Settings
-from cairnmind.workspace import WorkspaceManager
+from cairnmind.terminal.workspace import WorkspaceManager
 # Python may coerce an unset locale at startup; restore the user's environment
 # before creating either the query clients or the interactive tmux client.
 for key in list(os.environ):

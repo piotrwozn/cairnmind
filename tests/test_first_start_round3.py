@@ -9,15 +9,18 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import plain_words
+from test_first_start_round2 import healthy
 from typer.testing import CliRunner
 
-from conftest import plain_words
-
-from cairnmind import cli, doctor_attention, first_start, ingest, knowledge_mode, project_removal
-from cairnmind.terminal_commands import ask_summary
-from cairnmind.terminal_i18n import tr
-from cairnmind.topology import FROM_VARIABLE, WRITER_YES, _storage_line
-from test_first_start_round2 import healthy
+from cairnmind import cli
+from cairnmind.agents import knowledge_mode
+from cairnmind.cli_cmds import doctor_attention, first_start
+from cairnmind.cli_cmds.topology import FROM_VARIABLE, WRITER_YES, _storage_line
+from cairnmind.memory import project_removal
+from cairnmind.scip import ingest
+from cairnmind.terminal.terminal_commands import ask_summary
+from cairnmind.terminal.terminal_i18n import tr
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-wsl.sh"
 BASH = "/bin/bash" if Path("/bin/bash").exists() else shutil.which("bash")
@@ -71,6 +74,7 @@ def stand_in(path: Path, body: str) -> Path:
     return path
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Tests POSIX bash scripts/install-wsl.sh")
 def test_the_installer_shows_one_line_for_a_good_install_and_uvs_own_output_for_a_bad_one(tmp_path):
     script = SCRIPT.read_text()
     start = script.index("# uv's list of every package is shown only")
@@ -99,6 +103,7 @@ def test_the_installer_shows_one_line_for_a_good_install_and_uvs_own_output_for_
     assert not list(tmp_path.glob("cairnmind-install.*"))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Tests POSIX bash scripts/install-wsl.sh")
 def test_the_installer_prints_no_init_block_and_keeps_the_one_time_marks(tmp_path):
     script = SCRIPT.read_text()
     assert script.count('init_said="$("$cairnmind_bin" init --json)"') == 3  # connect-only, Docker and native
@@ -167,13 +172,13 @@ def test_the_storage_line_says_who_sets_the_address_and_who_writes_to_the_store(
 # --- 7: the brief's legend ----------------------------------------------------------------------------------------
 
 def test_the_brief_legend_names_only_the_marks_and_titles_the_lines_use(monkeypatch):
-    from cairnmind import brief as brief_module
+    from cairnmind.memory import brief as brief_module
 
     class Store:
         def resolve_project(self, project):
             return {"id": "p", "name": "demo"}
 
-    monkeypatch.setattr("cairnmind.verification._root", lambda store, pid, worktree: Path("/w"))
+    monkeypatch.setattr("cairnmind.memory.verification._root", lambda store, pid, worktree: Path("/w"))
     monkeypatch.setattr(brief_module, "_scoped_records", lambda *a: [])
     rows = {"lines": []}
     monkeypatch.setattr(brief_module, "_checkpoint", lambda *a: (None, rows["lines"]))

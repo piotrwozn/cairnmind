@@ -2,19 +2,24 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-from cairnmind.ingest import current_source, index_project
-from cairnmind.memory_paths import (MEMORY_RELATIVE, bound_metadata, is_memory_path,
-                                  is_reserved_memory, memory_bindings)
-from cairnmind.retrieval import Retriever
+from cairnmind.agents.retrieval import Retriever
+from cairnmind.memory.memory_paths import (
+    MEMORY_RELATIVE,
+    bound_metadata,
+    is_memory_path,
+    is_reserved_memory,
+    memory_bindings,
+)
+from cairnmind.memory.verification import capture_code_state, run_check, verification_status
+from cairnmind.scip.ingest import current_source, index_project
 from cairnmind.store import Store
-from cairnmind.verification import capture_code_state, run_check, verification_status
 
 
 def git(root, *args):
@@ -28,7 +33,7 @@ def workspace(tmp_path):
     git(root, "init", "-q")
     git(root, "config", "user.name", "Memory fixture")
     git(root, "config", "user.email", "memory@example.invalid")
-    (root / "app.py").write_text("print('local checkout')\n")
+    (root / "app.py").write_text("print('local checkout')\n", encoding="utf-8", newline="\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "fixture")
     store = Store(tmp_path / "database")
@@ -182,7 +187,7 @@ def test_imported_file_is_historical_until_local_index(workspace, tmp_path, monk
     assert local["is_current"]
     assert local["content"] == "print('local checkout')\n"
     assert store.get_source(source["id"])["content"] == "foreign archived code"
-    (root / "app.py").write_text("print('changed after local indexing')\n")
+    (root / "app.py").write_text("print('changed after local indexing')\n", encoding="utf-8", newline="\n")
     refreshed = current_source(store, source["id"])
     assert refreshed["id"] != local["id"]
     assert refreshed["content"] == "print('changed after local indexing')\n"
@@ -215,7 +220,7 @@ def test_imported_check_is_historical_even_with_matching_code(workspace, same_pa
 
 
 def test_return_import_preserves_original_local_file_authority(workspace, tmp_path):
-    from cairnmind.memory import MemoryManager
+    from cairnmind.memory.memory import MemoryManager
 
     store, project, root = workspace
     checks = root / ".devbrain" / "checks.toml"
@@ -248,7 +253,7 @@ def test_return_import_preserves_original_local_file_authority(workspace, tmp_pa
     assert current["id"] == original["id"]
     assert current["is_current"]
     assert not current.get("freshness_warning")
-    (root / "app.py").write_text("print('new local checkout')\n")
+    (root / "app.py").write_text("print('new local checkout')\n", encoding="utf-8", newline="\n")
     changed = current_source(store, original["id"])
     assert changed["id"] != original["id"]
     assert changed["is_current"]

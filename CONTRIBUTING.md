@@ -12,7 +12,7 @@ Cairnmind is built around one promise: memory that coding agents can trust. Chan
 
 ## Development environment
 
-Cairnmind runs on Linux or WSL2 Ubuntu. You need Python 3.12, [uv](https://docs.astral.sh/uv/), Java 21+ and tmux 3.4+.
+Cairnmind runs on Linux, native Windows 10/11, WSL2 Ubuntu and macOS. You need Python 3.12, [uv](https://docs.astral.sh/uv/), Java 21+ (and tmux 3.4+ on POSIX for the tmux workspace tests).
 
 ```bash
 git clone https://github.com/piotrwozn/cairnmind.git
@@ -39,7 +39,7 @@ uv run pytest -n 4                           # the same full suite in 4 parallel
 - To run the engine tests against your own ArcadeDB server instead of starting an engine, set `CAIRNMIND_TEST_ARCADE_SERVER_URL` and `CAIRNMIND_TEST_ARCADE_SERVER_PASSWORD_FILE` (a 0600 file with the root password) and run `uv run pytest -m arcade -rs`; the tests that cannot run against a server are skipped with a reason (`LEFT_OUT_ON_A_SERVER`). See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#the-engine-tests-against-this-server).
 - The size test, `tests/test_restore_size.py` (a store of this repository's size restored on an engine with the default 1 GB heap, 5 to 7 minutes), is marked `slow_size` and is left out of every run, the whole suite and the CI shards included. Run it by hand with `uv run pytest -s -m slow_size tests/test_restore_size.py`; it prints the seconds and the engine's largest resident memory. CI runs it in the `restore-size` job, on pushes to main and by `gh workflow run ci.yml --ref BRANCH`, never on a pull request. The fast check of the same rule, that a restore never holds more than the bound of rows in one transaction, is `test_a_restore_commits_no_more_than_the_bound_per_transaction` in `tests/test_restore_staged.py`.
 - Keyboard latency budgets target a developer workstation. On slow or shared machines, set `CAIRNMIND_LATENCY_SCALE`, as CI does.
-- Every test has a time limit, 300 s by default (doubled under coverage): a test that hangs fails and the run goes on. A test that needs longer says so with `@pytest.mark.time_limit(seconds)`; `CAIRNMIND_TEST_TIME_LIMIT=0` turns the limit off, for example under a debugger. What a test started and left running (child processes, a tmux server on a socket it created, an engine in its `tmp_path`) is stopped after it and reported as a `LeftRunning` warning. See `tests/run_guard.py`.
+- Every test has a time limit, 300 s by default (doubled under coverage): a test that hangs fails and the run goes on. A test that needs longer says so with `@pytest.mark.time_limit(seconds)`; `CAIRNMIND_TEST_TIME_LIMIT=0` turns the limit off, for example under a debugger. What a test started and left running (child processes, a tmux server on a socket it created, an engine in its `tmp_path`) is stopped after it and reported as a `LeftRunning` warning. A process of this user that still names the test's `tmp_path` or a folder it made with `tempfile` after the test also fails that test; one that names the run's base directory at the end of the run fails the run (exit 1); and a `ps` that cannot be run ends the run at once (exit 3). See `tests/run_guard.py`.
 
 ### Coverage
 
@@ -103,6 +103,7 @@ If a change touches the knowledge agent, retrieval or extraction, include evalua
 2. Keep each pull request focused on one change, with tests.
 3. Make sure lint and the fast tier pass locally. CI runs the full suite.
 4. Describe what you changed, why, and what you could not verify.
+5. A branch that touches the store, the engine's errors or the graph write has `server-tests` and `restore-size` started on it by hand by a maintainer (`gh workflow run ci.yml --ref BRANCH`, on a copy of the branch in this repository for a fork) and green before its pull request is merged: no pull request runs them, and the engine of production mode words some errors differently from the one the tests start (#455).
 
 ## Reporting security issues
 

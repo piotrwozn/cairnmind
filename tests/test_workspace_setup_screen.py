@@ -12,26 +12,40 @@ from pathlib import Path
 
 import pytest
 import typer.main
-from textual.widgets import Button, Static
-
-from cairnmind import cli, setup_mark, setup_profiles, terminal_setup, terminal_setup_change, topology as topology_module
-from cairnmind.config import Settings
-from cairnmind.terminal_i18n import CATALOG, tr
-from cairnmind.terminal_setup import (
-    CHIP_PROBLEM, CHIPS, HOW, KEEP_OPEN, LOADED, LOCAL_BACK, MESSAGES, NO_ANSWER, OPTIONAL_KEY, PLACEHOLDERS_OF, UNREADABLE,
-    commands, describe, shown)
-from cairnmind.terminal_safe import safe_text
-from cairnmind.topology import lines, topology
 from conftest import plain_words
-from cairnmind.terminal_client import BrokerError
-from cairnmind.terminal_panels import SidebarApp
-from cairnmind.terminal_panels import ConfirmModal
-from cairnmind.terminal_ui import ChoiceModal
 from consent_steps import consent_drawn, early_enter_sends_nothing, form_ready
 from test_terminal_panels import settle
-from test_terminal_ux080 import UIBroker, screen_text, setup_ui
 from test_terminal_setup_change import click, fill, laid_out, on_screen, remote_db, report, until
+from test_terminal_ux080 import UIBroker, screen_text, setup_ui
 from test_topology import REMOTE, WRITER, clean_environment, make, remote_store  # noqa: F401 - clean_environment is an autouse fixture
+from textual.widgets import Button, Static
+
+from cairnmind import cli
+from cairnmind.cli_cmds import topology as topology_module
+from cairnmind.cli_cmds.topology import lines, topology
+from cairnmind.config import Settings
+from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.terminal import setup_mark, setup_profiles, terminal_setup, terminal_setup_change
+from cairnmind.terminal.terminal_client import BrokerError
+from cairnmind.terminal.terminal_i18n import CATALOG, tr
+from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+from cairnmind.terminal.terminal_setup import (
+    CHIP_PROBLEM,
+    CHIPS,
+    HOW,
+    KEEP_OPEN,
+    LOADED,
+    LOCAL_BACK,
+    MESSAGES,
+    NO_ANSWER,
+    OPTIONAL_KEY,
+    PLACEHOLDERS_OF,
+    UNREADABLE,
+    commands,
+    describe,
+    shown,
+)
+from cairnmind.terminal.terminal_ui import ChoiceModal
 
 
 def sub(tmp_path, name):
@@ -314,6 +328,24 @@ class StatusBroker(UIBroker):
         return super().request(method, path, params=params, json=json, timeout=timeout)
 
 
+def without_the_poll(monkeypatch):
+    """The panel reads /api/state by itself every 3 s (set_interval at mount); on a slow run a tick lands in the window
+    of a test that counts reads. Its timer starts paused, so that only what the test does reads: by order, not by a
+    clock (#459). Returns the timers it paused."""
+    original, paused = SidebarApp.set_interval, []
+
+    def set_interval(self, interval, callback=None, **kwargs):
+        if callback == self.refresh_sidebar:
+            kwargs["pause"] = True
+        timer = original(self, interval, callback, **kwargs)
+        if kwargs.get("pause"):
+            paused.append(timer)
+        return timer
+
+    monkeypatch.setattr(SidebarApp, "set_interval", set_interval)
+    return paused
+
+
 def ui(tmp_path, monkeypatch, status, language="en"):
     settings, broker, workspace = setup_ui(tmp_path, monkeypatch, language)
     broker = StatusBroker(broker.projects[0], status)
@@ -344,10 +376,12 @@ def notice_of(app):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("language,size", [("en", (80, 24)), ("en", (120, 35)), ("pl", (80, 24))])
 async def test_settings_opens_the_screen_with_one_read(tmp_path, monkeypatch, language, size):
+    paused = without_the_poll(monkeypatch)
     status = served(make(sub(tmp_path, "service")))
     app, broker = ui(tmp_path, monkeypatch, status, language)
     async with app.run_test(size=size) as pilot:
         await settle(app, pilot)
+        assert len(paused) == 1
         before = len(broker.seen)
         await choose_the_entry(app, pilot)
         await until(pilot, lambda: screen_open(app), what="the screen Storage and models")
@@ -360,6 +394,26 @@ async def test_settings_opens_the_screen_with_one_read(tmp_path, monkeypatch, la
         await pilot.press("escape")
         await until(pilot, lambda: not is_screen(app), what="the screen closed")
     assert broker.seen[before:] == [("GET", "/api/status", None, None)]
+
+
+@pytest.mark.asyncio
+async def test_any_other_read_of_the_panel_while_the_screen_opens_is_counted(tmp_path, monkeypatch):
+    """Only the poll is held back: a refresh of the panel called directly (the `r` key, the end of a change) while the
+    screen opens is a read of that window, and fails the test above (#459)."""
+    paused = without_the_poll(monkeypatch)
+    status = served(make(sub(tmp_path, "service")))
+    app, broker = ui(tmp_path, monkeypatch, status)
+    async with app.run_test(size=(120, 35)) as pilot:
+        await settle(app, pilot)
+        assert len(paused) == 1
+        before = len(broker.seen)
+        await choose_the_entry(app, pilot)
+        app.refresh_sidebar()
+        await until(pilot, lambda: screen_open(app), what="the screen Storage and models")
+        await until(pilot, lambda: ("GET", "/api/state", None, None) in broker.seen[before:], what="the refresh's read")
+        await pilot.press("escape")
+        await until(pilot, lambda: not is_screen(app), what="the screen closed")
+    assert sorted(broker.seen[before:]) == [("GET", "/api/state", None, None), ("GET", "/api/status", None, None)]
 
 
 @pytest.mark.asyncio
@@ -391,7 +445,8 @@ async def test_the_screen_fits_and_scrolls_at_80_by_24(tmp_path, monkeypatch):
         body = app.screen.query_one(".cm-dialog-body")
         assert body.max_scroll_y > 0
         body.scroll_end(animate=False)
-        await pilot.pause()
+        await pilot.pause(0.1)
+        await until(pilot, lambda: body.scroll_y == body.max_scroll_y, what="body scrolled to bottom")
         assert body.scroll_y == body.max_scroll_y and plain_words(OPTIONAL_KEY).endswith("or saved.")
         await until(pilot, lambda: "or saved." in screen_text(app), what="the last words of the screen")  # the last words of the last paragraph; the rows are wrapped inside the frame
         for page in range(body.max_scroll_y + 1):  # nothing is cut: no rendered row of the body ends in an ellipsis
@@ -428,10 +483,11 @@ def carried_out(tmp_path, monkeypatch, language="en", *, change=False):
     whose helper is fake: it records its start and, with `change`, makes the change as the helper would."""
     import types
 
-    from cairnmind import setup_change
     from test_setup_change import Rig
     from test_setup_profiles import make as make_installation
     from test_terminal_setup_change import Broker, Helper
+
+    from cairnmind.terminal import setup_change
 
     settings, broker, workspace = setup_ui(tmp_path, monkeypatch, language)
     rig = Rig(tmp_path, monkeypatch)

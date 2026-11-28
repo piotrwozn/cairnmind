@@ -8,9 +8,9 @@ import threading
 import time
 from types import SimpleNamespace
 
-from fastapi.testclient import TestClient
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from cairnmind.config import Settings
 from cairnmind.service import create_app, schedule_embeddings
@@ -85,7 +85,7 @@ def test_deferred_open_keeps_scanner_snapshots_and_only_processes_explicit_proje
     settings, store, (b, a), (source_b, source_a), (job_b, job_a) = memory
     model = MemoryModel()
     ticks = threading.Event()
-    monkeypatch.setattr("cairnmind.memory.MemoryManager.tick", lambda self: ticks.set() or {"errors": []})
+    monkeypatch.setattr("cairnmind.memory.memory.MemoryManager.tick", lambda self: ticks.set() or {"errors": []})
     app = create_app(settings, background_inference=False, ollama=model)
     with TestClient(app) as client:
         eventually(lambda: ticks.is_set() and client.get("/status", headers=headers(settings)).json()["background"].get("last_scan_at"))
@@ -125,7 +125,7 @@ def test_empty_claim_filter_never_consumes_any_project_and_scoped_repair_stays_s
     before = store.query("SELECT id FROM jobs")
     assert schedule_embeddings(store, "empty-filter", project_ids=[]) == 0
     assert store.query("SELECT id FROM jobs") == before
-    from cairnmind.ingest import index_project
+    from cairnmind.scip.ingest import index_project
     index_project(store, b["id"])  # B gets chunks without vectors, whose embed jobs are done.
     store.command("UPDATE jobs SET state='completed' WHERE kind='embed' AND project_id=:p", {"p": b["id"]})
     rows = "SELECT id,state FROM jobs WHERE project_id=:p ORDER BY id"
@@ -183,7 +183,7 @@ def test_explicit_ask_and_remember_work_without_enabling_background(memory, monk
         await asyncio.sleep(0)
         return {"status": "complete", "answer": "Explicit request processed", "sources": []}
 
-    monkeypatch.setattr("cairnmind.agent.KnowledgeAgent.ask", answer)
+    monkeypatch.setattr("cairnmind.agents.agent.KnowledgeAgent.ask", answer)
     model = MemoryModel()
     with TestClient(create_app(settings, background_inference=False, ollama=model)) as client:
         response = client.post("/ask", json={"project": a["id"], "question": "Explicit question"}, headers=headers(settings))
@@ -215,7 +215,7 @@ def test_tui_service_autostart_is_deferred_and_existing_service_is_never_restart
 
 @pytest.fixture
 def broker(tmp_path, monkeypatch):
-    from cairnmind.cockpit import create_cockpit_app
+    from cairnmind.terminal.cockpit import create_cockpit_app
     settings = Settings.load(tmp_path / "broker", create=True)
     project = {"id": "project-a", "name": "A", "root": str(tmp_path / "A")}
     calls, starts = [], []
@@ -240,7 +240,7 @@ def broker(tmp_path, monkeypatch):
                 "errors": [] if behavior["launch_ok"] else [{"code": "login_required"}]}
 
     runtime = SimpleNamespace(start_project=start, list_runs=lambda: [], diagnostics=lambda: {})
-    monkeypatch.setattr("cairnmind.client_auth.probe_client",
+    monkeypatch.setattr("cairnmind.agents.client_auth.probe_client",
                         lambda client, *args, **kwargs: {"client": client, "ready_to_launch": True})
     app = create_cockpit_app(settings, runtime=runtime, proxy_transport=httpx.MockTransport(upstream),
                              public_url="http://127.0.0.1:8766")
@@ -314,12 +314,59 @@ async def test_cancellation_after_launch_keeps_idempotency_and_unconfirmed_warni
         assert result.json()["errors"][0]["code"] == "background_inference_deferred"
 
 
+async def _wait_for_modal(app, pilot, kind, *, button_id=None, seconds=6.0):
+    from textual.css.query import NoMatches
+    from textual.widgets import Button
+
+    from cairnmind.terminal.terminal_ui import ChoiceModal
+
+    stable_region = None
+    for _ in range(int(seconds / .02)):
+        await pilot.pause(.02)
+        screen = app.screen
+        if not isinstance(screen, kind) or not screen.is_attached:
+            stable_region = None
+            continue
+        try:
+            if isinstance(screen, ChoiceModal):
+                table = screen.query_one("#choices")
+                if table.row_count == len(screen.choices) and app.focused is table:
+                    return screen
+                continue
+            if button_id is not None:
+                button = screen.query_one(button_id, Button)
+                region = button.region
+                if region.area and region in screen.size.region:
+                    # MessageModal.fit_dialog and ConfirmModal.fit_dialog chain two
+                    # call_after_refresh passes (fit_hint, then spare_hint_row ->
+                    # start_on_cancel). On a 24-column pane, fit_hint shrinks a wrapped
+                    # 2-row hint to 1 row and shifts #confirm-yes by 1 row; wait until
+                    # the button's region stays steady across those refresh passes so
+                    # Pilot.click does not capture the pre-refresh coordinate.
+                    await pilot.pause()
+                    await pilot.pause()
+                    if (app.screen is screen and button.region == region
+                            and button.region in screen.size.region):
+                        return screen
+                    stable_region = button.region
+                continue
+        except NoMatches:
+            stable_region = None
+            continue
+        return screen
+    raise AssertionError(
+        f"modal {kind.__name__} not ready (last region={stable_region}); top screen is {type(app.screen).__name__}"
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["process", "cancel", "scope_changed"])
 async def test_queue_button_is_explicit_scoped_localized_and_never_starts_an_assistant(tmp_path, monkeypatch, action):
+    from test_terminal_panels import settle, setup
     from textual.widgets import Button, Static
-    from cairnmind.terminal_panels import SidebarApp
-    from test_terminal_panels import setup, settle
+
+    from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+    from cairnmind.terminal.terminal_ui import ChoiceModal
 
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     original = broker.request
@@ -341,14 +388,15 @@ async def test_queue_button_is_explicit_scoped_localized_and_never_starts_an_ass
         assert "Asystent został uruchomiony" in notice
         assert "Więcej → Kolejka → Przetwórz pamięć" in notice
         await pilot.click("#more-open")
-        await pilot.pause()
+        await _wait_for_modal(app, pilot, ChoiceModal)
         await pilot.press("down", "down", "down", "enter")
-        await pilot.pause()
+        button_id = "#confirm-no" if action == "cancel" else "#confirm-yes"
+        await _wait_for_modal(app, pilot, ConfirmModal, button_id=button_id)
         assert app.screen.query_one("#confirm-yes", Button).label.plain == "Przetwórz pamięć"
         assert not [row for row in broker.calls if row[1] == "/api/background-inference/enable"]
         if action == "scope_changed":
             workspace.update({"project_id": "project-b", "worktree": "/other-project"})
-        await pilot.click("#confirm-no" if action == "cancel" else "#confirm-yes")
+        assert await pilot.click(button_id)
         await settle(app, pilot)
         enabled = [row for row in broker.calls if row[1] == "/api/background-inference/enable"]
         assert len(enabled) == (1 if action == "process" else 0)
@@ -366,10 +414,13 @@ async def test_process_memory_without_models_shows_the_way_on_the_real_24_column
 
     Covers a service restarted between the status read and the enable request; the usual no-models path is the test below."""
     import textwrap
+
+    from test_terminal_panels import settle, setup
     from textual.widgets import Static
-    from cairnmind import first_start
-    from cairnmind.terminal_panels import SidebarApp
-    from test_terminal_panels import setup, settle
+
+    from cairnmind.cli_cmds import first_start
+    from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+    from cairnmind.terminal.terminal_ui import ChoiceModal
 
     notice = getattr(first_start, which)
     command = "cairnmind models pull" if which == "PROCESS_OFF" else "cairnmind stop"
@@ -388,10 +439,10 @@ async def test_process_memory_without_models_shows_the_way_on_the_real_24_column
     async with app.run_test(size=(24, 45)) as pilot:
         await settle(app, pilot)
         await pilot.click("#more-open")
-        await pilot.pause()
+        await _wait_for_modal(app, pilot, ChoiceModal)
         await pilot.press("down", "down", "down", "enter")
-        await pilot.pause()
-        await pilot.click("#confirm-yes")
+        await _wait_for_modal(app, pilot, ConfirmModal, button_id="#confirm-yes")
+        assert await pilot.click("#confirm-yes")
         await settle(app, pilot)
         line = app.query_one("#panel-notice", Static)
         shown = str(line.render())
@@ -407,10 +458,13 @@ async def test_process_memory_without_models_shows_the_way_on_the_real_24_column
 async def test_process_memory_without_models_asks_no_consent_and_shows_the_notice_at_once(tmp_path, monkeypatch, which, size):
     """No models: no dialog about using them, no request that enables anything, the #294 notice instead (#309)."""
     import textwrap
+
+    from test_terminal_panels import settle, setup
     from textual.widgets import Static
-    from cairnmind import first_start
-    from cairnmind.terminal_panels import ConfirmModal, SidebarApp
-    from test_terminal_panels import setup, settle
+
+    from cairnmind.cli_cmds import first_start
+    from cairnmind.terminal.terminal_panels import ConfirmModal, SidebarApp
+    from cairnmind.terminal.terminal_ui import ChoiceModal
 
     settings, broker, workspace = setup(tmp_path, monkeypatch)
     advice = first_start.RESTART_FOR_MODELS if which == "PROCESS_RESTART" else first_start.GET_MODELS
@@ -428,7 +482,7 @@ async def test_process_memory_without_models_asks_no_consent_and_shows_the_notic
     async with app.run_test(size=size) as pilot:
         await settle(app, pilot)
         await pilot.click("#more-open")
-        await pilot.pause()
+        await _wait_for_modal(app, pilot, ChoiceModal)
         await pilot.press("down", "down", "down", "enter")
         await asyncio.wait_for(settle(app, pilot), 5)  # a consent dialog would wait for an answer forever
         assert not isinstance(app.screen, ConfirmModal)

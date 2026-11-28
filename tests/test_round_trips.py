@@ -8,12 +8,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from test_knowledge import FakeOllama, workspace  # noqa: F401  (workspace is a fixture)
 
-from cairnmind import arcade
-from cairnmind.ingest import index_project
-from cairnmind.retrieval import Retriever
+from cairnmind.agents.retrieval import Retriever
+from cairnmind.scip.ingest import index_project
+from cairnmind.storage import arcade
 
 
 @pytest.fixture

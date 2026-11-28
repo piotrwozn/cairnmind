@@ -12,7 +12,7 @@ from test_lookup_indexes import as_0_12_0_left_it, indexed, marker
 from test_round_trips import requests_made  # noqa: F401  (a fixture)
 from test_store_writer import second_installation
 
-from cairnmind.agent import KnowledgeAgent
+from cairnmind.agents.agent import KnowledgeAgent
 from cairnmind.store import Store
 
 
@@ -95,5 +95,5 @@ def test_a_kind_with_more_rows_than_the_read_takes_gives_the_same_definitions(wo
     question = "On which port does the cockpit listen by default?"
     hits = [{"source_id": "none", "text": 'getattr(settings, "cockpit_port", 1)'}]
     narrow = [item["text"] for item in agent._definitions(project["id"], question, hits, {})]
-    monkeypatch.setattr("cairnmind.definitions.SCAN_ROWS", 1)  # every kind is read again, in the worktree's sources
+    monkeypatch.setattr("cairnmind.scip.definitions.SCAN_ROWS", 1)  # every kind is read again, in the worktree's sources
     assert narrow and [item["text"] for item in agent._definitions(project["id"], question, hits, {})] == narrow

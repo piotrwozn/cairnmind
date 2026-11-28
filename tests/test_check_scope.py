@@ -14,8 +14,8 @@ from uuid import uuid4
 from test_knowledge import FakeOllama, workspace  # noqa: F401  (workspace is a fixture)
 from test_round_trips import requests_made  # noqa: F401  (a fixture)
 
-from cairnmind.agent import KnowledgeAgent
-from cairnmind.ingest import index_project
+from cairnmind.agents.agent import KnowledgeAgent
+from cairnmind.scip.ingest import index_project
 
 
 def _module(name: str, extra: str = "") -> str:
@@ -128,7 +128,7 @@ def test_the_model_tools_and_the_repair_catalog_use_the_scope_of_the_question(wo
 
 
 def test_the_ask_without_models_uses_the_scope_of_its_question(workspace, requests_made):  # noqa: F811
-    from cairnmind.knowledge_mode import text_matches
+    from cairnmind.agents.knowledge_mode import text_matches
     store, project, settings = workspace
     root = Path(project["root"])
     (root / "pkg").mkdir()

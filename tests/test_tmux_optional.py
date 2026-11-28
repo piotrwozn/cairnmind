@@ -12,9 +12,11 @@ import types
 
 import pytest
 
-from cairnmind import cli, first_start, platform_hints
+from cairnmind import cli
+from cairnmind.cli_cmds import first_start
 from cairnmind.config import Settings
-from cairnmind.terminal_i18n import tr
+from cairnmind.pal import platform_hints
+from cairnmind.terminal.terminal_i18n import tr
 
 STATES = ["missing", "3.3a", "3.5a"]
 SENTENCE_TAIL = ("Without it, every other command works, for example cairnmind brief, cairnmind remember, "
@@ -38,11 +40,17 @@ def tmux(tmp_path, monkeypatch):
     def install(state):
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir(exist_ok=True)
-        stand_in = bin_dir / "tmux"
+        stand_in = bin_dir / ("tmux.cmd" if sys.platform == "win32" else "tmux")
         stand_in.unlink(missing_ok=True)
         if state != "missing":
-            stand_in.write_text(f"#!/bin/sh\necho \"$*\" >> \"$TMUX_STAND_IN_CALLS\"\necho 'tmux {state}'\n")
-            stand_in.chmod(stand_in.stat().st_mode | stat.S_IXUSR)
+            if sys.platform == "win32":
+                stand_in.write_text(
+                    f'@echo off\r\necho %*>>"%TMUX_STAND_IN_CALLS%"\r\necho tmux {state}\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                stand_in.write_text(f"#!/bin/sh\necho \"$*\" >> \"$TMUX_STAND_IN_CALLS\"\necho 'tmux {state}'\n")
+                stand_in.chmod(stand_in.stat().st_mode | stat.S_IXUSR)
         monkeypatch.setenv("PATH", str(bin_dir))
         monkeypatch.setenv("TMUX_STAND_IN_CALLS", str(calls))
         for name in ("CAIRNMIND_TMUX_EXECUTABLE", "DEVBRAIN_TMUX_EXECUTABLE", "CAIRNMIND_SESSION_ID",
@@ -92,6 +100,7 @@ def _terminal(monkeypatch, data, tail):
     monkeypatch.setattr(sys, "argv", ["cairnmind", "--data-dir", str(data), *tail])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses standalone Textual workspace without tmux")
 @pytest.mark.parametrize("tail", [[], ["tui"], ["workspace", "takeover"]])
 @pytest.mark.parametrize("state", ["missing", "3.3a"])
 def test_opening_the_workspace_without_tmux_prints_one_message(monkeypatch, capfd, data, tmux, state, tail):
@@ -100,7 +109,7 @@ def test_opening_the_workspace_without_tmux_prints_one_message(monkeypatch, capf
 
     def broker(*args, **kwargs):
         raise AssertionError("the broker must not start without tmux 3.4+")
-    monkeypatch.setattr("cairnmind.terminal_client.BrokerClient", broker)
+    monkeypatch.setattr("cairnmind.terminal.terminal_client.BrokerClient", broker)
     with pytest.raises(SystemExit) as caught:
         cli.entrypoint()
     assert caught.value.code == 1
@@ -110,13 +119,14 @@ def test_opening_the_workspace_without_tmux_prints_one_message(monkeypatch, capf
     assert tmux.calls() in ([], ["-V"])  # asked its version, never started a server
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses standalone Textual workspace without tmux")
 def test_with_tmux_3_4_the_workspace_goes_past_the_check(monkeypatch, data, tmux):
     tmux("3.5a")
     _terminal(monkeypatch, data, [])
 
     def broker(*args, **kwargs):
         raise Reached
-    monkeypatch.setattr("cairnmind.terminal_client.BrokerClient", broker)
+    monkeypatch.setattr("cairnmind.terminal.terminal_client.BrokerClient", broker)
     with pytest.raises(Reached):
         cli.entrypoint()
 
@@ -131,7 +141,10 @@ def test_every_new_sentence_has_polish_in_the_catalog():
 def _quiet_doctor(monkeypatch):
     """Doctor with no client, engine, model server or store to ask: only tmux differs between the runs."""
     import httpx
-    from cairnmind import api_runtime, database_credentials, engine, integrations, store_writer
+
+    from cairnmind.agents import api_runtime
+    from cairnmind.memory import integrations
+    from cairnmind.storage import database_credentials, engine, store_writer
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
     monkeypatch.setattr(integrations, "_probe_cli", lambda name: {"installed": False})
     monkeypatch.setattr(database_credentials, "doctor_block", lambda settings: {
@@ -152,6 +165,7 @@ def _quiet_doctor(monkeypatch):
         transport=httpx.MockTransport(lambda request: httpx.Response(503)), **kw))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses standalone Textual workspace without tmux")
 def test_doctor_reports_the_cockpit_as_a_warning_and_exits_0(monkeypatch, data, tmux):
     from typer.testing import CliRunner
     _quiet_doctor(monkeypatch)
@@ -170,7 +184,7 @@ def test_doctor_reports_the_cockpit_as_a_warning_and_exits_0(monkeypatch, data, 
 
 
 def test_the_installer_view_of_doctor_says_cockpit_unavailable(monkeypatch):
-    from cairnmind import doctor_attention
+    from cairnmind.cli_cmds import doctor_attention
     monkeypatch.setattr(platform_hints, "host_system", lambda *a, **k: "wsl")
     healthy = {"python": "3.12.3", "java": {"on_path": True, "executable": "/usr/bin/java", "compatible": True},
                "arcadedb": {"available": True, "database_available": True},
@@ -222,7 +236,7 @@ def _invoke(data, *args):
 
 @pytest.mark.parametrize("state", STATES)
 def test_init_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
-    from cairnmind import database_mode, engine_docker
+    from cairnmind.storage import database_mode, engine_docker
     tmux(state)
     monkeypatch.setattr(engine_docker, "choose_engine_mode", lambda settings: None)
     monkeypatch.setattr(database_mode, "connect_only", lambda settings: False)
@@ -237,6 +251,7 @@ def test_init_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
 @pytest.mark.parametrize("state", STATES)
 def test_serve_starts_without_tmux(monkeypatch, data, tmux, state):
     import uvicorn
+
     from cairnmind import service
     tmux(state)
     monkeypatch.setattr(service, "create_app", lambda *a, **k: types.SimpleNamespace(state=types.SimpleNamespace()))
@@ -248,7 +263,9 @@ def test_serve_starts_without_tmux(monkeypatch, data, tmux, state):
 
 @pytest.mark.parametrize("state", STATES)
 def test_run_starts_the_client_in_this_terminal_without_tmux(monkeypatch, tmp_path, data, tmux, state):
-    from cairnmind import ingest, integrations, store
+    from cairnmind import store
+    from cairnmind.memory import integrations
+    from cairnmind.scip import ingest
     tmux(state)
     monkeypatch.setattr(cli, "_ensure_service_or_refuse", lambda settings: None)
     monkeypatch.setattr(cli, "store_for", lambda settings, **kw: FakeStore(tmp_path))
@@ -264,7 +281,7 @@ def test_run_starts_the_client_in_this_terminal_without_tmux(monkeypatch, tmp_pa
 
 @pytest.mark.parametrize("state", STATES)
 def test_mcp_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
-    from cairnmind import mcp_server
+    from cairnmind.mcp import mcp_server
     tmux(state)
     started = []
     monkeypatch.setattr(mcp_server, "run", lambda settings, external=None: started.append(external))
@@ -276,7 +293,7 @@ def test_mcp_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
 
 @pytest.mark.parametrize("state", STATES)
 def test_brief_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
-    from cairnmind import brief
+    from cairnmind.memory import brief
     tmux(state)
     monkeypatch.setattr(cli, "store_for", lambda settings, **kw: FakeStore(tmp_path))
     monkeypatch.setattr(brief, "build_brief", lambda *a, **k: {"text": "Where work stopped."})
@@ -287,7 +304,7 @@ def test_brief_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
 
 @pytest.mark.parametrize("state", STATES)
 def test_check_run_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
-    from cairnmind import verification
+    from cairnmind.memory import verification
     tmux(state)
     monkeypatch.setattr(cli, "store_for", lambda settings, **kw: FakeStore(tmp_path))
     monkeypatch.setattr(verification, "run_check", lambda *a, **k: {"passed": True})
@@ -298,7 +315,7 @@ def test_check_run_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
 
 @pytest.mark.parametrize("state", STATES)
 def test_impact_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
-    from cairnmind import impact
+    from cairnmind.memory import impact
     tmux(state)
     monkeypatch.setattr(cli, "store_for_read", lambda settings: FakeStore(tmp_path))
     monkeypatch.setattr(impact, "build_impact", lambda *a, **k: {"text": "No records are linked."})

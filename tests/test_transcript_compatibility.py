@@ -7,10 +7,9 @@ import subprocess
 
 import pytest
 
-from cairnmind import ingest
-from cairnmind.sessions import SessionManager
+from cairnmind.memory.sessions import SessionManager
+from cairnmind.scip import ingest
 from cairnmind.store import Store
-
 
 TECHNICAL_TYPES = {"world_state", "token_usage_record"}
 
@@ -68,7 +67,7 @@ def seed_legacy(workspace, tmp_path, monkeypatch, extra_line=None):
     raw = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events)
     if extra_line is not None:
         raw += extra_line
-    path.write_text(raw)
+    path.write_text(raw, encoding="utf-8", newline="\n")
     current_parser = ingest._event_text
 
     def legacy_parser(event, client):

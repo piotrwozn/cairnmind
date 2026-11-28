@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import re
 import subprocess
@@ -10,6 +9,7 @@ from typer.testing import CliRunner
 
 from cairnmind.cli import app
 from cairnmind.config import Settings
+from cairnmind.pal import file_locks
 from cairnmind.store import Store
 
 # What Store.remember returns, and so what `cairnmind remember` and `task update` print in a pipe.
@@ -19,7 +19,7 @@ STORED_RECORD_KEYS = {"id", "project_id", "kind", "key", "content", "status", "s
 
 def test_cli_task_plan_and_evidence_workflow(tmp_path, monkeypatch):
     # The command line confirms nothing (#214): what it stores is proposed.
-    from cairnmind import ingest
+    from cairnmind.scip import ingest
     monkeypatch.setattr(ingest, "register_default_histories", lambda *a: {})
     runner = CliRunner()
     data = tmp_path / "memory"
@@ -72,8 +72,7 @@ def test_restore_requires_service_lock_even_if_health_is_down(tmp_path, monkeypa
     monkeypatch.setattr("cairnmind.cli.service_alive", lambda settings: False)
     settings = Settings.load(tmp_path / "memory", create=True)
     backup = Store(settings.data_dir).backup(tmp_path / "backup.devbrain.json.gz")
-    with (settings.data_dir / "service.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with file_locks.locked_path(settings.data_dir / "service.lock", blocking=False):
         result = CliRunner().invoke(app, ["--data-dir", str(settings.data_dir), "restore", str(backup)])
     assert result.exit_code != 0
     plain = " ".join(re.sub(r"\x1b\[[0-9;]*m|[^\w\s]", "", result.output).split())
@@ -81,7 +80,7 @@ def test_restore_requires_service_lock_even_if_health_is_down(tmp_path, monkeypa
 
 
 def test_unacked_cli_evidence_write_is_atomic(tmp_path, monkeypatch):
-    from cairnmind.sessions import SessionManager
+    from cairnmind.memory.sessions import SessionManager
     settings = Settings.load(tmp_path / "memory", create=True)
     store = Store(settings.data_dir)
     root = tmp_path / "empty"
@@ -131,7 +130,7 @@ def test_cli_evaluation_skip_claude_is_explicit_and_remains_not_run(tmp_path, mo
     def evaluate(settings, **kwargs):
         calls.append(kwargs)
         return {"status": "not_run", "native_mode": "codex_only_partial"}
-    monkeypatch.setattr("cairnmind.evaluation.run_evaluation", evaluate)
+    monkeypatch.setattr("cairnmind.agents.evaluation.run_evaluation", evaluate)
     base = ["--data-dir", str(tmp_path / "memory"), "eval", "run"]
     runner = CliRunner()
     assert runner.invoke(app, [*base, "--skip-claude"]).exit_code != 0
