@@ -506,7 +506,9 @@ def test_an_indexer_and_its_build_get_no_token_password_or_cairnmind_variable(tm
     assert not [line for line in seen.splitlines() if line.split("=")[0].upper().startswith(("CAIRNMIND_", "DEVBRAIN_"))]
 
 
-def test_docker_never_pulls_and_a_tampered_cached_binary_is_refused(tmp_path):
+def test_docker_never_pulls_and_a_tampered_cached_binary_is_refused(tmp_path, monkeypatch):
+    # a machine without Docker (a CI runner) must prove the same: the module finds a stand-in docker, never a real one
+    own_module(monkeypatch, "cairnmind.scip.scip_manager", "shutil", which=lambda name, path=None: "/stand-in/docker" if name == "docker" else None)
     settings = Settings.load(tmp_path / "data", create=True)
     proj = tmp_path / "rb"
     proj.mkdir()
