@@ -74,10 +74,12 @@ def is_own_variable(name: str) -> bool:
 
 
 def env_value(name: str, default: str | None = None, environ=None) -> str | None:
-    """A configuration variable: the current spelling if it is present, else the earlier one."""
+    """A configuration variable: the first spelling that is not empty, the current one first. An empty variable (a
+    project file can forward one) names nothing, as STABLE_CONTRACT.md says: it never selects another database,
+    directory, port or mode."""
     environ = os.environ if environ is None else environ
     for key in env_names(name):
-        if key in environ:
+        if environ.get(key):
             return environ[key]
     return default
 
@@ -336,17 +338,10 @@ class Settings:
                                ("scip_mode", "SCIP_MODE"),
                                ("scip_timeout", "SCIP_TIMEOUT"),
                                ("scip_docker_fallback", "SCIP_DOCKER_FALLBACK")):
-            spelling = ENV_PREFIXES[0] + variable
-            if name in ("port", "cockpit_port", "ollama_url", "arcade_connect_url",
-                        "storage_backend", "db_path",
-                        "scip_mode", "scip_timeout", "scip_docker_fallback"):
-                # an empty variable (a project file can forward one) names nothing: the first spelling that is not empty;
-                # for the connect address it must not turn a connect-only installation into a managed one
-                spelling = next((key for key in env_names(variable) if os.environ.get(key)), None)
-                override = os.environ[spelling] if spelling else None
-            else:
-                override = env_value(variable)
-                spelling = next((key for key in env_names(variable) if key in os.environ), None)
+            # an empty variable names nothing (env_value); for the connect address it must not turn a connect-only
+            # installation into a managed one
+            spelling = next((key for key in env_names(variable) if os.environ.get(key)), None)
+            override = os.environ[spelling] if spelling else None
             if override is None:
                 continue
             if name in ("port", "cockpit_port"):

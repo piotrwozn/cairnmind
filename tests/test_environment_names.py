@@ -50,9 +50,11 @@ def test_the_current_spelling_wins_and_the_earlier_one_is_still_read(monkeypatch
     assert env_value("ARCADE_URL") == "http://earlier"
     monkeypatch.setenv("CAIRNMIND_ARCADE_URL", "http://current")
     assert env_value("ARCADE_URL") == "http://current"
-    # Presence decides, as it always did: a variable set to nothing still overrides.
+    # An empty variable counts as unset (STABLE_CONTRACT.md, #9007): it names nothing and hides no other spelling.
     monkeypatch.setenv("CAIRNMIND_ARCADE_URL", "")
-    assert env_value("ARCADE_URL") == ""
+    assert env_value("ARCADE_URL") == "http://earlier"
+    monkeypatch.delenv("DEVBRAIN_ARCADE_URL")
+    assert env_value("ARCADE_URL") is None and env_value("ARCADE_URL", "fallback") == "fallback"
     assert is_own_variable("CAIRNMIND_X") and is_own_variable("DEVBRAIN_X") and not is_own_variable("PATH")
 
 
