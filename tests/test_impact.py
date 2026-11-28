@@ -218,7 +218,7 @@ def test_the_command_prints_the_report_and_json(workspace, monkeypatch):
     as_json = runner.invoke(app, ["--data-dir", str(store.data_dir), "impact", "impact", "--since", "HEAD", "--json"])
     assert [row["title"] for row in json.loads(as_json.output)["records"]] == ["Sessions last 30 minutes.", "Rotate refresh tokens."]
     missing = runner.invoke(app, ["--data-dir", str(store.data_dir), "impact", "impact"])
-    assert missing.exit_code != 0
+    assert missing.exit_code == 2 and "Missing option" in missing.output and "--since" in missing.output
 
 
 def test_outside_a_git_worktree_the_command_says_so(workspace, tmp_path):
