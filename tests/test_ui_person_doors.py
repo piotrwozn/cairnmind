@@ -188,15 +188,14 @@ def test_a_plan_no_person_confirmed_is_not_the_approved_plan(world):
     assert client.get("/api/ui/snapshot", headers=headers).json()["drift_summary"]["last_approved_plan_id"] != other["id"]
 
 
-def test_the_ticket_works_once_and_the_session_expires(monkeypatch):
+def test_the_ticket_works_once_and_the_session_expires():
     from cairnmind.ui import ui_auth
     auth = ui_auth.UiSessionAuth.create()
     assert auth.redeem_ticket(auth.ticket) and not auth.redeem_ticket(auth.ticket)
     late = ui_auth.UiSessionAuth.create()
-    clock = late._life["start"]
-    monkeypatch.setattr(ui_auth.time, "monotonic", lambda: clock + ui_auth.TICKET_SECONDS + 1)
+    late._life["start"] -= ui_auth.TICKET_SECONDS + 1  # the launch is older than the ticket lives
     assert not late.redeem_ticket(late.ticket) and late.verify_session_token(late.session_token)
-    monkeypatch.setattr(ui_auth.time, "monotonic", lambda: clock + ui_auth.SESSION_SECONDS + 1)
+    late._life["start"] -= ui_auth.SESSION_SECONDS
     assert not late.verify_session_token(late.session_token)
 
 
