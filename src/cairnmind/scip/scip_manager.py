@@ -181,20 +181,16 @@ def _path_indexer(name: str) -> str | None:
             return True
 
     entries = [e for e in os.environ.get("PATH", "").split(os.pathsep) if e and Path(e).is_absolute()]
-    # On Windows which() tries the current directory first, and a same-named file there would hide the real indexer
-    # on PATH: this variable switches that off for the call (and it is put back).
-    variable = "NODEFAULTCURRENTDIRECTORYINEXEPATH"  # Windows names are not case sensitive
-    previous = os.environ.get(variable)
-    os.environ[variable] = "1"
-    try:
-        found = shutil.which(name, path=os.pathsep.join(e for e in entries if not inside_cwd(Path(e))))
-    finally:
-        if previous is None:
-            os.environ.pop(variable, None)
-        else:
-            os.environ[variable] = previous
-    # What it returns must still be absolute and outside the current directory.
-    return found if found and Path(found).is_absolute() and not inside_cwd(Path(found)) else None
+    # On Windows which() tries the current directory first, but a name that holds a directory is looked up only
+    # there: so ask for each absolute entry on its own.
+    for entry in entries:
+        if inside_cwd(Path(entry)):
+            continue
+        found = shutil.which(os.path.join(entry, name))
+        # What it returns must still be absolute and outside the current directory.
+        if found and Path(found).is_absolute() and not inside_cwd(Path(found)):
+            return found
+    return None
 
 
 def _validate_download_url(url: str) -> None:

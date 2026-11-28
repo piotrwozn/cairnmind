@@ -388,14 +388,14 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
     settings = Settings.load(tmp_path / "data", create=True)
     spawned: list = []
     monkeypatch.setattr(sm, "_run_managed_process", lambda *a, **k: spawned.append(a) or (1, "", "must not run"))
-    own_module(monkeypatch, sm, "shutil", which=lambda tool, path=None: None if tool.startswith("scip-") else f"/fake/{tool}")
+    own_module(monkeypatch, sm, "shutil", which=lambda tool, path=None: None if os.path.basename(tool).startswith("scip-") else f"/fake/{tool}")
     for iid in ("scip-go", "scip-dotnet", "scip-php"):
         absent = ensure_indexer(settings, iid, platform_override=("windows", "x64"))
         assert absent.status == "not_installed" and absent.mode == "path" and absent.executable is None
         assert "no pinned checksum" in absent.detail
     assert spawned == [] and not (settings.data_dir / "runtime" / "scip" / "scip-php").exists()
     fake_bin = tmp_path / "fake"  # absolute on every platform: a PATH indexer must be (on Windows "/fake" is not)
-    own_module(monkeypatch, sm, "shutil", which=lambda tool, path=None: str(fake_bin / tool))
+    own_module(monkeypatch, sm, "shutil", which=lambda tool, path=None: str(fake_bin / os.path.basename(tool)))
     go_inst = ensure_indexer(settings, "scip-go", platform_override=("windows", "x64"))
     assert go_inst.status == "ready" and go_inst.mode == "path" and go_inst.executable == fake_bin / "scip-go"
     assert go_inst.to_dict()["indexer_id"] == "scip-go"
