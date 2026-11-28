@@ -162,31 +162,42 @@ def test_a_database_another_process_holds_open_is_left_in_place_and_the_migratio
     conn.commit()
     conn.close()
 
-    def held(source, target):
-        raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+    def refused_with(winerror):
+        def held(source, target):
+            exc = PermissionError(13, "The file cannot be moved", None, winerror)
+            exc.winerror = winerror  # the argument is ignored off Windows
+            raise exc
+        return held
 
-    own_module(monkeypatch, migration, "os", replace=held)
+    own_module(monkeypatch, migration, "os", replace=refused_with(32))  # 32: a sharing violation
     with pytest.raises(migration.MigrationRefused, match="still open in another process.*--resume") as refused:
         migration._archive_sqlite_file(db)
     assert refused.value.code == "source_in_use"
     conn = sqlite3.connect(db)
     assert conn.execute("SELECT count(*) FROM sources").fetchone()[0] == 1
     conn.close()
+    # any other refusal of the move is not said to be another process
+    own_module(monkeypatch, migration, "os", replace=refused_with(5))
+    with pytest.raises(PermissionError):
+        migration._archive_sqlite_file(db)
 
 
 def test_a_process_that_had_the_store_open_before_a_migration_is_refused_and_no_row_is_lost_silently(tmp_path, arcade_test_engine):
     settings, stale, seeded = store_with_one_of_everything(tmp_path, arcade_test_engine, "stale")
     before, counted = everything(stale), stale.count("sources")
-    if sys.platform == "win32":  # a file the stale process holds open is not archived, and it is said: closed, --resume does it
+    def migrate_to_server(hook):
+        return migration.migrate(settings, to="server", batch_size=50, on_batch_written=hook)
+
+    def refused_at_the_archive(hook):  # a file the stale process holds open is not archived, and it is said
         with pytest.raises(migration.MigrationRefused, match="still open in another process"):
-            migration.migrate(settings, to="server", batch_size=50)
+            migrate_to_server(hook)
+
+    told, done = a_stale_writer_during(stale, seeded["project_id"], "note://late-to-server",
+                                       refused_at_the_archive if sys.platform == "win32" else migrate_to_server)
+    assert len(told) == 1 and "migrated to arcade" in told[0], told  # told, not "written"
+    if sys.platform == "win32":  # closed, --resume does the cleanup
         stale.close()
         done = migration.migrate(Settings.load(settings.data_dir, create=False), resume=True)
-    else:
-        told, done = a_stale_writer_during(
-            stale, seeded["project_id"], "note://late-to-server",
-            lambda hook: migration.migrate(settings, to="server", batch_size=50, on_batch_written=hook))
-        assert len(told) == 1 and "migrated to arcade" in told[0], told  # told, not "written"
     arcade = Store(settings.data_dir, settings=Settings.load(settings.data_dir, create=False))
     archive = sqlite3.connect(done["archived_sqlite"])
     try:

@@ -73,7 +73,8 @@ class MigrationError(ValueError):
 
 
 class MigrationRefused(MigrationError):
-    """Preflight or safety gate refused the migration without changing config or source data."""
+    """Preflight or safety gate refused the migration without changing source data (``source_in_use`` comes after
+    the cutover: the configuration is saved and only the cleanup of the old file is left to ``--resume``)."""
 
 
 class MigrationParityError(MigrationError):
@@ -321,7 +322,9 @@ def _archive_sqlite_file(db_path: Path) -> Path | None:
             log.debug("The WAL of the migrated database was not checkpointed: %s", exc)
     try:
         os.replace(db_path, backup)
-    except PermissionError as exc:  # Windows: another process still has the file open
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) != 32:  # only a sharing violation means another process holds the file
+            raise
         raise MigrationRefused(
             f"The data are already in the new database, but {db_path.name} is still open in another process, so it "
             "was not archived and nothing was lost. Close that process (stop the service), then run "
