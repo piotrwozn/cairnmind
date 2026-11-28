@@ -163,6 +163,35 @@ def test_killing_lock_holder_releases_lock_for_next_process(tmp_path):
         pass
 
 
+def test_a_killed_holder_is_not_alive_until_its_lock_is_free(tmp_path):
+    """alive() is false only once the process has really ended: on Windows its exit code is set by TerminateProcess
+    while its handles, and so its lock, are still open. Polled without a pause, as a caller on a slow machine might (#578)."""
+    from cairnmind.pal import process_control, process_identity
+    target = tmp_path / "alive-holder.lock"
+    code = (
+        "import os, sys, time; from pathlib import Path; from cairnmind.pal import file_locks\n"
+        "with file_locks.locked_path(Path(sys.argv[1]), blocking=False):\n"
+        "    print(f'LOCKED {os.getpid()}', flush=True)\n"
+        "    time.sleep(60)\n"
+    )
+    for _ in range(5):
+        holder = subprocess.Popen([sys.executable, "-c", code, str(target)], stdout=subprocess.PIPE, text=True)
+        try:
+            real_pid = int(holder.stdout.readline().split()[1])
+            process_control.terminate_pid(real_pid, force=True)
+            holder.kill()
+            deadline = time.monotonic() + 15.0
+            while process_identity.alive(real_pid) and time.monotonic() < deadline:
+                pass
+            assert not process_identity.alive(real_pid)
+            with file_locks.locked_path(target, blocking=False):  # no wait: nothing of the holder is left
+                pass
+        finally:
+            holder.kill()
+            holder.wait(timeout=15)
+            holder.stdout.close()
+
+
 def test_child_process_does_not_inherit_lock_handle(tmp_path):
     """A child spawned while parent holds locked_path must not inherit the lock and keep it stuck (#435)."""
     target = tmp_path / "inherit.lock"
