@@ -15,7 +15,7 @@ def test_new_project_and_worktree_cannot_enclose_saved_credentials(tmp_path):
     with pytest.raises(ValueError, match='private credential store'):
         store.add_project_root(project['id'], tmp_path)
     assert len(store.list_projects()) == 1
-    assert not store.query('SELECT FROM project_roots WHERE path=:path', {'path': str(tmp_path)})
+    assert not store.find("project_roots", {"path": str(tmp_path)})
 
 
 def test_portable_import_and_dry_run_reject_private_credential_scope(tmp_path):

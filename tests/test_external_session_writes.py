@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from cairnmind.config import Settings
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import like
 from cairnmind.store import ORIGIN_METADATA, Store
 
 FORGED = {"origin_client": "codex", "origin_session_id": "someone-else", "origin_history": "archived",
@@ -53,7 +54,7 @@ class Fixture:
         return self.acknowledged(self.manager.resume_context(bound["session_id"]))
 
     def record(self, record_id):
-        return self.store.query("SELECT FROM records WHERE id=:id", {"id": record_id})[0]
+        return self.store.find("records", {"id": record_id})[0]
 
 
 @pytest.fixture
@@ -95,7 +96,7 @@ def test_external_records_checkpoints_and_plans_carry_the_server_mark(fixture):
                                          "plan": {"title": "Editor plan", "goal": "Ship it"},
                                          "steps": [{"key": "one", "content": "First step",
                                                     "metadata": dict(FORGED)}]})
-    stored_plan = fixture.store.query("SELECT FROM plans WHERE id=:id", {"id": plan["plan"]["id"]})[0]
+    stored_plan = fixture.store.find("plans", {"id": plan["plan"]["id"]})[0]
     assert {key: stored_plan[key] for key in ORIGIN_METADATA} == expected
     task = fixture.record(plan["tasks"][0]["id"])
     assert {key: task["metadata"][key] for key in ORIGIN_METADATA} == expected
@@ -137,7 +138,7 @@ def test_an_unacknowledged_external_session_still_cannot_write(fixture):
         "project": fixture.project["id"], "sources": [fixture.note["id"]], "session_id": result["session_id"],
         "packet_id": result["packet"]["id"], "record": {"kind": "fact", "content": "Before the ACK"}})
     assert response.status_code == 409 and "resume_required" in response.text
-    assert not fixture.store.query("SELECT FROM records WHERE content='Before the ACK'")
+    assert not fixture.store.find("records", {"content": "Before the ACK"})
 
 
 def remember(fixture, bound, content, sources, kind="decision"):
@@ -290,4 +291,4 @@ def test_only_an_external_session_may_leave_out_the_source(fixture):
             "project": fixture.project["id"], "sources": [], **(bound or {}),
             "record": {"kind": "fact", "content": "No source given"}})
         assert response.status_code == 400 and "at least one source" in response.text
-    assert not fixture.store.query("SELECT FROM sources WHERE uri LIKE 'report://%'")
+    assert not fixture.store.find("sources", like("uri", "report://%"))

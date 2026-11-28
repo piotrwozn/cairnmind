@@ -320,7 +320,7 @@ def test_memory_of_a_nested_project_registered_with_other_case_is_not_code_of_it
     assert nested_reserved(store, root) == tuple(Path("services/alpha") / directory
                                                  for directory in sorted(RESERVED_DIRECTORIES))
     index_project(store, parent["id"])
-    assert {Path(row["uri"]).name for row in store.query("SELECT * FROM sources")} == {"public.py"}
+    assert {Path(row["uri"]).name for row in store.find("sources")} == {"public.py"}
 
 
 def test_a_nested_project_keeps_its_place_where_case_counts(tmp_path):
@@ -360,7 +360,7 @@ def test_a_root_spelled_with_other_case_still_holds_the_data_directory(caseless,
     (data / "config.py").write_text("token = 'private'\n")
     monkeypatch.setattr(store, "data_dir", data)
     index_project(store, project["id"])
-    assert {Path(row["uri"]).name for row in store.query("SELECT * FROM sources")} == {"public.py"}
+    assert {Path(row["uri"]).name for row in store.find("sources")} == {"public.py"}
     spelled = root / "MEM" / "config.py"
     added = store.snapshot(project["id"], str(spelled), "old", kind="document", metadata={"path": str(spelled)})
     with pytest.raises(ValueError, match="excluded"):
@@ -378,7 +378,7 @@ def test_excluded_directories_are_compared_without_case(tmp_path):
         (folder / "config.json").write_text('{"token": "private"}')
     (root / "public.py").write_text("value = 1\n")
     index_project(store, project["id"])
-    assert {row["uri"] for row in store.query("SELECT * FROM sources")} == {str(root / "public.py")}
+    assert {row["uri"] for row in store.find("sources")} == {str(root / "public.py")}
     secret = root / ".SSH" / "config.json"
     added = store.snapshot(project["id"], str(secret), "old", kind="document", metadata={"path": str(secret)})
     with pytest.raises(ValueError, match="excluded"):

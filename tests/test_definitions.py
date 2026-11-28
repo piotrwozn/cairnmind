@@ -234,8 +234,7 @@ def test_files_changed_since_indexing_cost_a_bounded_number_of_checks(workspace)
 def test_a_hit_and_a_definition_of_one_file_both_reach_the_repair_catalog(workspace):  # noqa: F811
     store, project, settings, root = _project(workspace)
     agent = KnowledgeAgent(store, settings, FakeOllama())
-    source = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true",
-                         {"uri": str(root / "pkg" / "config.py")})[0]["id"]
+    source = store.find("sources", {"uri": str(root / "pkg" / "config.py"), "is_current": True}, columns=["id"])[0]["id"]
     lines = CONFIG.split("\n")
     evidence = {}
     hit = agent._hits([{"id": "chunk", "source_id": source, "text": "\n".join(lines[:4]), "line_start": 1,
@@ -333,10 +332,10 @@ def test_settings_named_only_by_their_words_are_found_in_the_project(workspace):
 
 def test_a_definition_from_a_source_an_external_session_wrote_carries_its_mark(workspace):  # noqa: F811
     store, project, settings, root = _project(workspace)
-    source = store.query("SELECT id FROM sources WHERE uri=:uri AND is_current=true",
-                         {"uri": str(root / "pkg" / "config.py")})[0]["id"]
-    store.command("UPDATE sources SET metadata.origin_client='cursor', metadata.origin_evidence='degraded' "
-                  "WHERE id=:id", {"id": source})
+    source = store.find("sources", {"uri": str(root / "pkg" / "config.py"), "is_current": True}, columns=["id"])[0]["id"]
+    metadata = store.find("sources", {"id": source})[0]["metadata"]
+    store.update_where("sources", set_fields={"metadata": {**metadata, "origin_client": "cursor", "origin_evidence": "degraded"}},
+                       where={"id": source})
     agent = KnowledgeAgent(store, settings, FakeOllama())
     found = agent._definitions(project["id"], "On which port does the cockpit listen by default?",
                                [{"source_id": "none", "text": "cockpit_port"}], {})

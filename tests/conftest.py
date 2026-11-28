@@ -491,15 +491,13 @@ def confirmed_before_rule(store, record_id):
 
     Writes the rows directly, as an old store holds them: status confirmed and no confirmation mark.
     """
-    from cairnmind.storage.sql import clean_row, update_document
+    from cairnmind.storage.sql import clean_row
     with store.transaction() as tx:
-        row = clean_row(tx.query("SELECT FROM records WHERE id=:id", {"id": record_id})[0])
+        row = clean_row(tx.find("records", {"id": record_id})[0])
         row["status"] = "confirmed"
         row["metadata"] = {key: value for key, value in row["metadata"].items() if key != "confirmation"}
-        update_document(tx, "records", {"status": "confirmed", "metadata": row["metadata"]},
-                        "id=:id", {"id": record_id})
-        update_document(tx, "record_revisions", {"snapshot": row}, "id=:id",
-                        {"id": f"{record_id}:{row['version']}"})
+        tx.update_where("records", set_fields={"status": "confirmed", "metadata": row["metadata"]}, where={"id": record_id})
+        tx.update_where("record_revisions", set_fields={"snapshot": row}, where={"id": f"{record_id}:{row['version']}"})
     return row
 
 
