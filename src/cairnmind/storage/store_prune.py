@@ -165,7 +165,15 @@ KEPT_FOR_AN_UNKNOWN_MARK = ("Kept every before-restore-* copy ({names}): whether
                             "that did not finish could not be read ({reason}), and that mark names the copy to go back "
                             "to. Start the database engine, or finish the restore with `cairnmind restore FILE`, and "
                             "run this command again.")
+KEPT_FOR_AN_UNREADABLE_FILE = ("Kept every before-restore-* copy ({names}): whether the store carries the mark of a restore "
+                               "that did not finish could not be read ({reason}), and that mark names the copy to go back "
+                               "to. Check the store file, or finish the restore with `cairnmind restore FILE`, and run "
+                               "this command again.")
 MESSAGES = {
+    KEPT_FOR_AN_UNREADABLE_FILE: ("Zachowano każdą kopię before-restore-* ({names}): nie udało się odczytać, czy magazyn ma "
+                                  "znacznik niedokończonego przywracania ({reason}), a ten znacznik wskazuje kopię, do "
+                                  "której się wraca. Sprawdź plik magazynu albo dokończ przywracanie poleceniem "
+                                  "`cairnmind restore PLIK` i uruchom to polecenie ponownie."),
     KEPT_FOR_A_RESTORE: ("Zachowano: magazyn ma znacznik niedokończonego przywracania, a ten znacznik wskazuje tę kopię "
                          "jako tę, do której się wraca ({names}). Dokończ przywracanie poleceniem `cairnmind restore "
                          "PLIK`, potem uruchom to polecenie ponownie."),

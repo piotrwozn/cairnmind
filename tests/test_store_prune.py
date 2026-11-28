@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from cairnmind.cli import app
-from cairnmind.config import Settings, resolved_backend
+from cairnmind.config import Settings, resolved_backend, sqlite_db_path
 from cairnmind.memory.integrations import _transcript_watermark
 from cairnmind.memory.memory import MemoryManager
 from cairnmind.memory.memory_egress import REMOTE_NOT_ALLOWED, release_held_extractions
@@ -330,6 +330,7 @@ def test_a_copy_that_the_mark_of_an_unfinished_restore_names_is_never_pruned_and
     assert named.exists() and answer["kept_for_an_unfinished_restore"] == [named.name]
     assert named.name in answer["note"] and "did not finish" in answer["note"]
     assert named.name in answer["note_pl"] and "niedokończonego przywracania" in answer["note_pl"]
+    assert "unreadable" not in answer["note"] and "could not be read" not in answer["note"]  # the mark is known, not guessed
     assert not (directory / "before-schema-4-to-5-b.cairnmind.json.gz").exists()  # the other safety copies still go
 
 
@@ -342,6 +343,26 @@ def test_a_mark_that_cannot_be_read_keeps_every_restore_copy(tmp_path, person_te
     assert {"before-restore-a.cairnmind.json.gz", "before-restore-b.cairnmind.json.gz"} <= {
         path.name for path in directory.iterdir()}
     assert "unreadable" in first_answer(result)["note"]
+
+
+def test_a_sqlite_file_that_cannot_be_read_keeps_every_restore_copy_and_asks_for_no_engine(tmp_path, person_terminal):
+    directory = backups_dir(tmp_path)
+    settings = Settings.load(tmp_path / "data")
+    if resolved_backend(settings) != "sqlite":
+        pytest.skip("a SQLite file that cannot be read")
+    Store(tmp_path / "data").backend.close()
+    path = sqlite_db_path(settings)
+    for suffix in ("-wal", "-shm"):  # a page still in the log would hide the damage
+        path.with_name(path.name + suffix).unlink(missing_ok=True)
+    path.write_bytes(b"this is not a database" * 200)
+    result = invoke(tmp_path, "--keep", "0", "--yes")
+    answer = first_answer(result)
+    assert result.exit_code == 0, result.output
+    assert {"before-restore-a.cairnmind.json.gz", "before-restore-b.cairnmind.json.gz"} <= {
+        path.name for path in directory.iterdir()}
+    assert "could not be read" in answer["note"] and "Check the store file" in answer["note"]
+    assert "engine" not in answer["note"] and "silnik" not in answer["note_pl"] and "Sprawdź plik magazynu" in answer["note_pl"]
+    assert not (directory / "before-schema-3-to-4-a.cairnmind.json.gz").exists()  # the others are pruned as before
 
 
 def test_prune_keeps_every_restore_copy_when_no_engine_answers_and_starts_none(tmp_path, monkeypatch, person_terminal):
