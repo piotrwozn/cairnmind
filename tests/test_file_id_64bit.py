@@ -1,10 +1,12 @@
 """64-bit unsigned st_dev/st_ino persistence in real ArcadeDB (#441) and engine lifecycle recovery (#438)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -155,10 +157,15 @@ def test_real_engine_pid_reuse_guard_and_kill_recovery(arcade_test_engine, tmp_p
         # Restore real record, hard-kill the engine, and verify next start_engine recovers cleanly
         pid_file.write_text(json.dumps(record), encoding="utf-8")
         process_control.terminate_pid(real_pid, force=True)
-        if hasattr(os, "waitpid"):
-            import contextlib
+        # Never os.waitpid on Windows: there its argument is a HANDLE of this process, not a process id, so a
+        # number that happens to be a live handle blocks until that object is signalled, and closes it (#487).
+        if sys.platform != "win32":
             with contextlib.suppress(ChildProcessError, OSError):
                 os.waitpid(real_pid, 0)
+        deadline = time.monotonic() + 30
+        while process_identity.alive(real_pid) and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert not process_identity.alive(real_pid)
         assert engine.start_engine(iso)["available"] is True
         engine.stop_engine(iso)
         assert engine.engine_status(iso)["available"] is False
