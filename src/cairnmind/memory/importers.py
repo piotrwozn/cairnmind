@@ -91,11 +91,10 @@ def _valid_text(value: Any, *, limit: int = MAX_TEXT) -> bool:
 def _is_absolute_command(command: str) -> bool:
     if ".." in re.split(r"[\\/]", command):
         return False
-    if command.startswith("/"):
-        return not command.startswith("//")
     if sys.platform == "win32":
+        # A path that starts with one slash is relative to the current drive: not an absolute one (#524).
         return bool(re.match(r"^[A-Za-z]:[\\/]", command))
-    return False
+    return command.startswith("/") and not command.startswith("//")
 
 
 def validate_name(name: Any) -> str:

@@ -35,7 +35,7 @@ def resolve_service_command(settings: Settings, *, executable: str | None = None
     found = shutil.which("cairnmind")
     if found:
         return str(Path(found).resolve()), f'--data-dir "{data_dir}" serve'
-    return sys.executable, f'-m cairnmind.cli --data-dir "{data_dir}" serve'
+    return sys.executable, f'-m cairnmind --data-dir "{data_dir}" serve'
 
 
 def build_task_xml(settings: Settings, *, executable: str | None = None, user_id: str | None = None) -> str:
