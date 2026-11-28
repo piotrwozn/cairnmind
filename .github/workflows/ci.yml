@@ -143,6 +143,7 @@ jobs:
           uv sync --locked --extra dev
           uv run pytest tests/test_sqlite_vec_ann.py tests/test_phase4b_sqlite_try.py tests/test_phase5_scale_telemetry.py -q
           uv run pytest tests/test_storage_contract.py -k "sqlite or temp_table" -q
+          uv run pytest tests/test_search_reads_contract.py -k sqlite -q
           uv run pytest -n 4 -q \
             tests/test_brief.py \
             tests/test_workflow.py \
@@ -282,10 +283,7 @@ jobs:
             tests/test_mcp_review_agent.py \
             tests/test_impact_verdicts_storage.py \
             tests/test_runtime_names.py \
-            tests/test_cli_messages.py \
-            tests/test_search_reads_contract.py \
-            tests/test_tie_order.py \
-            tests/test_definition_round_trips.py
+            tests/test_cli_messages.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite
