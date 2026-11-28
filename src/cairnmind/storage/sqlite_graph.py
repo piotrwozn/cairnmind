@@ -53,7 +53,7 @@ class _SQLiteGraphMixin:
     ) -> list[dict[str, Any]]:
         if not words or not eligible_sources:
             return []
-        fts_query = quote_fts5_query(words)
+        fts_query = quote_fts5_query(words, closing_punctuation=True)
         if not fts_query:
             return []
         from cairnmind.storage.storage_query import sqlite_id_filter_sql
@@ -80,7 +80,7 @@ class _SQLiteGraphMixin:
     ) -> list[dict[str, Any]]:
         if not words or not eligible_records:
             return []
-        fts_query = quote_fts5_query(words)
+        fts_query = quote_fts5_query(words, closing_punctuation=True)
         if not fts_query:
             return []
         from cairnmind.storage.storage_query import sqlite_id_filter_sql
