@@ -100,6 +100,24 @@ def test_a_build_that_is_never_over_ends_the_wait_with_the_old_sentence_once_its
     assert 6 < len(polls) <= 6 + 3 + 1  # the ordinary wait begins anew when the mark goes
 
 
+def test_a_mark_that_comes_back_is_not_said_again(settings, children, monkeypatch, capsys):
+    builder = children(*BUILDER)
+    mark = index_mark.mark_path(settings.data_dir)
+    mark.write_text(f"{builder.pid}\n")
+    polls = waiting_for_a_start(settings, monkeypatch, answers_after=5)
+    real = index_mark.note
+
+    def note(data_dir):  # the build ends at the 4th poll, a second one begins at the 5th; the service answers at the 6th
+        if len(polls) == 3:
+            mark.unlink(missing_ok=True)
+        if len(polls) == 4:
+            mark.write_text(f"{builder.pid}\n")
+        return real(data_dir)
+    monkeypatch.setattr(index_mark, "note", note)
+    assert cli_io._wait_for_start(settings, SimpleNamespace(poll=lambda: None), settings.data_dir / "log", 0) is True
+    assert capsys.readouterr().err.count(index_mark.NOTE_RUNNING.format(pid=builder.pid)) == 1
+
+
 def test_a_stale_mark_is_ignored_and_removed(settings, children, monkeypatch, capsys):
     builder = children(*BUILDER)
     builder.kill()

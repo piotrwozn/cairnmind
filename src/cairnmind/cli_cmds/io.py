@@ -355,7 +355,7 @@ def _wait_for_start(settings: Settings, process, log: Path, started_at: int) -> 
             # LOOKUP_INDEX_WAIT per index (13 x 600 s = 130 min; in practice the first statement that hangs ends it and
             # the mark goes); when its mark is gone the ordinary wait starts anew.
             building = index_mark.note(settings.data_dir)
-            if building and not told:
+            if building and told is False:
                 from cairnmind.store import LOOKUP_INDEX_WAIT, LOOKUP_INDEXES
                 limit, told = START_POLLS + int(LOOKUP_INDEX_WAIT * len(LOOKUP_INDEXES) / 0.2), True
                 typer.echo(f"Cairnmind: {building}", err=True)

@@ -251,6 +251,7 @@ def _symbol_rows(store, retriever, project_id: str, root, roots, kinds: list[dic
     A kind is read without the list of the worktree's sources, in at most SCAN_ROWS rows; their sources are read
     together and the worktree filter is applied here, before the bound, which gives the rows the list gave. A kind
     with more rows than that is read again in the worktree's sources, as the list is then the cheaper way.
+    The bound holds on ArcadeDB (a LIMIT); SQLite reads and parses every symbol node of the project either way.
     """
     backend = getattr(store, "backend", None) or ArcadeBackend(store)
     out, sources, bindings, eligible = [], {}, None, None

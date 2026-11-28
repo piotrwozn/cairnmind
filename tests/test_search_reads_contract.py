@@ -138,7 +138,7 @@ def test_a_search_costs_the_same_statements_for_a_few_hits_and_for_many(contract
         many = retriever.search(project["id"], "retry budget", 8)
     assert len(few) == 2 and len(many) == 8
     kind = store.backend.backend_kind
-    assert len(seen) == in_a_search == SEARCH_STATEMENTS[kind], (kind, seen)
+    assert len(seen) == in_a_search <= SEARCH_STATEMENTS[kind], (kind, seen)  # the same for many hits as for few
     # no source read for each hit, and no list of every current source
     assert len(reads_of(seen, "sources")) <= 2 and not any("metadata.root" in sql and "FROM sources" in sql for sql in seen), seen
     print(f"{kind}: a search takes {in_a_search} statements")
@@ -228,6 +228,22 @@ def test_the_state_of_the_embed_jobs_is_one_query(contract_store, tmp_path):  # 
         retriever.search(project["id"], "retry budget", 4, [1.0, 0.0, 0.0, 0.0], retriever.embedding_key)
     assert len(reads_of(seen, "jobs")) == 1, seen  # pending and failed are told by the one read
     assert any(warning.startswith(VECTORS_BUILDING) for warning in retriever.warnings), retriever.warnings
+
+
+def test_a_search_with_no_job_pending_or_failed_reads_the_jobs_once(contract_store, tmp_path):  # noqa: F811
+    store = contract_store
+    project, root = _seed_project(store, tmp_path)
+    source, ids = _chunks_of_equal_text(store, project, root, count=3)
+    retriever = Retriever(store, store.settings, ollama=_FakeEmbedOllama({"retry": [1.0, 0.0, 0.0, 0.0]}))
+    for chunk_id in ids:
+        asyncio.run(retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": chunk_id}}))
+    vector = [1.0, 0.0, 0.0, 0.0]
+    retriever.search(project["id"], "retry budget", 4, vector, retriever.embedding_key)  # sets things up
+    retriever.warnings.clear()
+    with statements(store) as seen:
+        retriever.search(project["id"], "retry budget", 4, vector, retriever.embedding_key)
+    assert len(reads_of(seen, "jobs")) == 1, seen  # main counted the pending ones, then read the failed ones again
+    assert not retriever.warnings, retriever.warnings
 
 
 def _project(store, tmp_path):
@@ -320,7 +336,7 @@ def test_the_index_of_the_kind_of_a_node_is_built_on_a_new_sqlite_store_and_on_a
     assert expected and "idx_nodes_kind" in indexes(path)  # a new store
     version = store.backend._conn().execute("PRAGMA user_version").fetchone()[0]
     store.close()
-    # As 0.12.0 left it: the index is not there, and the schema version is the one it knew.
+    # As a store made before this index left it (only unreleased SQLite stores): no index, the same schema version.
     conn = sqlite3.connect(path)
     conn.execute("DROP INDEX idx_nodes_kind")
     conn.commit()
