@@ -1,6 +1,6 @@
 """The evidence state is a statement of fact (#9003): healing moves a quote only when that is unambiguous and only
 onto the file as it is on disk; a symbol anchor never overrides the quote; the support judge is told what is not
-quoted; the NLI tier may only add a refusal."""
+quoted."""
 from __future__ import annotations
 
 import asyncio
@@ -9,17 +9,9 @@ import json
 import subprocess
 from pathlib import Path
 
-import pytest
 from conftest import person_proven
 
 from cairnmind.agents.agent import KnowledgeAgent
-from cairnmind.agents.nli_verifier import (
-    NliScores,
-    NliUnavailable,
-    OnnxNliScorer,
-    evaluate_tier1_nli,
-    resolve_nli_model_dir,
-)
 from cairnmind.agents.support import NAMES_SYSTEM, SUPPORT_SYSTEM, support_citations, support_messages
 from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmed_by
@@ -296,23 +288,6 @@ def test_the_judge_is_told_the_neighbouring_lines_are_not_quoted_and_a_planted_l
     assert out["status"] == "partial" and out["diagnostics"]["code"] == "answer_unsupported"
 
 
-# --- the NLI tier ---------------------------------------------------------------------------------------------
-
-def test_a_contradicting_citation_is_never_overridden_by_an_entailing_one():
-    text_a, text_b = "PORT = 8080\n", "PORT = 9000\n"
-    scorer = lambda premise, hypothesis: (  # noqa: E731
-        NliScores(0.95, 0.04, 0.01) if "8080" in premise else NliScores(0.02, 0.03, 0.95))
-    for order in ((text_a, text_b), (text_b, text_a)):
-        cited, evidence = [], {}
-        for number, text in enumerate(order):
-            one, ev = _cited(text.strip(), text, 1)
-            one["id"] = f"s{number}"
-            cited.append(one)
-            evidence[f"s{number}"] = {**one, "content": text}
-        decision = evaluate_tier1_nli("What is PORT?", "8080", cited, evidence=evidence, scorer=scorer)
-        assert decision.decision == "reject" and decision.contradiction >= 0.9
-
-
 class Counting:
     def __init__(self, supported=True):
         self.supported, self.calls = supported, []
@@ -332,62 +307,21 @@ class _Store:
         return []
 
 
-def _gate(tmp_path, ollama, scorer=None, monkeypatch=None):
+def _gate(tmp_path, ollama):
     cited, evidence = _cited("TIMEOUT = 30", "TIMEOUT = 30\n", 1)
     result = {"status": "complete", "answer": "TIMEOUT is 30.", "sources": [cited], "unknowns": [],
               "freshness": {"warnings": []}, "diagnostics": {"code": "ok"}}
     diagnostics = {"model_calls": []}
     agent = KnowledgeAgent(_Store(), Settings(data_dir=tmp_path), ollama=ollama)
-    out = asyncio.run(agent._support_gate("p", "What is TIMEOUT?", result, evidence, 0.0, diagnostics, plain=True,
-                                          verifier="nli", nli_scorer=scorer))
+    out = asyncio.run(agent._support_gate("p", "What is TIMEOUT?", result, evidence, 0.0, diagnostics, plain=True))
     return out, diagnostics
 
 
-def test_an_nli_entailment_releases_nothing_the_judge_and_the_names_check_still_run(tmp_path):
+def test_the_judge_and_the_names_check_both_run_for_a_complete_answer(tmp_path):
     ollama = Counting()
-    out, diagnostics = _gate(tmp_path, ollama, lambda p, h: NliScores(0.99, 0.005, 0.005))
+    out, _ = _gate(tmp_path, ollama)
     assert out["status"] == "complete" and ollama.calls == ["support", "names"]
-    assert "names_check_skipped" not in diagnostics
 
     refusing = Counting(supported=False)
-    out, _ = _gate(tmp_path, refusing, lambda p, h: NliScores(0.99, 0.005, 0.005))
+    out, _ = _gate(tmp_path, refusing)
     assert out["status"] == "partial" and refusing.calls == ["support"]
-
-
-def test_a_missing_nli_model_is_named_as_not_verified_and_the_judge_decides(tmp_path, monkeypatch):
-    monkeypatch.delenv("CAIRNMIND_MODEL_DIR", raising=False)
-    assert resolve_nli_model_dir(tmp_path) is None  # nothing is searched for: a person names the model
-    ollama = Counting()
-    out, diagnostics = _gate(tmp_path, ollama)
-    assert "CAIRNMIND_MODEL_DIR" in diagnostics["nli_unavailable"]
-    assert out["status"] == "complete" and ollama.calls == ["support", "names"]
-    assert "nli" not in diagnostics
-
-
-def test_a_cached_nli_refusal_is_keyed_by_the_model_that_gave_it(tmp_path, monkeypatch):
-    import cairnmind.agents.nli_verifier as nli
-
-    class Model:
-        calls = 0
-
-        def __init__(self, model_id):
-            self.model_id = model_id
-
-        def score(self, premise, hypothesis):
-            Model.calls += 1
-            return NliScores(0.01, 0.01, 0.98)
-
-    for model_id, expected in (("onnx-nli@one", 1), ("onnx-nli@one", 1), ("onnx-nli@two", 2)):
-        monkeypatch.setattr(nli, "load_nli_scorer", lambda data_dir, model_id=model_id: Model(model_id))
-        out, _ = _gate(tmp_path, Counting())
-        assert out["status"] == "partial" and Model.calls == expected
-
-
-def test_the_label_order_of_an_nli_model_is_never_guessed(tmp_path):
-    scorer = OnnxNliScorer.__new__(OnnxNliScorer)
-    scorer.model_dir = tmp_path
-    with pytest.raises(NliUnavailable, match="id2label"):
-        scorer._load_label_map()
-    (tmp_path / "config.json").write_text(json.dumps({"id2label": {"0": "CONTRADICTION", "1": "ENTAILMENT",
-                                                                   "2": "NEUTRAL"}}))
-    assert scorer._load_label_map() == {"contradiction": 0, "entailment": 1, "neutral": 2}

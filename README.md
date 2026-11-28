@@ -63,7 +63,7 @@ cairnmind brief my-app                         # 4. where work stands: your find
 cairnmind ask my-app "When do accounts lock?"  # 5. finds it again; passages of your files that use the question's words are searched too
 ```
 
-In a terminal, commands explain what happened and how to fix blocks in plain language. With `--json` (or in a pipe/script), `stdout` emits pure JSON while hints and warnings go strictly to `stderr` (`NO_COLOR=1` disables ANSI styling). `cairnmind doctor` repeats the installer's check at any time and exits 1 when something required is missing. Optional integrations (Ollama, `tmux`, NLI via `cairnmind[nli]`, and GitHub Copilot via `cairnmind[copilot]`) are covered under [Optional integrations](#optional-integrations).
+In a terminal, commands explain what happened and how to fix blocks in plain language. With `--json` (or in a pipe/script), `stdout` emits pure JSON while hints and warnings go strictly to `stderr` (`NO_COLOR=1` disables ANSI styling). `cairnmind doctor` repeats the installer's check at any time and exits 1 when something required is missing. Optional integrations (Ollama, `tmux` and GitHub Copilot via `cairnmind[copilot]`) are covered under [Optional integrations](#optional-integrations).
 
 - If the installer prints `Add this directory to PATH`, do what that line says and open a new terminal.
 - `my-app` is any name you choose, and `~/src/my-app` stands for a project folder (a Git repo with at least one commit unlocks `impact`, coding sessions and commit history in `brief`). To clone and register a repository in one step, use `cairnmind add --clone owner/repo` (or `cairnmind project add [NAME] [FOLDER] --clone REPO`, or an HTTPS/SSH URL directly).

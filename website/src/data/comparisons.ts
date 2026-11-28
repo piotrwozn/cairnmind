@@ -170,7 +170,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       {
         criterion: 'Hallucination & citation checks',
         alternative: 'Returns nearest-neighbor chunks and relies on the calling LLM not to hallucinate.',
-        cairnmind: 'Deterministic verbatim quote verification + subject check + support check + product-names check + optional NLI cascade.',
+        cairnmind: 'Deterministic verbatim quote verification + subject check + support check + product-names check.',
       },
       {
         criterion: 'Code graph & blast-radius analysis',
