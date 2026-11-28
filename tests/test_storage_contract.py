@@ -187,6 +187,64 @@ def test_contract_fts_chunks_and_records(contract_store: Store, tmp_path: Path):
     assert "backoff" in rec_hits[0]["content"].lower()
 
 
+def _chunk(store: Store, project: dict, root: Path, name: str, text: str, current: bool = True) -> dict:
+    source = store.snapshot(project["id"], f"file://{root / name}", text, "code",
+                            {"root": str(root), "relative_path": name, "path": str(root / name)})
+    with store.transaction() as tx:
+        store.backend.insert_document(tx, "chunks", {
+            "id": str(uuid4()), "project_id": project["id"], "source_id": source["id"], "text": text,
+            "line_start": 1, "line_end": 1, "is_current": current, "metadata": {}})
+    return source
+
+
+def test_contract_words_in_current_chunks_is_one_request_for_the_words_of_this_project_only(
+        contract_store: Store, tmp_path: Path):
+    # #452: the second condition of the rule for names in capitals asks which words the project's sources hold.
+    project, root = _seed_project(contract_store, tmp_path, "words_proj")
+    other, other_root = _seed_project(contract_store, tmp_path, "other_proj")
+    first = _chunk(contract_store, project, root, "a.py", "The internal port, Główny adres and the moon walk")
+    _chunk(contract_store, project, root, "b.py", "stale only: retired_word", current=False)
+    _chunk(contract_store, other, other_root, "c.py", "foreign elsewhereword")
+    contract_store.remember(project["id"], {"kind": "decision", "key": "k", "content": "recordonly memoryword"},
+                            [first["id"]])
+    backend = contract_store.backend
+
+    def asked(words):
+        return backend.words_in_current_chunks(project["id"], words)
+
+    # Any letter case, Polish letters too, a whole word and nothing less; the words come back as given, in order.
+    assert asked(["INTERNAL", "Port", "GŁÓWNY", "ADRES", "walk", "MISSING"]) == [
+        "INTERNAL", "Port", "GŁÓWNY", "ADRES", "walk"]
+    assert asked(["GŁÓWNEGO", "INTERN", "PORTS", "MOONWALK"]) == []  # an inflected form, a part, a plural: other words
+    # Not a stale chunk, not another project, not a record of memory.
+    assert asked(["RETIRED_WORD", "ELSEWHEREWORD", "RECORDONLY", "MEMORYWORD"]) == []
+    assert asked([]) == [] and asked(["  "]) == []
+    # One request for three words, whichever backend.
+    store, seen = backend._store if backend.backend_kind == "arcade" else None, []
+    if store is not None:
+        real = store.query
+        store.query = lambda *args, **kwargs: (seen.append(args[0]), real(*args, **kwargs))[1]
+    else:
+        real_conn = backend._conn
+
+        class Counting:
+            def __init__(self, conn):
+                self.conn = conn
+
+            def execute(self, sql, *args):
+                seen.append(sql)
+                return self.conn.execute(sql, *args)
+
+        backend._conn = lambda: Counting(real_conn())
+    try:
+        assert asked(["INTERNAL", "MISSING", "ADRES"]) == ["INTERNAL", "ADRES"] and len(seen) == 1
+    finally:
+        if store is not None:
+            store.query = real
+        else:
+            del backend._conn
+
+
 def test_contract_vectors_embed_search_and_delete(contract_store: Store, tmp_path: Path):
     project, root = _seed_project(contract_store, tmp_path, "vec_proj")
     src_a = contract_store.snapshot(
