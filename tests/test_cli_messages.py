@@ -51,7 +51,9 @@ def second_installation(tmp_path: Path, first: Store) -> Path:
     """Another installation whose configuration names the first one's database: it reads, never writes."""
     data_dir = tmp_path / "reader"
     data_dir.mkdir(mode=0o700)
-    (data_dir / "config.json").write_text(json.dumps({"arcade_database": first.settings.arcade_database}))
+    config = ({"storage_backend": "sqlite", "db_path": str(first.backend.db_path)} if first.backend.backend_kind == "sqlite"
+              else {"arcade_database": first.settings.arcade_database})
+    (data_dir / "config.json").write_text(json.dumps(config))
     Settings.load(data_dir, create=True)  # its own token, as `cairnmind init` gives it
     return data_dir
 
@@ -173,7 +175,7 @@ def test_retry_jobs_says_what_it_retried(reader, tmp_path, monkeypatch, capsys):
     # On the reader the notice says why, and the store refuses the write: said once, nothing retried.
     code, shown = entry(monkeypatch, capsys, "--data-dir", str(data_dir), "retry-jobs")
     assert code == 1 and shown.out == "" and len(shown.err.strip().splitlines()) == 1, shown.err
-    assert first.query("SELECT state FROM jobs WHERE id=:id", {"id": job["id"]})[0]["state"] == "failed"
+    assert first.find("jobs", {"id": job["id"]}, columns=["state"])[0]["state"] == "failed"
     code, shown = entry(monkeypatch, capsys, "--data-dir", str(first.data_dir), "retry-jobs")
     assert json.loads(shown.out) == {"retried": True, "count": 1, "job_ids": [job["id"]]}
 

@@ -29,6 +29,7 @@ from cairnmind.memory.brief import build_brief
 from cairnmind.memory.evidence import THIRD_PARTY_WRITTEN, evidence_states, orphans_report
 from cairnmind.memory.impact import build_impact
 from cairnmind.memory.sessions import format_packet
+from cairnmind.storage.storage_query import is_in
 
 MARK = {"origin_client": "mcp:tracker", "origin_session_id": "s-1", "origin_history": "archived",
         "origin_evidence": "degraded"}
@@ -329,7 +330,7 @@ def test_records_and_checkpoints_after_a_third_party_result_have_their_own_wordi
     with store.write_origin(external_mark):
         external = store.remember(project["id"], {"kind": "fact", "content": "Said by an external editor"},
                                   [note["id"]])
-    rows = store.query("SELECT FROM records WHERE id IN :ids", {"ids": [third["id"], external["id"]]})
+    rows = store.find("records", is_in("id", [third["id"], external["id"]]))
     states = evidence_states(store, project["id"], rows)
     assert states[third["id"]]["degraded_by"] == "third_party_tool" and "degraded_by" not in states[external["id"]]
     text = orphans_report(store, project, root, rows)["text"]

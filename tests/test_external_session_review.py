@@ -68,7 +68,7 @@ def test_a_plan_step_is_marked_by_what_the_save_stores_not_by_what_it_sends(fixt
     after = fixture.record(task_by_key(plain)["a"]["id"])
     assert "criterion_checks" not in after["metadata"] and marked(fixture, after)
     assert not marked(fixture, task_by_key(plain)["b"])
-    stored = fixture.store.query("SELECT FROM plans WHERE id=:id", {"id": native["plan"]["id"]})[0]
+    stored = fixture.store.find("plans", {"id": native["plan"]["id"]})[0]
     assert stored["origin_evidence"] == "degraded"
 
 
@@ -112,7 +112,7 @@ def test_an_external_plan_save_marks_only_what_it_changes(fixture):
                            {"key": "c", "content": "Step C"}],
                           plan={"id": plan["id"]}, expected_version=plan["version"],
                           task_versions={task["id"]: task["version"] for task in tasks.values()})
-    stored = fixture.store.query("SELECT FROM plans WHERE id=:id", {"id": plan["id"]})[0]
+    stored = fixture.store.find("plans", {"id": plan["id"]})[0]
     assert not set(ORIGIN_METADATA) & set(stored)
     assert all(not set(ORIGIN_METADATA) & set(fixture.record(task["id"])["metadata"]) for task in unchanged["tasks"])
 
@@ -130,7 +130,7 @@ def test_an_external_plan_save_marks_only_what_it_changes(fixture):
     assert without_evidence_time(after_b["metadata"]) == without_evidence_time(before_b["metadata"])
     removed = fixture.record(current["c"]["id"])
     assert removed["status"] == "superseded" and not set(ORIGIN_METADATA) & set(removed["metadata"])
-    stored = fixture.store.query("SELECT FROM plans WHERE id=:id", {"id": plan["id"]})[0]
+    stored = fixture.store.find("plans", {"id": plan["id"]})[0]
     assert stored["origin_evidence"] == "degraded"
 
 
@@ -177,7 +177,7 @@ def test_a_search_hit_from_an_external_source_carries_the_mark(fixture):
     assert external["metadata"]["origin_evidence"] == "degraded"
     assert "origin_evidence" not in (by_uri["manual://native-zephyrquill"].get("metadata") or {})
     # The chunk itself stays unmarked: the mark is read from the source when the hit is made.
-    chunk = fixture.store.query("SELECT FROM chunks WHERE id=:id", {"id": external["id"]})[0]
+    chunk = fixture.store.find("chunks", {"id": external["id"]})[0]
     assert "origin_evidence" not in (chunk.get("metadata") or {})
     agent = KnowledgeAgent(fixture.store, fixture.settings, object(), retriever)
     shown = {hit["source_id"]: hit for hit in agent._hits(hits, fixture.project["id"], {})}
@@ -192,7 +192,7 @@ def test_a_new_goal_that_drops_reported_evidence_marks_the_step(fixture):
     reported = fixture.store.remember(fixture.project["id"], {
         "id": task["id"], "expected_version": task["version"], "expected_plan_version": native["plan"]["version"],
         "metadata": {**task["metadata"], **claims}}, [fixture.note["id"]])
-    current = fixture.store.query("SELECT FROM plans WHERE id=:id", {"id": native["plan"]["id"]})[0]
+    current = fixture.store.find("plans", {"id": native["plan"]["id"]})[0]
     # Same step, new goal: the plan-level context changes, so the store drops the reported claims.
     saved = save_plan(fixture, fixture.session("external"), "goal", [{"key": "a", "content": "Step A"}],
                       plan={"id": current["id"], "goal": "A new goal from the editor"},

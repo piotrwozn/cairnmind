@@ -85,11 +85,11 @@ def test_a_second_session_without_its_own_ack_is_refused_in_one_sentence(fixture
     assert refused.status_code == 409
     first = refused.json()["detail"].split(". ")[0]
     assert first.startswith("resume_required") and len(first) <= 200, first
-    assert not fixture.store.query("SELECT FROM records WHERE content='Before its own ACK'")
+    assert not fixture.store.find("records", {"content": "Before its own ACK"})
     recorder = renew(fixture, recorder)
     confirmed = write(fixture, recorder, "Asking to be confirmed", status="confirmed")
     assert confirmed.status_code == 400
-    assert not fixture.store.query("SELECT FROM records WHERE content='Asking to be confirmed'")
+    assert not fixture.store.find("records", {"content": "Asking to be confirmed"})
 
 
 def test_a_recorders_record_is_held_from_publishing_and_survives_a_backup_and_restore(fixture, tmp_path, monkeypatch):  # noqa: F811
@@ -102,7 +102,7 @@ def test_a_recorders_record_is_held_from_publishing_and_survives_a_backup_and_re
     assert held["records"] == 0 and held["held"]["items"][0]["reason"].endswith("(degraded origin)")
     target = Store(tmp_path / "target")
     target.restore(fixture.store.backup(tmp_path / "round-trip.cairnmind.json.gz"))
-    restored = target.query("SELECT FROM records WHERE id=:id", {"id": saved["id"]})[0]
+    restored = target.find("records", {"id": saved["id"]})[0]
     assert {key: restored["metadata"][key] for key in ORIGIN_METADATA} == {
         "origin_client": "external", "origin_session_id": recorder["session_id"],
         "origin_history": "unarchived", "origin_evidence": "degraded"}

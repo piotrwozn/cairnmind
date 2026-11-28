@@ -130,9 +130,9 @@ def test_two_machine_fresh_and_one_manual_pending_after_the_checks_run(workspace
         ("machine_fresh", "unit"), ("machine_fresh", "lint"), ("manual_pending", None)]
     assert all(row["run_id"] for row in status["criteria"][:2]) and status["criteria"][2]["run_id"] is None
     # Only a run made here by the local runner proves anything: the same rows marked as imported do not.
-    store.command("UPDATE check_runs SET origin='portable_import' WHERE task_id=:task", {"task": task["id"]})
+    store.update_where("check_runs", set_fields={"origin": "portable_import"}, where={"task_id": task["id"]})
     assert [row["status"] for row in criteria_status(store, task, root)] == ["machine_missing", "machine_missing", "manual_pending"]
-    store.command("UPDATE check_runs SET origin='local_runner' WHERE task_id=:task", {"task": task["id"]})
+    store.update_where("check_runs", set_fields={"origin": "local_runner"}, where={"task_id": task["id"]})
     contract = build_contract(store, pid, worktree=str(root))
     assert contract["counts"] == {"machine_fresh": 2, "manual_pending": 1} and contract["additions"] == {}
     assert "2 machine_fresh (proven by a machine run); 1 manual_pending (waits for a manual assessment)" in contract["text"]
@@ -150,7 +150,7 @@ def test_the_contract_shows_a_diff_and_writes_nothing_until_asked(workspace):
     assert "+[checks.unit]" in contract["diff"] and f"+argv = {json.dumps(PASSES)}" in contract["diff"]
     assert "Nothing was run and nothing was written." in contract["text"]
     assert "it runs with your rights when you run the check" in contract["text"]
-    assert not any(run for run in store.query("SELECT FROM check_runs"))
+    assert not any(run for run in store.find("check_runs"))
 
 
 def test_writing_adds_profiles_and_never_changes_one_that_is_declared(workspace):
@@ -212,7 +212,7 @@ def test_the_contract_runs_nothing_and_changes_no_record(workspace):
     plan(store, pid, root)
 
     def everything():
-        return {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.query(f"SELECT FROM {name}"))
+        return {name: sorted(json.dumps(clean_row(row), sort_keys=True, default=str) for row in store.find(name))
                 for name in ("records", "record_revisions", "plans", "plan_revisions", "check_runs", "jobs")}
 
     before = everything()
@@ -323,7 +323,7 @@ def test_a_plan_whose_resave_drops_criteria_links_still_previews_and_snapshots(w
     assert "check_proposals" not in implement["metadata"]
     MemoryManager(store).preview(pid, str(root))
     MemoryManager(store).snapshot(pid, str(root))
-    for row in store.query("SELECT snapshot FROM plan_revisions WHERE plan_id=:id", {"id": saved["id"]}):
+    for row in store.find("plan_revisions", {"plan_id": saved["id"]}, columns=["snapshot"]):
         for stored in row["snapshot"]["tasks"]:
             assert clean_row(stored) == store.record_history(stored["id"])[stored["version"] - 1]
 

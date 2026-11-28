@@ -51,7 +51,7 @@ def test_a_project_registered_inside_the_data_directory_by_an_earlier_version_is
     said = ' '.join(project_removal.sentences(plan))  # the dry run promises no way back that the code refuses
     assert 'cairnmind project add cannot bring old back' in said and 'brings back the same project' not in said
     project_removal.apply(store, plan)
-    assert store.list_projects() == [] and store.query("SELECT FROM projects WHERE id='old'")
+    assert store.list_projects() == [] and store.find("projects", {"id": "old"})
     with pytest.raises(ValueError, match='inside the data directory'):
         store.add_project('old', inside)  # as predicted: the memory can never be attached to this folder again
     with pytest.raises(ValueError) as named:

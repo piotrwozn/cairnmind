@@ -49,7 +49,7 @@ def resolve(store, project, candidate, existing, action, **options):
 
 
 def record(store, identifier):
-    return store.query("SELECT FROM records WHERE id=:id", {"id": identifier})[0]
+    return store.find("records", {"id": identifier})[0]
 
 
 def normalized_export(store):
@@ -88,7 +88,7 @@ def test_the_order_of_evidence_is_not_called_reliable_when_a_time_was_only_obser
 def test_a_real_contradiction_is_resolved_by_superseding_and_every_source_is_kept(workspace):
     store, project, _ = workspace
     candidate, existing = pair(store, project)
-    sources_before = {row["id"] for row in store.query("SELECT id FROM sources WHERE project_id=:p", {"p": project["id"]})}
+    sources_before = {row["id"] for row in store.find("sources", {"project_id": project["id"]}, columns=["id"])}
     result = resolve(store, project, candidate, existing, "supersede", keep=candidate["id"], reason="Policy changed in June")
     kept, replaced = record(store, candidate["id"]), record(store, existing["id"])
     assert result["record"]["id"] == kept["id"] and result["superseded"]["id"] == replaced["id"]
@@ -105,7 +105,7 @@ def test_a_real_contradiction_is_resolved_by_superseding_and_every_source_is_kep
     assert audit["uri"].startswith("review://") and audit["metadata"]["origin"] == "local_user_review"
     assert (note["decision"], note["kept_record_id"], note["reason"]) == ("supersede", candidate["id"], "Policy changed in June")
     assert note["versions"] == {candidate["id"]: 1, existing["id"]: 1} and note["actor"] == "local_user"
-    after = {row["id"] for row in store.query("SELECT id FROM sources WHERE project_id=:p", {"p": project["id"]})}
+    after = {row["id"] for row in store.find("sources", {"project_id": project["id"]}, columns=["id"])}
     assert after == sources_before | {result["audit_source_id"]}
     assert pending(store, project)["items"] == []
     history = store.record_history(existing["id"])
@@ -348,7 +348,7 @@ def test_evidence_times_are_read_from_the_sources_and_audit_notes_are_not_listed
         else Inspector(store).review(project["id"], existing["id"], "dispute", 1, reason="Check again")
     # A value stored by an older version: the time of the review instead of the evidence.
     stale = dict(reviewed["record"]["metadata"], evidence_latest="2026-11-10T00:00:00+00:00", evidence_basis="mixed")
-    store.command("UPDATE records SET metadata=:metadata WHERE id=:id", {"metadata": stale, "id": existing["id"]})
+    store.update_where("records", set_fields={"metadata": stale}, where={"id": existing["id"]})
     item = pending(store, project)["items"][0]
     assert item["existing"]["evidence_latest"].startswith("2026-03-01") and item["existing"]["evidence_basis"] == "stated"
     assert item["existing"]["sources"] == ["transcript://session-ttl/old"] and item["existing"]["sources_total"] == 1

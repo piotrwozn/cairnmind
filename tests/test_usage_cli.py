@@ -158,10 +158,10 @@ def test_codex_records_of_no_known_directory_wait_in_the_inbox_for_every_project
 
 def park(store, name, raw, created):
     """A row of the ingestion inbox as import writes it (ingest.py), with a chosen import time."""
-    store.command(
-        "UPDATE ingestion_inbox SET id=:id,path=:path,source_offset=0,sha256=:id,raw=:raw,client='codex',cwd=null,"
-        "reason='parked',created_at=:created UPSERT WHERE id=:id",
-        {"id": name, "path": f"/tmp/{name}.jsonl", "raw": raw, "created": created.isoformat(timespec="microseconds")})
+    with store.transaction() as tx:
+        tx.upsert_document("ingestion_inbox", {
+            "id": name, "path": f"/tmp/{name}.jsonl", "source_offset": 0, "sha256": name, "raw": raw, "client": "codex",
+            "cwd": None, "reason": "parked", "created_at": created.isoformat(timespec="microseconds")})
 
 
 def test_only_usage_records_of_the_period_in_the_inbox_make_the_report_partial(tmp_path, monkeypatch):
@@ -200,9 +200,9 @@ class RemovingAfterFirstPage:
     def __init__(self, store, table, change):
         self.store, self.table, self.change, self.pages = store, table, change, 0
 
-    def query(self, sql, params=None):
-        rows = self.store.query(sql, params)
-        if f"FROM {self.table}" in sql:
+    def find(self, collection, where=(), **options):
+        rows = self.store.find(collection, where, **options)
+        if collection == self.table:
             self.pages += 1
             if self.pages == 1:
                 self.change()
@@ -221,7 +221,7 @@ def test_a_row_leaving_the_inbox_between_pages_hides_no_later_row(tmp_path, monk
     for number in range(5):
         park(store, f"p{number}", json.dumps({"type": "token_usage_record"}), now - timedelta(minutes=5 - number))
     reader = RemovingAfterFirstPage(store, "ingestion_inbox",
-                                    lambda: store.command("DELETE FROM ingestion_inbox WHERE id='p0'"))
+                                    lambda: store.delete_where("ingestion_inbox", {"id": "p0"}))
     # p0 was read before it left; p1 to p4 stayed the whole time: each is counted once.
     assert waiting_in_inbox(reader, pid, now - timedelta(hours=1)) == 5
 
@@ -233,8 +233,7 @@ def test_a_stored_line_that_stops_being_current_between_pages_hides_no_later_lin
     store = Store(settings.data_dir)
     ids = [store.snapshot(pid, f"transcript://codex/r/{number}", json.dumps({"type": "token_usage_record", "n": number}),
                           "transcript")["id"] for number in range(5)]
-    reader = RemovingAfterFirstPage(store, "sources", lambda: store.command(
-        "UPDATE sources SET is_current=false WHERE id=:id", {"id": ids[0]}))
+    reader = RemovingAfterFirstPage(store, "sources", lambda: store.update_where("sources", set_fields={"is_current": False}, where={"id": ids[0]}))
     lines = list(stored_records(reader, pid, datetime.now(UTC) - timedelta(hours=1)))
     assert sorted(json.loads(line)["n"] for line in lines) == [0, 1, 2, 3, 4]
 

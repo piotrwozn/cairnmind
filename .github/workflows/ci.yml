@@ -189,7 +189,95 @@ jobs:
             tests/test_claude_transcript_compatibility.py \
             tests/test_verification.py \
             tests/test_ask_freshness.py \
-            tests/test_importers.py
+            tests/test_importers.py \
+            tests/test_ack_under_extraction.py \
+            tests/test_act_worktree.py \
+            tests/test_adopt_old_groups.py \
+            tests/test_agent_memory.py \
+            tests/test_answer_log.py \
+            tests/test_api_agent.py \
+            tests/test_api_memory_integration.py \
+            tests/test_api_storage_scope.py \
+            tests/test_backup_without_vectors.py \
+            tests/test_capture_recovery.py \
+            tests/test_case_insensitive_guards.py \
+            tests/test_cli.py \
+            tests/test_confirmed_before_rule_marks.py \
+            tests/test_confirmed_by_person.py \
+            tests/test_confirmed_elsewhere.py \
+            tests/test_confirmed_stays.py \
+            tests/test_conflicts.py \
+            tests/test_definitions.py \
+            tests/test_deterministic_mode.py \
+            tests/test_diagnostic_cli.py \
+            tests/test_embedding_fingerprint.py \
+            tests/test_evaluation.py \
+            tests/test_external_mcp.py \
+            tests/test_external_session.py \
+            tests/test_external_session_review.py \
+            tests/test_external_session_writes.py \
+            tests/test_extraction_grounding.py \
+            tests/test_extraction_safety.py \
+            tests/test_extraction_stats.py \
+            tests/test_idle_requests.py \
+            tests/test_impact.py \
+            tests/test_impact_and_release_need_the_key.py \
+            tests/test_impact_verdicts.py \
+            tests/test_impact_workspace.py \
+            tests/test_inspector.py \
+            tests/test_integrations.py \
+            tests/test_job_diagnostics.py \
+            tests/test_journal.py \
+            tests/test_knowledge.py \
+            tests/test_memory_adversarial.py \
+            tests/test_memory_stabilization.py \
+            tests/test_packet_record_origin.py \
+            tests/test_person_routes.py \
+            tests/test_plan_contract.py \
+            tests/test_plans.py \
+            tests/test_project_folders.py \
+            tests/test_project_forget.py \
+            tests/test_project_in_data_dir.py \
+            tests/test_project_remove.py \
+            tests/test_project_resolution.py \
+            tests/test_published_import_person.py \
+            tests/test_published_memory.py \
+            tests/test_published_memory_main.py \
+            tests/test_published_memory_projects.py \
+            tests/test_published_memory_release.py \
+            tests/test_published_memory_seams.py \
+            tests/test_published_supersession_order.py \
+            tests/test_readme_first_ask.py \
+            tests/test_record_kind_acceptance.py \
+            tests/test_record_replace.py \
+            tests/test_recorder_session.py \
+            tests/test_reextract.py \
+            tests/test_remote_classes.py \
+            tests/test_restore_claims.py \
+            tests/test_resume_mcp_protocol.py \
+            tests/test_resume_transaction_expiry.py \
+            tests/test_scope_drift.py \
+            tests/test_second_look.py \
+            tests/test_secret_mask.py \
+            tests/test_service.py \
+            tests/test_session_lifecycle.py \
+            tests/test_sessions.py \
+            tests/test_shared_names.py \
+            tests/test_short_resume.py \
+            tests/test_stage_agents.py \
+            tests/test_stage_router.py \
+            tests/test_stale_proposed.py \
+            tests/test_store.py \
+            tests/test_store_prune.py \
+            tests/test_trial011_store.py \
+            tests/test_trial011_workspace_retrial.py \
+            tests/test_usage_cli.py \
+            tests/test_verdict_kept.py \
+            tests/test_windows_paths.py \
+            tests/test_workspace_background_inference.py \
+            tests/test_workspace_stage.py \
+            tests/test_runtime_names.py \
+            tests/test_cli_messages.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite

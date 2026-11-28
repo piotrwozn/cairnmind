@@ -19,7 +19,6 @@ from cairnmind.memory.memory_acts import confirm_plan
 from cairnmind.memory.plans import PlanManager
 from cairnmind.storage.restore_claims import BackupClaims
 from cairnmind.storage.restore_staged import RestoreFailed
-from cairnmind.storage.sql import update_document
 from cairnmind.store import Store
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.inspector import Inspector
@@ -63,24 +62,21 @@ class World:
         row = self.row(record_id)
         metadata = {**row["metadata"], "confirmation": mark}
         with self.store.transaction() as tx:
-            update_document(tx, "records", {"status": status, "metadata": metadata}, "id=:id", {"id": record_id})
-            update_document(tx, "record_revisions", {"snapshot": {**row, "status": status, "metadata": metadata}},
-                            "id=:id", {"id": f"{record_id}:{row['version']}"})
+            tx.update_where("records", set_fields={"status": status, "metadata": metadata}, where={"id": record_id})
+            tx.update_where("record_revisions", set_fields={"snapshot": {**row, "status": status, "metadata": metadata}}, where={"id": f"{record_id}:{row['version']}"})
 
     def row(self, record_id):
-        return {key: value for key, value in self.store.query(
-            "SELECT FROM records WHERE id=:id", {"id": record_id})[0].items() if not key.startswith("@")}
+        return {key: value for key, value in self.store.find("records", {"id": record_id})[0].items() if not key.startswith("@")}
 
     def head(self, record_id):
-        return self.store.query("SELECT snapshot FROM record_revisions WHERE id=:id",
-                                {"id": f"{record_id}:{self.row(record_id)['version']}"})[0]["snapshot"]
+        return self.store.find("record_revisions", {"id": f"{record_id}:{self.row(record_id)['version']}"}, columns=["snapshot"])[0]["snapshot"]
 
     def records(self):
         return {row["id"]: {key: row[key] for key in ("status", "version", "content", "key", "source_ids")}
-                for row in self.store.query("SELECT FROM records")}
+                for row in self.store.find("records")}
 
     def project(self):
-        return self.store.query("SELECT FROM projects WHERE id=:id", {"id": self.pid})[0]
+        return self.store.find("projects", {"id": self.pid})[0]
 
     def restore(self, monkeypatch, proof, backup=None):
         monkeypatch.setattr("cairnmind.cli.service_alive", lambda settings: False)

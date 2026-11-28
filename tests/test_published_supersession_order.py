@@ -47,8 +47,7 @@ def supersession(store, pid, old_id, new_id, monkeypatch):
 
 
 def supersedes_edges(store, pid):
-    return {(row["from_id"], row["to_id"]) for row in store.query(
-        "SELECT from_id,to_id FROM edges WHERE project_id=:project AND kind='supersedes'", {"project": pid})}
+    return {(row["from_id"], row["to_id"]) for row in store.find("edges", {"project_id": pid, "kind": "supersedes"}, columns=["from_id", "to_id"])}
 
 
 def statuses(store, pid):

@@ -21,8 +21,7 @@ NOW = datetime.now(UTC)
 
 def aged(store, record, days):
     """Set when the record was last written, as if `days` had passed since (the store always writes now)."""
-    store.command("UPDATE records SET updated_at=:at WHERE id=:id",
-                  {"at": (NOW - timedelta(days=days)).isoformat(), "id": record["id"]})
+    store.update_where("records", set_fields={"updated_at": (NOW - timedelta(days=days)).isoformat()}, where={"id": record["id"]})
     return record
 
 
@@ -85,7 +84,7 @@ def test_an_act_note_is_not_counted_as_a_source(memory):
     store, project, _, _, records = memory
     # A dispute adds its audit note; the record is no longer proposed, but its note is not evidence either way.
     Inspector(store).review(project["id"], records["fact"]["id"], "dispute", 1, reason="Not sure.")
-    row = store.query("SELECT FROM records WHERE id=:id", {"id": records["fact"]["id"]})[0]
+    row = store.find("records", {"id": records["fact"]["id"]})[0]
     assert len(row["source_ids"]) == 2
     counts = proposed._evidence_sources(store, project["id"], [row])
     assert counts == {records["fact"]["id"]: 1}

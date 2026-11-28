@@ -28,7 +28,7 @@ def reviewed(store, project_id, kind, text, key, *, quote=None, cite_guide=False
     source = store.snapshot(project_id, f"note://{key}", text, "note")
     sources, metadata = [source["id"]], {}
     if quote or cite_guide:
-        root = Path(store.query("SELECT root FROM projects WHERE id=:id", {"id": project_id})[0]["root"])
+        root = Path(store.find("projects", {"id": project_id}, columns=["root"])[0]["root"])
         guide = store.snapshot(project_id, str(root / "docs/GUIDE.md"), GUIDE, "document",
                                {"path": str(root / "docs/GUIDE.md"), "root": str(root),
                                 "relative_path": "docs/GUIDE.md", "snapshot": "working_tree"})
@@ -41,7 +41,7 @@ def reviewed(store, project_id, kind, text, key, *, quote=None, cite_guide=False
 
 def every_row(store, project_id):
     """Everything the import could write, to show that a repeat import writes nothing."""
-    return {table: sorted(map(repr, store.query(f"SELECT FROM {table} WHERE project_id=:p", {"p": project_id})))
+    return {table: sorted(map(repr, store.find(table, {"project_id": project_id})))
             for table in ("records", "record_revisions", "sources", "plans", "plan_revisions")}
 
 

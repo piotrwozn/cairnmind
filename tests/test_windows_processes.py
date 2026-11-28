@@ -160,7 +160,9 @@ def test_engine_stop_asks_the_server_to_shut_down_and_forces_only_after_the_wait
 @windows_only
 @pytest.mark.arcade
 def test_a_real_engine_stops_when_asked_and_is_never_ended_by_force(arcade_test_engine, tmp_path, monkeypatch):
-    """The server's own shutdown command closes the engine on Windows: no process is ended by TerminateProcess (#517)."""
+    """The server's own shutdown command closes the engine on Windows: no process is ended by TerminateProcess (#517).
+
+    ArcadeDB only: it stops the real engine process, which a SQLite installation does not have."""
     from cairnmind.config import Settings
     from cairnmind.pal import private_files, process_control
 

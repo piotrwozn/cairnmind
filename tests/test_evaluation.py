@@ -130,7 +130,7 @@ def test_twenty_real_storage_cases_measure_usage_and_leave_user_database_untouch
     serialized = path.read_text()
     assert settings.arcade_password not in serialized
     assert settings.token not in serialized
-    assert not any("cairnmind_eval_" in str(row) for row in store.query("SELECT FROM projects"))
+    assert not any("cairnmind_eval_" in str(row) for row in store.find("projects"))
 
 
 def test_critical_id_error_fails_even_above_ninety_percent(tmp_path):
