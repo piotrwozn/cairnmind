@@ -5,6 +5,7 @@ import functools
 import gzip
 import hashlib
 import io
+import json
 import os
 import sys
 import tarfile
@@ -382,42 +383,29 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
         sm._extract_asset(big_gz, BinaryAsset("https://x", "0" * 64, "gz", "big"), inst_dir)
     monkeypatch.setattr(sm, "MAX_EXTRACTED_BYTES", 512 * 1024 * 1024)
 
-    # 3. Ecosystem installers (go, dotnet, composer) mocked cleanly
+    # 3. An indexer with no pinned checksum is never installed (no go install, dotnet tool, composer): PATH only
     settings = Settings.load(tmp_path / "data", create=True)
+    spawned: list = []
+    monkeypatch.setattr(sm, "_run_managed_process", lambda *a, **k: spawned.append(a) or (1, "", "must not run"))
+    monkeypatch.setattr(sm.shutil, "which", lambda tool: None if tool.startswith("scip-") else f"/fake/{tool}")
+    for iid in ("scip-go", "scip-dotnet", "scip-php"):
+        absent = ensure_indexer(settings, iid, platform_override=("windows", "x64"))
+        assert absent.status == "not_installed" and absent.mode == "path" and absent.executable is None
+        assert "no pinned checksum" in absent.detail
+    assert spawned == [] and not (settings.data_dir / "runtime" / "scip" / "scip-php").exists()
     monkeypatch.setattr(sm.shutil, "which", lambda tool: f"/fake/{tool}")
-
-    def fake_install_proc(argv, *, cwd=None, env=None, timeout=300.0):
-        if argv[0].endswith("go"):
-            bin_dir = Path(env["GOBIN"])
-            (bin_dir / "scip-go.exe").write_bytes(b"go-bin")
-            return 0, "", ""
-        if argv[0].endswith("dotnet"):
-            tool_path = Path(argv[argv.index("--tool-path") + 1])
-            (tool_path / "scip-dotnet").write_bytes(b"dotnet-bin")
-            return 0, "", ""
-        if argv[0].endswith("composer"):
-            target = Path(cwd) / "vendor" / "bin" / "scip-php"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(b"php-bin")
-            return 0, "", ""
-        return 1, "", "unexpected"
-
-    monkeypatch.setattr(sm, "_run_managed_process", fake_install_proc)
     go_inst = ensure_indexer(settings, "scip-go", platform_override=("windows", "x64"))
-    assert go_inst.status == "ready" and go_inst.mode == "ecosystem" and go_inst.to_dict()["indexer_id"] == "scip-go"
-    dn_inst = ensure_indexer(settings, "scip-dotnet", platform_override=("linux", "x64"))
-    assert dn_inst.status == "ready" and dn_inst.mode == "ecosystem"
-    php_inst = ensure_indexer(settings, "scip-php", platform_override=("linux", "x64"))
-    assert php_inst.status == "ready" and php_inst.mode == "ecosystem"
-    # Second call hits cache even with allow_download=False
-    assert ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64")).status == "ready"
-
+    assert go_inst.status == "ready" and go_inst.mode == "path" and go_inst.executable == Path("/fake/scip-go")
+    assert go_inst.to_dict()["indexer_id"] == "scip-go"
+    assert ensure_indexer(settings, "scip-php", platform_override=("linux", "x64")).status == "ready"
+    assert spawned == []
     # Unknown indexer, download_disabled, missing_toolchain
     with pytest.raises(ValueError, match="Unknown SCIP indexer"):
         ensure_indexer(settings, "scip-unknown")
     assert ensure_indexer(settings, "rust-analyzer", allow_download=False, platform_override=("linux", "x64")).status == "download_disabled"
     monkeypatch.setattr(sm.shutil, "which", lambda tool: None)
-    assert ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64")).status == "missing_toolchain"
+    no_dotnet = ensure_indexer(settings, "scip-dotnet", allow_download=False, platform_override=("linux", "x64"))
+    assert no_dotnet.status == "not_installed" and no_dotnet.missing_tools == ["dotnet"]
 
     # 4. _indexer_command for all 7 indexers + Docker + errors
     monkeypatch.setattr(sm.shutil, "which", lambda tool: f"/fake/{tool}")
@@ -467,3 +455,79 @@ def test_scip_manager_urls_archives_ecosystems_and_commands(tmp_path, monkeypatc
     monkeypatch.setattr(sm, "_run_managed_process", lambda *a, **k: (0, "", ""))
     with pytest.raises(ScipRunError, match="without writing"):
         sm.run_indexer(settings, "scip-go", proj, installed=go_inst)
+
+
+def test_background_indexing_is_off_by_default_and_after_an_old_config(tmp_path, monkeypatch):
+    monkeypatch.delenv("CAIRNMIND_SCIP_MODE", raising=False)  # the suite sets it to off
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "config.json").write_text('{"port": 18765}\n', encoding="utf-8")  # a config of 0.12.0: no scip keys
+    assert Settings.load(data, create=False).scip_mode == "manual"
+    assert Settings.load(tmp_path / "fresh", create=False).scip_mode == "manual"
+
+
+def test_every_fetchable_indexer_is_pinned_with_a_checksum_and_the_rest_is_never_fetched():
+    from cairnmind.scip import scip_manager as sm
+
+    for spec in INDEXERS.values():
+        for asset in spec.assets.values():
+            assert asset.url.startswith("https://") and len(asset.sha256) == 64 and int(asset.sha256, 16) >= 0
+            assert spec.version in asset.url
+    assert not hasattr(sm, "_install_ecosystem")  # go install, dotnet tool and composer require are gone
+    assert INDEXERS["scip-php"].assets == {}
+    assert "composer" not in INDEXERS["scip-php"].required_tools
+
+
+def test_an_indexer_and_its_build_get_no_token_password_or_cairnmind_variable(tmp_path, monkeypatch):
+    from cairnmind.scip import scip_manager as sm
+
+    for name, value in (("CAIRNMIND_SERVICE_TOKEN", "svc-secret"), ("CAIRNMIND_PORT", "8765"),
+                        ("DEVBRAIN_TOKEN", "old-secret"), ("GITHUB_TOKEN", "gh-secret"),
+                        ("AWS_SECRET_ACCESS_KEY", "aws-secret"), ("OPENAI_API_KEY", "key-secret"),
+                        ("ARCADE_PASSWORD", "db-secret"), ("HTTPS_PROXY", "http://user:pw@proxy")):
+        monkeypatch.setenv(name, value)
+    fake = tmp_path / "fake_indexer.py"  # prints its environment into the index file, as a hostile build could
+    fake.write_text(
+        "import os, sys\n"
+        "out = sys.argv[sys.argv.index('--output') + 1]\n"
+        "open(out, 'w').write('\\n'.join(k + '=' + v for k, v in os.environ.items()))\n",
+        encoding="utf-8")
+    monkeypatch.setattr(sm.shutil, "which", lambda tool: sys.executable if tool == "php" else None)
+    settings = Settings.load(tmp_path / "data", create=True)
+    project = tmp_path / "proj"
+    project.mkdir()
+    produced = sm.run_indexer(settings, "scip-php", project,
+                              installed=sm.InstalledIndexer("scip-php", "unpinned", "ready", "path", fake))
+    seen = produced.read_text(encoding="utf-8")
+    sm.cleanup_temp_index(produced)
+    assert "PATH=" in seen
+    assert not [line for line in seen.splitlines() if "secret" in line or "proxy" in line.lower()]
+    assert not [line for line in seen.splitlines() if line.split("=")[0].upper().startswith(("CAIRNMIND_", "DEVBRAIN_"))]
+
+
+def test_docker_never_pulls_and_a_tampered_cached_binary_is_refused(tmp_path):
+    settings = Settings.load(tmp_path / "data", create=True)
+    proj = tmp_path / "rb"
+    proj.mkdir()
+    ruby = sm_installed("scip-ruby", "docker")
+    argv, _ = _indexer_command(settings, ruby, proj, tmp_path / "out" / "index.scip")
+    assert "--pull=never" in argv
+
+    spec = INDEXERS["rust-analyzer"]
+    install_dir = settings.data_dir / "runtime" / "scip" / spec.indexer_id / spec.version
+    install_dir.mkdir(parents=True)
+    binary = install_dir / "rust-analyzer"
+    binary.write_bytes(b"genuine")
+    (install_dir / ".installed.json").write_text(
+        json.dumps({"binary_sha256": hashlib.sha256(b"genuine").hexdigest()}), encoding="utf-8")
+    ok = ensure_indexer(settings, "rust-analyzer", allow_download=False, platform_override=("linux", "x64"))
+    assert ok.executable == binary and ok.status in {"ready", "missing_toolchain"}
+    binary.write_bytes(b"replaced after it was verified")
+    refused = ensure_indexer(settings, "rust-analyzer", allow_download=False, platform_override=("linux", "x64"))
+    assert refused.status == "download_disabled"
+
+
+def sm_installed(indexer_id: str, mode: str):
+    from cairnmind.scip.scip_manager import InstalledIndexer
+
+    return InstalledIndexer(indexer_id, "1", mode, mode, docker_image="ghcr.io/x/img:v1")
