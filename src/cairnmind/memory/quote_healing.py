@@ -42,6 +42,7 @@ from cairnmind.memory.quote_healing_apply import (
 )
 from cairnmind.memory.quote_healing_apply import (
     heal_snapshot_package_impl,
+    hold_moves_the_index_lacks,
 )
 from cairnmind.memory.quote_healing_git import (
     _AST_SCOPE_KINDS as _AST_SCOPE_KINDS,
@@ -286,6 +287,7 @@ def heal_project_quotes(
         nested=nested,
     )
     if dry_run:
+        hold_moves_the_index_lacks(plan)
         return {"project_id": pid, "worktree": str(root), "dry_run": True, **plan.preview()}
 
     # Validate explicit expected_versions even when no actions remain (strict CAS check).

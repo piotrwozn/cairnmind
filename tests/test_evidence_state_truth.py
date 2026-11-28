@@ -139,6 +139,51 @@ def test_a_move_by_the_diff_still_heals_onto_a_source_with_chunks(tmp_path):
     assert store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": source["id"]})
 
 
+def test_an_edited_working_tree_does_not_re_point_a_confirmed_record_to_an_identical_line(tmp_path):
+    root = _repo(tmp_path / "repo", {"settings.toml": CONFIG_V1})
+    store = Store(tmp_path / "db")
+    pid = store.add_project("demo", root)["id"]
+    record = _record(store, pid, root, "settings.toml", "max_connections = 100")
+    with person_proven():
+        Inspector(store).review(pid, record["id"], "confirm", record["version"])
+    _write(root, {"settings.toml": "[staging]\nmax_connections = 100\n"})  # uncommitted: no git hunks say where lines went
+
+    result = heal_project_quotes(store, pid)
+
+    assert result["healed"] == [] and result["stale_ref"][0]["strategy"] == "unique_copy_elsewhere"
+    assert _state(store, pid, record["id"])["evidence_state"] != "anchored"
+
+
+def test_a_quote_inside_a_longer_edited_line_is_not_a_copy(tmp_path):
+    root = _repo(tmp_path / "repo", {"limits.py": LIMITS})
+    store = Store(tmp_path / "db")
+    pid = store.add_project("demo", root)["id"]
+    record = _record(store, pid, root, "limits.py", "max_refund = 500")
+    _commit(root, {"limits.py": LIMITS.replace("= 500", "= 5000")})
+
+    result = heal_project_quotes(store, pid)
+
+    assert result["healed"] == []
+    state = _state(store, pid, record["id"])
+    assert state["evidence_state"] != "anchored" and state["quote_survives"] is not True
+
+
+def test_an_index_that_leaves_a_file_out_is_not_overridden_by_healing(tmp_path):
+    root = _repo(tmp_path / "repo", {"keep.py": "x = 1\n", "private.md": "intro\nplan: launch on friday\n"})
+    store = Store(tmp_path / "db")
+    pid = store.add_project("demo", root)["id"]
+    _record(store, pid, root, "private.md", "plan: launch on friday")
+    _write(root, {".gitignore": "private.md\n", "private.md": "first\nintro\nplan: launch on friday\n"})
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "ignore and move")
+    index_project(store, pid)  # the index now leaves private.md out
+    for dry_run in (True, False):
+        result = heal_project_quotes(store, pid, dry_run=dry_run)
+        assert result["healed"] == [] and result["stale_ref"][0]["strategy"] == "store_differs_from_disk"
+    assert not store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
+                           {"p": pid, "u": str((root / "private.md").resolve())})
+
+
 # --- symbol anchors -------------------------------------------------------------------------------------------
 
 CHARGE_V1 = ("def charge(amount):\n"
@@ -170,6 +215,23 @@ LIMITS = ("def limits():\n"
           "\n"
           "def helper():\n"
           "    return 1\n")
+
+
+def test_a_comment_extended_by_one_character_reads_changed_and_a_quote_less_symbol_lifts_nothing(tmp_path):
+    comment = "def limits():\n    # refunds are capped at 5\n    return 1\n"
+    root = _repo(tmp_path / "repo", {"c.py": comment, "limits.py": LIMITS})
+    store = Store(tmp_path / "db")
+    pid = store.add_project("demo", root)["id"]
+    record = _record(store, pid, root, "c.py", "# refunds are capped at 5")
+    bare = store.remember(pid, {"kind": "fact", "content": "The maximum refund is 500.", "metadata": {"symbol": "helper"}},
+                          [store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
+                                       {"p": pid, "u": str((root / "limits.py").resolve())})[0]["id"]])
+    _commit(root, {"c.py": comment.replace("at 5", "at 50"), "limits.py": LIMITS.replace("500", "50")})
+    index_project(store, pid)
+
+    changed = _state(store, pid, record["id"])
+    assert changed["symbol_state"] == "unchanged" and changed["evidence_state"] == "evidence_replaced"
+    assert _state(store, pid, bare["id"])["evidence_state"] == "evidence_replaced"
 
 
 def test_a_symbol_named_in_metadata_must_contain_the_quote(tmp_path):

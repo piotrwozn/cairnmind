@@ -223,6 +223,7 @@ def _plan_records_healing(
             old_commit_sha=old_commit,
             new_commit_sha=target_sha,
             diff_hunks=hunks,
+            trust_alignment=hunks is not None,
         )
         if outcome.status == "unchanged":
             unchanged.append(record["id"])
@@ -345,26 +346,73 @@ def _build_quote_ref(
     return quote_ref
 
 
+def _file_source(db, project_id: str, root: Path, action: PlannedHealAction, walked: dict) -> tuple[dict | None, bool]:
+    """(the store's current source of a healed quote location, whether the quote may move onto the file). It may when
+    that source is the file as it is on disk, or when the store has none and the index would read the file: what a
+    person excluded (`.gitignore`, `.cairnmindignore`, secret names) is never read by healing either."""
+    if action.new_file_content is None or action.outcome.new_path is None:
+        raise ValueError("Healed file source requires new_file_content and new_path")
+    path = (root / action.outcome.new_path).resolve()
+    existing = db_find_one(db, "sources", {"current_key": json_text([project_id, str(path)]), "is_current": True})
+    if existing:
+        return existing, existing.get("sha256") == hashlib.sha256(action.new_file_content.encode("utf-8")).hexdigest()
+    return None, _indexed(root, path, walked)
+
+
+def _indexed(root: Path, path: Path, walked: dict) -> bool:
+    """Whether indexing reads the file (`walked` caches the walk of `root`)."""
+    from cairnmind.scip.ingest_walk import _files
+
+    if root not in walked:
+        walked[root] = {item.resolve() for item in _files(root)}
+    return path in walked[root]
+
+
+def _store_differs(outcome: HealOutcome) -> HealOutcome:
+    """The outcome of a move onto a file the index does not hold as it is on disk: no move, a person decides."""
+    return replace(
+        outcome, status="stale_ref", ref_status="stale_ref", stale_ref=True,
+        validation_status="needs_person", requires_intervention=True,
+        new_line_start=None, new_line_end=None,
+        candidate_lines=((outcome.new_line_start, outcome.new_line_end),),
+        strategy="store_differs_from_disk",
+        reason="The index holds no current version of the file as it is on disk (it is left out of the index, "
+               "or the index is behind); index the project and heal again.",
+    )
+
+
+def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
+    """A preview says what the real run will do: the real run indexes first, so a move onto a file the index
+    leaves out is shown as the stale reference it will become."""
+    walked: dict = {}
+    plan.actions = [
+        replace(action, outcome=_store_differs(action.outcome))
+        if action.outcome.status == "healed" and action.outcome.new_path is not None
+        and not _indexed(plan.root, (plan.root / action.outcome.new_path).resolve(), walked)
+        else action
+        for action in plan.actions
+    ]
+
+
 def _ensure_healed_file_source(
-    store, tx, project_id: str, root: Path, action: PlannedHealAction, budget: list[int]
+    store, tx, project_id: str, root: Path, action: PlannedHealAction, budget: list[int], walked: dict
 ) -> dict[str, Any] | None:
-    """The current file source of a healed quote location, reused or, for a file the store has not read, created
-    with its chunks inside `tx`. None when the store holds another version of the file: healing never replaces a
-    source (indexing does, with its graph and chunks) and never leaves one without chunks."""
+    """The current file source of a healed quote location, reused or, for a file the index would read but has not,
+    created with its chunks inside `tx`. None when no quote may move onto the file (see `_file_source`): healing
+    never replaces a source (indexing does, with its graph and chunks) and never leaves one without chunks."""
     from cairnmind.scip.ingest_walk import _chunks, _identifier
     from cairnmind.scip.parsing import analyze_code, parser_identity
     from cairnmind.storage.storage_query import db_insert_document
 
-    if action.new_file_content is None or action.outcome.new_path is None:
-        raise ValueError("Healed file source requires new_file_content and new_path")
+    existing, allowed = _file_source(tx, project_id, root, action, walked)
+    if not allowed:
+        return None
+    if existing:
+        return existing
     abs_path = (root / action.outcome.new_path).resolve()
     uri = str(abs_path)
     content = action.new_file_content
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    current_key = json_text([project_id, uri])
-    existing = db_find_one(tx, "sources", {"current_key": current_key, "is_current": True})
-    if existing:
-        return existing if existing.get("sha256") == digest else None
     pieces = list(_chunks(content, uri))
     if len(pieces) > budget[0]:
         return None  # too much for the one transaction that also writes the records: indexing reads the file
@@ -430,7 +478,7 @@ def apply_healing_plan(
         "healed": [], "stale_ref": [], "validation_failed": [], "ambiguous_context": [],
     }
     audit_entries: list[dict[str, Any]] = []
-    chunk_budget = [MAX_HEALED_FILE_CHUNKS]
+    chunk_budget, walked = [MAX_HEALED_FILE_CHUNKS], {}
 
     for action in plan.actions:
         outcome = action.outcome
@@ -453,17 +501,9 @@ def apply_healing_plan(
         new_source_id: str | None = None
         sources = list(dict.fromkeys(old.get("source_ids") or []))
         if outcome.status == "healed" and action.new_file_content is not None and outcome.new_path is not None:
-            new_source = _ensure_healed_file_source(store, tx, project_id, plan.root, action, chunk_budget)
+            new_source = _ensure_healed_file_source(store, tx, project_id, plan.root, action, chunk_budget, walked)
             if new_source is None:
-                # The store holds another version of the file than the one on disk: no move, a person decides.
-                outcome = replace(
-                    outcome, status="stale_ref", ref_status="stale_ref", stale_ref=True,
-                    validation_status="checksum_mismatch", requires_intervention=True,
-                    new_line_start=None, new_line_end=None,
-                    candidate_lines=((outcome.new_line_start, outcome.new_line_end),),
-                    strategy="store_differs_from_disk",
-                    reason="The indexed version of the file is not the one on disk; index the project and heal again.",
-                )
+                outcome = _store_differs(outcome)
             else:
                 new_source_id = new_source["id"]
                 if new_source_id not in sources:

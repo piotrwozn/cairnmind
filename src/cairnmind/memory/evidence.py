@@ -356,11 +356,14 @@ def evidence_states(store, project_id, records, *, quotes=True):
             return None
         if squash is None:
             return any(quote in body(replacement) for replacement in verified)
-        return any(squash(quote) in squash(body(replacement)) for replacement in verified)
+        wanted = squash(quote)
+        return any(any(run == wanted for run in _runs(squash(body(replacement)), len(wanted)))
+                   for replacement in verified)
 
     def formatting(text):
-        # What a formatter changes: whitespace and the quote character. A reworded comment is not that.
-        return " ".join(text.replace('"', "'").split())
+        # What a formatter changes: whitespace and the quote character, line by line. A reworded or extended
+        # comment is not that.
+        return [" ".join(line.replace('"', "'").split()) for line in text.split("\n") if line.strip()]
 
     result = {}
     for record in records:
@@ -405,8 +408,10 @@ def evidence_states(store, project_id, records, *, quotes=True):
             if sym_state == "unchanged" and com_state != "tag_removed":
                 # Extra evidence, never an override: a quote whose words are no longer in the file (the hash does
                 # not see a reworded comment) stands as gone; only a formatting change leaves it anchored.
-                if (state == "anchored" or quote is None
-                        or (state == "evidence_replaced" and survival(quote, replaced, formatting))):
+                # Without a quote nothing says the symbol is what the record rests on, so it never lifts a record
+                # whose cited sources are replaced or gone.
+                if state == "anchored" or (state == "evidence_replaced" and quote is not None
+                                           and survival(quote, replaced, formatting)):
                     state = "anchored"
             elif sym_state == "symbol_changed":
                 state = "evidence_replaced"
@@ -440,6 +445,10 @@ def evidence_states(store, project_id, records, *, quotes=True):
             # Only for this cause, so every other result stays exactly what it was.
             result[record["id"]]["degraded_by"] = "third_party_tool"
     return result
+
+
+def _runs(lines, size):
+    return (lines[start:start + size] for start in range(len(lines) - size + 1))
 
 
 def _published_file(metadata):
@@ -540,7 +549,7 @@ def orphans_report(store, project, root, records):
         lines += ["", f"Orphaned: no supporting source has a current version ({len(groups['orphaned'])})"]
         lines += [entry(row) + symbol_note(row) for row in groups["orphaned"]]
     for heal_state, heading in (
-        ("stale_ref", "Stale quote references: quoted content changed and checksum failed"),
+        ("stale_ref", "Stale quote references: the quoted text changed or no longer stands where it was; a person decides"),
         ("validation_failed", "Quote validation failed: partial line modification rejected; intervention required"),
         ("ambiguous_context", "Ambiguous quote context: multiple identical blocks found without unique context"),
     ):

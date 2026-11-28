@@ -28,8 +28,8 @@ EVIDENCE_LABELS = {
     ("degraded", None): "written by an external client's session, or resting only on one or on a third-party tool result; never verified",
 }
 QUOTE_HEALING_LABELS = {
-    ("stale_ref", False): "stale quote reference: the quoted content changed (SHA-256 mismatch)",
-    ("stale_ref", None): "stale quote reference: the quoted content changed (SHA-256 mismatch)",
+    ("stale_ref", False): "stale quote reference: the quoted content changed or moved; a person decides",
+    ("stale_ref", None): "stale quote reference: the quoted content changed or moved; a person decides",
     ("validation_failed", False): "quote validation failed: partial line modification rejected; intervention required",
     ("validation_failed", None): "quote validation failed: partial line modification rejected; intervention required",
     ("ambiguous_context", True): "ambiguous quote context: multiple identical blocks found without unique context",
