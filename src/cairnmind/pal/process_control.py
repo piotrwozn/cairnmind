@@ -84,6 +84,8 @@ if sys.platform == "win32":
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _kernel32.TerminateProcess.restype = wintypes.BOOL
+    _kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _kernel32.CloseHandle.restype = wintypes.BOOL
 
@@ -128,7 +130,7 @@ def terminate_pid(pid: int, *, force: bool = False) -> None:
         return
     if sys.platform != "win32":
         raise OSError("Win32 process termination is only available on Windows")
-    handle = _kernel32.OpenProcess(_PROCESS_TERMINATE, False, pid)
+    handle = _kernel32.OpenProcess(_PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         err = ctypes.get_last_error()
         if err == 87:  # ERROR_INVALID_PARAMETER: no such PID
@@ -137,9 +139,10 @@ def terminate_pid(pid: int, *, force: bool = False) -> None:
     try:
         if not _kernel32.TerminateProcess(handle, 1):
             err = ctypes.get_last_error()
-            if err == 5:  # ERROR_ACCESS_DENIED can happen when process already exited
-                from cairnmind.pal import process_identity
-                if not process_identity.alive(pid):
+            if err == 5:  # ERROR_ACCESS_DENIED: also the answer for a process that is already ending
+                code = wintypes.DWORD(0)
+                # The exit code is set as soon as the process is told to end (alive() waits for the end itself).
+                if _kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
                     raise ProcessLookupError(pid)
             raise ctypes.WinError(err)
     finally:

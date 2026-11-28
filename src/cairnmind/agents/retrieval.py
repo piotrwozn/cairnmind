@@ -609,7 +609,7 @@ class Retriever:
                         is_in("id", eligible_records),
                         is_in("key", words),
                     ],
-                    order_by=[asc("id")],  # a tie is decided by the id, also at the cut (#424)
+                    order_by=[asc("id")],  # keys of one question: by random id, as vectors (#428)
                     limit=limit,
                 )
                 if eligible_records and words

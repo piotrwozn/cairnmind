@@ -49,9 +49,10 @@ class _ArcadeGraphMixin:
         eligible_sources: list[str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        """The best ``limit`` current chunks, a tie decided by the order they were stored in (#424), of
+        """The best ``limit`` current chunks, a tie decided by the engine's record order (``@rid``, #424), of
         ``eligible_sources``; ``None`` reads the ranking of the whole project (the caller keeps the chunks whose
-        source it accepts). The record id (``@rid``) grows with every insert into the type's one bucket."""
+        source it accepts). That order is stable for a store and is the order of storing until a deletion frees a
+        slot in the type's one bucket, which a later insert reuses."""
         if not words or (eligible_sources is not None and not eligible_sources):
             return []
         expression = " OR ".join(words)

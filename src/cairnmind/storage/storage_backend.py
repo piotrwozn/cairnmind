@@ -276,7 +276,7 @@ class StorageBackend(Protocol):
         eligible_sources: list[str] | None,
         limit: int,
     ) -> list[ChunkRecord]:
-        """The best ``limit`` current chunks of the project, equal scores in the order stored, of ``eligible_sources``; ``None``
+        """The best ``limit`` current chunks of the project, equal scores in the engine's record order (stable for a store; the order of storing until ArcadeDB reuses a deleted slot), of ``eligible_sources``; ``None``
         is no filter on the source (the caller keeps the chunks whose source it accepts, in one read of the sources)."""
         ...
 

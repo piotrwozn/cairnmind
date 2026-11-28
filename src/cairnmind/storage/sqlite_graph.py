@@ -50,9 +50,9 @@ class _SQLiteGraphMixin:
         eligible_sources: list[str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        """The best ``limit`` current chunks, a tie decided by the order they were stored in (#424), of
+        """The best ``limit`` current chunks, a tie decided by the engine's record order (``rowid``, #424), of
         ``eligible_sources``; ``None`` reads the ranking of the whole project (the caller keeps the chunks whose
-        source it accepts). The rowid grows with every insert."""
+        source it accepts). The rowid grows with every insert, so here it is the order of storing."""
         if not words or (eligible_sources is not None and not eligible_sources):
             return []
         fts_query = quote_fts5_query(words)
