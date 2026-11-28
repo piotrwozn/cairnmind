@@ -99,8 +99,9 @@ exclude_lines = [
 # Measured on 28 November 2026 at the head of pull request 484 with the earlier report settings (which left out
 # `__main__` blocks and `pragma: no cover` lines): 92.8 % of lines, 85.2 % of branches (not the 95 % the changelog of
 # #463 claimed). The settings above also count those lines; on the same data that is about 85.0 % of branches in
-# CI, so the branch floor sits at 84.5 until the merged tree has been measured with them. Raise a floor to the
-# measure then; lower it never, only with a reason in the pull request.
+# CI. With them CI measured 93.1 % of lines and 85.7 % of branches before the merge of 0.13.0; the floors stay
+# about a point below that, as room for run-to-run variance, until a run of main confirms the figures. Raise a
+# floor to the measure then; lower it never, only with a reason in the pull request.
 [tool.cairnmind.coverage_floor]
 lines = 92.0
 branches = 84.5
