@@ -17,11 +17,12 @@ from cairnmind.storage import arcade
 
 @pytest.fixture
 def requests_made(monkeypatch):
-    """The SQL of every database request made while the test runs."""
+    """The SQL of every database request made while the test runs, without the backticks the storage layer puts
+    around some names (`FROM jobs` is the same read written either way)."""
     seen, request = [], arcade.ArcadeClient._request
 
     def counted(client, method, path, **kwargs):
-        seen.append(str((kwargs.get("json") or {}).get("command", path)))
+        seen.append(str((kwargs.get("json") or {}).get("command", path)).replace("`", ""))
         return request(client, method, path, **kwargs)
     monkeypatch.setattr(arcade.ArcadeClient, "_request", counted)
     return seen
