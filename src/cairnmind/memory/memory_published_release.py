@@ -29,6 +29,7 @@ from cairnmind.memory.memory_published_secrets import (
     release_problem,
     scan_text,
 )
+from cairnmind.pal.private_files import is_link
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import all_of, any_of, db_find, eq
 
@@ -60,7 +61,7 @@ def registered_secrets(settings, environ=None):
 
 
 def _read_config(path):
-    if path.is_symlink():
+    if is_link(path):
         raise SecretRulesError(f"{path.name} must not be a symbolic link")
     if not path.is_file():
         return None

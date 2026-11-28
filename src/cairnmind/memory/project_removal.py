@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from cairnmind.cli_cmds.first_start import UNKNOWN_PROJECT_NEXT
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, insert_document, utc_now
 from cairnmind.storage.storage_query import (
@@ -370,7 +371,7 @@ def _folder_files(root: str) -> list[str]:
     found = []
     for relative in INSTALLED_FILES:
         path = Path(root) / relative
-        if path.is_symlink() or not path.is_file():
+        if is_link(path) or not path.is_file():
             continue
         try:
             with path.open("rb") as handle:

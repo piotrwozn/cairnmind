@@ -25,8 +25,8 @@ from cairnmind.agents.agent_journal import AgentJournal, JournalError
 from cairnmind.agents.agent_write_guard import ChangeLedger, change_of, change_preview, configures_execution
 from cairnmind.config import ENV_PREFIXES
 from cairnmind.pal.path_spelling import entry_identity, identity, is_alias
-from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_reparse_point, open_no_follow
-from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs
+from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_link, is_reparse_point, open_no_follow
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.pal.process_identity import group_running, recorded
 from cairnmind.pal.process_identity import start as process_start
 
@@ -111,6 +111,10 @@ def _bounded_int(value, default, minimum, maximum):
     return value
 
 
+_NOT_A_WINDOWS_NAME = re.compile(
+    r"[\\:<>\"|?*\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])(?:\.|$)", re.I)
+
+
 def _windows_reading(parts):
     """The casefolded parts as a Windows file system would read them, for the protected-name comparison only.
 
@@ -145,6 +149,10 @@ def _parts(value, *, allow_root=False):
         folded[index:index + 2] in _MEMORY_PAIRS for index in range(len(folded))
     ):
         raise ToolError("protected_path", "Git internals and managed memory must use their dedicated interfaces")
+    if IS_WINDOWS and any(_NOT_A_WINDOWS_NAME.search(part) for part in parts):
+        # Windows reads a backslash as a separator, a colon as a drive or stream, a UNC or device prefix as a
+        # route out, a trailing dot or space as nothing, and CON or NUL as a device: none is a name in the tree.
+        raise ToolError("outside_worktree", "Path must stay inside the selected worktree")
     return parts
 
 
@@ -217,7 +225,7 @@ class ToolExecutor:
                  approve=None, command_timeout_seconds=120):
         self.settings = settings
         supplied = Path(worktree).expanduser()
-        if supplied.is_symlink():
+        if is_link(supplied):
             raise ToolError("outside_worktree", "The selected worktree cannot be a symlink")
         self.worktree = supplied.resolve()
         if not self.worktree.is_dir():
@@ -301,7 +309,7 @@ class ToolExecutor:
                 if leaf is not None:
                     self._spelled(current, leaf)
                     self._not_protected(current, entry_identity(leaf, current), in_memory)
-                if not current.resolve().is_relative_to(self.worktree):
+                if not (current if leaf is None else current / leaf).resolve().is_relative_to(self.worktree):
                     raise ToolError("outside_worktree", "Path escaped the selected worktree")
                 yield current
                 return
@@ -807,7 +815,7 @@ class ToolExecutor:
                 spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                     *shell_argv, cwd=cwd, env=environment,
                     stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    **group_popen_kwargs()))
+                    **job_popen_kwargs()))
             elif isinstance(directory, Path):
                 spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                     "/bin/bash", "--noprofile", "--norc", "-c", command,
@@ -833,8 +841,12 @@ class ToolExecutor:
                 process = spawn.result()
                 if IS_WINDOWS:
                     job = ProcessJob()
-                    job.attach(process.pid)
-                    self._jobs[process.pid] = job
+                    try:
+                        job.adopt(process.pid)  # an unheld process is ended there; the cancellation still propagates
+                    except OSError:
+                        job.close()
+                    else:
+                        self._jobs[process.pid] = job
                 stop = asyncio.ensure_future(self._terminate(process, process_start(process.pid)))
                 await _settle(stop)
                 if IS_WINDOWS:
@@ -849,7 +861,7 @@ class ToolExecutor:
         birth = process_start(process.pid)
         if IS_WINDOWS:
             job = ProcessJob()
-            job.attach(process.pid)
+            job.adopt(process.pid)
             self._jobs[process.pid] = job
         self._running[process.pid] = (process, birth)
         counts, buffers = [0, 0], [bytearray(), bytearray()]

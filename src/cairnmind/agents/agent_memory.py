@@ -19,6 +19,7 @@ import httpx
 
 from cairnmind.config import tls_verify
 from cairnmind.memory.memory_egress import ordered
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, json_text
 from cairnmind.storage.storage_query import col, db_find, db_find_one, desc, eq, lte
@@ -166,7 +167,7 @@ def capture_agent_target(settings, owner: dict) -> dict | None:
     path = _journal_path(settings, sid)
     target = {"kind": "agent_journal", "path": str(path), "client": owner["client"],
               "agent_session_id": sid}
-    if not path.exists() and not path.is_symlink():
+    if not path.exists() and not is_link(path):
         # Existing proved targets remain on the session and survive log loss.
         # A never-created journal is an empty source history, not an error.
         return None

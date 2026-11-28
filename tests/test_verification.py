@@ -24,6 +24,7 @@ from cairnmind.memory.verification import (
     validate_completion,
     verification_status,
 )
+from cairnmind.pal import process_control
 from cairnmind.store import Store
 
 
@@ -495,13 +496,11 @@ def test_deleted_project_recovery_cleans_own_logs_without_killing_or_deleting_us
     def no_arbitrary_kill(*args, **kwargs):
         raise AssertionError("deleted-project recovery must not signal arbitrary PIDs")
 
-    # Patched where it is called, on every platform: verification calls `terminate_group`, which signals with
-    # os.killpg on POSIX and with process_control.terminate_pid on Windows. The names patched before (a
-    # verification.terminate_pid that does not exist) were not in the call path there (#555).
-    from cairnmind.pal import process_control
+    # Every way a kill can leave the module: the name recovery calls (`terminate_group`, which on Windows ends in
+    # process_control.terminate_pid) as well as the POSIX signal. Both names exist, so a patch here is never inert.
+    own_module(monkeypatch, verification, "os", killpg=no_arbitrary_kill)
     monkeypatch.setattr(verification, "terminate_group", no_arbitrary_kill)
     monkeypatch.setattr(process_control, "terminate_pid", no_arbitrary_kill)
-    own_module(monkeypatch, verification, "os", killpg=no_arbitrary_kill)
     recovered = recover_interrupted_runs(store, settings)
     assert len(recovered) == 1 and recovered[0]["outcome"] == "cancelled"
     assert not recovered[0]["passed"] and not recovered[0]["recorded"]

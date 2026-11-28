@@ -23,6 +23,7 @@ from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa:
 from cairnmind.pal import memory_release
 from cairnmind.pal.file_locks import lock_exclusive, unlock  # noqa: F401
 from cairnmind.pal.path_spelling import has_alias, lies_in, path_identity, same_or_below
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip import ingest_batch as _ingest_batch
 from cairnmind.scip import ingest_graph as _ingest_graph
@@ -760,7 +761,7 @@ def current_source(store, source_id: str) -> dict:
     in_excluded = any(excluded_directory(part) for root in allowed_roots for part in path.relative_to(root).parts[:-1])
     # A short 8.3 alias (`SSH~1`) and a data directory spelled with other letter case are not seen by the
     # name checks; they are refused by spelling and by identity (#230).
-    if (path.is_symlink() or not allowed_roots or _is_secret(path) or in_excluded
+    if (is_link(path) or not allowed_roots or _is_secret(path) or in_excluded
             or any(has_alias(path, root) for root in allowed_roots)
             or any(is_memory_path(path, root) for root in roots)
             or any(_NestedMemory(store, root).covers(path) for root in allowed_roots)

@@ -43,12 +43,13 @@ from cairnmind.pal.file_locks import locked_path
 from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
+    is_link,
     is_reparse_point,
     make_executable,
     make_private,
     write_durable_private,
 )
-from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.scip.scip_registry import (
     INDEXERS,
     BinaryAsset,
@@ -147,7 +148,7 @@ def _missing_host_tools(settings: Settings, spec: IndexerSpec, *, passive: bool 
 
 def _is_usable_file(path: Path) -> bool:
     try:
-        return path.is_file() and not path.is_symlink() and not is_reparse_point(path)
+        return path.is_file() and not is_link(path) and not is_reparse_point(path)
     except OSError:
         return False
 
@@ -350,10 +351,10 @@ def _run_managed_process(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        **group_popen_kwargs(),
+        **job_popen_kwargs(),
     )
     job = ProcessJob()
-    job.attach(proc.pid)
+    job.adopt(proc.pid)
     try:
         stdout_b, stderr_b = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

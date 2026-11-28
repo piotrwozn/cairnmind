@@ -21,10 +21,12 @@ from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
     fsync_directory,
+    is_link,
     is_private_stat,
     is_reparse_point,
     make_private,
     open_no_follow,
+    read_text_shared,
 )
 from cairnmind.terminal.stages import validate_project_stages
 
@@ -102,9 +104,9 @@ class CockpitState:
                     "reduced_motion": False, "activity_column": True}
         if not self.path.exists():
             return defaults
-        if self.path.is_symlink():
+        if is_link(self.path):
             raise ValueError("The cockpit settings file must not be a link.")
-        value = json.loads(self.path.read_text(encoding="utf-8"))
+        value = json.loads(read_text_shared(self.path))
         if not isinstance(value, dict) or value.get("version") not in {1, 2}:
             raise ValueError("Unsupported version of the cockpit settings.")
         defaults.update(value)
@@ -189,11 +191,14 @@ class CockpitState:
             # and the router then reports it as unknown instead of choosing another.
             value["project_stages"] = validate_project_stages(changes.get("project_stages", value["project_stages"]))
             # Third-party MCP servers of the built-in agent (#126): only this person route writes them.
-            servers = changes.get("project_mcp_servers", value["project_mcp_servers"])
-            if "project_mcp_server_edit" in changes:
-                # One project's list, checked against what the editor showed, under this lock.
-                servers = apply_project_edit(value["project_mcp_servers"], changes["project_mcp_server_edit"])
-            value["project_mcp_servers"] = validate_project_mcp_servers(servers)
+            if "project_mcp_servers" in changes or "project_mcp_server_edit" in changes:
+                servers = changes.get("project_mcp_servers", value["project_mcp_servers"])
+                if "project_mcp_server_edit" in changes:
+                    # One project's list, checked against what the editor showed, under this lock.
+                    servers = apply_project_edit(value["project_mcp_servers"], changes["project_mcp_server_edit"])
+                value["project_mcp_servers"] = validate_project_mcp_servers(servers)
+            # else: the stored lists are not judged again by an unrelated change (a language or view): a stored
+            # server that is no longer valid is refused where it is used (frozen_servers), not here.
             if "last_project" in changes:
                 value["last_project"] = None if changes["last_project"] is None else _project_id(changes["last_project"])
             if original_version == 1:

@@ -100,6 +100,35 @@ def test_no_direct_os_pread_outside_private_files():
     assert not violations, f"Direct os.pread calls outside private_files.py: {violations}"
 
 
+def test_no_bare_is_symlink_outside_pal():
+    """A guard that refuses a link asks pal's is_link: Path.is_symlink() is False for an NTFS junction (#516)."""
+    violations = []
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        if path.relative_to(SRC_DIR).parts[0] == "pal":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in {"is_symlink", "islink"}:
+                violations.append(f"{path.relative_to(SRC_DIR)}:{node.lineno}")
+    assert not violations, "Use cairnmind.pal.private_files.is_link, not is_symlink/islink:\n" + "\n".join(violations)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction exists only on NTFS")
+def test_a_junction_is_a_link_for_every_guard_and_memory_publication_refuses_it(tmp_path):
+    from cairnmind.memory.memory import _write_whole
+
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    junction = tmp_path / "published"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(target)],
+                          capture_output=True, text=True, check=False)
+    assert made.returncode == 0, made.stderr
+    assert not junction.is_symlink() and private_files.is_link(junction)
+    with pytest.raises(ValueError, match="symbolic links"):
+        _write_whole(junction / "object.json", b"{}")
+    assert list(target.iterdir()) == []
+
+
 def test_explicit_utf8_encoding_on_all_text_file_io():
     """Every text-mode read_text/write_text/open in src/cairnmind/ must pass encoding= (#445)."""
     violations = []
@@ -143,6 +172,40 @@ def test_windows_skip_count_stays_bounded():
     for path in sorted(TESTS_DIR.glob("test_*.py")):
         count += len(skip_pattern.findall(path.read_text(encoding="utf-8")))
     assert count <= 35, f"Windows skipif count grew to {count} (budget: 35); justify or fix rather than skipping"
+
+
+def test_tests_hidden_on_windows_do_not_grow():
+    """The number of test functions hidden on Windows, not of marks: a module-level mark counts every test in
+    its module, a class mark every test in the class, an inline `pytest.skip` after a Windows check one (#523)."""
+    windows = re.compile(r'(?:sys\.platform\s*==\s*["\']win32["\']|os\.name\s*==\s*["\']nt["\']|IS_WINDOWS\b)')
+
+    def hides(text):
+        return "skip" in text and bool(windows.search(text)) and "not IS_WINDOWS" not in text
+
+    def tests_in(node):
+        return sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")
+                   for n in ast.walk(node))
+
+    hidden = 0
+    for path in sorted(TESTS_DIR.glob("test_*.py")):
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        lines = source.splitlines()
+        # a mark kept in a module-level name (`posix_only = pytest.mark.skipif(...)`) hides as its source does
+        named = {t.id: ast.get_source_segment(source, node) or "" for node in tree.body
+                 if isinstance(node, ast.Assign) for t in node.targets if isinstance(t, ast.Name)}
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytestmark" for t in node.targets)
+                    and hides(ast.get_source_segment(source, node) or "")):
+                hidden += tests_in(tree)
+        for node in ast.walk(tree):
+            decorated = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            if decorated and any(hides(named.get(d.id, "") if isinstance(d, ast.Name)
+                                       else ast.get_source_segment(source, d) or "") for d in node.decorator_list):
+                hidden += tests_in(node) if isinstance(node, ast.ClassDef) else int(node.name.startswith("test_"))
+        hidden += sum("pytest.skip(" in line and bool(windows.search("\n".join(lines[max(0, number - 3):number + 1])))
+                      for number, line in enumerate(lines))
+    assert hidden <= 194, f"{hidden} tests are hidden on Windows (budget 194): run a new one there, or justify it"
 
 
 @pytest.mark.asyncio

@@ -32,6 +32,7 @@ from cairnmind.memory.memory_paths import (
     nested_reserved,
     snapshot_directory,
 )
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.database_mode import describe as describe_storage
@@ -323,14 +324,14 @@ def _single_pass_code_state(
             path = root / match
             if not path.resolve().is_relative_to(root):
                 unknowns.append(f"external extra input: {match}")
-            elif path.is_dir() and not path.is_symlink():
+            elif path.is_dir() and not is_link(path):
                 for child in path.rglob("*"):
                     rel_child = child.relative_to(root)
                     if (
                         not _names_git(rel_child)
                         and not is_reserved_memory(rel_child)
                         and not is_reserved_below(rel_child, nested)
-                        and (child.is_file() or child.is_symlink())
+                        and (child.is_file() or is_link(child))
                     ):
                         paths.add(rel_child.as_posix())
             else:
@@ -835,7 +836,7 @@ def _check_snapshot_and_locks(
         root / ".cairnmind" / "migration.lock",
         root / MEMORY_RELATIVE / "migration.lock",
     ):
-        if lock_candidate.exists() or lock_candidate.is_symlink():
+        if lock_candidate.exists() or is_link(lock_candidate):
             integrity_errors.append(f"Blocked migration lock present: {lock_candidate}")
             broken_refs.append(f"lock:{lock_candidate}")
 
@@ -861,7 +862,7 @@ def _check_snapshot_and_locks(
             candidate = root / candidate_rel
             if candidate.is_dir() and any(candidate.iterdir()):
                 manifest = candidate / "manifest.json"
-                if not manifest.exists() and not manifest.is_symlink():
+                if not manifest.exists() and not is_link(manifest):
                     broken_refs.append(f"snapshot:{candidate_rel.as_posix()}/manifest.json missing")
                 break
     else:
@@ -875,7 +876,7 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
     from cairnmind.memory.memory import FORMATS, VERSION
 
     manifest_path = snap_dir / "manifest.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
+    if is_link(manifest_path) or not manifest_path.is_file():
         broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} is missing or symlink")
         return
     try:
@@ -908,7 +909,7 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
                 continue
             obj_path = snap_dir / rel_obj
             try:
-                if obj_path.is_symlink() or not obj_path.is_file() or not obj_path.resolve().is_relative_to(snap_resolved):
+                if is_link(obj_path) or not obj_path.is_file() or not obj_path.resolve().is_relative_to(snap_resolved):
                     missing_objects += 1
                     if missing_objects <= 10:
                         broken_refs.append(f"snapshot:missing object {rel_obj}")
@@ -992,7 +993,7 @@ def run_pulse(
 
     # Fast pre-check for top-level data_dir migration lock even if DB is unreachable.
     top_lock = settings.data_dir / "migration.lock"
-    if top_lock.exists() or top_lock.is_symlink():
+    if top_lock.exists() or is_link(top_lock):
         return broken(
             [f"Blocked migration lock present: {top_lock}"],
             broken_refs=[f"lock:{top_lock}"],

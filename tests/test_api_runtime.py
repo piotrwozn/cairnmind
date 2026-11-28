@@ -1,5 +1,6 @@
 """Generation-scoped API worker launch using public config and RAM credentials."""
 import json
+import sys
 
 import httpx
 import pytest
@@ -214,7 +215,7 @@ def test_deleted_private_journal_requires_new_session_not_sequence_reuse(runtime
     assert first['session_id'] == 'logical-session'
 
 
-def mcp_server(identifier='tracker', command='/usr/bin/env', args=('python3', '-m', 'tracker')):
+def mcp_server(identifier='tracker', command=sys.executable, args=('python3', '-m', 'tracker')):
     return {'id': identifier, 'command': command, 'args': list(args), 'env': {}}
 
 
