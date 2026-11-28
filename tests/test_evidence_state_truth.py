@@ -16,7 +16,12 @@ from cairnmind.agents.support import NAMES_SYSTEM, SUPPORT_SYSTEM, support_citat
 from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmed_by
 from cairnmind.memory.evidence import evidence_states
-from cairnmind.memory.quote_healing import DiffHunk, heal_project_quotes, locate_and_validate_quote
+from cairnmind.memory.quote_healing import (
+    DiffHunk,
+    heal_project_quotes,
+    healing_audit_log,
+    locate_and_validate_quote,
+)
 from cairnmind.memory.symbol_anchor import resolve_symbol_anchor
 from cairnmind.scip.ingest import index_project
 from cairnmind.scip.parsing import analyze_code
@@ -112,11 +117,11 @@ def test_healing_reads_the_file_on_disk_and_leaves_the_stores_source_whole(tmp_p
 
 
 def test_a_move_by_the_diff_still_heals_onto_a_source_with_chunks(tmp_path):
-    root = _repo(tmp_path / "repo", {"limits.toml": "limit = 5\n"})
+    root = _repo(tmp_path / "repo", {"limits.toml": "limit = 5\nwindow = 9\n"})
     store = Store(tmp_path / "db")
     pid = store.add_project("demo", root)["id"]
     record = _record(store, pid, root, "limits.toml", "limit = 5")
-    _commit(root, {"limits.toml": "# header\nlimit = 5\n"})
+    _commit(root, {"limits.toml": "# header\nlimit = 5\nwindow = 9\n"})
 
     result = heal_project_quotes(store, pid)
 
@@ -124,8 +129,30 @@ def test_a_move_by_the_diff_still_heals_onto_a_source_with_chunks(tmp_path):
     state = _state(store, pid, record["id"])
     assert state["evidence_state"] == "anchored"
     source = store.find("sources", {"project_id": pid, "uri": str((root / "limits.toml").resolve()), "is_current": True})[0]
-    assert source["content"] == "# header\nlimit = 5\n"
+    assert source["content"] == "# header\nlimit = 5\nwindow = 9\n"
     assert store.find("chunks", {"source_id": source["id"]}, columns=["id"])
+
+
+def test_a_confirmed_record_without_a_symbol_moves_only_with_an_adjacent_line_and_is_audited(tmp_path):
+    root = _repo(tmp_path / "repo", {"a.toml": "x = 1\nlimit = 5\nwindow = 9\n", "b.toml": "x = 1\nlimit = 5\nwindow = 9\n"})
+    store = Store(tmp_path / "db")
+    pid = store.add_project("demo", root)["id"]
+    kept = _record(store, pid, root, "a.toml", "limit = 5")
+    lost = _record(store, pid, root, "b.toml", "limit = 5")
+    with person_proven():
+        for rec in (kept, lost):
+            assert confirmed_by(Inspector(store).review(pid, rec["id"], "confirm", rec["version"])["record"]) == "person"
+    _commit(root, {"a.toml": "# header\nx = 1\nlimit = 5\nwindow = 9\n",  # both neighbours stay
+                   "b.toml": "x = 2\nlimit = 5\nwindow = 8\nx = 1\nwindow = 9\n"})  # neither stays next to it
+
+    result = heal_project_quotes(store, pid)
+
+    assert [h["record_id"] for h in result["healed"]] == [kept["id"]]
+    assert len(result["stale_ref"]) == 1
+    assert _state(store, pid, kept["id"])["evidence_state"] == "anchored"
+    assert _state(store, pid, lost["id"])["evidence_state"] != "anchored"
+    moves = [e["record_id"] for e in healing_audit_log(store, pid) if e["outcome"] == "healed"]
+    assert moves == [kept["id"]]
 
 
 def test_an_edited_working_tree_does_not_re_point_a_confirmed_record_to_an_identical_line(tmp_path):
