@@ -457,13 +457,15 @@ def test_resolving_definitions_costs_a_bounded_number_of_queries(workspace):  # 
     store, project, settings, root = _project(workspace)
     agent = KnowledgeAgent(store, settings, FakeOllama())
     hits = [{"source_id": "none", "text": 'getattr(settings, "cockpit_port", 5102)\nTIMEOUT_SECONDS'}]
-    counted, real_query, real_command = [], store.query, store.command
-    store.query = lambda *args, **kwargs: counted.append(args[0]) or real_query(*args, **kwargs)
-    store.command = lambda *args, **kwargs: counted.append(args[0]) or real_command(*args, **kwargs)
+    # Every read and write the store takes, the structured ones too: on SQLite no raw statement is ever sent.
+    counted, real = [], {name: getattr(store, name) for name in ("query", "command", "find", "find_one", "count")}
+    for name, original in real.items():
+        setattr(store, name, (lambda original: lambda *args, **kwargs: counted.append(args[0]) or original(*args, **kwargs))(original))
     try:
         found = agent._definitions(project["id"], "On which port does the cockpit listen by default?", hits, {})
     finally:
-        store.query, store.command = real_query, real_command
+        for name, original in real.items():
+            setattr(store, name, original)
     assert found and len(found) <= MAX_DEFINITIONS
     print(f"definitions={len(found)} queries={len(counted)}")
     # Project, roots, the worktree's sources (two), code names, word names, names made of question

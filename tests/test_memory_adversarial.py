@@ -226,8 +226,8 @@ def test_fast_forward_removes_obsolete_dependency_and_source_edges(fixture):
     updated = fixture["manager"].snapshot(project_id)
     fixture["importer"].import_snapshot(updated["path"], fixture["root"])
     scope = {"id": f"record:{second['id']}"}
-    assert target.query("SELECT id FROM edges WHERE from_id=:id AND kind='depends_on'", scope) == []
-    links = target.query("SELECT to_id FROM edges WHERE from_id=:id AND kind='supported_by'", scope)
+    assert target.find("edges", {"from_id": scope["id"], "kind": "depends_on"}, columns=["id"]) == []
+    links = target.find("edges", {"from_id": scope["id"], "kind": "supported_by"}, columns=["to_id"])
     assert {row["to_id"] for row in links} == {f"source:{replacement['id']}"}
 
 
@@ -248,12 +248,10 @@ def test_fast_forward_archived_plan_step_is_not_reactivated(fixture):
         task_versions={row["id"]: row["version"] for row in saved["tasks"]})
     updated = fixture["manager"].snapshot(project_id)
     fixture["importer"].import_snapshot(updated["path"], fixture["root"])
-    assert target.query("SELECT id FROM edges WHERE kind='has_step' AND to_id=:id",
-                        {"id": f"record:{removed['id']}"}) == []
-    node = target.query("SELECT is_current FROM nodes WHERE id=:id", {"id": f"record:{removed['id']}"})[0]
+    assert target.find("edges", {"kind": "has_step", "to_id": f"record:{removed['id']}"}, columns=["id"]) == []
+    node = target.find("nodes", {"id": f"record:{removed['id']}"}, columns=["is_current"])[0]
     assert node["is_current"] is False
-    archived = target.query("SELECT status FROM records WHERE id=:id AND project_id=:project",
-                            {"id": removed["id"], "project": project_id})[0]
+    archived = target.find("records", {"id": removed["id"], "project_id": project_id}, columns=["status"])[0]
     assert archived["status"] == "superseded"
 
 
@@ -350,8 +348,7 @@ def test_divergent_manual_source_heads_conflict_without_record_changes(fixture):
     with pytest.raises(MemoryConflict):
         fixture["manager"].import_snapshot(published["path"], fixture["project"]["root"])
     assert database_state(source) == before
-    heads = source.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                         {"project": project_id, "uri": "note://decision"})
+    heads = source.find("sources", {"project_id": project_id, "uri": "note://decision", "is_current": True}, columns=["id"])
     assert [row["id"] for row in heads] == [local["id"]]
 
 
@@ -376,6 +373,5 @@ def test_local_active_plan_focus_change_blocks_remote_focus_overwrite(fixture):
     with pytest.raises(MemoryConflict):
         fixture["manager"].import_snapshot(published["path"], fixture["project"]["root"])
     assert database_state(source) == before
-    focus = source.query("SELECT active_plan_id FROM worktree_states WHERE project_id=:project AND worktree=:root",
-                         {"project": project_id, "root": fixture["project"]["root"]})[0]
+    focus = source.find("worktree_states", {"project_id": project_id, "worktree": fixture["project"]["root"]}, columns=["active_plan_id"])[0]
     assert focus["active_plan_id"] == fixture["plan"]["id"]

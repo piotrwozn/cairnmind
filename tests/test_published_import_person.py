@@ -157,7 +157,7 @@ def test_taking_the_published_side_over_a_local_dispute_needs_the_key(team):
 
 @pytest.mark.parametrize("dry_run", [True, False])
 def test_a_relative_published_path_is_refused_before_anything_is_read(team, dry_run):
-    count = lambda: team.fixture.store.query("SELECT count(*) AS n FROM sources")[0]["n"]  # noqa: E731
+    count = lambda: team.fixture.store.count("sources")  # noqa: E731
     before, state = count(), team.mine()
     response = team.post("/memory/import-published", {"project": team.fixture.pid, "path": "relative/folder",
                                                        "dry_run": dry_run})

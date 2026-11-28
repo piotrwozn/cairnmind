@@ -687,10 +687,10 @@ def test_end_hook_only_enqueues_durable_import(settings, tmp_path, monkeypatch):
     assert integrations.hook(settings, payload, "claude") == {}
     assert len(list((settings.data_dir / "hook-events").glob("*.json"))) == 2
     integrations.drain_hook_spool(settings, store)
-    jobs = store.query("SELECT FROM jobs WHERE kind=:kind", {"kind": "import"})
+    jobs = store.find("jobs", {"kind": "import"})
     assert len(jobs) == 1
     assert jobs[0]["project_id"] == project["id"]
-    assert store.query("SELECT count(*) AS total FROM sources")[0]["total"] == 0
+    assert store.count("sources") == 0
 
 
 def test_end_hook_never_initializes_the_database(settings, tmp_path, monkeypatch):
@@ -877,8 +877,7 @@ def test_start_hook_exact_http_read_preserves_packet_when_project_state_changed(
     monkeypatch.setenv("DEVBRAIN_SESSION_ID", prepared["session_id"])
     monkeypatch.setenv("DEVBRAIN_PACKET_ID", packet["id"])
     (root / "app.py").write_text("VALUE = 2\n")
-    count_before = len(store.query("SELECT id FROM resume_packets WHERE session_id=:id",
-                                  {"id": prepared["session_id"]}))
+    count_before = len(store.find("resume_packets", {"session_id": prepared["session_id"]}, columns=["id"]))
 
     def unexpected_refresh(*args, **kwargs):
         pytest.fail("The exact startup hook refreshed or replaced its prepared packet")
@@ -904,12 +903,11 @@ def test_start_hook_exact_http_read_preserves_packet_when_project_state_changed(
                                               "cwd": str(root), "session_id": "native-hook-fixture"}, "codex")
     assert "pending" in result["hookSpecificOutput"]["additionalContext"]
     assert "No ACK was created" in result["hookSpecificOutput"]["additionalContext"]
-    session = store.query("SELECT FROM sessions WHERE id=:id", {"id": prepared["session_id"]})[0]
+    session = store.find("sessions", {"id": prepared["session_id"]})[0]
     assert session["packet_id"] == packet["id"] and session["epoch"] == prepared["epoch"]
     assert session.get("ack_id") is None
-    assert len(store.query("SELECT id FROM resume_packets WHERE session_id=:id",
-                           {"id": prepared["session_id"]})) == count_before
-    assert not store.query("SELECT id FROM resume_acks WHERE session_id=:id", {"id": prepared["session_id"]})
+    assert len(store.find("resume_packets", {"session_id": prepared["session_id"]}, columns=["id"])) == count_before
+    assert not store.find("resume_acks", {"session_id": prepared["session_id"]}, columns=["id"])
 
 
 def test_session_start_oversize_packet_is_pending_instead_of_truncated(settings, project, prepared, monkeypatch):
@@ -1002,6 +1000,9 @@ def test_start_hook_never_substitutes_legacy_rolling_context(settings, tmp_path,
 
 def test_doctor_reports_arcadedb_without_lifecycle_work_or_credentials(settings, monkeypatch):
     from cairnmind import store
+    from cairnmind.config import resolved_backend
+    if resolved_backend(settings) == "sqlite":
+        pytest.skip("reads the ArcadeDB block of the doctor, which a SQLite installation answers as not needed")
 
     monkeypatch.setattr(settings, "java_executable", "")
     monkeypatch.setattr(store, "Store", lambda *a: pytest.fail("Doctor initialized a database"))

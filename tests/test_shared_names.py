@@ -56,9 +56,7 @@ def as_written_by_an_earlier_version(root, store):
         if path.parent.name == "manifests":
             path.rename(path.with_name(manifest["snapshot_id"] + ".json"))
     # The earlier version recorded its publication under the path and the identifier it wrote.
-    store.command("UPDATE memory_snapshots SET path=:path, snapshot_id=:id, manifest_sha=:sha WHERE snapshot_id=:published",
-                  {"path": str(earlier / "manifest.json"), "id": manifest["snapshot_id"], "published": published,
-                   "sha": __import__("hashlib").sha256((earlier / "manifest.json").read_bytes()).hexdigest()})
+    store.update_where("memory_snapshots", set_fields={"path": str(earlier / "manifest.json"), "snapshot_id": manifest["snapshot_id"], "manifest_sha": __import__("hashlib").sha256((earlier / "manifest.json").read_bytes()).hexdigest()}, where={"snapshot_id": published})
     return earlier
 
 
