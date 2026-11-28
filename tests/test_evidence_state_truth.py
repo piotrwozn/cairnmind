@@ -347,3 +347,19 @@ def test_the_judge_and_the_names_check_both_run_for_a_complete_answer(tmp_path):
     refusing = Counting(supported=False)
     out, _ = _gate(tmp_path, refusing)
     assert out["status"] == "partial" and refusing.calls == ["support"]
+
+
+def test_a_record_whose_every_source_is_gone_is_orphaned_though_its_symbol_stands(tmp_path):
+    """The symbol anchor lifts a record that is anchored or whose quote survives; it never hides that the sources went (#536)."""
+    root = _repo(tmp_path / "repo", {"pay.py": "def charge(amount):\n    # Retries are safe here.\n    return gateway.send(amount)\n"})
+    store = Store(tmp_path / "db")
+    pid = store.add_project("demo", root)["id"]
+    record = _record(store, pid, root, "pay.py", "# Retries are safe here.")
+    row = next(r for r in store.list_records(pid) if r["id"] == record["id"])
+    assert (row["metadata"].get("symbol_anchor") or {}).get("symbol") == "charge"
+
+    gone = {**row, "source_ids": ["00000000-0000-0000-0000-000000000000"]}
+    state = evidence_states(store, pid, [gone])[record["id"]]
+
+    assert state["symbol_state"] == "unchanged" and state["sources_gone"] == 1
+    assert state["evidence_state"] == "orphaned"

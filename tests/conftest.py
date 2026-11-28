@@ -161,6 +161,8 @@ LEFT_OUT_ON_A_SERVER = {
         "starts an engine of its own with the default heap, which a run against a server does not own",
     "test_release_contracts::test_upgrade_from_published_release_preserves_every_row_and_records_backup":
         "loads a raw release database of its own name, which a connect-only installation never creates",
+    "test_release_to_sqlite":
+        "loads a raw release database of its own name, which a connect-only installation never creates",
     "test_release_contracts::test_frozen_cli_json_and_mcp_tool_examples_match_contract":
         "checks the frozen status and doctor shapes of a managed installation, which a connect-only one reports as connect mode",
 }

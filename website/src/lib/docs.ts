@@ -138,7 +138,7 @@ const DOC_REGISTRY: DocMeta[] = [
     slug: 'releasing',
     sourceRelPath: 'docs/RELEASING.md',
     title: 'Release Gate & Qualification',
-    description: 'Cairnmind release gate: three green main runs, adversarial core attack rounds, 10-tester major gate, and 7-day RC freeze.',
+    description: 'Cairnmind release gate: the release commit green in every CI job, adversarial core attack rounds, 10-tester major gate, and 7-day RC freeze.',
     group: 'Operations & Deployment',
     order: 120,
   },

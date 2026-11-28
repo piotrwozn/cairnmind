@@ -302,7 +302,7 @@ def test_pyproject_optional_extras_and_sample_project_bundling():
     extras = doc["project"]["optional-dependencies"]
     assert not any(dep.startswith("github-copilot-sdk") for dep in base_deps)
     assert not any(dep.startswith("onnxruntime") for dep in base_deps)
-    assert "onnxruntime" not in json.dumps(extras)  # the NLI tier and its extra are gone (#572)
+    assert "onnxruntime" not in json.dumps(extras)  # the NLI tier and its extra are gone (#534)
     assert any(dep.startswith("textual") for dep in base_deps)
     assert "copilot" in extras and "all" in extras and "nli" not in extras
     force_include = doc["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
