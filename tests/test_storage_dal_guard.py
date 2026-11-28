@@ -20,7 +20,8 @@ from cairnmind.store import Store
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src" / "cairnmind"
 
-# Dedicated storage engine layer allowed to execute backend SQL directly. Paths under src/cairnmind, not file names: a\n# module of the same name in another subpackage is not exempt (#9006).
+# Dedicated storage engine layer allowed to execute backend SQL directly. Paths under src/cairnmind, not file names: a
+# module of the same name in another subpackage is not exempt (#552).
 STORAGE_LAYER_FILES = frozenset({
     "storage/arcade.py",
     "storage/arcade_backend.py",

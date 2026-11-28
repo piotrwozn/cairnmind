@@ -405,7 +405,7 @@ def test_preflight_refuses_non_empty_target_and_accepts_target_namespace(tmp_pat
 
 def _source_table_counts(settings: Settings) -> dict[str, int]:
     """Rows of every table of the SQLite file, counted here with sqlite3: not by the product's own parity code, whose
-    collection list is the one the copy loop uses, so a collection missing from it is neither copied nor compared (#9006)."""
+    collection list is the one the copy loop uses, so a collection missing from it is neither copied nor compared (#547)."""
     with sqlite3.connect(f"file:{sqlite_db_path(settings)}?mode=ro", uri=True) as conn:
         names = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         # The meta table is read on its own below; the full-text tables and their shadow tables are indexes of chunks/records.

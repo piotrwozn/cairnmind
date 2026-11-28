@@ -110,7 +110,7 @@ def test_tier1_nli_triage_rules_and_context_premise():
 def test_a_contradicting_citation_is_never_overridden_by_an_entailing_one(tmp_path):
     # Every other scorer here gives one fixed score to all citations, so making the reject wait for low entailment
     # changed no result. Here one citation entails at 0.95 and the other contradicts at 0.95: the answer is rejected,
-    # whatever the order of the citations (#9006).
+    # whatever the order of the citations (#550).
     first, first_evidence = _source("PORT = 8080", path="src/a.py", line_start=1, line_end=1)
     second, second_evidence = _source("PORT = 9000", path="src/b.py", line_start=1, line_end=1)
     second = {**second, "id": "src-2"}

@@ -175,7 +175,7 @@ def test_upgrade_from_published_release_preserves_every_row_and_records_backup(t
                 for field in ("id", "project_id", "kind", "key", "content", "status", "source_ids", "version"):
                     assert act_row[field] == exp_row[field], (release_dir.name, rid, field)
         # Every field of every row, not the ids alone and not eight fields of records: an upgrade step that empties or
-        # rewrites a source's content, a chunk's text, `metadata`, a plan revision or a journal event fails here (#9006).
+        # rewrites a source's content, a chunk's text, `metadata`, a plan revision or a journal event fails here (#556).
         # A field an upgrade may add is allowed (it is not in the expected row); one it may rewrite is listed below.
         for rid, exp_row in exp_by_table[collection].items():
             act_row = act_by_table[collection][rid]

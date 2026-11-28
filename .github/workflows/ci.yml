@@ -380,19 +380,18 @@ jobs:
               env.write(f"CAIRNMIND_ARCADE_DIST={path}\n")
           PY
       # The standard Linux runner of a public repository has 4 vCPUs: one test process for each,
-      # all sharing one ArcadeDB engine (see tests/conftest.py). No coverage here: this decides the
-      # required check, and a hiccup of coverage's tracer must never decide a merge.
+''s tracer must never decide a merge.
       - run: uv run pytest -n 4 -q --shard ${{ matrix.shard }}/6
 
   full-tests:
     # The required check, and the one gate of a pull request: it passes only when `tests`, `sqlite-tests`,
-    # `windows-fast-tests`, `windows-arcade-tests`, `coverage` (with its floors) and, where they run,
+    # `windows-fast-tests`, `windows-arcade-tests`, `coverage` (with its floors), `eval-replay`, `ui-tests-and-wheel` and, where they run,
     # `server-tests` and `restore-size` all passed. A job may be skipped only for the reason that skips it:
-    # `changes` confirmed a pull request of Markdown that no test reads (the first five), or one that touches
+    # `changes` confirmed a pull request of Markdown that no test reads (all but `eval-replay`), or one that touches
     # neither the store, the engine, the graph write nor the workflows (the last two). It always runs, because a
     # skipped required check would count as passed. The other required checks are `lint`, `fast-tests` and the
     # macOS fast tier.
-    needs: [changes, tests, sqlite-tests, windows-fast-tests, windows-arcade-tests, coverage, server-tests, restore-size]
+    needs: [changes, tests, sqlite-tests, windows-fast-tests, windows-arcade-tests, coverage, eval-replay, ui-tests-and-wheel, server-tests, restore-size]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
@@ -406,6 +405,7 @@ jobs:
             tests=${{ needs.tests.result }} sqlite-tests=${{ needs.sqlite-tests.result }}
             windows-fast-tests=${{ needs.windows-fast-tests.result }}
             windows-arcade-tests=${{ needs.windows-arcade-tests.result }} coverage=${{ needs.coverage.result }}
+            eval-replay=${{ needs.eval-replay.result }} ui-tests-and-wheel=${{ needs.ui-tests-and-wheel.result }}
           WHEN_HEAVY: >-
             server-tests=${{ needs.server-tests.result }} restore-size=${{ needs.restore-size.result }}
         run: |
@@ -427,7 +427,7 @@ jobs:
 
   coverage-tests:
     # The same six parts with coverage, beside `tests`. Each part keeps its coverage data as an
-    # artifact; `coverage` below combines them. Not required.
+    # artifact; `coverage` below combines them. Not required by name: `full-tests` waits for `coverage`.
     name: coverage tests (${{ matrix.shard }} of 6)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}

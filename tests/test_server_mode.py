@@ -109,7 +109,7 @@ def test_the_size_test_has_a_job_of_its_own_that_no_other_job_selects():
     """#362: the restore of a store of 81,488 vertices takes minutes, so it is marked `slow_size` and runs on main and by hand."""
     job = WORKFLOW.split("\n  restore-size:\n", 1)[1].split("\n  coverage-badge:\n", 1)[0]
     full = WORKFLOW.split("\n  full-tests:\n", 1)[1].split("\n  coverage-tests:\n", 1)[0]
-    # Changed on purpose (#9006): the gate waits for it, and it runs on a pull request that touches the store.
+    # Changed on purpose (#548): the gate waits for it, and it runs on a pull request that touches the store.
     assert "restore-size" in full and "\n    needs: changes\n" in job and "secrets." not in job
     assert "github.event_name != 'pull_request'" in job and "needs.changes.outputs.heavy == 'true'" in job
     assert "actions/setup-java" in job
@@ -120,7 +120,7 @@ def test_the_size_test_has_a_job_of_its_own_that_no_other_job_selects():
 def test_ci_runs_the_server_tests_in_a_job_the_gate_waits_for_and_that_needs_no_secret():
     job = WORKFLOW.split("\n  server-tests:\n", 1)[1].split("\n  coverage-badge:\n", 1)[0]
     full = WORKFLOW.split("\n  full-tests:\n", 1)[1].split("\n  coverage-tests:\n", 1)[0]
-    # Changed on purpose (#9006): `full-tests` waits for it, and it runs on a pull request that touches the store.
+    # Changed on purpose (#548): `full-tests` waits for it, and it runs on a pull request that touches the store.
     assert "server-tests" in full
     assert "\n    needs: changes\n" in job and "needs.changes.outputs.heavy == 'true'" in job and "secrets." not in job
     assert "config.ARCADE_IMAGE_DIGEST" in job and "-m arcade" in job

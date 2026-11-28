@@ -49,7 +49,7 @@ def test_windows_arcade_job_sets_up_java_21_and_runs_arcade_tier():
 
 
 def test_the_gate_waits_for_the_windows_jobs_and_the_others_do_not():
-    # Changed on purpose (#9006): a change that breaks Windows must not merge with every required check green,
+    # Changed on purpose (#549): a change that breaks Windows must not merge with every required check green,
     # so `full-tests`, the required gate, waits for both jobs.
     gate = job_block("full-tests")
     assert FAST_JOB in gate and ARCADE_JOB in gate

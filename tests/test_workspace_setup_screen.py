@@ -301,7 +301,7 @@ def test_nothing_starts_a_change_except_after_the_consent_dialog_agreed():
     workspace key), so test_person_acts_consent does not see it. This is the same check for it: the helper starts in
     one place, and only after `if not await agreed(...): return` in the same function."""
     package = Path(terminal_setup.__file__).parent
-    files = source_walk.modules()  # all of src/cairnmind, not terminal/ alone (#9006)
+    files = source_walk.modules()  # all of src/cairnmind, not terminal/ alone (#552)
     starters = [(file.name, node.lineno) for file in files
                 for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))  # passed to to_thread, not called
                 if isinstance(node, ast.Attribute) and node.attr == "begin" and getattr(node.value, "id", "") == "setup_change"]

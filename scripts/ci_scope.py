@@ -18,10 +18,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Read by tests whatever the file name says: a change always runs the suite.
-ALWAYS_CODE = re.compile(r"^(tests/|examples/|website/|pilot/|docs/STABLE_CONTRACT\.md$|docs/evaluation/)")
+# Read by tests whatever the file name says (the secrets scan globs docs/*.md): a change always runs the suite.
+ALWAYS_CODE = re.compile(r"^(tests/|examples/|website/|pilot/|docs/[^/]+\.md$|docs/evaluation/)")
 HEAVY = re.compile(
-    r"^(src/cairnmind/(storage|scip)/|src/cairnmind/ui/graph|deploy/arcadedb/|\.github/workflows/"
+    r"^(src/cairnmind/(storage|scip)/|src/cairnmind/(store|config)\.py$|src/cairnmind/ui/graph|deploy/arcadedb/|\.github/workflows/"
     r"|tests/(conftest|run_guard|test_restore_|test_backup_restore|test_server_mode|test_storage_)"
     r"|pyproject\.toml$|uv\.lock$)")
 

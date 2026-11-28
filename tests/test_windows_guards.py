@@ -41,7 +41,7 @@ def test_import_every_module_on_this_platform():
 
 def test_no_fcntl_flock_or_unapproved_fcntl_imports():
     """Only file_locks.py may call flock; fcntl imports are restricted to file_locks and POSIX PTY modules (#435)."""
-    # Paths under src/cairnmind, not file names: a module of the same name elsewhere is not exempt (#9006).
+    # Paths under src/cairnmind, not file names: a module of the same name elsewhere is not exempt (#552).
     allowed_fcntl = {
         "pal/file_locks.py",
         # POSIX-only PTY/tmux modules (ioctl / F_GETFL, zero flock calls)

@@ -283,7 +283,7 @@ def test_ci_applies_the_manifests_in_a_job_of_its_own_that_no_required_check_wai
     job = text.split("\n  kubernetes-manifests:\n", 1)[1]
     assert "scripts/kubernetes_check.py" in job and "kind create cluster" in job and "needs:" not in job
     full_tests = text.split("\n  full-tests:\n", 1)[1].split("\n  coverage-tests:\n", 1)[0]
-    # Changed on purpose (#9006): the gate waits for more jobs (test_ci_scope.py), but never for this one.
+    # Changed on purpose (#548): the gate waits for more jobs (test_ci_scope.py), but never for this one.
     assert re.search(r"^    needs: \[.*\btests\b.*\]$", full_tests, re.M)
     assert "kubernetes-manifests" not in full_tests
     script = (ROOT / "scripts" / "kubernetes_check.py").read_text()

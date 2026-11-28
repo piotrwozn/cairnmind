@@ -1,4 +1,4 @@
-"""Every guard that reads the source tree reads all of it, at any depth, and fails on a violation put in a subpackage (#9006).
+"""Every guard that reads the source tree reads all of it, at any depth, and fails on a violation put in a subpackage (#552).
 
 When the flat package was split into subpackages, two consent guards went on reading `terminal/` alone (53 of 285
 modules) and nothing failed. Here each guard is pointed at a scratch tree in which one module sits two folders deep:
@@ -135,11 +135,11 @@ def test_the_consent_guards_read_a_subpackage(tmp_path, monkeypatch):
 
 def test_the_language_guard_reads_every_module_and_both_of_two_with_one_name(tmp_path, monkeypatch):
     polish = 'MESSAGE = "zażółć gęślą jaźń"\n'
-    names = language_guard.ENGLISH_ONLY_GUARDED_MODULES | language_guard.POLISH_ALLOWED_MODULES
-
     def build(root, extra):
-        for index, name in enumerate(sorted(names)):
-            plant(root, f"pkg{index % 3}/{name}", polish if name in language_guard.POLISH_ALLOWED_MODULES else CLEAN)
+        for name in sorted(language_guard.POLISH_ALLOWED_MODULES):
+            plant(root, name, polish)
+        for index, name in enumerate(sorted(language_guard.ENGLISH_ONLY_GUARDED_MODULES)):
+            plant(root, f"pkg{index % 3}/{name}", CLEAN)
         for relative, text in extra.items():
             plant(root, relative, text)
 
@@ -152,3 +152,22 @@ def test_the_language_guard_reads_every_module_and_both_of_two_with_one_name(tmp
     build(tmp_path / "planted", {"sub/deeper/msg.py": polish, "other/deeper/msg.py": CLEAN})
     with pytest.raises(AssertionError, match="msg.py"):
         language_guard.test_no_message_in_non_i18n_modules_is_polish()
+
+
+def test_the_polish_allow_list_is_by_path_so_a_module_of_the_same_name_deeper_is_not_exempt(tmp_path, monkeypatch):
+    polish = 'MESSAGE = "zazo\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144"\n'
+    root = tmp_path / "tree"
+    for name in sorted(language_guard.POLISH_ALLOWED_MODULES):
+        plant(root, name, polish)
+    for index, name in enumerate(sorted(language_guard.ENGLISH_ONLY_GUARDED_MODULES)):
+        plant(root, f"pkg{index % 3}/{name}", CLEAN)
+    plant(root, "zzsub/deeper/first_start.py", polish)
+    monkeypatch.setattr(source_walk, "SRC", root)
+    with pytest.raises(AssertionError, match="zzsub/deeper/first_start.py"):
+        language_guard.test_no_message_in_non_i18n_modules_is_polish()
+
+
+def test_the_consent_exception_is_by_path_so_a_workspace_finding_module_deeper_is_not_exempt():
+    source = 'def go(request):\n    return request("POST", "/api/findings", json={})\n'
+    assert consent_guard.unguarded_person_acts(source, "terminal/workspace_finding.py") == []
+    assert consent_guard.unguarded_person_acts(source, "zzsub/deeper/workspace_finding.py") != []

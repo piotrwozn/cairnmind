@@ -1,4 +1,4 @@
-"""The one way a guard test lists the modules it reads (#9006).
+"""The one way a guard test lists the modules it reads (#552).
 
 A guard that globs a folder reads only that folder: when the flat package was split into subpackages, two consent
 guards went on reading `terminal/` alone (53 of 285 modules) and nothing failed. `modules()` walks the whole tree and

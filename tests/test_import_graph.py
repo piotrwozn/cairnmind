@@ -184,7 +184,7 @@ def test_ui_live_modules_never_import_mock_state_at_top_level():
     """Production UI server and live adapter must not eagerly import mock fixtures."""
     top_graph, all_graph = _build_graph()
     mock_mod = "cairnmind.ui.mock_state"
-    # Each module must exist: a renamed one would otherwise leave this guard asserting nothing (#9006).
+    # Each module must exist: a renamed one would otherwise leave this guard asserting nothing (#552).
     for mod in ("cairnmind.ui.server", "cairnmind.ui.ui_server", "cairnmind.ui.ui_cockpit"):
         if mod in top_graph:
             assert mock_mod not in top_graph[mod], f"{mod} eagerly imports {mock_mod} at top level"
