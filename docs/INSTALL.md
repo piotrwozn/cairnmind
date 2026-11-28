@@ -247,7 +247,7 @@ See [EVALUATION.md](EVALUATION.md) for what they measure.
 ## Upgrading
 
 - From DevBrain 0.8.0, or from 0.7.2 with existing data: follow [UPGRADING.md](UPGRADING.md).
-- For later releases, read the release notes first, then run the installer from the new source directory. If an editor has `cairnmind mcp --client external` open, the installer names that process and stops: close the server in the editor, or end the process, run the installer again, and start the server again afterwards.
+- For later releases, read the release notes first, then run the installer from the new source directory. If an editor has `cairnmind mcp --client external` open, the installer names that process and stops: close the server in the editor, or end the process, run the installer again, and start the server again afterwards. When the installed version's configuration has a Copilot profile, the installer adds the Copilot extra and says so in one line; a fresh install, or an upgrade without such a profile, installs no extra (and when the configuration cannot be read, the installer says so and names the command that adds the extra).
 
 ## Uninstalling
 

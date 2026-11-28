@@ -603,12 +603,39 @@ if uv tool list 2>/dev/null | grep '^cairnmind ' >/dev/null; then
     stop_installed "$(uv tool dir --bin)/cairnmind" cairnmind "$(uv tool dir)/cairnmind/bin/python"
 fi
 
+# Whether the configuration of the installed version has a Copilot profile, read by that version itself (the SDK is an
+# optional extra, #573): yes, no (also with no installed version or no configuration), or unreadable (it cannot say).
+copilot_profile_state() {
+    local python answer
+    uv tool list 2>/dev/null | grep '^cairnmind ' >/dev/null || { echo no; return; }
+    python="$(uv tool dir)/cairnmind/bin/python"
+    [[ -x "$python" ]] || { echo unreadable; return; }
+    # CockpitState moved into cairnmind.terminal after 0.12.0, and the installed version may be that old.
+    answer="$("$python" -I -c '
+import importlib, importlib.util
+from cairnmind.config import Settings
+module = "cairnmind.terminal.cockpit_state" if importlib.util.find_spec("cairnmind.terminal") else "cairnmind.cockpit_state"
+state = importlib.import_module(module).CockpitState(Settings.load())
+print("yes" if any(p["client"] == "copilot" for p in state.load()["profiles"]) else "no")' 2>/dev/null)" || answer=unreadable
+    case "$answer" in yes | no) echo "$answer" ;; *) echo unreadable ;; esac
+}
+package_spec="$package_dir"
+case "$(copilot_profile_state)" in
+    yes)
+        package_spec="$package_dir[copilot]"
+        uv export --directory "$package_dir" --locked --no-dev --no-emit-project --extra copilot \
+            --format requirements-txt --output-file "$constraints_file" >/dev/null  # the SDK's own dependencies stay locked
+        printf 'Your configuration has a Copilot profile, so the Copilot extra is installed with the package.\n' ;;
+    unreadable)
+        printf 'The configuration of the installed version could not be read, so the Copilot extra is not installed. If you use Copilot, add it afterwards: uv tool install --python 3.12 --reinstall "%s[copilot]"\n' "$package_dir" ;;
+esac
+
 printf 'Installing Cairnmind from %s...\n' "$package_dir"
 # uv's list of every package is shown only when the install fails (#326): then it is uv's own error.
 install_log="$(mktemp "${TMPDIR:-/tmp}/cairnmind-install.XXXXXXXX")"
 trap 'rm -f -- "$constraints_file" "$install_log"; end_upgrade' EXIT  # a failed install also removes the mark
 install_status=0
-uv tool install --python "${CAIRNMIND_INSTALL_PYTHON:-${DEVBRAIN_INSTALL_PYTHON:-3.12}}" --reinstall --constraints "$constraints_file" "$package_dir" >"$install_log" 2>&1 || install_status=$?
+uv tool install --python "${CAIRNMIND_INSTALL_PYTHON:-${DEVBRAIN_INSTALL_PYTHON:-3.12}}" --reinstall --constraints "$constraints_file" "$package_spec" >"$install_log" 2>&1 || install_status=$?
 if ((install_status != 0)); then
     while IFS= read -r install_line || [[ -n "$install_line" ]]; do printf '%s\n' "$install_line" >&2; done <"$install_log"
     exit "$install_status"
