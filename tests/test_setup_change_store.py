@@ -48,6 +48,19 @@ def counts(settings) -> tuple[int, dict]:
         return client.query("SELECT count(*) AS n FROM sources")[0]["n"], head
 
 
+def counts_once_quiet(settings) -> tuple[int, dict]:
+    """`counts` after the service has stopped writing: it indexes a project it was just given in the background, and
+    a slow machine takes longer than the steps of a test."""
+    last = None
+    for _ in range(60):
+        now = counts(settings)
+        if now == last:
+            return now
+        last = now
+        time.sleep(1)
+    raise AssertionError("the service keeps writing to the store")
+
+
 def alive(settings) -> bool:
     return cairnmind_cli.service_alive(settings)
 
@@ -185,7 +198,7 @@ def test_local_to_remote_db_and_back_with_a_backup(installation, monkeypatch, pr
         pid = remote_store.resolve_project("second")["id"]
         note = remote_store.snapshot(pid, "manual://note", "A note a person wrote", "manual")
         typed = as_person(remote_store, pid, {"kind": "decision", "content": "Typed by a person"}, [note["id"]])
-        remote_rows, remote_head = counts(remote)
+        remote_rows, remote_head = counts_once_quiet(remote)
         assert remote_rows >= 1 and counts(ns.local)[0] == local_before  # the local store was left as it was
 
         backup = ns.tmp / "from-remote.cairnmind.json.gz"
