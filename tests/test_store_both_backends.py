@@ -182,8 +182,9 @@ def sqlite_in_open_folder(tmp_path):
     return Store(settings.data_dir, settings=Settings.load(settings.data_dir, create=False)), folder
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX modes; the Windows DACL is not judged here")
 def test_the_sqlite_database_and_its_copies_are_private_whatever_the_folder_and_umask(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX modes; the Windows DACL is not judged here")
     old = os.umask(0o022)
     try:
         store, folder = sqlite_in_open_folder(tmp_path)
