@@ -40,7 +40,7 @@ from cairnmind.memory.git_worktree import (
 from cairnmind.memory.memory_paths import git_pathspec, is_reserved_below, is_reserved_memory, nested_reserved
 from cairnmind.pal.path_spelling import lies_in
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private
-from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs, terminate_group
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.storage.sql import clean_row, json_text, utc_now
 from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_insert_document, desc, eq, ne
@@ -362,8 +362,8 @@ def _execute(profile, root, output_dir, on_start=None):
         job = ProcessJob()
         process = subprocess.Popen(profile["argv"], cwd=cwd, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   shell=False, **group_popen_kwargs())
-        job.attach(process.pid)
+                                   shell=False, **job_popen_kwargs())
+        job.adopt(process.pid)
         if on_start is not None:
             on_start(process.pid)
         chunks: queue.Queue = queue.Queue()
@@ -551,8 +551,10 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
                     and _process_identity(process_pid) == active["process_identity"]):
                 # This is the original group leader; do not signal a reused PID.
                 with contextlib.suppress(ProcessLookupError):
-                    terminate_group(process_pid, force=False)
-                    terminate_group(process_pid, force=True)
+                    def same(pid=process_pid, born=active["process_identity"]):
+                        return _process_identity(pid) == born
+                    terminate_group(process_pid, force=False, verify=same)
+                    terminate_group(process_pid, force=True, verify=same)
             source_ids, total, rendered_total = {}, 0, 0
             for name in ("stdout", "stderr"):
                 log = path.parent / name

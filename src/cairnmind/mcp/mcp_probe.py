@@ -20,6 +20,7 @@ from typing import IO, Any
 
 from cairnmind import __version__
 from cairnmind.config import Settings, env_names
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.storage.database_mode import describe as describe_storage
 
 EXPECTED_CORE_TOOLS = frozenset({
@@ -54,12 +55,19 @@ def _clean_env(extra: dict[str, str] | None = None, *, strip_launcher: bool = Tr
     return env
 
 
-def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
+def _terminate_process(proc: subprocess.Popen[bytes], job: ProcessJob) -> None:
     try:
         if proc.stdin and not proc.stdin.closed:
             proc.stdin.close()
     except OSError:
         pass
+    if os.name != "posix":
+        # The whole tree: a server started through a launcher (a .cmd that starts node) is a child of the leader.
+        job.terminate()
+        job.close()
+        with suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2.0)
+        return
     if proc.poll() is not None:
         return
     try:
@@ -196,6 +204,7 @@ def probe_mcp_stdio(
         except OSError:
             pass
 
+    job = ProcessJob()
     try:
         proc = subprocess.Popen(
             [command, *args],
@@ -204,9 +213,11 @@ def probe_mcp_stdio(
             stderr=subprocess.PIPE,
             cwd=str(cwd) if cwd is not None else None,
             env=_clean_env(env, strip_launcher=strip_launcher),
-            start_new_session=(os.name == "posix"),
+            **job_popen_kwargs(),
         )
+        job.adopt(proc.pid)
     except OSError as exc:
+        job.close()
         result["error"] = f"Failed to start MCP server process: {exc}"
         result["latency_ms"] = max(1, int(round((time.perf_counter() - started) * 1000)))
         return result
@@ -276,7 +287,7 @@ def probe_mcp_stdio(
         result["error"] = "MCP server terminated unexpectedly during handshake."
         return result
     finally:
-        _terminate_process(proc)
+        _terminate_process(proc, job)
         t_err.join(timeout=0.3)
         t_out.join(timeout=0.3)
         if proc.stdout:

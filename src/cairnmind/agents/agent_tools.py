@@ -26,7 +26,7 @@ from cairnmind.agents.agent_write_guard import ChangeLedger, change_of, change_p
 from cairnmind.config import ENV_PREFIXES
 from cairnmind.pal.path_spelling import entry_identity, identity, is_alias
 from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_link, is_reparse_point, open_no_follow
-from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.pal.process_identity import group_running, recorded
 from cairnmind.pal.process_identity import start as process_start
 
@@ -815,7 +815,7 @@ class ToolExecutor:
                 spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                     *shell_argv, cwd=cwd, env=environment,
                     stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                    **group_popen_kwargs()))
+                    **job_popen_kwargs()))
             elif isinstance(directory, Path):
                 spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                     "/bin/bash", "--noprofile", "--norc", "-c", command,
@@ -841,9 +841,13 @@ class ToolExecutor:
                 process = spawn.result()
                 if IS_WINDOWS:
                     job = ProcessJob()
-                    job.attach(process.pid)
-                    self._jobs[process.pid] = job
-                stop = asyncio.ensure_future(self._terminate(process, process_start(process.pid)))
+                    try:
+                        job.adopt(process.pid)  # an unheld process is ended there; the cancellation still propagates
+                    except OSError:
+                        job.close()
+                    else:
+                        self._jobs[process.pid] = job
+                stop =asyncio.ensure_future(self._terminate(process, process_start(process.pid)))
                 await _settle(stop)
                 if IS_WINDOWS:
                     closed = self._jobs.pop(process.pid, None)
@@ -857,7 +861,7 @@ class ToolExecutor:
         birth = process_start(process.pid)
         if IS_WINDOWS:
             job = ProcessJob()
-            job.attach(process.pid)
+            job.adopt(process.pid)
             self._jobs[process.pid] = job
         self._running[process.pid] = (process, birth)
         counts, buffers = [0, 0], [bytearray(), bytearray()]

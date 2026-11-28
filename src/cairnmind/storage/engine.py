@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
@@ -515,6 +516,27 @@ def local_process_recorded(settings: Settings) -> bool:
     return (settings.data_dir / "arcade" / "process.json").exists()
 
 
+WINDOWS_STOP_SECONDS = 30  # how long a server asked to shut down may take to close its databases
+
+
+def _stop_windows(settings: Settings, pid: int, state: Path) -> None:
+    """Where POSIX sends SIGTERM and the JVM closes its databases, a Windows engine has no console to signal:
+    the server is asked to shut down through its own command, and ended by force only if it is still running
+    after a bounded wait (#517). The kill re-reads the identity once the process is held by a handle."""
+    client = ArcadeClient(settings)
+    try:
+        with suppress(Exception):  # an engine that does not answer is ended below
+            client.server_command("shutdown")
+    finally:
+        client.close()
+    deadline = time.monotonic() + WINDOWS_STOP_SECONDS
+    while process_identity.alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if process_identity.alive(pid):
+        terminate_pid(pid, force=True,
+                      verify=lambda: _matches_engine_state(process_identity.command_line(pid) or [], state))
+
+
 def stop_engine(settings: Settings) -> dict:
     """Stop only the process launched for this data directory, after its service stops.
 
@@ -544,7 +566,7 @@ def stop_engine(settings: Settings) -> dict:
         if not _matches_engine_state(argv, state):
             raise ArcadeError("Managed ArcadeDB PID no longer belongs to this environment")
         if IS_WINDOWS:
-            terminate_pid(pid, force=True)
+            _stop_windows(settings, pid, state)
         else:
             os.kill(pid, signal.SIGTERM)
         for _ in range(100):

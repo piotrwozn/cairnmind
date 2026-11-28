@@ -45,7 +45,7 @@ from cairnmind.pal.private_files import (
     make_private,
     write_durable_private,
 )
-from cairnmind.pal.process_control import ProcessJob, group_popen_kwargs
+from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.scip.scip_registry import (
     INDEXERS,
     BinaryAsset,
@@ -313,10 +313,10 @@ def _run_managed_process(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        **group_popen_kwargs(),
+        **job_popen_kwargs(),
     )
     job = ProcessJob()
-    job.attach(proc.pid)
+    job.adopt(proc.pid)
     try:
         stdout_b, stderr_b = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
