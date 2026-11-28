@@ -24,6 +24,7 @@ from uuid import uuid4
 from cairnmind.agents.agent_journal import AgentJournal, JournalError
 from cairnmind.agents.agent_write_guard import ChangeLedger, change_of, change_preview, configures_execution
 from cairnmind.config import ENV_PREFIXES
+from cairnmind.pal import kill_log
 from cairnmind.pal.path_spelling import entry_identity, identity, is_alias
 from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_link, is_reparse_point, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
@@ -670,6 +671,7 @@ class ToolExecutor:
                         await asyncio.sleep(0.02)
                     return True
                 if recorded(process.pid, birth) is True:
+                    kill_log.record(process.pid)
                     process.kill()
                 try:
                     await asyncio.wait_for(process.wait(), KILL_WAIT_SECONDS)
@@ -700,6 +702,7 @@ class ToolExecutor:
         try:  # best effort, unless the leader id now names another process
             if recorded(process.pid, birth) is True:
                 if sys.platform == "win32" or IS_WINDOWS:
+                    kill_log.record(process.pid)
                     process.kill()
                 else:
                     os.killpg(process.pid, signal.SIGKILL)

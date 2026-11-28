@@ -2,7 +2,7 @@
 
 The workflow itself cannot run here, so the parts that decide are tested where they can be: the scope of a
 change (scripts/ci_scope.py), the gate's own shell script run with every combination of results, the wiring of
-ci.yml read as text (the repository has no YAML parser among its dependencies), and the coverage floors.
+ci.yml read as text (that it parses as YAML is tests/test_workflows_parse.py), and the coverage floors.
 """
 from __future__ import annotations
 
@@ -245,3 +245,13 @@ def test_the_coverage_job_enforces_the_floors_when_the_tests_passed():
     block = job("coverage")
     assert "--enforce pyproject.toml" in block
     assert "coverage_summary.py" in block
+
+
+@pytest.mark.parametrize("name", ["windows-fast-tests", "windows-arcade-tests"])
+def test_a_windows_job_logs_its_forced_terminations_and_uploads_the_log_when_it_fails(name):
+    text = job(name)
+    assert "CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl" in text
+    upload = re.search(r"- uses: actions/upload-artifact@v\d+\n\s+if: \$\{\{ failure\(\) \}\}\n"
+                       r"\s+with:\n\s+name: [^\n]*kill-log[^\n]*\n\s+path: \$\{\{ runner.temp \}\}/kill-log.jsonl\n"
+                       r"\s+if-no-files-found: ignore", text)
+    assert upload, f"{name} does not upload the kill log when it fails"

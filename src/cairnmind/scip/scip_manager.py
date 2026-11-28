@@ -39,6 +39,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from cairnmind.config import Settings
+from cairnmind.pal import kill_log
 from cairnmind.pal.file_locks import locked_path
 from cairnmind.pal.private_files import (
     atomic_replace,
@@ -362,6 +363,7 @@ def _run_managed_process(
         try:
             proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
+            kill_log.record(proc.pid)
             proc.kill()
             proc.communicate()
         raise ScipRunError(f"Command timed out after {timeout:.0f}s: {argv[0]}") from None

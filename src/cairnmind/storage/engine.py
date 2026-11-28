@@ -26,7 +26,7 @@ from cairnmind.cli_cmds.first_start import (
     JAVA_NEEDED,
 )
 from cairnmind.config import Settings
-from cairnmind.pal import process_identity
+from cairnmind.pal import kill_log, process_identity
 from cairnmind.pal.file_locks import locked_path
 from cairnmind.pal.private_files import (
     IS_WINDOWS,
@@ -429,10 +429,12 @@ def start_engine(settings: Settings) -> dict:
         # Wait until the process is really gone: a second start right after must not meet a JVM that
         # is still shutting down on the same port and files. The record goes too, so that
         # stop_engine does not look for a process that no longer exists.
+        kill_log.record(process.pid)
         process.terminate()
         try:
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
+            kill_log.record(process.pid)
             process.kill()
             process.wait()
         pid_file.unlink(missing_ok=True)

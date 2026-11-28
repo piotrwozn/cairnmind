@@ -38,6 +38,7 @@ from cairnmind.memory.git_worktree import (
     require_git_tree as _require_git_tree_impl,
 )
 from cairnmind.memory.memory_paths import git_pathspec, is_reserved_below, is_reserved_memory, nested_reserved
+from cairnmind.pal import kill_log
 from cairnmind.pal.path_spelling import lies_in
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
@@ -322,6 +323,7 @@ def _stop_group(process, job: ProcessJob | None = None):
         try:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:
+            kill_log.record(process.pid)
             process.kill()
             process.wait(timeout=3)
         return

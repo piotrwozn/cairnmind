@@ -57,6 +57,7 @@ from pathlib import Path
 import pytest
 
 from cairnmind.config import env_value
+from cairnmind.pal import kill_log
 
 # The slowest test of a full parallel run on 14 November took 71 s (an engine-bound test of
 # test_ask_freshness) and the slowest setup 17 s; the limit leaves room for a CI runner several times slower.
@@ -284,6 +285,7 @@ def signal_child(process: subprocess.Popen, own_group: bool, number: int) -> Non
     """Signal a child (and its own group) that child_state has just found unreaped."""
     if sys.platform == "win32":
         with contextlib.suppress(OSError):
+            kill_log.record(process.pid)
             if number == getattr(signal, "SIGKILL", 9):
                 process.kill()
             else:

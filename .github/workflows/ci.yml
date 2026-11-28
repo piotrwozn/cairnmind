@@ -257,6 +257,7 @@ jobs:
         timeout-minutes: 25
         env:
           COVERAGE_FILE: .coverage.windows-fast
+          CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl
         run: |
           $ErrorActionPreference = "Continue"
           uv run pytest -n 4 -m "not arcade and not tmux" -q -ra --cov --cov-report= --junitxml=windows-junit.xml 2>&1 | Tee-Object -FilePath windows-pytest.txt
@@ -269,6 +270,14 @@ jobs:
             windows-junit.xml
             windows-pytest.txt
           if-no-files-found: warn
+          retention-days: 7
+      # Every forced termination of the run (what ended, started when, with which command), for a lost worker (#487).
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-fast-tests-kill-log
+          path: ${{ runner.temp }}/kill-log.jsonl
+          if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -323,6 +332,8 @@ jobs:
       - name: ArcadeDB tier
         shell: pwsh
         timeout-minutes: 35
+        env:
+          CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl
         run: |
           $ErrorActionPreference = "Continue"
           uv run pytest -n 4 -m "arcade and not tmux" -q -ra --shard ${{ matrix.shard }}/6 --junitxml=windows-arcade-junit.xml 2>&1 | Tee-Object -FilePath windows-arcade-pytest.txt
@@ -335,6 +346,13 @@ jobs:
             windows-arcade-junit.xml
             windows-arcade-pytest.txt
           if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-arcade-tests-kill-log-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kill-log.jsonl
+          if-no-files-found: ignore
           retention-days: 7
 
   tests:
