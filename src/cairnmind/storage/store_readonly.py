@@ -289,7 +289,7 @@ def open_readonly(store_class, settings: Settings):
             if type(version) is int and 0 < version < SQLITE_SCHEMA_VERSION:
                 # Only the writer's opening upgrades (it rebuilds the full-text tables), after a copy of the file (#581).
                 raise StoreNotReady(f"The Cairnmind database has schema version {version} and needs the upgrade to "
-                                    f"{SQLITE_SCHEMA_VERSION}; run `cairnmind init`, which writes a copy first.")
+                                    f"{SQLITE_SCHEMA_VERSION}; run `cairnmind init`, which writes a backup first.")
             if version != SQLITE_SCHEMA_VERSION:
                 raise StoreNotReady(
                     f"Database schema version is incompatible: the database has version {version!r} "

@@ -290,11 +290,26 @@ def test_a_command_that_only_reads_refuses_an_older_store_and_names_the_upgrade(
     db = Path(sqlite_db_path(settings))
     frozen_database(db, 4)
     before = every_row(db)
-    with pytest.raises(StoreNotReady, match=r"schema version 4 and needs the upgrade to 5; run `cairnmind init`, which writes a copy first"):
+    with pytest.raises(StoreNotReady, match=r"schema version 4 and needs the upgrade to 5; run `cairnmind init`, which writes a backup first"):
         Store.open_readonly(settings)
     assert every_row(db) == before and not list(db.parent.glob("state.db.pre-v*.bak"))
     Store(settings.data_dir, settings=settings).close()  # the writer's opening is the upgrade
     Store.open_readonly(settings).close()
+
+
+def test_a_reader_installation_is_refused_an_older_store_until_the_writer_has_upgraded_it(tmp_path):
+    settings = settings_for(tmp_path)
+    db = Path(sqlite_db_path(settings))
+    frozen_database(db, 4)
+    writer = {"name": "writer", "installation_id": "another-installation", "host": "elsewhere", "since": "2026-11-01T00:00:00Z", "history": []}
+    with sqlite3.connect(str(db)) as conn:
+        conn.execute("INSERT INTO devbrain_meta(name, doc) VALUES ('writer', ?)", (json.dumps(writer),))
+    before = every_row(db)
+    with pytest.raises(StoreNotReady, match=r"schema version 4 and needs the upgrade to 5"):
+        Store(settings.data_dir, settings=settings)
+    assert every_row(db) == before and not list(db.parent.glob("state.db.pre-v*.bak"))
+    with sqlite3.connect(str(db)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_a_store_of_the_current_version_is_opened_without_a_copy(tmp_path):
