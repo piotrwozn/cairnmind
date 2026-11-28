@@ -67,7 +67,9 @@ def test_a_target_that_vanished_before_the_read_still_has_a_line(tmp_path, monke
         process.wait()
         kill_log.record(process.pid)
     (line,) = lines(log)
-    assert line["pid"] == process.pid and line["start"] is None and line["command"] is None
+    assert line["pid"] == process.pid
+    if sys.platform != "win32":  # Windows keeps an ended process readable while the test holds its handle
+        assert line["start"] is None and line["command"] is None
 
 
 def test_a_log_that_cannot_be_written_never_raises(tmp_path, monkeypatch):

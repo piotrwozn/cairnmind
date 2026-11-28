@@ -89,9 +89,9 @@ def graph_row_by_row(self, tx, project_id, nodes, edges):
         self.upsert_edge(item, tx)
 
 
-def counted(monkeypatch, store):
-    """The requests sent to the ArcadeDB engine, in order; None on SQLite, which sends none."""
-    if store.backend.backend_kind == "sqlite":
+def counted(monkeypatch, store=None):
+    """The requests sent to the ArcadeDB engine, in order; None on SQLite, which sends none (a caller without a store is engine-only)."""
+    if store is not None and store.backend.backend_kind == "sqlite":
         return None
     seen = []
     real = ArcadeClient._request
