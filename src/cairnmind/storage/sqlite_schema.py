@@ -522,7 +522,7 @@ class _SQLiteClientProxy:
         return self._backend.delete_where(self._backend, collection, where, limit=limit)
 
     def transaction(self, commit_timeout: float = 30.0, *, commit: bool = True):
-        return self._backend.raw_transaction(commit_timeout=commit_timeout)
+        return self._backend.raw_transaction(commit_timeout=commit_timeout, commit=commit)
 
     def close(self) -> None:
         self._backend.close()

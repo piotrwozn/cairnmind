@@ -28,7 +28,6 @@ STORAGE_LAYER_FILES = frozenset({
     "storage/arcade_graph.py",
     "storage/arcade_measure.py",
     "storage/graph_duplicates.py",  # rows stored twice under one id (#456): ArcadeDB's counts and repair by record id; SQLite is not asked
-    "storage/inspector_graph.py",  # the inspector's page reads (#450): ArcadeDB queries; SQLite is read whole
     "storage/sqlite_backend.py",
     "storage/sqlite_crud.py",
     "storage/sqlite_graph.py",

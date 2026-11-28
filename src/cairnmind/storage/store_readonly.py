@@ -56,8 +56,9 @@ class ReadOnlyClient:
 
     def __init__(self, client: Any, refusal: str | None = None):
         self._client = client
-        self.settings = client.settings
-        self.database = client.database
+        # A native transaction of a backend (SQLite's) has neither: it is wrapped for its refusals only.
+        self.settings = getattr(client, "settings", None)
+        self.database = getattr(client, "database", None)
         # Set for a store whose installation is not the writer (#70): a write is then the person's request,
         # refused with this reason (StoreNotWriter), not a programming error.
         self.refusal = refusal
@@ -282,6 +283,8 @@ def open_readonly(store_class, settings: Settings):
                     f"Database schema version is incompatible: the database has version {version!r} "
                     f"and this release reads version {SCHEMA_VERSION}."
                 )
+            from cairnmind.storage.restore_staged import refuse_if_unfinished
+            refuse_if_unfinished(backend)  # a restore that did not finish leaves part of a backup (#362)
             if "journal_state" not in collections or not backend.find_one("journal_state", {"id": "current"}, columns=("id",)):
                 raise StoreNotReady("The Cairnmind database has no journal state.")
         except BaseException:

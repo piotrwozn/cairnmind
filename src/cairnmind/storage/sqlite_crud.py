@@ -17,6 +17,13 @@ from cairnmind.storage.sqlite_vectors import pack_vector
 from cairnmind.storage.storage_backend import META_COLLECTION
 
 
+def _json_value(value: Any, kind: str | None) -> Any:
+    """The value json_extract gave, as the document holds it: ``kind`` is json_type of the same path."""
+    if kind in ("object", "array"):
+        return json.loads(value)
+    return {"true": True, "false": False}.get(kind or "", value)
+
+
 class _SQLiteCrudMixin:
     """Mixin implementing row persistence, FTS5/vec0 sync, and declarative CRUD for SQLiteBackend."""
 
@@ -244,7 +251,6 @@ class _SQLiteCrudMixin:
     ) -> list[dict[str, Any]]:
         from cairnmind.storage.storage_query import (
             compile_sqlite_where,
-            extract_field_path,
             normalize_columns,
             normalize_order_by,
             sqlite_field_expr,
@@ -260,26 +266,20 @@ class _SQLiteCrudMixin:
             ]
             order_sql = " ORDER BY " + ", ".join(order_parts)
         limit_sql = f" LIMIT {max(0, int(limit))}" if limit is not None else ""
-        sql = f'SELECT doc FROM "{collection}"' + (f" WHERE {where_sql}" if where_sql else "") + order_sql + limit_sql
-        rows = conn.execute(sql, params).fetchall()
-        docs = [clean_row(json.loads(r[0])) for r in rows]
         col_specs = normalize_columns(columns)
+        where_order_limit = (f" WHERE {where_sql}" if where_sql else "") + order_sql + limit_sql
         if not col_specs:
-            return docs
-        projected: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for doc in docs:
-            item: dict[str, Any] = {}
-            for spec in col_specs:
-                key = spec.alias or spec.field.split(".")[-1]
-                item[key] = extract_field_path(doc, spec.field)
-            if distinct:
-                marker = json_text(item)
-                if marker in seen:
-                    continue
-                seen.add(marker)
-            projected.append(item)
-        return projected
+            rows = conn.execute(f'SELECT doc FROM "{collection}"' + where_order_limit, params).fetchall()
+            return [clean_row(json.loads(r[0])) for r in rows]
+        # Only the columns asked for are read, each with its JSON type (the value alone cannot tell a boolean from
+        # 1, or an object from its text), and DISTINCT and LIMIT are the database's, as ArcadeDB's are (#498).
+        paths = [f"'$.{spec.field}'" for spec in col_specs]  # a field path is checked: letters, digits, _ and dots
+        select = ", ".join(f"json_extract(doc, {path}), json_type(doc, {path})" for path in paths)
+        rows = conn.execute(
+            f'SELECT {"DISTINCT " if distinct else ""}{select} FROM "{collection}"' + where_order_limit, params
+        ).fetchall()
+        keys = [spec.alias or spec.field.split(".")[-1] for spec in col_specs]
+        return [{key: _json_value(row[2 * number], row[2 * number + 1]) for number, key in enumerate(keys)} for row in rows]
 
     def _find_one_row(
         self,
@@ -316,16 +316,12 @@ class _SQLiteCrudMixin:
         *,
         count_alias: str = "total",
     ) -> list[dict[str, Any]]:
-        from cairnmind.storage.storage_query import (
-            compile_sqlite_where,
-            sqlite_field_expr,
-            validate_field_path,
-        )
+        from cairnmind.storage.storage_query import compile_sqlite_where, normalize_columns, sqlite_field_expr
         table_cols = _table_column_names(collection)
         where_sql, params = compile_sqlite_where(conn, table_cols, where)
-        fields = [validate_field_path(f) for f in group_by]
-        exprs = [sqlite_field_expr(table_cols, f) for f in fields]
-        out_names = [f.split(".")[-1] for f in fields]
+        specs = normalize_columns(group_by) or ()  # a field, or (field, alias) to name a nested field's column
+        exprs = [sqlite_field_expr(table_cols, spec.field) for spec in specs]
+        out_names = [spec.alias or spec.field.split(".")[-1] for spec in specs]
         select_expr = ", ".join(f'{expr} AS "{name}"' for expr, name in zip(exprs, out_names, strict=True))
         group_expr = ", ".join(exprs)
         sql = (
