@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 import source_walk
-from conftest import plain_words
+from conftest import plain_words, scrolled_to_end
 from consent_steps import consent_drawn, early_enter_sends_nothing
 from test_inspector_plan_confirm import plan_app
 from test_inspector_published_import import published_app
@@ -425,8 +425,7 @@ async def test_the_dialog_fits_and_scrolls_at_80_by_24(tmp_path, monkeypatch, ac
         if act.text:
             body = modal.query_one(".cm-dialog-body")
             assert body.max_scroll_y > 0
-            body.scroll_end(animate=False)
-            await pilot.pause()
+            await scrolled_to_end(pilot, body)
             assert LAST in words(app)
         await pilot.click("#confirm-no")
         await wait_until(pilot, lambda: not isinstance(app.screen, ConfirmModal))

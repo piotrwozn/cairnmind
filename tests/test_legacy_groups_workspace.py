@@ -8,6 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
+from conftest import scrolled_to_end
 from consent_steps import form_ready
 from test_terminal_panels import settle
 from test_terminal_ux080 import UIBroker, screen_text, setup_ui
@@ -130,8 +131,7 @@ async def test_the_dialog_works_at_80_by_24(tmp_path, monkeypatch):
             assert region.width > 0 and region.x >= 0 and region.right <= 80 and region.bottom <= 24, identifier
         body = app.screen.query_one(".cm-dialog-body")
         assert body.max_scroll_y > 0
-        body.scroll_end(animate=False)
-        await pilot.pause()
+        await scrolled_to_end(pilot, body)
         assert "Step number 29" in screen_text(app)
         await pilot.click("#confirm-no")
         await wait_until(pilot, lambda: not isinstance(app.screen, ConfirmModal))

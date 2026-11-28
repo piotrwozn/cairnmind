@@ -8,7 +8,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from conftest import own_module
+from conftest import own_module, scrolled_to_end
 from consent_steps import form_ready, form_state
 from test_terminal_panels import FakeBroker, settle, setup
 from test_trial011_workspace import wait_until
@@ -331,8 +331,7 @@ async def test_the_dialog_works_at_80_by_24(tmp_path, monkeypatch):
         assert inside(app, app.screen.query_one("#confirm-no", Button))
         body = app.screen.query_one(".cm-dialog-body")
         assert body.max_scroll_y > 0
-        body.scroll_end(animate=False)
-        await pilot.pause()
+        await scrolled_to_end(pilot, body)
         assert body.scroll_y == body.max_scroll_y and paths[-1] in body_text(app)
 
 
