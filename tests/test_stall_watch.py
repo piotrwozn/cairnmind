@@ -14,6 +14,9 @@ from conftest import own_module
 from cairnmind.config import Settings
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 
+# Taken at import, before the session's engine fixture wraps it: a test that counts requests must not meet that wrapper too.
+RAW_REQUEST = ArcadeClient._request
+
 
 def make_client(tmp_path, port=2480, **options):
     settings = Settings(data_dir=tmp_path, arcade_url=f"http://127.0.0.1:{port}", arcade_database="stall_test",
@@ -139,7 +142,7 @@ def test_a_request_over_the_limit_is_named_in_the_summary_answered_or_not(tmp_pa
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
     slow_log = tmp_path / "slow-requests.jsonl"
-    request = stall_watch.watch(settings, ArcadeClient._request, after=60, slow_log=slow_log)
+    request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=slow_log)
     sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
     assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200  # slow, answered
     assert request(client, "GET", "/api/v1/databases").status_code == 200  # fast: not named
@@ -199,7 +202,7 @@ def lost_read_client(tmp_path, monkeypatch, stalls_on):
         return httpx.Response(200, json={"result": []})
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
-    return calls, client, conftest.explained_when_unavailable(settings, ArcadeClient._request)
+    return calls, client, conftest.explained_when_unavailable(settings, RAW_REQUEST)
 
 
 def test_a_read_the_engine_never_answered_is_sent_once_more_and_the_run_says_so(tmp_path, monkeypatch):
@@ -234,7 +237,7 @@ def test_a_read_that_stalls_again_fails_after_one_more_try(tmp_path, monkeypatch
         raise httpx.ReadTimeout("no answer")
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
-    request = conftest.explained_when_unavailable(settings, ArcadeClient._request)
+    request = conftest.explained_when_unavailable(settings, RAW_REQUEST)
     with pytest.warns(UserWarning, match="ENGINE LOST A READ"), pytest.raises(ArcadeError, match="ReadTimeout"):
         request(client, "GET", "/api/v1/databases")
     assert calls.count("/api/v1/databases") == 2  # the first try and one more, not a third
