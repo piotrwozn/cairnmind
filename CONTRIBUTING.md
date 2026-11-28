@@ -27,7 +27,7 @@ Ollama and the coding clients are needed only for the explicit evaluations, neve
 ## Running checks
 
 ```bash
-uv run ruff check src tests
+uv run ruff check src tests scripts hatch_build.py
 uv run pytest -m "not arcade and not tmux"   # fast tier: no database, no tmux
 uv run pytest                                # full suite with the real ArcadeDB engine
 uv run pytest -n 4                           # the same full suite in 4 parallel processes

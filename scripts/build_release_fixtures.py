@@ -16,18 +16,18 @@ Each release directory under tests/fixtures/releases/<version>/ holds:
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
 import textwrap
 import urllib.request
+from contextlib import closing
+from pathlib import Path
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -270,7 +270,7 @@ def _inner_driver_code() -> str:
             "tables": sorted(tables),
         }
         (out / "_summary.json").write_text(json.dumps(summary, indent=2) + "\\n", encoding="utf-8")
-    """).strip() + "\n"
+    """).lstrip()
 
 
 def _start_ephemeral_engine(settings):
@@ -338,8 +338,8 @@ def build_from_wheel(version: str, wheel_path: Path, wheel_sha256: str, output_d
 
 def build_schema_v3_fixture(output_dir: Path) -> Path:
     """Create a synthetic schema_version=3 raw fixture to test 3 -> 4 DDL upgrade and before-schema backup."""
-    from cairnmind.storage.arcade import ArcadeClient
     from cairnmind.config import Settings
+    from cairnmind.storage.arcade import ArcadeClient
     from cairnmind.storage.engine import stop_engine
     from cairnmind.storage.sql import clean_row
     from cairnmind.store import (
@@ -394,11 +394,12 @@ def build_schema_v3_fixture(output_dir: Path) -> Path:
                     tx.command("INSERT INTO devbrain_meta SET name='schema_version', value=3")
                     tx.command(
                         "INSERT INTO projects SET id=:id, name=:name, root=:root, created_at=:at",
-                        {"id": pid, "name": "v3-app", "root": "/tmp/v3-app", "at": "2026-11-10T00:00:00+00:00"},
+                        {"id": pid, "name": "v3-app", "root": "/tmp/v3-app",  # noqa: S108 - a label stored in the fixture, never opened
+                         "at": "2026-11-10T00:00:00+00:00"},
                     )
                     tx.command(
                         "INSERT INTO project_roots SET id=:id, project_id=:pid, path=:path",
-                        {"id": str(uuid4()), "pid": pid, "path": "/tmp/v3-app"},
+                        {"id": str(uuid4()), "pid": pid, "path": "/tmp/v3-app"},  # noqa: S108 - a label stored in the fixture, never opened
                     )
                     tx.command(
                         "INSERT INTO sources SET id=:id, project_id=:pid, uri=:uri, kind='manual', "
@@ -455,7 +456,7 @@ def build_schema_v3_fixture(output_dir: Path) -> Path:
                     "lookup_indexes": None,
                     "has_published_memory": False,
                     "project_id": pid,
-                    "repo_path": "/tmp/v3-app",
+                    "repo_path": "/tmp/v3-app",  # noqa: S108 - a label stored in the fixture, never opened
                     "collections": sorted(tables),
                 }
                 (dest / "manifest.json").write_text(

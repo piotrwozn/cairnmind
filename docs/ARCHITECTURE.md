@@ -68,7 +68,7 @@ The coding assistants it works with, Codex CLI and Claude Code among them, are n
 ```bash
 # .python-version pins Python 3.12, the version the lock file and CI cover
 uv sync --locked --extra dev
-uv run ruff check src tests hatch_build.py
+uv run ruff check src tests scripts hatch_build.py
 uv run pyright
 uv run pytest -m "not arcade and not tmux"   # fast tier, no database or tmux
 uv run pytest                                # full suite, needs Java 21 and tmux

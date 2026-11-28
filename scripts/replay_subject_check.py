@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path, PurePosixPath
 import subprocess
 import sys
+from pathlib import Path, PurePosixPath
 
 from cairnmind.agents.agent import EXCERPT_CHARS
 from cairnmind.agents.subject import missing_answer_names, missing_subject
