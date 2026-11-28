@@ -179,7 +179,16 @@ jobs:
             tests/test_replaced_chunks.py \
             tests/test_snapshot_graph_rows.py \
             tests/test_measure_snapshot.py \
-            tests/test_phase2_snapshot_privacy.py
+            tests/test_phase2_snapshot_privacy.py \
+            tests/test_memory_bindings.py \
+            tests/test_portable_memory.py \
+            tests/test_incremental_index.py \
+            tests/test_index_batching.py \
+            tests/test_transcript_compatibility.py \
+            tests/test_claude_transcript_compatibility.py \
+            tests/test_verification.py \
+            tests/test_ask_freshness.py \
+            tests/test_importers.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite
