@@ -27,6 +27,7 @@ from cairnmind.scip.scip_proto import (
     encode_scip_index,
 )
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import eq, like
 from cairnmind.store import Store
 
 
@@ -140,7 +141,7 @@ def test_scip_import_builds_full_arcadedb_graph_and_survives_reindexing(tmp_path
     # Fast initial index treats .go files as text without SCIP symbols
     first = index_project(store, pid)
     assert first["files"] >= 3
-    before_symbols = store.query("SELECT id,label FROM nodes WHERE project_id=:p AND kind='symbol'", {"p": pid})
+    before_symbols = store.find("nodes", {"project_id": pid, "kind": "symbol"}, columns=["id", "label"])
     assert before_symbols == []
 
     # Apply binary SCIP index
@@ -152,8 +153,8 @@ def test_scip_import_builds_full_arcadedb_graph_and_survives_reindexing(tmp_path
     assert applied["calls"] >= 2
     assert applied["references"] >= 3
 
-    nodes = store.query("SELECT id,kind,label,metadata FROM nodes WHERE project_id=:p AND is_current=true", {"p": pid})
-    edges = store.query("SELECT from_id,to_id,kind FROM edges WHERE project_id=:p AND is_current=true", {"p": pid})
+    nodes = store.find("nodes", {"project_id": pid, "is_current": True}, columns=["id", "kind", "label", "metadata"])
+    edges = store.find("edges", {"project_id": pid, "is_current": True}, columns=["from_id", "to_id", "kind"])
 
     sym_labels = {n["label"]: n for n in nodes if n["kind"] == "symbol"}
     assert "BillingEngine" in sym_labels
@@ -183,7 +184,7 @@ def test_scip_import_builds_full_arcadedb_graph_and_survives_reindexing(tmp_path
     # Re-running fast index_project on unchanged files MUST preserve SCIP symbols & edges!
     second = index_project(store, pid)
     assert second["changed"] == 0
-    nodes_after = store.query("SELECT id,label FROM nodes WHERE project_id=:p AND kind='symbol' AND is_current=true", {"p": pid})
+    nodes_after = store.find("nodes", {"project_id": pid, "kind": "symbol", "is_current": True}, columns=["id", "label"])
     assert len(nodes_after) == len(sym_labels)
 
     # Editing main.go invalidates stale SCIP analysis for main.go while preserving pkg/engine.go!
@@ -196,7 +197,7 @@ def test_scip_import_builds_full_arcadedb_graph_and_survives_reindexing(tmp_path
     assert third["scip_stale"] == 1  # said, not silent (#9005)
     remaining_syms = {
         n["label"]
-        for n in store.query("SELECT label FROM nodes WHERE project_id=:p AND kind='symbol' AND is_current=true", {"p": pid})
+        for n in store.find("nodes", {"project_id": pid, "kind": "symbol", "is_current": True}, columns=["label"])
     }
     assert "BillingEngine.Compute" in remaining_syms
     assert "main" not in remaining_syms  # stale line numbers cleared on edit
@@ -323,7 +324,7 @@ def test_service_scip_worker_processes_queued_job_in_background(tmp_path, monkey
         end = time.monotonic() + 8.0
         state = "pending"
         while time.monotonic() < end:
-            row = store.query("SELECT state FROM jobs WHERE id=:id", {"id": job_id})
+            row = store.find("jobs", {"id": job_id}, columns=["state"])
             state = row[0]["state"] if row else "missing"
             if state == "completed":
                 break
@@ -332,7 +333,7 @@ def test_service_scip_worker_processes_queued_job_in_background(tmp_path, monkey
 
     sym_labels = {
         n["label"]
-        for n in store.query("SELECT label FROM nodes WHERE project_id=:p AND kind='symbol' AND is_current=true", {"p": pid})
+        for n in store.find("nodes", {"project_id": pid, "kind": "symbol", "is_current": True}, columns=["label"])
     }
     assert "BillingEngine.Compute" in sym_labels
     assert seen_background == [True]  # the service worker installs nothing and runs only what was enabled
@@ -450,7 +451,7 @@ def test_index_project_scip_paths_cli_install_index_and_edge_cases(tmp_path, mon
 
 
 def _symbol_labels(store, pid):
-    rows = store.query("SELECT label FROM nodes WHERE project_id=:p AND kind='symbol' AND is_current=true", {"p": pid})
+    rows = store.find("nodes", {"project_id": pid, "kind": "symbol", "is_current": True}, columns=["label"])
     return {row["label"] for row in rows}
 
 
@@ -473,7 +474,7 @@ def test_a_remembered_pass_does_not_wipe_what_another_process_wrote(tmp_path, mo
     result = ingest.index_project_if_changed(store, pid)
     assert result["changed"] == 1
     assert "BillingEngine.Compute" in _symbol_labels(store, pid)
-    calls = store.query("SELECT id FROM edges WHERE project_id=:p AND kind='calls' AND is_current=true", {"p": pid})
+    calls = store.find("edges", {"project_id": pid, "kind": "calls", "is_current": True}, columns=["id"])
     assert len(calls) >= 2
 
 
@@ -507,8 +508,8 @@ def test_an_index_of_other_content_is_left_out_and_said(tmp_path):
     assert "not a source file" in reasons["README.md"] and "not a source file" in reasons["NOTES.md"]
     assert "Ghost" not in _symbol_labels(store, pid) and "Notes" not in _symbol_labels(store, pid)
     for name in ("README.md", "NOTES.md"):
-        kinds = store.query("SELECT kind FROM sources WHERE project_id=:p AND uri LIKE :u AND is_current=true",
-                            {"p": pid, "u": f"%{name}"})
+        kinds = store.find("sources", [eq("project_id", pid), like("uri", f"%{name}"), eq("is_current", True)],
+                           columns=["kind"])
         assert kinds == [{"kind": "document"}]
 
 

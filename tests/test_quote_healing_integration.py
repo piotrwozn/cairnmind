@@ -116,10 +116,7 @@ def _setup_origin_snapshot(tmp_path: Path, files: dict[str, str], quotes: list[t
     index_project(origin_store, project["id"])
     records = {}
     for key, rel_path, content_text, quote in quotes:
-        src = origin_store.query(
-            "SELECT FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-            {"project": project["id"], "uri": str((origin_root / rel_path).resolve())},
-        )[0]
+        src = origin_store.find("sources", {"project_id": project["id"], "uri": str((origin_root / rel_path).resolve()), "is_current": True})[0]
         rec = origin_store.remember(
             project["id"],
             {"kind": "decision", "key": key, "content": content_text, "metadata": {"evidence": quote}},
@@ -197,7 +194,7 @@ def test_acceptance_snapshot_import_relocates_moved_block_bumps_version_and_audi
     assert audits[0]["old_commit_sha"] == c1 and audits[0]["new_commit_sha"] == c2
     audit_source = dest_store.get_source(qref["audit_source_id"])
     assert is_healing_audit_source(audit_source)
-    assert dest_store.query("SELECT id FROM chunks WHERE source_id=:sid", {"sid": audit_source["id"]}) == []
+    assert dest_store.find("chunks", {"source_id": audit_source["id"]}, columns=["id"]) == []
 
     # Re-importing the exact same snapshot is a no-op.
     repeat = manager.import_snapshot(snap["manifest_path"], dest_root)
@@ -327,7 +324,7 @@ def test_edge_case_concurrent_agents_blocked_by_optimistic_concurrency_cas(tmp_p
     store = Store(tmp_path / "db")
     project = store.add_project("team-cas", repo)
     index_project(store, project["id"])
-    src = store.query("SELECT FROM sources WHERE project_id=:p AND is_current=true", {"p": project["id"]})[0]
+    src = store.find("sources", {"project_id": project["id"], "is_current": True})[0]
     rec = store.remember(
         project["id"],
         {"kind": "decision", "key": "verify-fn", "content": "Tokens are 64 chars.", "metadata": {"evidence": QUOTE_FUNC}},
@@ -388,7 +385,7 @@ def test_healing_preserves_local_person_confirmation(tmp_path):
     store = Store(tmp_path / "db")
     project = store.add_project("confirm-keep", repo)
     index_project(store, project["id"])
-    src = store.query("SELECT FROM sources WHERE project_id=:p AND is_current=true", {"p": project["id"]})[0]
+    src = store.find("sources", {"project_id": project["id"], "is_current": True})[0]
     rec = store.remember(
         project["id"],
         {"kind": "decision", "key": "verify-fn", "content": "Tokens are 64 chars.", "metadata": {"evidence": QUOTE_FUNC}},
@@ -416,7 +413,7 @@ def test_service_routes_and_cli_heal_and_audit_log_are_transparent_and_model_fre
     store = Store(tmp_path / "db")
     project = store.add_project("api-heal", repo)
     index_project(store, project["id"])
-    src = store.query("SELECT FROM sources WHERE project_id=:p AND is_current=true", {"p": project["id"]})[0]
+    src = store.find("sources", {"project_id": project["id"], "is_current": True})[0]
     rec = store.remember(
         project["id"],
         {"kind": "decision", "key": "verify-fn", "content": "Tokens are 64 chars.", "metadata": {"evidence": QUOTE_FUNC}},

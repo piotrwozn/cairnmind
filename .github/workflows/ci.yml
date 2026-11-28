@@ -166,7 +166,30 @@ jobs:
             tests/test_quick_finding.py \
             tests/test_acts_after_project_switch.py \
             tests/test_reload_after_saved_act.py \
-            tests/test_heal_package_source.py
+            tests/test_heal_package_source.py \
+            tests/test_evidence.py \
+            tests/test_evidence_state_truth.py \
+            tests/test_symbol_evidence_and_decisions.py \
+            tests/test_citation_match.py \
+            tests/test_quote_healing.py \
+            tests/test_quote_healing_integration.py \
+            tests/test_ingest.py \
+            tests/test_ingest_and_service_routes_edges.py \
+            tests/test_scip_ingest.py \
+            tests/test_mcp_sources.py \
+            tests/test_replaced_chunks.py \
+            tests/test_snapshot_graph_rows.py \
+            tests/test_measure_snapshot.py \
+            tests/test_phase2_snapshot_privacy.py \
+            tests/test_memory_bindings.py \
+            tests/test_portable_memory.py \
+            tests/test_incremental_index.py \
+            tests/test_index_batching.py \
+            tests/test_transcript_compatibility.py \
+            tests/test_claude_transcript_compatibility.py \
+            tests/test_verification.py \
+            tests/test_ask_freshness.py \
+            tests/test_importers.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite

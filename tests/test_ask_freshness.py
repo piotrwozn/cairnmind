@@ -217,6 +217,21 @@ def test_cache_stamp_moves_only_for_writes_that_can_change_an_answer(workspace):
     moved()
 
 
+def spy_reads(store, monkeypatch, reads):
+    """Record (method, collection, rows returned) of every structured read, whichever engine answers it."""
+
+    def spy(name):
+        original = getattr(store, name)
+
+        def read(collection, *args, **kwargs):
+            rows = original(collection, *args, **kwargs)
+            reads.append((name, collection, len(rows) if isinstance(rows, list) else int(rows is not None)))
+            return rows
+        monkeypatch.setattr(store, name, read)
+
+    spy("find"), spy("find_one")
+
+
 def test_cache_stamp_reads_only_new_journal_events(workspace, monkeypatch):
     _, store, project, root = workspace
     pid = project["id"]
@@ -225,11 +240,10 @@ def test_cache_stamp_reads_only_new_journal_events(workspace, monkeypatch):
     foreign = store.snapshot(other["id"], "manual://other", "Elsewhere", "manual")
     other_stamp = store.cache_stamp(other["id"])
     store.cache_stamp(pid)
-    queries = []
-    original = store.query
-    monkeypatch.setattr(store, "query", lambda *a, **k: queries.append(a[0]) or original(*a, **k))
+    reads = []
+    spy_reads(store, monkeypatch, reads)
     store.cache_stamp(pid)
-    assert queries == ["SELECT epoch, seq, first_seq FROM journal_state WHERE id=:w0 LIMIT 1"]
+    assert reads == [("find_one", "journal_state", 1)]
     monkeypatch.undo()
     for index in range(1203):
         store.remember(pid, {"kind": "fact", "content": f"Fact {index}"}, [source["id"]])
@@ -240,20 +254,18 @@ def test_cache_stamp_reads_only_new_journal_events(workspace, monkeypatch):
             store.remember(other["id"], {"kind": "fact", "content": "Late fact"}, [foreign["id"]])
     assert store.cache_stamp(pid) != first
     assert store.cache_stamp(other["id"]) != other_stamp
-    reads = []
-    plain_query = store.query
-    monkeypatch.setattr(store, "query", lambda *a, **k: reads.append(a) or plain_query(*a, **k))
+    spy_reads(store, monkeypatch, reads := [])
     monkeypatch.setattr(store, "transaction", lambda: pytest.fail("The stamp took the store's writer lock"))
     monkeypatch.setattr(store, "_lock", lambda: pytest.fail("The stamp took the store's writer lock"))
     before = store.cache_stamp(pid)
     monkeypatch.undo()
     store.remember(pid, {"kind": "fact", "content": "One more"}, [source["id"]])
-    monkeypatch.setattr(store, "query", lambda *a, **k: reads.append(a) or plain_query(*a, **k))
+    spy_reads(store, monkeypatch, reads)
     monkeypatch.setattr(store, "transaction", lambda: pytest.fail("The stamp took the store's writer lock"))
     del reads[:]
     assert store.cache_stamp(pid) != before
     # The journal state and one page of events for one new write, not the whole history.
-    assert len(reads) == 2 and len(plain_query(*reads[1])) < 20
+    assert [read[:2] for read in reads] == [("find_one", "journal_state"), ("find", "journal_events")] and reads[1][2] < 20
     monkeypatch.undo()
     stamp = store.cache_stamp(pid)
     with store.transaction() as tx:
@@ -330,16 +342,14 @@ def test_a_source_deactivated_while_answering_is_indexed_again_when_the_file_ret
     pid = project["id"]
     index_project(store, pid)
     signature = tree_signature(store, pid)
-    source = store.query("SELECT FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                         {"project": pid, "uri": str(root / "pkg" / "util.py")})[0]
+    source = store.find("sources", {"project_id": pid, "uri": str(root / "pkg" / "util.py"), "is_current": True})[0]
     (root / "pkg").rename(root / "pkg-away")
     assert ingest.current_source(store, source["id"])["deleted"] is True
     (root / "pkg-away").rename(root / "pkg")
     assert tree_signature(store, pid) == signature  # renaming a parent away and back changes no file time
     restored = index_project_if_changed(store, pid)
     assert "skipped" not in restored and restored["changed"] == 1
-    assert store.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                       {"project": pid, "uri": str(root / "pkg" / "util.py")})
+    assert store.find("sources", {"project_id": pid, "uri": str(root / "pkg" / "util.py"), "is_current": True}, columns=["id"])
 
 
 def test_a_directory_that_cannot_be_listed_is_an_error_and_deactivates_nothing(workspace, monkeypatch):
@@ -360,8 +370,7 @@ def test_a_directory_that_cannot_be_listed_is_an_error_and_deactivates_nothing(w
     forget_index_signature(store, pid)
     result = index_project_if_changed(store, pid)
     assert result["deleted"] == 0 and any("Cannot list" in error and "pkg" in error for error in result["errors"])
-    assert store.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                       {"project": pid, "uri": str(root / "pkg" / "util.py")})
+    assert store.find("sources", {"project_id": pid, "uri": str(root / "pkg" / "util.py"), "is_current": True}, columns=["id"])
     assert "skipped" not in index_project_if_changed(store, pid)  # an incomplete walk is never a baseline
     monkeypatch.undo()
     monkeypatch.setattr(ingest, "RACY_WINDOW_NS", -10**12)

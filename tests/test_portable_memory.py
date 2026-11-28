@@ -1,4 +1,4 @@
-"""Portable knowledge snapshots on real ArcadeDB, with isolated Git fixtures."""
+"""Portable knowledge snapshots on a real database, with isolated Git fixtures."""
 from __future__ import annotations
 
 import json
@@ -77,7 +77,7 @@ def destination(tmp_path, origin, suffix="destination"):
 def core_state(store):
     tables = ("projects", "project_roots", "sources", "records", "record_revisions", "plans", "plan_revisions",
               "worktree_states", "nodes", "edges", "sessions", "resume_packets", "resume_acks", "jobs", "import_cursors")
-    return {table: store.query(f"SELECT FROM {table} ORDER BY id") for table in tables}
+    return {table: store.find(table, order_by=("id",)) for table in tables}
 
 
 def head_path(result):
@@ -182,12 +182,10 @@ def test_roundtrip_preserves_identity_revision_evidence_and_selected_worktree_pl
         assert {key: imported[key] for key in ("id", "uri", "content", "sha256")} == {
             key: evidence[key] for key in ("id", "uri", "content", "sha256")}
     assert PlanManager(target).next_task(project["id"], worktree=str(root))["plan"]["id"] == origin["plan"]["id"]
-    neighbors = target.query("SELECT expand(out('edges')) FROM nodes WHERE id=:id",
-                             {"id": f"record:{restored['id']}"})
-    assert f"source:{origin['second']['id']}" in {row["id"] for row in neighbors}
-    assert {row["path"] for row in target.query("SELECT path FROM project_roots WHERE project_id=:id",
-                                               {"id": project["id"]})} == {str(root.resolve())}
-    assert target.query("SELECT FROM chunks WHERE project_id=:id", {"id": project["id"]})
+    neighbors = target.find("edges", {"from_id": f"record:{restored['id']}"})
+    assert f"source:{origin['second']['id']}" in {row["to_id"] for row in neighbors}
+    assert {row["path"] for row in target.find("project_roots", {"project_id": project["id"]})} == {str(root.resolve())}
+    assert target.find("chunks", {"project_id": project["id"]})
     before = core_state(target)
     repeated = manager.import_snapshot(head_path(published), root)
     assert repeated["status"] == "unchanged" and core_state(target) == before
@@ -215,14 +213,14 @@ def test_operational_receipts_and_remote_machine_check_authority_do_not_transfer
     published = origin["manager"].snapshot(project["id"])
     target, local_root, manager = destination(tmp_path, origin)
     result = manager.import_snapshot(head_path(published), local_root)
-    imported = target.query("SELECT FROM check_runs WHERE id=:id", {"id": run["id"]})[0]
+    imported = target.find("check_runs", {"id": run["id"]})[0]
     assert imported["origin"] == "portable_import"
     imported_task = next(row for row in target.list_records(project["id"]) if row["id"] == task["id"])
     assert verification_status(target, imported_task, local_root)["status"] != "fresh"
     assert result["verification"] == "historical"
     for table in ("sessions", "resume_packets", "resume_acks", "import_cursors"):
-        assert target.query(f"SELECT FROM {table}") == []
-    assert not target.query("SELECT id FROM jobs WHERE id=:id", {"id": job_id})
+        assert target.find(table) == []
+    assert not target.find("jobs", {"id": job_id}, columns=["id"])
 
 
 @pytest.mark.parametrize("damage", ["object_bytes", "source_hash", "foreign_project", "historical_source_closure",

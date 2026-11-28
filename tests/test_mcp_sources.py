@@ -12,6 +12,7 @@ from cairnmind.memory.evidence import evidence_states
 from cairnmind.memory.memory import MemoryManager
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip.ingest import _write_chunks, index_pending_sources
+from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
 
@@ -58,7 +59,7 @@ def archived(tmp_path):
 
 
 def chunks_of(store, source_id):
-    return store.query("SELECT id FROM chunks WHERE source_id=:source", {"source": source_id})
+    return store.find("chunks", {"source_id": source_id}, columns=["id"])
 
 
 def test_mcp_events_are_degraded_unchunked_and_never_extracted(tmp_path):
@@ -76,7 +77,7 @@ def test_mcp_events_are_degraded_unchunked_and_never_extracted(tmp_path):
         assert chunks_of(store, source["id"])
     # The text stays readable by id.
     assert "quetzalbanner" in store.get_source(mcp_tool["id"])["content"]
-    extract = {row["payload"]["source_id"] for row in store.query("SELECT payload FROM jobs WHERE kind='extract'")}
+    extract = {row["payload"]["source_id"] for row in store.find("jobs", {"kind": "extract"}, columns=["payload"])}
     assert user["id"] in extract and not extract & {s["id"] for s in (started, requested, completed, mcp_tool)}
     # No later path chunks it either: the pending-source indexer and a direct chunk write.
     assert index_pending_sources(store, limit=1000)["errors"] == []
@@ -93,7 +94,7 @@ def test_a_record_resting_only_on_a_tool_result_is_degraded(tmp_path):
     file_tool, mcp_tool = sources[1], sources[5]
     only = store.remember(project["id"], {"kind": "fact", "content": "The bug is fixed"}, [mcp_tool["id"]])
     both = store.remember(project["id"], {"kind": "fact", "content": "VALUE is one"}, [mcp_tool["id"], file_tool["id"]])
-    rows = store.query("SELECT FROM records WHERE id IN :ids", {"ids": [only["id"], both["id"]]})
+    rows = store.find("records", is_in("id", [only["id"], both["id"]]))
     states = evidence_states(store, project["id"], rows)
     assert states[only["id"]]["evidence_state"] == "degraded"
     # With another standing source the record is judged by that source alone.

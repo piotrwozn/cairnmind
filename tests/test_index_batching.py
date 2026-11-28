@@ -27,8 +27,8 @@ def tree(root, files=24):
 
 def dump(store, pid):
     """Everything indexing stores, with the identifiers that differ between two databases replaced by what they name."""
-    sources = {row["id"]: row for row in map(clean_row, store.query("SELECT FROM sources WHERE project_id=:p", {"p": pid}))}
-    chunks = {row["id"]: row for row in map(clean_row, store.query("SELECT FROM chunks WHERE project_id=:p", {"p": pid}))}
+    sources = {row["id"]: row for row in map(clean_row, store.find("sources", {"project_id": pid}))}
+    chunks = {row["id"]: row for row in map(clean_row, store.find("chunks", {"project_id": pid}))}
     names = {pid: "PROJECT"}
     for row in sources.values():
         names[row["id"]] = f"source:{row['uri']}:{row['sha256'][:8]}"
@@ -50,7 +50,7 @@ def dump(store, pid):
     def without(row, *keys):
         return {key: value for key, value in row.items() if key not in keys and not key.startswith("@")}
 
-    nodes = {row["id"]: row for row in map(clean_row, store.query("SELECT FROM nodes WHERE project_id=:p", {"p": pid}))}
+    nodes = {row["id"]: row for row in map(clean_row, store.find("nodes", {"project_id": pid}))}
 
     def node(identifier):
         row = nodes[identifier]
@@ -60,13 +60,13 @@ def dump(store, pid):
         "sources": sorted(named(without(row, "id", "created_at")) for row in sources.values()),
         "chunks": sorted(named(without(row, "id")) for row in chunks.values()),
         "jobs": sorted(named(without(row, "id", "created_at", "updated_at"))
-                       for row in map(clean_row, store.query("SELECT FROM jobs WHERE project_id=:p", {"p": pid}))),
+                       for row in map(clean_row, store.find("jobs", {"project_id": pid}))),
         "nodes": sorted(node(identifier) for identifier in nodes),
         "edges": sorted(named([row["kind"], node(row["from_id"]), node(row["to_id"]), row.get("source_id"), row.get("is_current"),
                                row.get("status"), row.get("metadata")])
-                        for row in map(clean_row, store.query("SELECT FROM edges WHERE project_id=:p", {"p": pid}))),
+                        for row in map(clean_row, store.find("edges", {"project_id": pid}))),
         "events": sorted(collections.Counter(
-            (row["entity_type"], row["op"]) for row in store.query("SELECT FROM journal_events WHERE project_id=:p", {"p": pid})
+            (row["entity_type"], row["op"]) for row in store.find("journal_events", {"project_id": pid})
         ).items()),
     }
 
@@ -89,7 +89,10 @@ def graph_row_by_row(self, tx, project_id, nodes, edges):
         self.upsert_edge(item, tx)
 
 
-def counted(monkeypatch):
+def counted(monkeypatch, store):
+    """The requests sent to the ArcadeDB engine, in order; None on SQLite, which sends none."""
+    if store.backend.backend_kind == "sqlite":
+        return None
     seen = []
     real = ArcadeClient._request
 
@@ -144,7 +147,9 @@ def test_first_indexing_needs_few_requests_per_file(tmp_path, monkeypatch):
     tree(root, files=40)
     store = Store(tmp_path / "memory")
     pid = store.add_project("p", root)["id"]
-    seen = counted(monkeypatch)
+    seen = counted(monkeypatch, store)
+    if seen is None:
+        pytest.skip("counts the HTTP requests sent to the ArcadeDB engine")
     result = ingest.index_project(store, pid)
     assert result["files"] == 42 and not result["errors"]
     # 47 per file before this change. What is left: one lookup and four writes per file, the graph rows,
@@ -171,12 +176,12 @@ def test_a_failure_stores_nothing_of_its_group_and_the_next_run_completes_it(tmp
         patch.setattr(Store, "snapshot_new", failing)
         with pytest.raises(RuntimeError, match="disk is full"):
             ingest.index_project(store, pid)
-    sources = store.query("SELECT id,uri FROM sources WHERE project_id=:p", {"p": pid})
+    sources = store.find("sources", {"project_id": pid}, columns=["id", "uri"])
     # The first group of eight is stored whole; of the group that failed, files nine to eleven, nothing is.
     assert {row["uri"] for row in sources} == set(calls[:ingest.FILES_PER_TRANSACTION])
-    chunks = store.query("SELECT id,source_id FROM chunks WHERE project_id=:p", {"p": pid})
+    chunks = store.find("chunks", {"project_id": pid}, columns=["id", "source_id"])
     assert {row["source_id"] for row in chunks} == {row["id"] for row in sources}  # no source without its chunks
-    jobs = store.query("SELECT payload FROM jobs WHERE project_id=:p AND kind='embed'", {"p": pid})
+    jobs = store.find("jobs", {"project_id": pid, "kind": "embed"}, columns=["payload"])
     assert sorted(clean_row(row)["payload"]["chunk_id"] for row in jobs) == sorted(row["id"] for row in chunks)
 
     ingest.index_project(store, pid)
@@ -200,10 +205,10 @@ def test_a_path_that_another_writer_stored_first_is_left_to_the_ordinary_path(tm
                 "chunks": list(ingest._chunks(content)), "extract": False}
     sources = ingest._write_files(store, pid, [item("/repo/taken.py", "NEW = 2\n"), item("/repo/free.py", "FREE = 1\n")])
     assert sources[0] is None and sources[1]["uri"] == "/repo/free.py"
-    current = {row["uri"]: row for row in store.query("SELECT FROM sources WHERE project_id=:p AND is_current=true", {"p": pid})}
+    current = {row["uri"]: row for row in store.find("sources", {"project_id": pid, "is_current": True})}
     assert current["/repo/taken.py"]["id"] == taken["id"] and current["/repo/taken.py"]["content"] == "OLD = 1\n"
-    assert not store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": taken["id"]})
-    assert len(store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": sources[1]["id"]})) == 1
+    assert not store.find("chunks", {"source_id": taken["id"]}, columns=["id"])
+    assert len(store.find("chunks", {"source_id": sources[1]["id"]}, columns=["id"])) == 1
 
 
 def test_what_a_transaction_remembers_never_replaces_a_check(tmp_path):
@@ -229,10 +234,10 @@ def test_what_a_transaction_remembers_never_replaces_a_check(tmp_path):
         with pytest.raises(ValueError, match="belongs to another project"):
             store.upsert_node({**node, "id": "foreign"}, tx=tx)
         assert tx.known is not None
-        tx.command("DELETE FROM nodes WHERE id=:id", {"id": "unrelated"})  # a write the upserts did not make
+        tx.delete_where("nodes", {"id": "unrelated"})  # a write the upserts did not make
         assert tx.known is None
         store.upsert_edge({**edges[0], "id": "e4"}, tx=tx)  # read from the database again, and still right
-    assert {row["id"] for row in store.query("SELECT id FROM edges WHERE project_id=:p", {"p": mine})} == {"e1", "e4"}
+    assert {row["id"] for row in store.find("edges", {"project_id": mine}, columns=["id"])} == {"e1", "e4"}
 
 
 def test_a_file_too_large_to_share_a_transaction_keeps_its_named_journal_events(tmp_path, monkeypatch):
@@ -244,18 +249,19 @@ def test_a_file_too_large_to_share_a_transaction_keeps_its_named_journal_events(
     (root / "z.py").write_text("LAST = 1\n")
     store = Store(tmp_path / "memory")
     pid = store.add_project("p", root)["id"]
-    seen = counted(monkeypatch)
+    seen = counted(monkeypatch, store)
     result = ingest.index_project(store, pid)
-    chunks = store.query("SELECT id,source_id FROM chunks WHERE project_id=:p", {"p": pid})
-    big = store.query("SELECT id FROM sources WHERE project_id=:p AND uri=:uri", {"p": pid, "uri": str(root / "big.py")})[0]["id"]
+    chunks = store.find("chunks", {"project_id": pid}, columns=["id", "source_id"])
+    big = store.find("sources", {"project_id": pid, "uri": str(root / "big.py")}, columns=["id"])[0]["id"]
     assert sum(row["source_id"] == big for row in chunks) > 100 and result["chunks"] == len(chunks)
     events = collections.Counter((row["entity_type"], row["op"], row["entity_id"] is not None)
-                                 for row in store.query("SELECT FROM journal_events WHERE project_id=:p", {"p": pid}))
+                                 for row in store.find("journal_events", {"project_id": pid}))
     # Every source, chunk and job is named in the journal: none was folded into "everything of this kind changed".
     assert events[("chunk", "upsert", True)] == len(chunks) and events[("source", "upsert", True)] == 5
     assert not [key for key in events if key[1] == "reset" and key[0] in ("source", "chunk", "job")]
     # The small files before and after it still share transactions; the large one took the ordinary path.
-    assert sum(text.startswith(("SELECT FROM sources WHERE current_key=:key", "SELECT FROM sources WHERE current_key=:w0")) for text in seen) == 1
+    if seen is not None:
+        assert sum(text.startswith(("SELECT FROM sources WHERE current_key=:key", "SELECT FROM sources WHERE current_key=:w0")) for text in seen) == 1
 
 
 def test_a_group_never_holds_more_events_than_its_limit(tmp_path, monkeypatch):
@@ -290,7 +296,9 @@ def test_replaced_files_need_few_requests_per_file(tmp_path, monkeypatch):
     ingest.index_project(store, pid)
     rewrite(root)
     ingest.forget_index_signature(store)
-    seen = counted(monkeypatch)
+    seen = counted(monkeypatch, store)
+    if seen is None:
+        pytest.skip("counts the HTTP requests sent to the ArcadeDB engine")
     result = ingest.index_project(store, pid)
     assert result["changed"] == result["files"] == 42 and not result["errors"]
     # 65 per file before #102 in this tree: every replacement took three transactions of its own, the journal
@@ -302,9 +310,11 @@ def test_replaced_files_need_few_requests_per_file(tmp_path, monkeypatch):
 
 def embed_everything(store, pid):
     """An embedding row per current chunk, as the embedding worker writes it, so that a replacement deletes them."""
-    for row in store.query("SELECT id,source_id FROM chunks WHERE project_id=:p AND is_current=true", {"p": pid}):
-        store.command("INSERT INTO embeddings CONTENT :row", {"row": {
-            "id": f"embedding:{row['id']}", "project_id": pid, "source_id": row["source_id"], "chunk_id": row["id"]}})
+    rows = store.find("chunks", {"project_id": pid, "is_current": True}, columns=["id", "source_id"])
+    with store.transaction() as tx:
+        for row in rows:
+            tx.insert_document("embeddings", {
+                "id": f"embedding:{row['id']}", "project_id": pid, "source_id": row["source_id"], "chunk_id": row["id"]})
 
 
 def test_replacing_and_deleting_together_stores_what_row_by_row_stores(tmp_path, monkeypatch):
@@ -337,8 +347,8 @@ def test_replacing_and_deleting_together_stores_what_row_by_row_stores(tmp_path,
         for part in one:
             assert one[part] == other[part], (version, part)
         assert ("embedding", "delete") in dict(one["events"])
-        assert grouped.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == 0
-        assert single.query("SELECT count(*) AS n FROM embeddings")[0]["n"] == 0
+        assert grouped.count("embeddings") == 0
+        assert single.count("embeddings") == 0
 
 
 def test_a_group_of_replacements_is_checked_against_what_it_actually_wrote(tmp_path, monkeypatch):
@@ -367,7 +377,7 @@ def test_a_group_of_replacements_is_checked_against_what_it_actually_wrote(tmp_p
         committed.append(len(tx.pending()))
     with monkeypatch.context() as patch:
         patch.setattr(ingest, "_within_limit", recorded)
-        seen = counted(patch)
+        seen = counted(patch, grouped)
         ingest.index_project(grouped, first)
     with monkeypatch.context() as patch:
         row_by_row(patch)
@@ -376,8 +386,9 @@ def test_a_group_of_replacements_is_checked_against_what_it_actually_wrote(tmp_p
     # then e and f together. Nothing was written only to be rolled back.
     assert len(committed) == 5 and max(committed) <= MAX_TRANSACTION_EVENTS
     assert [size > ingest.EVENTS_PER_TRANSACTION for size in committed] == [False, False, False, True, False]
-    assert "rollback" not in seen
-    assert not [text for text in seen if text.startswith("SELECT FROM sources WHERE current_key=:key")]  # no snapshot
+    if seen is not None:
+        assert "rollback" not in seen
+        assert not [text for text in seen if text.startswith("SELECT FROM sources WHERE current_key=:key")]  # no snapshot
     one, other = dump(grouped, first), dump(single, second)
     for part in one:
         assert one[part] == other[part], part
@@ -397,18 +408,18 @@ def test_a_group_of_replacements_is_checked_against_what_it_actually_wrote(tmp_p
     del committed[:]
     with monkeypatch.context() as patch:
         patch.setattr(ingest, "_within_limit", recorded)
-        seen = counted(patch)
+        seen = counted(patch, grouped)
         assert ingest.index_project(grouped, first)["deleted"] == 4
     with monkeypatch.context() as patch:
         row_by_row(patch)
         assert ingest.index_project(single, second)["deleted"] == 4
     # a and b each alone, as before; c and e together. Counted first, so nothing was rolled back.
-    assert len(committed) == 1 and committed[0] <= ingest.EVENTS_PER_TRANSACTION and "rollback" not in seen
+    assert len(committed) == 1 and committed[0] <= ingest.EVENTS_PER_TRANSACTION and "rollback" not in (seen or [])
     one, other = dump(grouped, first), dump(single, second)
     for part in one:
         assert one[part] == other[part], part
     events = collections.Counter((row["entity_type"], row["op"], row["entity_id"] is not None)
-                                 for row in grouped.query("SELECT FROM journal_events WHERE project_id=:p", {"p": first}))
+                                 for row in grouped.find("journal_events", {"project_id": first}))
     # No group was folded into "everything of this kind changed": every row is still named.
     assert not [key for key in events if key[1] == "reset" and key[0] in ("source", "chunk", "job", "embedding")]
 
@@ -439,17 +450,17 @@ def test_a_count_out_of_date_by_the_write_is_still_caught_before_the_commit(tmp_
         patch.setattr(ingest, "_within_limit", recorded)
         # As if the old sources had nothing hanging on them when they were counted, and gained it before the write.
         patch.setattr(ingest, "_hanging_events", lambda store, source_ids, vectors: dict.fromkeys(source_ids, 1))
-        seen = counted(patch)
+        seen = counted(patch, grouped)
         ingest.index_project(grouped, first)
     with monkeypatch.context() as patch:
         row_by_row(patch)
         ingest.index_project(single, second)
-    assert "rollback" in seen and max(committed) <= ingest.EVENTS_PER_TRANSACTION
+    assert seen is None or "rollback" in seen  # a rollback is what the engine is told; SQLite sends none
+    assert max(committed) <= ingest.EVENTS_PER_TRANSACTION
     one, other = dump(grouped, first), dump(single, second)
     for part in one:
         assert one[part] == other[part], part
-    events = collections.Counter((row["entity_type"], row["op"]) for row in grouped.query(
-        "SELECT FROM journal_events WHERE project_id=:p", {"p": first}))
+    events = collections.Counter((row["entity_type"], row["op"]) for row in grouped.find("journal_events", {"project_id": first}))
     assert not [key for key in events if key[1] == "reset" and key[0] in ("source", "chunk", "job", "embedding")]
 
 
@@ -489,7 +500,7 @@ def test_replaced_code_files_are_grouped_from_what_was_counted_and_never_rolled_
         return found
     with monkeypatch.context() as patch:
         patch.setattr(ingest, "_hanging_events", counting)
-        seen = counted(patch)
+        seen = counted(patch, grouped)
         result = ingest.index_project(grouped, first)
     with monkeypatch.context() as patch:
         row_by_row(patch)
@@ -497,9 +508,10 @@ def test_replaced_code_files_are_grouped_from_what_was_counted_and_never_rolled_
     assert result["changed"] == result["files"] == 11 and not result["errors"]
     # Several files share a transaction, the big one is above the shared limit and is written alone in one.
     assert len(weights) == 11 and max(weights) > ingest.EVENTS_PER_TRANSACTION
-    assert sum(text == "begin" for text in seen) < result["files"]
-    assert "rollback" not in seen
-    assert not [text for text in seen if text.startswith("SELECT FROM sources WHERE current_key=:key")]
+    if seen is not None:
+        assert sum(text == "begin" for text in seen) < result["files"]
+        assert "rollback" not in seen
+        assert not [text for text in seen if text.startswith("SELECT FROM sources WHERE current_key=:key")]
     one, other = dump(grouped, first), dump(single, second)
     for part in one:
         assert one[part] == other[part], part
@@ -516,8 +528,8 @@ def test_a_failure_in_a_group_of_replacements_leaves_every_file_of_it_as_it_was(
         single = Store(tmp_path / "single")
         second = single.add_project("p", root)["id"]
         ingest.index_project(single, second)
-    old = {row["uri"]: row["id"] for row in store.query(
-        "SELECT id,uri FROM sources WHERE project_id=:p AND is_current=true", {"p": pid})}
+    old = {row["uri"]: row["id"] for row in store.find(
+        "sources", {"project_id": pid, "is_current": True}, columns=["id", "uri"])}
     rewrite(root)
     ingest.forget_index_signature(store)
     real, calls = Store.new_source, []
@@ -531,17 +543,17 @@ def test_a_failure_in_a_group_of_replacements_leaves_every_file_of_it_as_it_was(
         patch.setattr(Store, "new_source", failing)
         with pytest.raises(RuntimeError, match="disk is full"):
             ingest.index_project(store, pid)
-    current = {row["uri"]: row for row in map(clean_row, store.query(
-        "SELECT id,uri,sha256 FROM sources WHERE project_id=:p AND is_current=true", {"p": pid}))}
+    current = {row["uri"]: row for row in map(clean_row, store.find(
+        "sources", {"project_id": pid, "is_current": True}, columns=["id", "uri", "sha256"]))}
     replaced = set(calls[:ingest.FILES_PER_TRANSACTION])
     assert set(current) == set(old)
     # The first group is replaced whole; every file of the group that failed keeps its old source, current.
     assert {uri for uri, row in current.items() if row["id"] != old[uri]} == replaced
     for uri in calls[ingest.FILES_PER_TRANSACTION:]:
         assert current[uri]["id"] == old[uri]
-    stale = store.query("SELECT id FROM sources WHERE project_id=:p AND is_current=false", {"p": pid})
+    stale = store.find("sources", {"project_id": pid, "is_current": False}, columns=["id"])
     assert {row["id"] for row in stale} == {old[uri] for uri in replaced}
-    chunks = store.query("SELECT source_id,is_current FROM chunks WHERE project_id=:p", {"p": pid})
+    chunks = store.find("chunks", {"project_id": pid}, columns=["source_id", "is_current"])
     # The chunks of a replaced source went in the transaction that replaced it (#186); the rest are all current.
     assert all(row["is_current"] for row in chunks)
     assert {row["source_id"] for row in chunks} == {row["id"] for row in current.values()}
@@ -562,17 +574,17 @@ def test_a_graph_reset_skips_reading_the_graph_rows_it_updates(tmp_path, monkeyp
     for identifier in ("a", "b"):
         store.upsert_node({"id": identifier, "project_id": pid, "kind": "module", "label": identifier})
     store.upsert_edge({"id": "e", "project_id": pid, "from_id": "a", "to_id": "b", "kind": "imports"})
-    seen = counted(monkeypatch)
+    seen = counted(monkeypatch, store)
     with store.transaction() as tx:
         Journal.touch(tx, pid, "graph", op="reset")
         store.upsert_node({"id": "a", "project_id": pid, "kind": "module", "label": "renamed"}, tx=tx)
         store.upsert_edge({"id": "e", "project_id": pid, "from_id": "a", "to_id": "b", "kind": "imports", "line": 2}, tx=tx)
         store.upsert_edge({"id": "e", "project_id": pid, "from_id": "b", "to_id": "a", "kind": "imports"}, tx=tx)
     # Only the lookups of the upserts themselves; the journal read no row before or after its update.
-    assert not [text for text in seen if "journal_ids" in text or text.startswith(("SELECT FROM `nodes`", "SELECT FROM `edges`"))]
-    rows = {row["id"]: clean_row(row) for row in store.query("SELECT FROM nodes WHERE project_id=:p", {"p": pid})}
+    assert not [text for text in seen or [] if "journal_ids" in text or text.startswith(("SELECT FROM `nodes`", "SELECT FROM `edges`"))]
+    rows = {row["id"]: clean_row(row) for row in store.find("nodes", {"project_id": pid})}
     assert rows["a"]["label"] == "renamed"
-    edge = clean_row(store.query("SELECT FROM edges WHERE id='e'")[0])
+    edge = clean_row(store.find("edges", {"id": "e"})[0])
     assert (edge["from_id"], edge["to_id"]) == ("b", "a")
     # Without a reset, the journal still names the node it updated.
     cursor = Journal(store).cursor()
@@ -588,7 +600,7 @@ def test_a_file_under_two_registered_roots_is_written_and_counted_once(tmp_path)
     pid = store.add_project("p", root)["id"]
     store.add_project_root(pid, root / "pkg0")
     result = ingest.index_project(store, pid)
-    sources = store.query("SELECT uri FROM sources WHERE project_id=:p AND is_current=true", {"p": pid})
+    sources = store.find("sources", {"project_id": pid, "is_current": True}, columns=["uri"])
     assert len(sources) == len({row["uri"] for row in sources}) == 8
     twice = len(list((root / "pkg0").glob("*.py")))
     assert (result["changed"], result["unchanged"]) == (8, twice)

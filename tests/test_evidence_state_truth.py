@@ -51,8 +51,7 @@ def _commit(root: Path, files: dict[str, str]) -> None:
 
 def _record(store: Store, pid: str, root: Path, rel: str, quote: str, **metadata) -> dict:
     index_project(store, pid)
-    source = store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                         {"p": pid, "u": str((root / rel).resolve())})[0]
+    source = store.find("sources", {"project_id": pid, "uri": str((root / rel).resolve()), "is_current": True})[0]
     return store.remember(pid, {"kind": "decision", "content": "A statement about the file.",
                                 "metadata": {"evidence": quote, **metadata}}, [source["id"]])
 
@@ -106,10 +105,9 @@ def test_healing_reads_the_file_on_disk_and_leaves_the_stores_source_whole(tmp_p
     result = heal_project_quotes(store, pid)
 
     assert result["healed"] == []
-    current = store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                          {"p": pid, "u": str((root / "limits.toml").resolve())})
+    current = store.find("sources", {"project_id": pid, "uri": str((root / "limits.toml").resolve()), "is_current": True})
     assert len(current) == 1 and current[0]["content"] == "# header\nlimit = 6\n"
-    assert store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": current[0]["id"]})
+    assert store.find("chunks", {"source_id": current[0]["id"]}, columns=["id"])
     assert _state(store, pid, record["id"])["evidence_state"] != "anchored"
 
 
@@ -125,10 +123,9 @@ def test_a_move_by_the_diff_still_heals_onto_a_source_with_chunks(tmp_path):
     assert len(result["healed"]) == 1
     state = _state(store, pid, record["id"])
     assert state["evidence_state"] == "anchored"
-    source = store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                         {"p": pid, "u": str((root / "limits.toml").resolve())})[0]
+    source = store.find("sources", {"project_id": pid, "uri": str((root / "limits.toml").resolve()), "is_current": True})[0]
     assert source["content"] == "# header\nlimit = 5\n"
-    assert store.query("SELECT id FROM chunks WHERE source_id=:s", {"s": source["id"]})
+    assert store.find("chunks", {"source_id": source["id"]}, columns=["id"])
 
 
 def test_an_edited_working_tree_does_not_re_point_a_confirmed_record_to_an_identical_line(tmp_path):
@@ -172,8 +169,7 @@ def test_an_index_that_leaves_a_file_out_is_not_overridden_by_healing(tmp_path):
     for dry_run in (True, False):
         result = heal_project_quotes(store, pid, dry_run=dry_run)
         assert result["healed"] == [] and result["stale_ref"][0]["strategy"] == "store_differs_from_disk"
-    assert not store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                           {"p": pid, "u": str((root / "private.md").resolve())})
+    assert not store.find("sources", {"project_id": pid, "uri": str((root / "private.md").resolve()), "is_current": True})
 
 
 # --- symbol anchors -------------------------------------------------------------------------------------------
@@ -216,8 +212,7 @@ def test_a_comment_extended_by_one_character_reads_changed_and_a_quote_less_symb
     pid = store.add_project("demo", root)["id"]
     record = _record(store, pid, root, "c.py", "# refunds are capped at 5")
     bare = store.remember(pid, {"kind": "fact", "content": "The maximum refund is 500.", "metadata": {"symbol": "helper"}},
-                          [store.query("SELECT FROM sources WHERE project_id=:p AND uri=:u AND is_current=true",
-                                       {"p": pid, "u": str((root / "limits.py").resolve())})[0]["id"]])
+                          [store.find("sources", {"project_id": pid, "uri": str((root / "limits.py").resolve()), "is_current": True})[0]["id"]])
     _commit(root, {"c.py": comment.replace("at 5", "at 50"), "limits.py": LIMITS.replace("500", "50")})
     index_project(store, pid)
 

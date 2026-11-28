@@ -89,10 +89,11 @@ def workspace(tmp_path):
 def document(store, project, text, uri="notes://decision", kind="document", metadata=None):
     source = store.snapshot(project["id"], uri, text, kind, metadata=metadata)
     chunk_id = str(uuid4())
-    store.command("INSERT INTO chunks CONTENT :doc", {"doc": {
-        "id": chunk_id, "project_id": project["id"], "source_id": source["id"], "text": text,
-        "line_start": 1, "line_end": len(text.splitlines()), "metadata": {}, "is_current": True,
-    }})
+    with store.transaction() as tx:
+        tx.insert_document("chunks", {
+            "id": chunk_id, "project_id": project["id"], "source_id": source["id"], "text": text,
+            "line_start": 1, "line_end": len(text.splitlines()), "metadata": {}, "is_current": True,
+        })
     return source, chunk_id
 
 
