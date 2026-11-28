@@ -174,28 +174,19 @@ def test_a_database_another_process_holds_open_is_left_in_place_and_the_migratio
     conn.close()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to move a file another handle has open")
-def test_on_windows_a_database_with_a_live_reader_is_refused_by_the_migration_not_by_the_system(tmp_path):
-    db = tmp_path / "state.db"
-    reader = sqlite3.connect(db)
-    reader.execute("CREATE TABLE sources (id INTEGER)")
-    reader.commit()
-    try:
-        with pytest.raises(migration.MigrationRefused, match="still open in another process"):
-            migration._archive_sqlite_file(db)
-    finally:
-        reader.close()
-    assert db.is_file()
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot archive a database a stale process still holds open: the migration refuses with its own sentence (test above), and --resume finishes it")
 def test_a_process_that_had_the_store_open_before_a_migration_is_refused_and_no_row_is_lost_silently(tmp_path, arcade_test_engine):
     settings, stale, seeded = store_with_one_of_everything(tmp_path, arcade_test_engine, "stale")
     before, counted = everything(stale), stale.count("sources")
-    told, done = a_stale_writer_during(
-        stale, seeded["project_id"], "note://late-to-server",
-        lambda hook: migration.migrate(settings, to="server", batch_size=50, on_batch_written=hook))
-    assert len(told) == 1 and "migrated to arcade" in told[0], told  # told, not "written"
+    if sys.platform == "win32":  # a file the stale process holds open is not archived, and it is said: closed, --resume does it
+        with pytest.raises(migration.MigrationRefused, match="still open in another process"):
+            migration.migrate(settings, to="server", batch_size=50)
+        stale.close()
+        done = migration.migrate(Settings.load(settings.data_dir, create=False), resume=True)
+    else:
+        told, done = a_stale_writer_during(
+            stale, seeded["project_id"], "note://late-to-server",
+            lambda hook: migration.migrate(settings, to="server", batch_size=50, on_batch_written=hook))
+        assert len(told) == 1 and "migrated to arcade" in told[0], told  # told, not "written"
     arcade = Store(settings.data_dir, settings=Settings.load(settings.data_dir, create=False))
     archive = sqlite3.connect(done["archived_sqlite"])
     try:

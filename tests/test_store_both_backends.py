@@ -235,9 +235,8 @@ def test_a_find_with_columns_distinct_and_limit_runs_them_in_sql_and_a_definitio
     assert len(found) == 3 and len(loaded) == 3  # 20 symbols match: three were read, not twenty
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot move a database a reader holds open, so no checkpoint is left busy at the move")
 def test_a_wal_the_checkpoint_could_not_empty_travels_with_the_archived_database(tmp_path):
-    from cairnmind.storage.migration import _archive_sqlite_file
+    from cairnmind.storage.migration import MigrationRefused, _archive_sqlite_file
     store, folder = sqlite_in_open_folder(tmp_path)
     pid = seeded(store, tmp_path, vector=False)
     reader = sqlite3.connect(folder / "state.db")
@@ -245,6 +244,11 @@ def test_a_wal_the_checkpoint_could_not_empty_travels_with_the_archived_database
     reader.execute("SELECT count(*) FROM sources").fetchone()  # a read snapshot: the checkpoint cannot finish
     store.snapshot(pid, "note://after-the-reader", "text", "note", {})
     try:
+        if sys.platform == "win32":  # no file another handle holds open is moved there, so no busy checkpoint is archived
+            with pytest.raises(MigrationRefused, match="still open in another process"):
+                _archive_sqlite_file(folder / "state.db")
+            assert (folder / "state.db").is_file()
+            return
         archived = _archive_sqlite_file(folder / "state.db")
     finally:
         reader.close()
