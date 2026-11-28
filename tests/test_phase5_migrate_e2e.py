@@ -243,6 +243,9 @@ def test_e2e_reverse_migrate_server_to_sqlite_threshold_gate_and_force(
             seeded["project_id"], ["DEFAULT_TIMEOUT"], [seeded["source_id"]], 5
         )
         assert hits and hits[0]["id"] == seeded["chunk_id"]
+        # "retries." ends the record's sentence: the index the migration built finds the word (#581).
+        found = back_store.backend.search_records_fts(seeded["project_id"], ["retries"], [seeded["record_id"]], 5)
+        assert [hit["id"] for hit in found] == [seeded["record_id"]]
     finally:
         back_store.close()
 

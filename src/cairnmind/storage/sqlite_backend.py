@@ -5,7 +5,7 @@ Provides full behavioral parity with ArcadeBackend across all 28 collections:
 - BEGIN IMMEDIATE write transactions with jittered SQLITE_BUSY retry + telemetry counter
 - Read-only mode via URI ``?mode=ro`` + ``PRAGMA query_only=ON``
 - Versioned schema via ``PRAGMA user_version`` with automatic ``pre-vN.bak`` backup
-- FTS5 (``chunks_fts``, ``records_fts``) with ``unicode61 tokenchars '_-.:/'`` and safe token quoting
+- FTS5 (``chunks_fts``, ``records_fts``) over ``fts_text`` words (``unicode61 tokenchars '_.:'``) and safe token quoting
 - Cycle-guarded ``WITH RECURSIVE`` bounded graph BFS (``instr(path, '|' || dst || '|') = 0``)
 - Canonical ``float32`` BLOB embeddings + native ``sqlite-vec`` ``vec0`` ANN / exact cosine fallback
 """

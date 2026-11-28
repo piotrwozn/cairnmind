@@ -12,6 +12,7 @@ from cairnmind.storage.sqlite_schema import (
     _RAW_SQL_DISABLED,
     _sql_col_value,
     _table_column_names,
+    fts_text,
 )
 from cairnmind.storage.sqlite_vectors import pack_vector
 from cairnmind.storage.storage_backend import META_COLLECTION
@@ -43,7 +44,7 @@ class _SQLiteCrudMixin:
                 if row.get("is_current", True) and isinstance(row.get("text"), str):
                     conn.execute(
                         "INSERT INTO chunks_fts(id, project_id, text) VALUES (?, ?, ?)",
-                        (row_id, row.get("project_id") or "", row["text"]),
+                        (row_id, row.get("project_id") or "", fts_text(row["text"])),
                     )
         elif collection == "records":
             row_id = row.get("id")
@@ -52,7 +53,7 @@ class _SQLiteCrudMixin:
                 if row.get("status") != "superseded" and isinstance(row.get("content"), str):
                     conn.execute(
                         "INSERT INTO records_fts(id, project_id, content) VALUES (?, ?, ?)",
-                        (row_id, row.get("project_id") or "", row["content"]),
+                        (row_id, row.get("project_id") or "", fts_text(row["content"])),
                     )
 
     def _sync_fts_delete(self, conn: sqlite3.Connection, collection: str, row_ids: list[str]) -> None:

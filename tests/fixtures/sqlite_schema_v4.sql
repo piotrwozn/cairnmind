@@ -1,6 +1,6 @@
 -- The SQLite schema as version 4 created it: the DDL of src/cairnmind/sqlite_backend.py at 208dd560 (the commit that added the backend),
--- one statement per line, as sqlite_master stores it. Version 4 is the only schema SQLite has had; no table or column changed since.
--- tests/test_sqlite_schema_upgrade.py builds databases from it and fails if the current schema stops being this one.
+-- one statement per line, as sqlite_master stores it. Frozen as the schema before version 5 (#581), which changed only the two full-text tables.
+-- tests/test_sqlite_schema_upgrade.py builds the databases it upgrades from it.
 CREATE TABLE "check_runs" (id TEXT PRIMARY KEY, "project_id" TEXT, "task_id" TEXT, doc TEXT NOT NULL)
 CREATE TABLE "chunks" (id TEXT PRIMARY KEY, "project_id" TEXT, "source_id" TEXT, "is_current" INTEGER, "text" TEXT, doc TEXT NOT NULL)
 CREATE VIRTUAL TABLE chunks_fts USING fts5(id UNINDEXED, project_id UNINDEXED, text, tokenize="unicode61 tokenchars '_-.:/'")
