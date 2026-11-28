@@ -4,9 +4,7 @@ import type {
   CloneVersionResponse,
   ConflictErrorDetail,
   CreateFactInput,
-  CreatePlanInput,
   CreateTaskInput,
-  DecideDecisionResponse,
   DoctorResponse,
   DriftMonitorQuery,
   DriftMonitorResponse,
@@ -14,13 +12,10 @@ import type {
   EvidenceClaim,
   ExportSnapshotResponse,
   FileContextResponse,
-  PlanSummary,
   PlanTask,
-  PromotePlanResponse,
   ReindexResponse,
   ReverifyResponse,
   UiSnapshot,
-  UpdatePlanInput,
   VersionEntityKind,
   VersionHistoryResponse,
 } from '@/types/contracts';
@@ -58,7 +53,6 @@ export class ApiAuthError extends Error {
 }
 
 export interface MockControls {
-  simulateConflict: (planId: string, client?: string) => Promise<{ current_version: number; state_rev: number }>;
   simulateFileEdit: (filePath: string) => Promise<{ file_path: string; new_sha256: string; claim_ids: string[] }>;
   setReadOnly: (readOnly: boolean) => void;
   setLlmOffline: (offline: boolean) => void;
@@ -85,12 +79,8 @@ export interface CockpitApiAdapter {
 
   // Phase 2: Plan & Drift Monitor
   fetchDriftMonitor(query?: DriftMonitorQuery): Promise<DriftMonitorResponse>;
-  decideDetectedDecision(decisionId: string, action: 'accept' | 'ignore'): Promise<DecideDecisionResponse>;
 
-  // Phase 3: Draft State Manager (CAS with expected_version)
-  createPlan(input: CreatePlanInput): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }>;
-  updatePlan(planId: string, input: UpdatePlanInput): Promise<{ ok: boolean; plan: PlanSummary; state_rev: number }>;
-  promotePlan(planId: string, expectedVersion: number, force?: boolean): Promise<PromotePlanResponse>;
+  // Phase 3: proposals only (a person confirms in the workspace)
   createTask(input: CreateTaskInput): Promise<{ ok: boolean; task: PlanTask; state_rev: number }>;
   createFact(input: CreateFactInput): Promise<{ ok: boolean; claim: EvidenceClaim; state_rev: number }>;
 

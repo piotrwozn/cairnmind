@@ -229,7 +229,12 @@ test('real cairnmind ui auth bootstrap, HttpOnly+CSRF, SSE stream, mutation, and
     await expect(page.getByText(/Default request timeout is 30 seconds|e2e\.proposed/i).first()).toBeVisible();
     await page.getByRole('button', { name: /Blast-Radius Graph/i }).click();
     await page.getByRole('button', { name: /Guardrail Audit/i }).click();
+    await page.getByRole('button', { name: /Plan & Drift Monitor/i }).click();
+    await expect(page.getByText(/confirms, accepts, ignores or supersedes a record in the workspace/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Accept|Ignore|Zaakceptuj|Ignoruj/i })).toHaveCount(0);
     await page.getByRole('button', { name: /Draft State Manager/i }).click();
+    await expect(page.getByText(/creates, edits and promotes a plan in the workspace/).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Draft Plan|Promote|^Edit/i })).toHaveCount(0);
 
     expect(pageErrors).toEqual([]);
   } finally {

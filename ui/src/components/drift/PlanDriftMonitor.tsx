@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -17,14 +16,14 @@ import {
   Loader2,
   Radio,
   Terminal,
-  X,
   XCircle,
 } from 'lucide-react';
-import { decideDetectedDecision, fetchDriftMonitor, getCockpitAdapter } from '@/api/client';
+import { fetchDriftMonitor, getCockpitAdapter } from '@/api/client';
 import { GlassBadge, statusToTone } from '@/components/glass/GlassBadge';
 import { OriginBadge } from '@/components/glass/OriginBadge';
 import { StatusPulseHighlight } from '@/components/glass/StatusPulse';
 import { cn, formatShortTime, shortHash } from '@/lib/utils';
+import { WORKSPACE_PLAN_NOTE, WORKSPACE_RECORD_NOTE } from '@/lib/workspaceNote';
 import type {
   ActiveView,
   DetectedDecisionStatus,
@@ -55,20 +54,16 @@ function sourceIcon(sourceType: DetectedSourceType) {
 }
 
 export function PlanDriftMonitor({
-  snapshot,
   stalePulseIds,
   onJumpTo,
   onInspectBlastFile,
   onOpenPlanVersions,
 }: PlanDriftMonitorProps) {
-  const queryClient = useQueryClient();
   const [sourceFilter, setSourceFilter] = useState<'all' | DetectedSourceType>('all');
   const [directoryFilter, setDirectoryFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | DetectedDecisionStatus>('pending');
   const [page, setPage] = useState(1);
 
-  const writable = snapshot?.capabilities?.writable ?? true;
-  const readOnlyReason = snapshot?.capabilities?.read_only_reason;
   const adapter = getCockpitAdapter();
   const isMock = adapter.mode === 'mock';
 
@@ -83,15 +78,6 @@ export function PlanDriftMonitor({
         page_size: 4,
       }),
     refetchOnWindowFocus: false,
-  });
-
-  const decideMutation = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'accept' | 'ignore' }) =>
-      decideDetectedDecision(id, action),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['ui-drift'] });
-      void queryClient.invalidateQueries({ queryKey: ['ui-snapshot'] });
-    },
   });
 
   const freshCounts = {
@@ -176,7 +162,7 @@ export function PlanDriftMonitor({
                   </>
                 ) : (
                   <div className="text-xs text-zinc-500 font-mono-tabular">
-                    No active approved plan yet. Promote a draft plan to start tracking drift.
+                    No active approved plan yet. {WORKSPACE_PLAN_NOTE}
                   </div>
                 )}
               </div>
@@ -432,6 +418,7 @@ export function PlanDriftMonitor({
                   </select>
                 </div>
               </div>
+              <p className="text-[11px] text-zinc-500">{WORKSPACE_RECORD_NOTE}</p>
 
               {drift.detected_decisions.items.length === 0 ? (
                 <div className="rounded border border-dashed border-white/[0.08] p-5 text-center text-xs text-zinc-500 font-mono-tabular">
@@ -469,42 +456,7 @@ export function PlanDriftMonitor({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {isPending ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={!writable || decideMutation.isPending}
-                                title={
-                                  writable
-                                    ? 'Zaakceptuj do pamięci projektu'
-                                    : readOnlyReason || 'Read-only mode enabled'
-                                }
-                                onClick={() => decideMutation.mutate({ id: item.id, action: 'accept' })}
-                                className="flex h-7 items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2.5 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                <Check className="h-3.5 w-3.5" strokeWidth={1.5} />
-                                <span>Zaakceptuj do pamięci</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!writable || decideMutation.isPending}
-                                title={
-                                  writable
-                                    ? 'Ignoruj wykrytą propozycję'
-                                    : readOnlyReason || 'Read-only mode enabled'
-                                }
-                                onClick={() => decideMutation.mutate({ id: item.id, action: 'ignore' })}
-                                className="flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.07] hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-                                <span>Ignoruj</span>
-                              </button>
-                            </>
-                          ) : (
-                            <span className="text-[11px] text-zinc-500 font-mono-tabular">
-                              {formatShortTime(item.detected_at)}
-                            </span>
-                          )}
+                          <span className="text-[11px] text-zinc-500 font-mono-tabular">{formatShortTime(item.detected_at)}</span>
                         </div>
                       </div>
                     );

@@ -546,7 +546,6 @@ export function App() {
           reindexing={reindexMutation.isPending}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenAskDrawer={() => setAskDrawerOpen(true)}
-          onNewDraft={() => setDraftModal({ kind: 'plan', editingPlan: null })}
           onReindex={() => reindexMutation.mutate()}
           onOpenDoctor={() => setDoctorOpen(true)}
           onOpenExport={() => setExportOpen(true)}
