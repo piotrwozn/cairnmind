@@ -7,7 +7,9 @@ Implements the 5-step crash-safe migration protocol (ADR-01, ADR-02, ADR-04, ADR
 2. **Quiesce:** acquires exclusive `migration.lock`, writes `migration-in-progress` marker
    (causing any running HTTP service to answer 503 `migration_in_progress`), and holds
    `database-writer.lock` until the configuration is saved: every writer of the installation, the
-   service's workers included, waits on it, so no row reaches the source after the copy began.
+   service's workers included, waits on it, and one that had the store open before the migration
+   is refused (StoreMoved) when it gets the lock, as the configuration then names another storage.
+   So no row reaches the source after the copy began, and none is written to the old one after.
    The rows of `devbrain_meta` that belong to the data (the history of forgotten projects, the
    one-time markers of upgrade steps) are copied and compared too.
 3. **Idempotent batched streaming (`batch_size=1000`):** streams all 28 collections in
@@ -521,7 +523,12 @@ def migrate(
             if resume and resolved_backend(settings) == target_backend:
                 # The process stopped after the configuration was saved (verified copy, cutover done) and before the
                 # cleanup: the target is live, so only the cleanup is left (#495).
-                archived = _archive_sqlite_file(data_dir / "state.db") if target_backend == "arcade" else None
+                archived = None
+                if target_backend == "arcade":
+                    # The file the configuration named before the cutover (saved in the state), under the writer lock.
+                    with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
+                        lock_exclusive(writers)
+                        archived = _archive_sqlite_file(Path(existing_state.get("source_db_path") or data_dir / "state.db"))
                 migration_state_path(data_dir).unlink(missing_ok=True)
                 marker_path.unlink(missing_ok=True)
                 return {"migrated": True, "migration_id": migration_id, "direction": direction, "resumed_cleanup": True,
@@ -640,6 +647,7 @@ def migrate(
                 "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
                 "include_cache": include_cache,
                 "overwrite": overwrite,
+                "source_db_path": str(source_db_path) if source_db_path is not None else None,
                 "source_role": source_role,
                 "person_confirmations": person_policy,
                 "completed_collections": sorted(completed_collections),

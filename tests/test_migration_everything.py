@@ -5,6 +5,9 @@ there and back, over a store that holds one row of each collection, an edge, a r
 journal and the rows of devbrain_meta that belong to the data.
 """
 import json
+import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -14,7 +17,7 @@ from cairnmind.config import Settings, resolved_backend
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.storage import migration
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS
-from cairnmind.store import Store
+from cairnmind.store import Store, StoreMoved
 
 META = {
     "forgotten_projects": {"name": "forgotten_projects", "history": [{"project": "gone", "at": "2026-11-01T00:00:00Z"}]},
@@ -123,6 +126,80 @@ def test_no_writer_of_the_installation_gets_in_while_a_migration_copies_and_veri
     assert attempts and set(attempts) == {"kept out"}
     with (settings.data_dir / "database-writer.lock").open("a", encoding="utf-8") as handle:
         lock_exclusive(handle, blocking=False)  # and it is free again afterwards
+
+
+def a_stale_writer_during(stale, project_id, uri, run_migration):
+    """What a process does that opened the store before a migration and writes while it copies: the outcome it was told."""
+    told = []
+
+    def write():
+        try:
+            stale.snapshot(project_id, uri, "Written while the migration copies.", "note", {})
+            told.append("written")
+        except StoreMoved as exc:
+            told.append(str(exc))
+
+    writer = threading.Thread(target=write)
+
+    def start_once(collection, copied):
+        if writer.ident is None:
+            writer.start()
+            time.sleep(0.5)  # it is now waiting for database-writer.lock
+
+    result = run_migration(start_once)
+    writer.join(60)
+    assert not writer.is_alive()
+    return told, result
+
+
+def test_a_process_that_had_the_store_open_before_a_migration_is_refused_and_no_row_is_lost_silently(tmp_path, arcade_test_engine):
+    settings, stale, seeded = store_with_one_of_everything(tmp_path, arcade_test_engine, "stale")
+    before, counted = everything(stale), stale.count("sources")
+    told, done = a_stale_writer_during(
+        stale, seeded["project_id"], "note://late-to-server",
+        lambda hook: migration.migrate(settings, to="server", batch_size=50, on_batch_written=hook))
+    assert len(told) == 1 and "migrated to arcade" in told[0], told  # told, not "written"
+    arcade = Store(settings.data_dir, settings=Settings.load(settings.data_dir, create=False))
+    archive = sqlite3.connect(done["archived_sqlite"])
+    try:
+        assert arcade.count("sources") == counted == archive.execute("SELECT count(*) FROM sources").fetchone()[0]
+        assert everything(arcade) == before
+        stale_arcade = Store(settings.data_dir, settings=arcade.settings)
+        told, _ = a_stale_writer_during(
+            stale_arcade, seeded["project_id"], "note://late-to-sqlite",
+            lambda hook: migration.migrate(Settings.load(settings.data_dir, create=False), to="sqlite", force=True,
+                                           batch_size=50, on_batch_written=hook))
+    finally:
+        archive.close()
+        arcade.close()
+    assert len(told) == 1 and "migrated to sqlite" in told[0], told
+    back = Store(settings.data_dir, settings=Settings.load(settings.data_dir, create=False))
+    try:
+        assert back.count("sources") == counted and everything(back) == before
+    finally:
+        back.close()
+
+
+def test_a_resumed_cleanup_archives_the_database_the_configuration_named_before_the_cutover(tmp_path, arcade_test_engine, monkeypatch):
+    settings, store, _ = store_with_one_of_everything(tmp_path, arcade_test_engine, "custom-path")
+    store.close()
+    custom = tmp_path / "elsewhere" / "mine.db"
+    custom.parent.mkdir()
+    (settings.data_dir / "state.db").rename(custom)
+    for sidecar in ("-wal", "-shm"):
+        (settings.data_dir / f"state.db{sidecar}").unlink(missing_ok=True)
+    named = Settings.load(settings.data_dir, create=False)
+    named.db_path = str(custom)
+    named.save()
+    stale_default = settings.data_dir / "state.db"
+    stale_default.write_bytes(b"not the database")  # a file the configuration never named
+    monkeypatch.setattr(migration, "_archive_sqlite_file", lambda path: (_ for _ in ()).throw(KeyboardInterrupt("power cut")))
+    with pytest.raises(KeyboardInterrupt):
+        migration.migrate(Settings.load(settings.data_dir, create=False), to="server")
+    monkeypatch.undo()
+    done = migration.migrate(Settings.load(settings.data_dir, create=False), resume=True)
+    assert done["archived_sqlite"] and Path(done["archived_sqlite"]).name.startswith("mine.db.migrated-")
+    assert not custom.exists() and stale_default.read_bytes() == b"not the database"
 
 
 def test_an_abort_after_a_crash_in_the_cutover_deletes_nothing_and_a_resume_finishes_the_cleanup(tmp_path, arcade_test_engine, monkeypatch):
