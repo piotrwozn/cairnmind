@@ -1029,7 +1029,7 @@ def explained_when_unavailable(settings: Settings, original, slow_log: Path | No
                           file=sys.stderr)
             # The engine's HTTP server sometimes never reads a request that waits in its socket (#558): the next request,
             # on a new connection, is answered at once. A read is safe to send twice, so it is, once, and the run says so.
-            # Never a write (the engine may have applied it), never in the product, which a person's wait would not hide.
+            # Never a write (the engine may have applied it). Only here: a person would still wait the 30 s in the product.
             if (waited > stall_watch.STALL_AFTER and "(ReadTimeout)" in str(exc)
                     and (method == "GET" or path.startswith("/api/v1/query/"))):
                 warnings.warn(f"ENGINE LOST A READ: no answer for {waited:.0f}s, so it was sent again once: "
