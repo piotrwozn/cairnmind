@@ -18,6 +18,7 @@ from cairnmind.memory.impact_verdicts import StaleVerdict, record_verdict
 from cairnmind.memory.memory_published import Publisher
 from cairnmind.memory.memory_published_release import SecretsRefused, release
 from cairnmind.service import create_app
+from cairnmind.storage.storage_query import eq, like
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.inspector_api import attach_inspector_routes
 
@@ -25,7 +26,7 @@ WRONG_KEY = {person_proof.KEY_HEADER: "cd" * 32}
 
 
 def release_sources(store, pid):
-    return store.query("SELECT id FROM sources WHERE project_id=:project AND uri LIKE 'release://%'", {"project": pid})
+    return store.find("sources", [eq("project_id", pid), like("uri", "release://%")], columns=["id"])
 
 
 def test_a_verdict_needs_the_workspace_key(changed, workspace_person):

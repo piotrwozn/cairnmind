@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.scip import ingest
@@ -18,6 +19,7 @@ from cairnmind.scip.ingest import forget_index_signature, index_project, index_p
 from cairnmind.storage.arcade import ArcadeClient
 from cairnmind.storage.journal import Journal, JournalTransaction
 from cairnmind.storage.sql import clean_row
+from cairnmind.storage.storage_query import eq, like
 from cairnmind.store import Store
 
 
@@ -55,26 +57,41 @@ def workspace(tmp_path):
 
 def index_state(store, pid):
     """Everything indexing writes: current sources and chunks, and every node and edge of the project."""
-    def rows(sql):
-        return sorted((clean_row(row) for row in store.query(sql, {"project": pid})), key=lambda row: str(row.get("id")))
+    def rows(table, columns, key="project_id"):
+        found = store.find(table, {key: pid}, columns=columns.split(","))
+        return sorted((clean_row(row) for row in found), key=lambda row: str(row.get("id")))
 
-    nodes = rows("SELECT id,kind,label,source_id,metadata,is_current FROM nodes WHERE project_id=:project")
-    edges = rows("SELECT id,from_id,to_id,kind,source_id,status,is_current FROM edges WHERE project_id=:project")
-    sources = rows("SELECT id,uri,sha256,kind,is_current FROM sources WHERE project_id=:project")
-    chunks = rows("SELECT id,source_id,is_current FROM chunks WHERE project_id=:project")
-    marker = rows("SELECT id,graph_fingerprint,graph_nodes,graph_edges FROM projects WHERE id=:project")
-    jobs = sorted(row["dedupe_key"] for row in store.query(
-        "SELECT dedupe_key FROM jobs WHERE project_id=:project", {"project": pid}))
+    nodes = rows("nodes", "id,kind,label,source_id,metadata,is_current")
+    edges = rows("edges", "id,from_id,to_id,kind,source_id,status,is_current")
+    sources = rows("sources", "id,uri,sha256,kind,is_current")
+    chunks = rows("chunks", "id,source_id,is_current")
+    marker = rows("projects", "id,graph_fingerprint,graph_nodes,graph_edges", key="id")
+    jobs = sorted(row["dedupe_key"] for row in store.find("jobs", {"project_id": pid}, columns=["dedupe_key"]))
     return {"nodes": nodes, "edges": edges, "sources": sources, "chunks": chunks, "marker": marker, "jobs": jobs}
 
 
 def full_run(store, pid):
     """Index with nothing remembered and with the stored graph declared unknown."""
     forget_index_signature(store, pid)
-    store.command("UPDATE projects SET graph_fingerprint=null WHERE id=:project", {"project": pid})
+    store.update_where("projects", set_fields={"graph_fingerprint": None}, where={"id": pid})
     result = index_project(store, pid)
     assert result["graph_unchanged"] is False and result["read"] >= result["files"]
     return result
+
+
+def change_one(store, pid, table, changes, **where):
+    """Damage the first row of the project in `table` that matches `where`; `changes` may be a function of that row."""
+    row = store.find(table, {"project_id": pid, **where}, limit=1)[0]
+    store.update_where(table, set_fields=changes(row) if callable(changes) else changes, where={"id": row["id"]})
+
+
+def delete_one(store, pid, table, **where):
+    store.delete_where(table, {"project_id": pid, **where}, limit=1)
+
+
+def engine_only(store, why):
+    if store.backend.backend_kind == "sqlite":
+        pytest.skip(why)
 
 
 def assert_same_as_a_full_run(store, pid):
@@ -168,8 +185,7 @@ def test_each_kind_of_change_leaves_the_index_a_full_run_would_produce(workspace
 def test_many_changes_in_a_row_without_a_full_run_in_between(workspace):
     store, pid, root = workspace
     index_project(store, pid)
-    source = store.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                         {"project": pid, "uri": str(root / "pkg" / "auth.py")})[0]["id"]
+    source = store.find("sources", {"project_id": pid, "uri": str(root / "pkg" / "auth.py"), "is_current": True})[0]["id"]
     # A decision whose evidence is a code snapshot shares that snapshot's node with the graph.
     store.remember(pid, {"kind": "decision", "key": "login", "content": "Login goes through authenticate."}, [source])
     for step, change in STEPS.items():
@@ -203,21 +219,21 @@ def test_a_source_replaced_behind_the_process_is_read_again(workspace):
     store.snapshot(pid, str(path), "LIMIT = 100\n", kind="code", metadata={"path": str(path), "root": str(root)})
     repaired = index_project(store, pid)
     assert (repaired["read"], repaired["changed"]) == (1, 1)
-    current = store.query("SELECT content FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                          {"project": pid, "uri": str(path)})
+    current = store.find("sources", {"project_id": pid, "uri": str(path), "is_current": True}, columns=["content"])
     assert [row["content"] for row in current] == [path.read_text()]
     assert_same_as_a_full_run(store, pid)
 
 
 @pytest.mark.parametrize("damage, missing", [
-    ("DELETE FROM edges WHERE project_id=:project AND kind='defines' LIMIT 1", 1),
-    ("UPDATE projects SET graph_fingerprint='written-by-another-process' WHERE id=:project", 0),
-    ("UPDATE projects SET graph_edges=1 WHERE id=:project", 0),
-])
+    (lambda store, pid: delete_one(store, pid, "edges", kind="defines"), 1),
+    (lambda store, pid: store.update_where("projects", set_fields={"graph_fingerprint": "written-by-another-process"},
+                                           where={"id": pid}), 0),
+    (lambda store, pid: store.update_where("projects", set_fields={"graph_edges": 1}, where={"id": pid}), 0),
+], ids=["an edge taken", "a fingerprint of another process", "a count of edges"])
 def test_a_graph_changed_behind_the_process_is_written_again_where_it_differs(workspace, damage, missing):
     store, pid, root = workspace
     first = index_project(store, pid)
-    store.command(damage, {"project": pid})
+    damage(store, pid)
     (root / "pkg" / "module_03.py").write_text("VALUE_3 = 33\n")
     repaired = index_project_if_changed(store, pid)
     assert repaired["read"] == 1  # the files are still trusted; the graph is not
@@ -244,10 +260,15 @@ def test_a_failed_run_remembers_nothing(workspace, monkeypatch):
     index_project(store, pid)
     (root / "app.py").write_text("def main():\n    return 2\n")
     with monkeypatch.context() as patch:
-        # The request that writes the graph's edges (in groups since #167) fails.
-        real = JournalTransaction.script
-        patch.setattr(JournalTransaction, "script", lambda self, statements, *rest: (_ for _ in ()).throw(
-            RuntimeError("engine went away")) if statements[0].startswith("CREATE EDGE") else real(self, statements, *rest))
+        # The write of a group of the graph's edges (in groups since #167) fails.
+        real = store.write_graph
+
+        def fail_edges(tx, project_id, nodes, edges):
+            if edges:
+                raise RuntimeError("engine went away")
+            return real(tx, project_id, nodes, edges)
+
+        patch.setattr(store, "write_graph", fail_edges)
         with pytest.raises(RuntimeError, match="engine went away"):
             index_project(store, pid)
     repaired = index_project(store, pid)
@@ -305,20 +326,21 @@ def test_a_stored_graph_is_remembered_only_after_it_was_compared(workspace):
 
 
 @pytest.mark.parametrize("damage, edges", [
-    ("UPDATE nodes SET label='changed elsewhere' WHERE project_id=:project AND kind='symbol' LIMIT 1", 0),
-    ("UPDATE nodes SET is_current=false WHERE project_id=:project AND kind='symbol' LIMIT 1", 0),
-    ("UPDATE edges SET status='proposed' WHERE project_id=:project AND kind='defines' LIMIT 1", 1),
-    ("UPDATE edges SET is_current=false WHERE project_id=:project AND kind='imports' LIMIT 1", 1),
-    ("DELETE FROM edges WHERE project_id=:project AND kind='calls' LIMIT 1", 1),
-    ("UPDATE edges SET to_id=from_id WHERE project_id=:project AND kind='calls' LIMIT 1", 1),
-    ("UPDATE edges SET kind='references' WHERE project_id=:project AND kind='calls' LIMIT 1", 1),
-    ("UPDATE edges SET source_id='elsewhere' WHERE project_id=:project AND kind='defines' LIMIT 1", 1),
-])
+    (lambda store, pid: change_one(store, pid, "nodes", {"label": "changed elsewhere"}, kind="symbol"), 0),
+    (lambda store, pid: change_one(store, pid, "nodes", {"is_current": False}, kind="symbol"), 0),
+    (lambda store, pid: change_one(store, pid, "edges", {"status": "proposed"}, kind="defines"), 1),
+    (lambda store, pid: change_one(store, pid, "edges", {"is_current": False}, kind="imports"), 1),
+    (lambda store, pid: delete_one(store, pid, "edges", kind="calls"), 1),
+    (lambda store, pid: change_one(store, pid, "edges", lambda row: {"to_id": row["from_id"]}, kind="calls"), 1),
+    (lambda store, pid: change_one(store, pid, "edges", {"kind": "references"}, kind="calls"), 1),
+    (lambda store, pid: change_one(store, pid, "edges", {"source_id": "elsewhere"}, kind="defines"), 1),
+], ids=["a label", "a node retired", "a status", "an edge retired", "an edge taken", "an edge turned back",
+        "a kind", "a source"])
 def test_a_stored_graph_that_differs_from_its_fingerprint_is_replaced(workspace, damage, edges):
     store, pid, root = workspace
     first = index_project(store, pid)
     forget_index_signature(store, pid)  # a new process
-    store.command(damage, {"project": pid})
+    damage(store, pid)
     repaired = index_project(store, pid)
     assert repaired["graph_unchanged"] is False
     # Every vertex is written again. An edge stored as it would be written stays (#385); the damaged one is written.
@@ -348,10 +370,11 @@ def stray_node(store, pid):
 
 @pytest.mark.parametrize("damage", [
     lambda store, pid: stray_node(store, pid),
-    lambda store, pid: store.command("DELETE FROM nodes WHERE project_id=:project AND kind='symbol' LIMIT 1", {"project": pid}),
-    lambda store, pid: store.command("DELETE FROM edges WHERE project_id=:project AND kind='calls' LIMIT 1", {"project": pid}),
-    lambda store, pid: store.command("UPDATE projects SET graph_fingerprint=null WHERE id=:project", {"project": pid}),
-    lambda store, pid: store.command("UPDATE projects SET graph_fingerprint='restored-from-a-backup' WHERE id=:project", {"project": pid}),
+    lambda store, pid: delete_one(store, pid, "nodes", kind="symbol"),
+    lambda store, pid: delete_one(store, pid, "edges", kind="calls"),
+    lambda store, pid: store.update_where("projects", set_fields={"graph_fingerprint": None}, where={"id": pid}),
+    lambda store, pid: store.update_where("projects", set_fields={"graph_fingerprint": "restored-from-a-backup"},
+                                          where={"id": pid}),
 ], ids=["a node added", "a node taken", "an edge taken", "marked as not built", "a fingerprint of another graph"])
 def test_a_node_or_an_edge_changed_behind_the_process_is_noticed_and_every_node_is_written_again(workspace, damage):
     # The remembered graph is trusted only when the fingerprint, the markers, the count of edges and the count of
@@ -363,7 +386,7 @@ def test_a_node_or_an_edge_changed_behind_the_process_is_noticed_and_every_node_
     repaired = index_project_if_changed(store, pid)
     assert repaired["read"] == 1 and repaired["graph_written"]["nodes"] == first["nodes"]
     assert_same_as_a_full_run(store, pid)
-    assert not store.query("SELECT id FROM nodes WHERE id='stray-node'")
+    assert not store.find("nodes", {"id": "stray-node"}, columns=["id"])
 
 
 def test_a_graph_another_process_wrote_after_this_one_is_noticed(workspace):
@@ -386,9 +409,9 @@ def test_a_record_linked_to_a_code_node_that_moves_keeps_every_later_pass_increm
     # record's edge names it; the count of stored nodes then holds that vertex too (#426).
     store, pid, root = workspace
     index_project(store, pid)
-    allowed = store.query("SELECT id FROM nodes WHERE project_id=:project AND kind='symbol' AND label LIKE '%allowed%' LIMIT 1",
-                          {"project": pid})[0]["id"]
-    source = store.query("SELECT id FROM sources WHERE project_id=:project AND is_current=true LIMIT 1", {"project": pid})[0]["id"]
+    allowed = store.find("nodes", [eq("project_id", pid), eq("kind", "symbol"), like("label", "%allowed%")],
+                         columns=["id"], limit=1)[0]["id"]
+    source = store.find("sources", {"project_id": pid, "is_current": True}, columns=["id"], limit=1)[0]["id"]
     with store.transaction() as tx:
         store.write_graph(tx, pid, [{"id": "record:linked", "project_id": pid, "kind": "decision", "label": "linked"}],
                           [{"id": "linked-edge", "project_id": pid, "from_id": "record:linked", "to_id": allowed,
@@ -396,7 +419,7 @@ def test_a_record_linked_to_a_code_node_that_moves_keeps_every_later_pass_increm
     limits = root / "pkg" / "limits.py"
     limits.write_text("# moved\n" + limits.read_text())
     moved = index_project_if_changed(store, pid)
-    assert store.query("SELECT id FROM nodes WHERE id=:id", {"id": allowed})  # kept, an edge names it
+    assert store.find("nodes", {"id": allowed}, columns=["id"])  # kept, an edge names it
     assert moved["graph_written"]["nodes"] < moved["nodes"]
     for step in (4, 5, 6):
         (root / "pkg" / f"module_{step:02d}.py").write_text(f"VALUE_{step} = {step + 40}\n")
@@ -407,6 +430,7 @@ def test_a_record_linked_to_a_code_node_that_moves_keeps_every_later_pass_increm
 
 def test_a_pass_after_one_edit_reads_no_node_ids_and_deletes_edges_by_their_ids(workspace, monkeypatch):
     store, pid, root = workspace
+    engine_only(store, "reads the SQL statements ArcadeDB's journal transaction sends")
     index_project(store, pid)
     (root / "pkg" / "limits.py").write_text("LIMIT = 4\n\n\ndef allowed(token):\n    return token == 'valid'\n")
     seen = []
@@ -425,6 +449,7 @@ def test_a_pass_after_one_edit_reads_no_node_ids_and_deletes_edges_by_their_ids(
 
 def test_a_pass_after_one_edit_asks_the_database_and_computes_graph_rows_in_proportion_to_the_edit(workspace, monkeypatch):
     store, pid, root = workspace
+    engine_only(store, "counts the HTTP requests sent to the ArcadeDB engine")
     first = index_project(store, pid)
     (root / "pkg" / "limits.py").write_text("LIMIT = 4\n\n\ndef allowed(token):\n    return token == 'valid'\n")
     asked, digested = [], []
@@ -473,15 +498,14 @@ def test_a_walk_made_before_waiting_for_another_indexing_is_not_used(workspace, 
         ingest._index_project_locked(store, pid, None, {})  # the other caller sees the file that the walk did not
     waiting.join(30)
     assert results[0]["deleted"] == 0
-    assert store.query("SELECT id FROM sources WHERE project_id=:project AND uri=:uri AND is_current=true",
-                       {"project": pid, "uri": str(root / "pkg" / "fresh.py")})
+    assert store.find("sources", {"project_id": pid, "uri": str(root / "pkg" / "fresh.py"), "is_current": True}, columns=["id"])
 
 
 def test_an_edit_after_an_edge_was_deleted_behind_the_process_replaces_what_differs(workspace):
     store, pid, root = workspace
     index_project(store, pid)
     # This process still remembers the graph it wrote: the count of the stored edges says that it is not stored.
-    store.command("DELETE FROM edges WHERE project_id=:project AND kind='calls' LIMIT 1", {"project": pid})
+    delete_one(store, pid, "edges", kind="calls")
     (root / "pkg" / "limits.py").write_text("LIMIT = 4\n\n\ndef allowed(token):\n    return token == 'valid'\n")
     edited = index_project_if_changed(store, pid)
     assert edited["changed"] == 1
@@ -575,7 +599,8 @@ def test_a_round_in_which_nothing_changed_does_no_pass_and_no_write_though_links
     monkeypatch.setattr(ArcadeClient, "_request", lambda self, method, path, **kw: asked.append(path) or original(self, method, path, **kw))
     monkeypatch.setattr(ingest, "_index_project_locked", lambda *a: pytest.fail("An unchanged tree was indexed"))
     assert index_project_if_changed(store, pid)["skipped"] is True
-    assert asked and all("/query/" in path for path in asked) and len(asked) <= 4, asked  # the project is looked up, nothing written
+    if store.backend.backend_kind != "sqlite":  # the requests sent to the engine
+        assert asked and all("/query/" in path for path in asked) and len(asked) <= 4, asked  # looked up, nothing written
 
 
 def test_the_walk_notes_the_symlinks_it_leaves_out_and_where_they_lead(tmp_path):
@@ -601,7 +626,7 @@ def test_the_walk_notes_the_symlinks_it_leaves_out_and_where_they_lead(tmp_path)
 
 def test_a_link_replaced_under_the_walk_is_noted_and_does_not_fail_it(tmp_path, monkeypatch):
     (tmp_path / "a.py").symlink_to("b.py")
-    monkeypatch.setattr(ingest.os, "readlink", lambda item: (_ for _ in ()).throw(FileNotFoundError(item)))
+    own_module(monkeypatch, "cairnmind.scip.ingest_walk", "os", readlink=lambda item: (_ for _ in ()).throw(FileNotFoundError(item)))
     links: list = []
     assert list(ingest._files(tmp_path, links=links)) == []
     assert links == [(str(tmp_path / "a.py"), None)]

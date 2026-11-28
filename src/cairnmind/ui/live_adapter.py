@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from cairnmind.memory.confirmation import kept_verdict
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
@@ -52,13 +53,13 @@ class LiveCockpitMixin(_LivePlansMixin, _LiveOpsMixin):
     bus: Any
     read_only: bool = False
 
-    def _resolve_project(self, project_arg: str | None) -> dict[str, Any]:  # pragma: no cover
+    def _resolve_project(self, project_arg: str | None) -> dict[str, Any]:
         raise NotImplementedError
 
-    def _state_rev(self, project_id: str) -> int:  # pragma: no cover
+    def _state_rev(self, project_id: str) -> int:
         raise NotImplementedError
 
-    def snapshot(self, project_arg: str | None = None) -> dict[str, Any]:  # pragma: no cover
+    def snapshot(self, project_arg: str | None = None) -> dict[str, Any]:
         raise NotImplementedError
 
     def _writable_status(self) -> tuple[bool, str | None]:
@@ -465,7 +466,13 @@ class LiveUiAdapter(LiveCockpitMixin):
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
         plans_out = self._project_plans(pid, root_path, tasks_out)
-        active_plan = next((p for p in plans_out if p["status"] == "active"), None)
+        # Approved means a person confirmed its steps (confirm_plan); an active plan nobody confirmed is not.
+        approved = {
+            (t.get("metadata") or {}).get("plan_ref")
+            for t in task_records
+            if kept_verdict(t) and ((t.get("metadata") or {}).get("confirmation") or {}).get("route") == "confirm_plan"
+        }
+        active_plan = next((p for p in plans_out if p["status"] == "active" and p["id"] in approved), None)
         drifted_files = {c["source_path"] for c in claims_out if c["provenance_status"] != "VERIFIED" and c["source_path"]}
         stale_tests = sum(1 for t in tasks_out if t["test_gate"]["status"] != "PASS")
         pending_decisions = sum(1 for c in claims_out if c["status"] == "proposed")
@@ -499,8 +506,31 @@ class LiveUiAdapter(LiveCockpitMixin):
         }
 
     def file_context(self, path: str, line_start: int, line_end: int, project_arg: str | None = None) -> dict[str, Any]:
+        from cairnmind.memory.secret_mask import Masker, ingest_masker
+        from cairnmind.scip.ignore_rules import IgnoreMatcher
+        from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
+
         proj = self._resolve_project(project_arg)
-        return safe_read_file_context(proj["root"], path, line_start=line_start, line_end=line_end)
+        # The product's own gates of what it reads from a project: secret files, excluded directories and
+        # ignore rules are never shown, and a known secret or a key shape inside a line is replaced.
+        root = Path(proj["root"]).expanduser().resolve()
+        rel = Path(path.replace("\\", "/").strip())
+        # The gate looks at the file that would be opened: a link in the project may not lead to a private file,
+        # so a request whose resolved path differs from its own name (a link in any part of it) is refused too.
+        resolved = (root / rel).resolve()
+        rels = [rel, resolved.relative_to(root)] if resolved.is_relative_to(root) else [rel]
+        ignore = IgnoreMatcher(root)
+        if rels[-1].as_posix() != rel.as_posix() or any(
+                _is_secret(r) or any(excluded_directory(part) for part in r.parts[:-1]) or ignore.is_ignored(r.as_posix())
+                for r in rels):
+            raise HTTPException(403, "This file is private to the project (secret file, excluded, ignored or a link) and is not shown.")
+        try:
+            masker = ingest_masker(self.settings) if self.settings is not None else Masker()
+        except ValueError:
+            raise HTTPException(503, "The saved secrets cannot be read, so no file text is shown.") from None
+        found = safe_read_file_context(proj["root"], path, line_start=line_start, line_end=line_end)
+        found["lines"] = [{**line, "text": masker.mask(line["text"])[0]} for line in found["lines"]]
+        return found
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.scip.ingest import index_project_if_changed

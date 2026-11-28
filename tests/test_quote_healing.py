@@ -192,8 +192,8 @@ def test_relocates_moved_block_in_typescript_and_markdown_files():
     assert ts_outcome.status == "healed"
     assert (ts_outcome.new_line_start, ts_outcome.new_line_end) == (6, 6)
 
-    old_md = "# Spec\n\nAccounts lock after five failed logins.\n"
-    new_md = "# Spec\n\n## Overview\n\nIntro paragraph.\n\nAccounts lock after five failed logins.\n"
+    old_md = "# Spec\n\nAccounts lock after five failed logins.\nSee ADR 12.\n"
+    new_md = "# Spec\n\n## Overview\n\nIntro paragraph.\n\nAccounts lock after five failed logins.\nSee ADR 12.\n"
     md_outcome = locate_and_validate_quote(
         old_content=old_md, new_content=new_md,
         quote_text="Accounts lock after five failed logins.",
@@ -202,6 +202,63 @@ def test_relocates_moved_block_in_typescript_and_markdown_files():
     )
     assert md_outcome.status == "healed"
     assert (md_outcome.new_line_start, md_outcome.new_line_end) == (7, 7)
+
+
+def _scopeless(old: str, new: str, quote: str, line: int, *, path: str = "docs/spec.md"):
+    return locate_and_validate_quote(
+        old_content=old, new_content=new, quote_text=quote, old_line_start=line,
+        old_line_end=line + quote.count("\n"), old_path=path, old_commit_sha="a" * 40, new_commit_sha="b" * 40,
+    )
+
+
+QUOTE_MD = "Accounts lock after five failed logins."
+
+
+@pytest.mark.parametrize(("old", "new", "line", "expected"), [
+    # both neighbours intact, a paragraph inserted above
+    ("# Spec\nIntro.\nQ\nSee ADR 12.\n", "# Spec\nNew paragraph.\nIntro.\nQ\nSee ADR 12.\nTail.\n", 3, 4),
+    # only the line above stays directly above
+    ("# Spec\nIntro.\nQ\nSee ADR 12.\n", "# Spec\nNew paragraph.\nIntro.\nQ\nOther text.\n", 3, 4),
+    # only the line below stays directly below
+    ("# Spec\nIntro.\nQ\nSee ADR 12.\n", "# Spec\nNew paragraph.\nChanged.\nQ\nSee ADR 12.\n", 3, 4),
+    # the quote is the first line of the file, its one neighbour holds
+    ("Q\nSee ADR 12.\n", "# Title\nQ\nSee ADR 12.\n", 1, 2),
+    # the quote is the last line of the file, its one neighbour holds
+    ("Intro.\nQ\n", "# Title\nIntro.\nQ\n", 2, 3),
+    # a CRLF file
+    ("# Spec\r\nIntro.\r\nQ\r\nSee ADR 12.\r\n", "# Spec\r\nNew.\r\nIntro.\r\nQ\r\nSee ADR 12.\r\n", 3, 4),
+])
+def test_a_quote_without_a_symbol_heals_when_a_line_directly_next_to_it_is_still_next_to_it(old, new, line, expected):
+    outcome = _scopeless(old.replace("Q", QUOTE_MD), new.replace("Q", QUOTE_MD), QUOTE_MD, line)
+    assert outcome.status == "healed", outcome.reason
+    assert (outcome.new_line_start, outcome.new_line_end) == (expected, expected)
+
+
+@pytest.mark.parametrize(("old", "new", "line"), [
+    # neither adjacent line holds; a line two lines away survives elsewhere
+    ("# Spec\nIntro.\nQ\nSee ADR 12.\nTail.\n", "# Spec\nIntro changed.\nNew.\nQ\nSee other.\nTail.\n", 3),
+    # the adjacent line is a common one that survives elsewhere but not next to the new place
+    ("a\n}\nQ\n}\nb\n", "a\n}\nx\nQ\nz\nb\n", 3),
+    ("# Spec\nIntro.\nQ\n# Spec\n", "# Spec\nNew.\nQ\nOther.\n", 3),
+    # both adjacent lines are blank: no evidence, though the lines two away survive
+    ("# Spec\n\nQ\n\n## Next\n", "# Spec\n\n## Overview\n\nIntro.\n\nQ\n\n## Next\n", 3),
+    # the first line of the file, its one neighbour is gone
+    ("Q\nSee ADR 12.\n", "# Title\nQ\nOther.\nSee ADR 12.\n", 1),
+])
+def test_a_quote_without_a_symbol_is_changed_when_no_adjacent_line_holds(old, new, line):
+    outcome = _scopeless(old.replace("Q", QUOTE_MD), new.replace("Q", QUOTE_MD), QUOTE_MD, line)
+    assert outcome.status == "stale_ref" and outcome.requires_intervention is True
+    assert (outcome.new_line_start, outcome.new_line_end) == (None, None)
+
+
+def test_a_quote_that_is_the_whole_file_and_loses_its_final_newline_is_reported_not_called_unchanged():
+    outcome = _scopeless(QUOTE_MD + "\n", QUOTE_MD, QUOTE_MD, 1)
+    assert outcome.status == "healed" and (outcome.new_line_start, outcome.new_line_end) == (1, 1)
+
+
+def test_a_quote_that_was_the_whole_file_and_gains_a_neighbour_is_changed():
+    outcome = _scopeless(QUOTE_MD + "\n", "# Title\n" + QUOTE_MD + "\n", QUOTE_MD, 1)
+    assert outcome.status == "stale_ref" and outcome.requires_intervention is True
 
 
 @pytest.mark.parametrize("mutated", [
@@ -266,6 +323,25 @@ def test_deleted_file_and_completely_replaced_block_mark_stale_ref():
         new_commit_sha="2" * 40,
     )
     assert replaced.status == "stale_ref" and replaced.stale_ref is True and replaced.requires_intervention is True
+
+
+@pytest.mark.parametrize(("path", "old", "new", "quote", "line"), [
+    # the symbol is renamed, the line stays
+    ("auth.py", "import os\n\ndef verify_session(token):\n    return len(token) == 64\n",
+     "import os\n\ndef check_token(token):\n    return len(token) == 64\n", "    return len(token) == 64", 4),
+    # the file is replaced and the line sits where the old one was
+    ("auth.py", "import os\n\ndef verify_session(token):\n    return len(token) == 64\n",
+     "import sys\n\ndef other(token):\n    return len(token) == 64\n", "    return len(token) == 64", 4),
+    # a document of another subject keeps the sentence at the same line
+    ("AUTH.md", "# Auth\nTokens are checked on login.\nLength must be 64.\n",
+     "# Billing\nInvoices are sent monthly.\nLength must be 64.\n", "Length must be 64.", 3),
+])
+def test_a_quote_in_another_symbol_or_a_replaced_file_is_not_healed_at_the_projected_line(path, old, new, quote, line):
+    outcome = locate_and_validate_quote(
+        old_content=old, new_content=new, quote_text=quote, old_line_start=line, old_line_end=line,
+        old_path=path, old_commit_sha="1" * 40, new_commit_sha="2" * 40,
+    )
+    assert outcome.status == "stale_ref" and outcome.requires_intervention is True
 
 
 def test_edge_case_partial_line_modification_rejects_repair_as_validation_failed():

@@ -4,6 +4,7 @@ import json
 
 import httpx
 import pytest
+from conftest import own_module
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -139,7 +140,7 @@ def test_start_engine_does_not_start_a_second_engine_on_a_port_that_answers(monk
     settings = Settings.load(tmp_path / "new", create=True)
     refusing(monkeypatch)
     popen = []
-    monkeypatch.setattr(engine.subprocess, "Popen", lambda *a, **k: popen.append(a))
+    own_module(monkeypatch, engine, "subprocess", Popen=lambda *a, **k: popen.append(a))
     with pytest.raises(ArcadeError, match="does not accept the sign-in"):
         engine.start_engine(settings)
     assert popen == []

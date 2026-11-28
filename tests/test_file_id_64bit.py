@@ -9,6 +9,7 @@ import types
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.memory.integrations import _transcript_watermark
@@ -66,7 +67,7 @@ def test_unsigned_64bit_watermark_persists_in_real_arcadedb(arcade_test_engine, 
         st = real_stat(self, follow_symlinks=follow_symlinks)
         return fake_stat_obj(st) if os.path.normcase(os.path.abspath(str(self))) == transcript_abs else st
 
-    monkeypatch.setattr(os, "fstat", patched_fstat)
+    own_module(monkeypatch, "cairnmind.memory.integrations", "os", fstat=patched_fstat)
     monkeypatch.setattr(Path, "stat", patched_path_stat)
 
     watermark = _transcript_watermark(transcript)

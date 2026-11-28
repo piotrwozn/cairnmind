@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import own_package
 
 from cairnmind.cli_cmds.service_version import Sentence
 from cairnmind.pal import process_identity
@@ -229,7 +230,7 @@ def test_a_running_change_blocks_an_automatic_start_and_names_it(data_dir, runni
     from cairnmind.config import Settings
     settings = Settings.load(data_dir)
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     with pytest.raises(cli.SetupInProgress) as refused:
         cli.ensure_service(settings)
     assert isinstance(refused.value, cli.ServiceDidNotStart)
@@ -250,8 +251,7 @@ def test_a_stale_mark_does_not_stop_a_start(data_dir, children, isolated, monkey
     alive = iter([False, True])
     monkeypatch.setattr(cli, "service_alive", lambda settings: next(alive))
     started = []
-    monkeypatch.setattr(cli.subprocess, "Popen",
-                        lambda *args, **kwargs: started.append(args) or SimpleNamespace(poll=lambda: None))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: started.append(args) or SimpleNamespace(poll=lambda: None))
     assert cli.ensure_service(settings) is True
     assert len(started) == 1
 
@@ -261,7 +261,7 @@ def test_a_running_service_is_still_used_during_a_change_so_the_change_can_stop_
     from cairnmind import cli
     from cairnmind.config import Settings
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     monkeypatch.setattr("cairnmind.cli_cmds.service_version.refusal", lambda settings: None)
     assert cli.ensure_service(Settings.load(data_dir)) is False
 
@@ -273,7 +273,7 @@ def test_commands_during_a_change_say_so(data_dir, running, isolated, monkeypatc
     from cairnmind import cli
     from cairnmind.config import Settings
     Settings.load(data_dir, create=True)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     sentence = setup_mark.NOTE_RUNNING.format(pid=running.pid, path=setup_mark.mark_path(data_dir))
     runner = CliRunner()
     status = runner.invoke(cli.app, ["--data-dir", str(data_dir), "status"])
@@ -321,7 +321,7 @@ def test_a_kept_copy_stops_a_start_and_doctor_counts_it_as_missing(data_dir, iso
     (data_dir / setup_mark.BEFORE).write_text("{}")  # a change that ended, and config.json is nobody's checked
     sentence = setup_mark.NOTE_COPY.format(copy=data_dir / setup_mark.BEFORE)
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     with pytest.raises(cli.SetupInProgress) as refused:
         cli.ensure_service(Settings.load(data_dir, create=True))  # what every panel and the broker do when it is gone
     assert str(refused.value) == sentence
@@ -345,8 +345,8 @@ def test_an_interrupted_start_ends_the_service_it_spawned(data_dir, isolated, mo
     from cairnmind.config import Settings
     ended = []
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(
-        poll=lambda: None, terminate=lambda: ended.append("terminate")))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *args, **kwargs: SimpleNamespace(
+        pid=2**31 - 2, poll=lambda: None, terminate=lambda: ended.append("terminate")))  # a process has a pid
 
     def interrupt(seconds):
         raise KeyboardInterrupt
@@ -390,7 +390,7 @@ def test_an_mcp_tool_call_during_a_change_names_it(data_dir, running, isolated, 
     from cairnmind.config import Settings
     from cairnmind.mcp import mcp_server
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     monkeypatch.setattr("cairnmind.storage.store_writer.inspect", lambda settings: {"role": "writer"})
     with pytest.raises(RuntimeError) as refused:
         mcp_server.start_service(Settings.load(data_dir))

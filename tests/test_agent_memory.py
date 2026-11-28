@@ -86,7 +86,7 @@ async def test_actual_model_read_and_exact_ack_are_required_then_stale_on_state_
                                transport=httpx.ASGITransport(app=app))
     prepared = await memory.prepare()
     assert prepared["status"] == "ready"
-    assert not store.query("SELECT FROM resume_acks")
+    assert not store.find("resume_acks")
     packet = prepared["packet"]
     with pytest.raises(RuntimeError, match="read resume_context"):
         await memory.execute("ack_resume", {"packet_id": packet["id"], "packet_hash": packet["hash"],
@@ -139,9 +139,9 @@ def test_finite_archive_preserves_public_events_and_never_exports_provider_conti
     assert not any("later event" in source["content"] for source in sources)
     assert all(source["kind"] == "agent_transcript" for source in sources)
     assert all(hashlib.sha256(source["content"].encode()).hexdigest() == source["sha256"] for source in sources)
-    assert store.query("SELECT FROM chunks WHERE project_id=:project", {"project": project["id"]})
-    assert not store.query("SELECT FROM import_cursors")
-    assert not store.query("SELECT FROM resume_acks")
+    assert store.find("chunks", {"project_id": project["id"]})
+    assert not store.find("import_cursors")
+    assert not store.find("resume_acks")
 
 
 @pytest.mark.parametrize("client", ["api", "copilot"])
@@ -176,7 +176,7 @@ def test_proved_public_archive_survives_local_log_loss_but_not_source_loss(works
     journal.path.unlink()
     native = manager.prepare(project["id"], "codex", timeout=0)
     assert native["status"] == "ready"
-    store.command("DELETE FROM sources WHERE id=:id", {"id": archive["source_ids"][0]})
+    store.delete_where("sources", {"id": archive["source_ids"][0]})
     damaged = manager.prepare(project["id"], "claude", timeout=0)
     assert damaged["status"] == "partial"
     assert damaged["unknowns"]
@@ -205,8 +205,7 @@ def test_source_replacement_cannot_reuse_an_earlier_archive_proof(workspace):
     archived = manager.archive_agent_journal(start["session_id"])
     source = store.get_source(archived["source_ids"][0])
     replacement = source["content"].replace("The real instruction.", "A forged instruction.")
-    store.command("UPDATE sources SET content=:text,sha256=:sha WHERE id=:id", {
-        "id": source["id"], "text": replacement, "sha": hashlib.sha256(replacement.encode()).hexdigest()})
+    store.update_where("sources", set_fields={"content": replacement, "sha256": hashlib.sha256(replacement.encode()).hexdigest()}, where={"id": source["id"]})
     journal.path.unlink()
     resumed = manager.prepare(project["id"], "claude", timeout=0)
     assert resumed["status"] == "partial"
@@ -269,14 +268,13 @@ def test_missing_previously_proved_source_is_reported_without_recreating_its_ide
     journal.append("message", {"role": "user", "content": "Original evidence one."})
     journal.append("message", {"role": "assistant", "content": "Original evidence two."})
     archived = manager.archive_agent_journal(start["session_id"])
-    store.command("DELETE FROM sources WHERE id=:id", {"id": archived["source_ids"][0]})
+    store.delete_where("sources", {"id": archived["source_ids"][0]})
     if append_after_loss:
         journal.append("message", {"role": "user", "content": "A later append must not hide evidence loss."})
     replayed = manager.archive_agent_journal(start["session_id"])
     assert replayed["status"] == "partial"
     assert any("Previously proved" in reason for reason in replayed["unknowns"])
-    remaining = store.query("SELECT id FROM sources WHERE project_id=:project AND kind='agent_transcript'",
-                            {"project": project["id"]})
+    remaining = store.find("sources", {"project_id": project["id"], "kind": "agent_transcript"}, columns=["id"])
     assert [row["id"] for row in remaining] == [archived["source_ids"][1]]
     native = manager.prepare(project["id"], "claude", timeout=0)
     assert native["status"] == "partial"
@@ -384,7 +382,7 @@ def test_portable_snapshot_keeps_api_sources_done_and_no_session_authority(works
     assert transferred["content"] == store.get_source(archived["source_ids"][0])["content"]
     assert new.list_records(project["id"])[0]["id"] == task["id"]
     assert new.list_records(project["id"])[0]["metadata"]["state"] == "done"
-    assert not new.query("SELECT FROM sessions") and not new.query("SELECT FROM resume_acks")
+    assert not new.find("sessions") and not new.find("resume_acks")
     resumed = SessionManager(new, new.settings).prepare(project["id"], "api", timeout=0)
     assert resumed["status"] == "ready"
     assert resumed["packet"]["no_history"] is False

@@ -1,6 +1,7 @@
 """ArcadeDB source of truth, native graph, and verified portable backups."""
 from __future__ import annotations
 
+import json
 import os
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -107,6 +108,19 @@ GRAPH_ROWS_PER_REQUEST = 250
 _T = TypeVar("_T")
 
 
+class StoreMoved(RuntimeError):
+    """A migration changed the storage after this store was opened: this process must not write to the old one."""
+
+
+def _configured_storage(data_dir: Path) -> tuple[Any, Any]:
+    """The backend and database path config.json names: what a migration changes when it cuts over."""
+    try:
+        values = json.loads((data_dir / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", ""
+    return values.get("storage_backend", ""), values.get("db_path", "")
+
+
 class Store(_StoreRecordsMixin, _StoreBackupMixin):
     # True for a store from open_readonly, which starts, creates and writes nothing, and for a store whose
     # installation is not the writer of its database (#70, store_writer).
@@ -129,6 +143,8 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
     # last restore ({"marked", "before_rule", "at"}, confirmation_upgrade, #215); None when it did not run.
     confirmations_before_rule: dict[str, Any] | None = None
     _backend: Any = None
+    # The storage config.json named when this store was opened (see _lock); None for a store built without __init__.
+    _storage_at_open: tuple[Any, Any] | None = None
 
     def _uuid4_fn(self) -> Any:
         return uuid4
@@ -208,6 +224,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         if settings is not None and settings.data_dir.expanduser().resolve() != self.data_dir:
             raise ValueError("Provided settings must belong to this data directory")
         self.settings = settings if settings is not None else Settings.load(self.data_dir, create=True)
+        self._storage_at_open = _configured_storage(self.data_dir)
         from cairnmind.storage.store_writer import installation
         self.installation = installation(self.data_dir)
         chosen = (backend or "").strip().lower() or resolved_backend(self.settings)
@@ -254,6 +271,14 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         with (self.data_dir / "database-writer.lock").open("a", encoding="utf-8") as handle:
             lock_exclusive(handle)
             try:
+                # A migration holds this lock to its cutover; a process that waited for it still has the old database
+                # open, and what it wrote there would be lost (#490).
+                now = _configured_storage(self.data_dir)
+                if self._storage_at_open is not None and now != self._storage_at_open:
+                    raise StoreMoved(
+                        f"The storage of this installation was migrated to {now[0] or 'another backend'} while this "
+                        "process had it open; nothing was written. Run the command again (a service reloads its store)."
+                    )
                 yield
             finally:
                 unlock(handle)

@@ -54,6 +54,7 @@ from cairnmind.memory.sessions_packets import (
 from cairnmind.memory.sessions_packets import (
     format_packet as format_packet,
 )
+from cairnmind.pal.private_files import is_link
 from cairnmind.storage.domain_types import (
     MemoryRecord,
     ProjectRecord,
@@ -230,11 +231,11 @@ def _empty_scope(
             candidates = list(child.iterdir()) if child.is_dir() and child.name in {".codex", ".claude"} else [child]
             # The recorder subagent's folder (#376): only its own file in it is allowed.
             agents = child / "agents"
-            if child.name == ".claude" and agents.is_dir() and not agents.is_symlink():
+            if child.name == ".claude" and agents.is_dir() and not is_link(agents):
                 candidates = [path for path in candidates if path != agents] + list(agents.iterdir())
             for path in sorted(candidates):
                 relative = path.relative_to(root).as_posix()
-                if path.is_symlink() or not path.is_file() or relative not in allowed or path.stat().st_size > 1048576:
+                if is_link(path) or not path.is_file() or relative not in allowed or path.stat().st_size > 1048576:
                     eligible = False
                     inventory.append([relative, "not-an-empty-managed-scope"])
                     continue

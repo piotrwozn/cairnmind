@@ -26,7 +26,7 @@ from pathlib import Path
 from uuid import uuid4
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample-project"
-NEUTRAL = Path("/tmp/cairnmind-sample/trail-notes")
+NEUTRAL = Path("/tmp/cairnmind-sample/trail-notes")  # noqa: S108 - fixed so the sample is neutral; created by os.mkdir(0o700), which refuses an existing path
 
 NOTES = {
     "note://trail-notes/2026-03-02-storage": (

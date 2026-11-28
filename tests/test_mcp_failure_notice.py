@@ -12,6 +12,7 @@ from copy import deepcopy
 
 import httpx
 import pytest
+from conftest import absolute
 from fastapi.testclient import TestClient
 from test_api_runtime import local_profile, mcp_server, runtime  # noqa: F401  (runtime is a fixture)
 from test_mcp_agent import server as fixture_server
@@ -49,7 +50,7 @@ def broker_for(runner):
 
 def test_the_broker_keeps_one_fixed_report_per_server_with_the_run(runtime):  # noqa: F811
     runner, _, project, _, _ = runtime
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     assert runner.record_mcp_failure(**report(run)) == {"recorded": True}
     # A second report of the same server in the same run (an interrupted start tried again) is kept once.
     assert runner.record_mcp_failure(**report(run)) == {"recorded": False}
@@ -69,7 +70,7 @@ def test_the_broker_keeps_one_fixed_report_per_server_with_the_run(runtime):  # 
 ])
 def test_the_broker_refuses_a_report_it_cannot_trust(runtime, changes, refusal):  # noqa: F811
     runner, _, project, _, _ = runtime
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     with pytest.raises(ValueError, match=refusal):
         runner.record_mcp_failure(**report(run, **changes))
     assert "mcp_failures" not in runner.get_run(run["id"])
@@ -78,7 +79,7 @@ def test_the_broker_refuses_a_report_it_cannot_trust(runtime, changes, refusal):
 def test_an_unknown_run_is_refused(runtime):  # noqa: F811
     from cairnmind.agents.client_runtime import UnknownRun
     runner, _, project, _, _ = runtime
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     with pytest.raises(UnknownRun):
         runner.record_mcp_failure(**report(run, run_id="f" * 32))
 
@@ -87,7 +88,7 @@ def test_an_unknown_run_is_refused(runtime):  # noqa: F811
 def test_a_report_racing_a_stop_is_refused(runtime, monkeypatch, lifecycle):  # noqa: F811
     # The run passes the first check, then moves on before the report is written: the write refuses it.
     runner, _, project, _, _ = runtime
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     checked = runner.agent_configuration
 
     def check_then_stop(run_id, generation):
@@ -105,7 +106,7 @@ def test_a_report_racing_a_stop_is_refused(runtime, monkeypatch, lifecycle):  # 
 
 def test_the_private_route_takes_only_the_fixed_fields(runtime):  # noqa: F811
     runner, _, project, _, _ = runtime
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     route = "/_control/agent/mcp_failure"
     with TestClient(broker_for(runner), base_url="http://127.0.0.1:8766") as client:
         bearer = {"Authorization": "Bearer " + runner.settings.token}
@@ -219,10 +220,10 @@ async def test_acceptance_a_missing_program_is_one_notice_and_stays_in_notices(t
     # The whole way: the host's fixed code, the report through the broker's route, the run record, the
     # sidebar's poll. The program does not exist, and the notice says so (#240).
     runner, _, project, _, _ = runtime
-    host = McpHost([{"id": "gone", "command": "/nonexistent/server"}], worktree=tmp_path, reserved=set())
+    host = McpHost([{"id": "gone", "command": absolute("/nonexistent/server")}], worktree=tmp_path, reserved=set())
     events = await host.start()
     assert events == [("mcp_server_failed", {"server_id": "gone", "code": "program_unavailable"})]
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     assert post_report(runner, run, events[0][1]).status_code == 200
     app, shown = await sidebar_with(tmp_path, monkeypatch, lambda: as_shown(runner.list_runs(), shown), language)
     async with app.run_test(size=(120, 35)) as pilot:
@@ -309,7 +310,7 @@ def test_the_cockpit_state_carries_the_report_to_the_project_shown(runtime):  # 
     # No rewriting of the rows: the real /api/state, its enrich() step, and the run's own project and folder.
     from cairnmind.mcp.mcp_failure_notice import announce
     runner, _, project, _, _ = runtime
-    run = started_run(runner, project, [mcp_server("gone", command="/nonexistent/server", args=())])
+    run = started_run(runner, project, [mcp_server("gone", command=absolute("/nonexistent/server"), args=())])
     app = broker_for(runner)
     origin = "http://127.0.0.1:8766"
     with TestClient(app, base_url=origin) as client:

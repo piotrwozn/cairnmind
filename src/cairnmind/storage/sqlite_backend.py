@@ -5,7 +5,7 @@ Provides full behavioral parity with ArcadeBackend across all 28 collections:
 - BEGIN IMMEDIATE write transactions with jittered SQLITE_BUSY retry + telemetry counter
 - Read-only mode via URI ``?mode=ro`` + ``PRAGMA query_only=ON``
 - Versioned schema via ``PRAGMA user_version`` with automatic ``pre-vN.bak`` backup
-- FTS5 (``chunks_fts``, ``records_fts``) with ``unicode61 tokenchars '_-.:/'`` and safe token quoting
+- FTS5 (``chunks_fts``, ``records_fts``) over ``fts_text`` words (``unicode61 tokenchars '_.:'``) and safe token quoting
 - Cycle-guarded ``WITH RECURSIVE`` bounded graph BFS (``instr(path, '|' || dst || '|') = 0``)
 - Canonical ``float32`` BLOB embeddings + native ``sqlite-vec`` ``vec0`` ANN / exact cosine fallback
 """
@@ -14,16 +14,16 @@ from __future__ import annotations
 import logging
 import math
 import random
-import shutil
 import sqlite3
 import threading
 import time
 from collections import deque
 from collections.abc import Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Any, cast
 
+from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import sqlite_vectors as _vec
 from cairnmind.storage.domain_types import (
     BackendKind,
@@ -70,6 +70,7 @@ from cairnmind.storage.sqlite_schema import (
 )
 from cairnmind.storage.sqlite_schema import (
     init_sqlite_schema,
+    refuse_newer_schema,
 )
 from cairnmind.storage.sqlite_schema import (
     quote_fts5_query as quote_fts5_query,
@@ -198,11 +199,25 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         conn.row_factory = sqlite3.Row
         conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
+        except BaseException:
+            conn.close()
+            raise
         if self._read_only:
             conn.execute("PRAGMA query_only=ON")
         else:
             if not self._is_memory:
+                # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
+                # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
+                # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
+                # of a database file drops the POSIX locks this process holds on it, and writes are lost.
+                with suppress(OSError):
+                    make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
                 conn.execute("PRAGMA journal_mode=WAL")
+                for suffix in ("", "-wal", "-shm"):
+                    with suppress(OSError):
+                        make_private(str(self.db_path) + suffix)
             conn.execute("PRAGMA synchronous=NORMAL")
         # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
         try:
@@ -275,7 +290,16 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             return None
         backup = self.db_path.with_name(f"{self.db_path.name}.pre-v{old_version}.bak")
         if not backup.exists():
-            shutil.copy2(self.db_path, backup)
+            # The online backup API reads the pages still in the WAL; a file copy of state.db alone would not (#499).
+            copy = sqlite3.connect(str(backup), isolation_level=None)
+            try:
+                self._conn().backup(copy)
+            except BaseException:
+                copy.close()
+                backup.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
+                raise
+            copy.close()
+            make_private_best_effort(backup)
         return backup
 
     def init_schema(self, store: Any = None) -> None:
@@ -285,17 +309,20 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         init_sqlite_schema(self, self._conn())
 
     @contextmanager
-    def raw_transaction(self, commit_timeout: float = 30.0) -> Iterator[SQLiteTransaction]:
-        """Low-level SQLite transaction with BEGIN IMMEDIATE + jittered SQLITE_BUSY retry."""
+    def raw_transaction(self, commit_timeout: float = 30.0, *, commit: bool = True) -> Iterator[SQLiteTransaction]:
+        """Low-level SQLite transaction with BEGIN IMMEDIATE + jittered SQLITE_BUSY retry.
+
+        ``commit=False`` is a reader's: deferred (no write lock taken from the writer) and always rolled back."""
         conn = self._conn()
+        reading = self._read_only or not commit
         lock = self._memory_lock if self._is_memory else None
         if lock is not None:
             lock.acquire()
         try:
             if conn.in_transaction:
-                yield SQLiteTransaction(self, conn, read_only=self._read_only)
+                yield SQLiteTransaction(self, conn, read_only=reading)
                 return
-            begin_sql = "BEGIN DEFERRED" if self._read_only else "BEGIN IMMEDIATE"
+            begin_sql = "BEGIN DEFERRED" if reading else "BEGIN IMMEDIATE"
             for attempt in range(MAX_BUSY_RETRIES):
                 try:
                     conn.execute(begin_sql)
@@ -308,10 +335,10 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                         time.sleep(delay)
                         continue
                     raise
-            tx = SQLiteTransaction(self, conn, read_only=self._read_only)
+            tx = SQLiteTransaction(self, conn, read_only=reading)
             try:
                 yield tx
-                if self._read_only:
+                if reading:
                     conn.execute("ROLLBACK")
                 else:
                     conn.execute("COMMIT")

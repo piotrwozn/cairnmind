@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 import pytest
+from conftest import own_module
 
 from cairnmind.pal import process_control as pc
 from cairnmind.terminal import inspector as insp
@@ -96,9 +97,9 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
     # POSIX terminate_pid & terminate_group & ProcessJob
     killed = []
     monkeypatch.setattr(pc, "IS_WINDOWS", False)
-    monkeypatch.setattr(pc.os, "kill", lambda pid, sig: killed.append(("kill", pid, sig)))
-    monkeypatch.setattr(pc.os, "killpg", lambda pgid, sig: killed.append(("killpg", pgid, sig)), raising=False)
-    monkeypatch.setattr(pc.signal, "SIGKILL", 9, raising=False)
+    own_module(monkeypatch, pc, "os", kill=lambda pid, sig: killed.append(("kill", pid, sig)))
+    own_module(monkeypatch, pc, "os", killpg=lambda pgid, sig: killed.append(("killpg", pgid, sig)))
+    own_module(monkeypatch, pc, "signal", SIGKILL=9)
     pc.terminate_pid(10, force=True)
     pc.terminate_group(20, force=False)
     assert ("kill", 10, 9) in killed and ("killpg", 20, pc.signal.SIGTERM) in killed
@@ -107,17 +108,17 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
     assert job.running() is False
     job.terminate()  # _pid is None -> no-op
     assert job.attach(99) is True
-    monkeypatch.setattr(pc.os, "killpg", lambda pgid, sig: (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    own_module(monkeypatch, pc, "os", killpg=lambda pgid, sig: (_ for _ in ()).throw(ProcessLookupError()))
     assert job.running() is False
     job.terminate()  # ProcessLookupError -> returns cleanly
 
     # POSIX running with OSError + group_running, and terminate with timeout -> SIGKILL
-    monkeypatch.setattr(pc.os, "killpg", lambda pgid, sig: (_ for _ in ()).throw(PermissionError()), raising=False)
+    own_module(monkeypatch, pc, "os", killpg=lambda pgid, sig: (_ for _ in ()).throw(PermissionError()))
     monkeypatch.setattr("cairnmind.pal.process_identity.group_running", lambda pgid: True)
     assert job.running() is True
 
     calls = []
-    monkeypatch.setattr(pc.os, "killpg", lambda pgid, sig: calls.append(sig), raising=False)
+    own_module(monkeypatch, pc, "os", killpg=lambda pgid, sig: calls.append(sig))
     job.terminate(grace_seconds=0.01)
     assert pc.signal.SIGTERM in calls and 9 in calls
 
@@ -165,10 +166,10 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
 
     # OpenProcess failure: 87 -> ProcessLookupError, 5 -> OSError
     monkeypatch.setattr(pc, "_kernel32", _FakeK32(open_h=0))
-    monkeypatch.setattr(pc.ctypes, "get_last_error", lambda: 87)
+    own_module(monkeypatch, pc, "ctypes", get_last_error=lambda: 87)
     with pytest.raises(ProcessLookupError):
         pc.terminate_pid(123)
-    monkeypatch.setattr(pc.ctypes, "get_last_error", lambda: 5)
+    own_module(monkeypatch, pc, "ctypes", get_last_error=lambda: 5)
     with pytest.raises(OSError):
         pc.terminate_pid(123)
 
@@ -190,9 +191,9 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
     k32 = _FakeK32(job_h=5, query_ok=False)
     monkeypatch.setattr(pc, "_kernel32", k32)
     wjob = pc.ProcessJob()
-    monkeypatch.setattr(pc.ctypes, "get_last_error", lambda: pc._ERROR_MORE_DATA)
+    own_module(monkeypatch, pc, "ctypes", get_last_error=lambda: pc._ERROR_MORE_DATA)
     assert wjob.running() is True
-    monkeypatch.setattr(pc.ctypes, "get_last_error", lambda: 6)
+    own_module(monkeypatch, pc, "ctypes", get_last_error=lambda: 6)
     assert wjob.running() is None
     wjob.close()
     assert wjob.attach(12) is False

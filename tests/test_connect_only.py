@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import own_module
 from database_relay import Relay
 from test_database_credentials import certificate_authority
 from test_database_user import this_machine_address
@@ -93,10 +94,10 @@ def forbid_local_engine(monkeypatch):
             pytest.fail("an engine process was started")
         return real(command, *arguments, **options)
 
-    monkeypatch.setattr(engine.subprocess, "Popen", popen)
+    own_module(monkeypatch, engine, "subprocess", Popen=popen)
     monkeypatch.setattr(engine, "probe_java", lambda java: pytest.fail("Java was run"))
     monkeypatch.setattr(engine, "resolve_java", lambda settings: pytest.fail("Java was looked for"))
-    monkeypatch.setattr(engine.urllib.request, "urlopen", lambda *a, **k: pytest.fail("a download was started"))
+    own_module(monkeypatch, engine, "urllib.request", urlopen=lambda *a, **k: pytest.fail("a download was started"))
 
 
 def repository(tmp_path, files=3):

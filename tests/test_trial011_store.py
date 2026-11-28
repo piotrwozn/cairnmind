@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 
 import pytest
+from conftest import own_module
 
 from cairnmind.store import Store
 
@@ -120,6 +121,8 @@ def test_engine_status_of_a_slow_engine_keeps_the_cause_and_does_not_call_it_sto
 
 def test_store_size_names_an_empty_leftover_vector_type_for_what_it_is(store):
     from cairnmind.storage.store_size import measure
+    if store.backend.backend_kind == "sqlite":
+        pytest.skip("leaves a CREATE DOCUMENT TYPE of ArcadeDB behind: SQLite has no vector types")
     # What a restore leaves: an emptied vector type whose registry entry the backup did not bring.
     store.client.command("CREATE DOCUMENT TYPE vector_leftover0 IF NOT EXISTS")
     report = measure(store)
@@ -176,7 +179,7 @@ def test_a_null_depends_on_is_stored_as_no_dependencies(store, project, kind):
     record = store.remember(project["id"], {"kind": kind, "content": "Keep the queue in the database",
                                             "metadata": {"depends_on": None}}, [cited["id"]])
     assert "depends_on" not in record["metadata"] or record["metadata"]["depends_on"] == []
-    edges = store.query("SELECT kind FROM edges WHERE from_id=:id", {"id": f"record:{record['id']}"})
+    edges = store.find("edges", {"from_id": f"record:{record['id']}"}, columns=["kind"])
     assert [row["kind"] for row in edges] == ["supported_by"]
 
 
@@ -270,7 +273,7 @@ def test_a_log_or_copy_the_owner_cannot_open_or_chmod_is_still_rotated(tmp_path,
         def refuse(*args, **kwargs):
             raise PermissionError(1, "Operation not permitted")
         if hasattr(engine.os, "fchmod"):
-            monkeypatch.setattr(engine.os, "fchmod", refuse)
+            own_module(monkeypatch, "cairnmind.pal.private_files", "os", fchmod=refuse)
         else:
             from cairnmind.pal import private_files
             monkeypatch.setattr(private_files, "make_private_fd", refuse)

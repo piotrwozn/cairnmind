@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import typer
+from conftest import own_module
 
 from cairnmind.cli import app
 from cairnmind.config import Settings
@@ -43,7 +44,7 @@ def local_engine_command(tmp_path, monkeypatch) -> list[str]:
         captured.extend(command)
         raise Captured
 
-    monkeypatch.setattr(engine.subprocess, "Popen", popen)
+    own_module(monkeypatch, engine, "subprocess", Popen=popen)
     with pytest.raises(Captured):
         engine.start_engine(settings)
     return captured
@@ -283,7 +284,9 @@ def test_ci_applies_the_manifests_in_a_job_of_its_own_that_no_required_check_wai
     job = text.split("\n  kubernetes-manifests:\n", 1)[1]
     assert "scripts/kubernetes_check.py" in job and "kind create cluster" in job and "needs:" not in job
     full_tests = text.split("\n  full-tests:\n", 1)[1].split("\n  coverage-tests:\n", 1)[0]
-    assert re.search(r"^    needs: tests$", full_tests, re.M)
+    # Changed on purpose (#548): the gate waits for more jobs (test_ci_scope.py), but never for this one.
+    assert re.search(r"^    needs: \[.*\btests\b.*\]$", full_tests, re.M)
+    assert "kubernetes-manifests" not in full_tests
     script = (ROOT / "scripts" / "kubernetes_check.py").read_text()
     assert "--dry-run=server" in script and "--validate=strict" in script and "connection-check.yaml" in script
     if sys.platform != "win32":

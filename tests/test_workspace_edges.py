@@ -4,7 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from conftest import own_time
+from conftest import own_module, own_time
 
 from cairnmind.config import Settings
 from cairnmind.terminal import workspace as ws
@@ -146,8 +146,8 @@ def test_workspace_launch_detach_stop_and_run_helpers(tmp_path, monkeypatch):
     mgr.broker_responses[("POST", "/api/client-runs/r-live/stop")] = {"lifecycle": "exited"}
     mgr.broker_responses[("GET", "/api/client-runs/r-err")] = RuntimeError("broker down")
     monkeypatch.setattr(mgr, "_supervisor_info", lambda: {"pid": 999999})
-    monkeypatch.setattr(ws.os, "kill", lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()))
-    monkeypatch.setattr(ws.os, "O_NOFOLLOW", getattr(ws.os, "O_NOFOLLOW", 0), raising=False)
+    own_module(monkeypatch, ws, "os", kill=lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()))
+    own_module(monkeypatch, ws, "os", O_NOFOLLOW=getattr(ws.os, "O_NOFOLLOW", 0))
     stop_res = ws.stop_workspace(settings, stop_clients=True)
     assert stop_res["clients_unknown"] == ["r-unk"]
     assert stop_res["clients_already_ended"] == ["r-end"]

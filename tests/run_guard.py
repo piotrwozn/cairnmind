@@ -57,6 +57,7 @@ from pathlib import Path
 import pytest
 
 from cairnmind.config import env_value
+from cairnmind.pal import kill_log
 
 # The slowest test of a full parallel run on 14 November took 71 s (an engine-bound test of
 # test_ask_freshness) and the slowest setup 17 s; the limit leaves room for a CI runner several times slower.
@@ -219,7 +220,7 @@ class Spawned:
                     spawned.directories.append(Path(path))
             return path
 
-        tempfile.mkdtemp = mkdtemp
+        tempfile.mkdtemp = mkdtemp  # process-wide on purpose: this is the guard that sees every process and folder of the run
 
         def __init__(self, *args, **kwargs):
             socket = None
@@ -237,12 +238,12 @@ class Spawned:
                 if socket:
                     spawned.sockets.setdefault(socket[1], socket[0])
 
-        subprocess.Popen.__init__ = __init__
+        subprocess.Popen.__init__ = __init__  # process-wide on purpose: this is the guard that sees every process and folder of the run
 
     def uninstall(self):
         if self.original_init is not None:
-            subprocess.Popen.__init__ = self.original_init
-            tempfile.mkdtemp = self.original_mkdtemp
+            subprocess.Popen.__init__ = self.original_init  # process-wide on purpose: this is the guard that sees every process and folder of the run
+            tempfile.mkdtemp = self.original_mkdtemp  # process-wide on purpose: this is the guard that sees every process and folder of the run
             self.original_init = None
 
     def take_directories(self) -> list[Path]:
@@ -284,6 +285,7 @@ def signal_child(process: subprocess.Popen, own_group: bool, number: int) -> Non
     """Signal a child (and its own group) that child_state has just found unreaped."""
     if sys.platform == "win32":
         with contextlib.suppress(OSError):
+            kill_log.record(process.pid)
             if number == getattr(signal, "SIGKILL", 9):
                 process.kill()
             else:

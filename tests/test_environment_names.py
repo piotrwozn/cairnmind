@@ -50,9 +50,11 @@ def test_the_current_spelling_wins_and_the_earlier_one_is_still_read(monkeypatch
     assert env_value("ARCADE_URL") == "http://earlier"
     monkeypatch.setenv("CAIRNMIND_ARCADE_URL", "http://current")
     assert env_value("ARCADE_URL") == "http://current"
-    # Presence decides, as it always did: a variable set to nothing still overrides.
+    # An empty variable counts as unset (STABLE_CONTRACT.md, #565): it names nothing and hides no other spelling.
     monkeypatch.setenv("CAIRNMIND_ARCADE_URL", "")
-    assert env_value("ARCADE_URL") == ""
+    assert env_value("ARCADE_URL") == "http://earlier"
+    monkeypatch.delenv("DEVBRAIN_ARCADE_URL")
+    assert env_value("ARCADE_URL") is None and env_value("ARCADE_URL", "fallback") == "fallback"
     assert is_own_variable("CAIRNMIND_X") and is_own_variable("DEVBRAIN_X") and not is_own_variable("PATH")
 
 
@@ -196,6 +198,14 @@ def test_an_empty_home_variable_names_no_directory(monkeypatch, tmp_path):
     monkeypatch.setenv("CAIRNMIND_HOME", "")
     monkeypatch.setenv("DEVBRAIN_HOME", str(tmp_path / "earlier-choice"))
     assert default_data_dir() == (tmp_path / "earlier-choice").resolve()
+    assert env_conflicts() == []
+
+
+def test_an_empty_spelling_is_no_conflict_because_the_other_one_is_used(monkeypatch):
+    monkeypatch.setenv("CAIRNMIND_ARCADE_DATABASE", "")
+    monkeypatch.setenv("DEVBRAIN_ARCADE_DATABASE", "other_db")
+    monkeypatch.setenv("CAIRNMIND_ARCADE_USER", "current")
+    monkeypatch.setenv("DEVBRAIN_ARCADE_USER", "")
     assert env_conflicts() == []
 
 

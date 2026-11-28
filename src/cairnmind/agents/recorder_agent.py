@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from cairnmind.pal.private_files import is_link
+
 RECORDER_PATH = ".claude/agents/cairnmind-recorder.md"
 RECORDER_SERVER = "cairnmind-recorder"
 RECORDER_TOOLS = tuple(f"mcp__{RECORDER_SERVER}__{name}" for name in ("resume_context", "ack_resume", "remember"))
@@ -126,7 +128,7 @@ def _inspect(root: Path) -> tuple[Path, bool, bool]:
     # Identity of the path: `.claude` and `.claude/agents` must be real folders of this project, since a symlinked
     # one reaches a folder that other projects or the user's own agents share, outside the folder-trust rule.
     inside = path.parent.resolve() == root.resolve() / ".claude" / "agents"
-    regular = inside and path.is_file() and not path.is_symlink()
+    regular = inside and path.is_file() and not is_link(path)
     try:
         text = path.read_text(encoding="utf-8") if regular else ""
     except UnicodeDecodeError:
@@ -144,7 +146,7 @@ def merge_recorder(root: Path, settings, project: dict[str, Any], version: str |
     from cairnmind.memory.integrations import _version_tuple, _write_changed
 
     path, inside, ours = _inspect(root)
-    if not inside or ((path.exists() or path.is_symlink()) and not ours):
+    if not inside or ((path.exists() or is_link(path)) and not ours):
         return False, RECORDER_KEPT.format(path=RECORDER_PATH)
     if is_off(settings, project):  # the person's choice comes before any version rule
         return _remove(path, RECORDER_OFF_REMOVED, {}) if ours else (False, RECORDER_OFF)

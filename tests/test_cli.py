@@ -93,12 +93,12 @@ def test_unacked_cli_evidence_write_is_atomic(tmp_path, monkeypatch):
     monkeypatch.setenv("DEVBRAIN_SESSION_ID", session["session_id"])
     evidence = tmp_path / "review.txt"
     evidence.write_text("Reviewed and accepted.")
-    before = store.query("SELECT id FROM sources")
+    before = store.find("sources", columns=["id"])
     result = CliRunner().invoke(app, ["--data-dir", str(settings.data_dir), "task", "update", "demo",
         task["id"], "done", "--review-passed", "--evidence", str(evidence)])
     assert result.exit_code != 0
     assert "resume_required" in str(result.exception)
-    assert store.query("SELECT id FROM sources") == before
+    assert store.find("sources", columns=["id"]) == before
     assert store.list_records(project["id"])[0]["metadata"]["state"] == "todo"
 
 

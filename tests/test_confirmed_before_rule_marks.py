@@ -44,12 +44,10 @@ class Old:
         self.note = self.store.snapshot(self.pid, "manual://note", "A note a person wrote", "manual")
 
     def record(self, record_id):
-        return {key: value for key, value in self.store.query(
-            "SELECT FROM records WHERE id=:id", {"id": record_id})[0].items() if not key.startswith("@")}
+        return {key: value for key, value in self.store.find("records", {"id": record_id})[0].items() if not key.startswith("@")}
 
     def revision(self, record):
-        return self.store.query("SELECT snapshot FROM record_revisions WHERE id=:id",
-                                {"id": f"{record['id']}:{record['version']}"})[0]["snapshot"]
+        return self.store.find("record_revisions", {"id": f"{record['id']}:{record['version']}"}, columns=["snapshot"])[0]["snapshot"]
 
     def reviewed(self, content, **fields):
         """Confirmed in the inspector, as a store before 0.11.0 holds it: the audit, and no mark."""
@@ -73,7 +71,7 @@ def unchanged(before, after):
 def test_a_local_review_that_covers_the_record_as_it_stands_marks_it_a_persons(old):
     record, audit_id = old.reviewed("Use the reviewed decision", metadata={"evidence": "the quoted passage"})
     assert confirmation_of(record) == {"by": "before_rule"}
-    audit = old.store.query("SELECT content FROM sources WHERE id=:id", {"id": audit_id})[0]["content"]
+    audit = old.store.find("sources", {"id": audit_id}, columns=["content"])[0]["content"]
 
     result = mark_confirmed_before_rule(old.store, force=True)
 
@@ -201,7 +199,7 @@ def test_a_review_that_came_in_a_package_marks_nothing(tmp_path):
     result = mark_confirmed_before_rule(destination, force=True)
 
     assert result["marked"] == 0 and result["before_rule"] == 1
-    row = destination.query("SELECT FROM records WHERE id=:id", {"id": saved["id"]})[0]
+    row = destination.find("records", {"id": saved["id"]})[0]
     assert confirmation_of(row) == {"by": "before_rule"}
 
 
@@ -210,12 +208,12 @@ def test_the_step_runs_once_at_upgrade_reports_its_counts_and_is_idempotent(old)
     nobody = old.store.remember(old.pid, {"kind": "fact", "content": "Confirmed by a session"}, [old.note["id"]])
     confirmed_before_rule(old.store, nobody["id"])
     # A store written by 0.10.0 has not had the step: the next start runs it, under the writer lock.
-    old.store.command(f"DELETE FROM devbrain_meta WHERE name='{META_NAME}'")
+    old.store.delete_where("devbrain_meta", {"name": META_NAME})
     reopened = Store(old.store.data_dir)
     assert reopened.confirmations_before_rule["marked"] == 1
     assert reopened.confirmations_before_rule["before_rule"] == 1
     assert confirmation_of(old.record(record["id"]))["by"] == "person"
-    recorded = old.store.query(f"SELECT FROM devbrain_meta WHERE name='{META_NAME}'")[0]
+    recorded = old.store.find("devbrain_meta", {"name": META_NAME})[0]
     assert recorded["marked"] == 1 and recorded["before_rule"] == 1
     # Once done, a start does not run it again, and running it again changes nothing.
     assert Store(old.store.data_dir).confirmations_before_rule is None
@@ -234,7 +232,7 @@ def test_cairnmind_init_says_what_the_step_did(old):
     old.reviewed("Reviewed before the upgrade")
     nobody = old.store.remember(old.pid, {"kind": "fact", "content": "Confirmed by a session"}, [old.note["id"]])
     confirmed_before_rule(old.store, nobody["id"])
-    old.store.command(f"DELETE FROM devbrain_meta WHERE name='{META_NAME}'")
+    old.store.delete_where("devbrain_meta", {"name": META_NAME})
     shown = CliRunner().invoke(app, ["--data-dir", str(old.store.data_dir), "init"])
     assert shown.exit_code == 0, shown.output
     # stdout only: `init` says its engine mode on stderr the first time (#272)
@@ -264,13 +262,11 @@ def as_written_by_0_10_0(store, audit_id):
     """Rewrite a review audit to the fields 0.10.0 wrote: the text's hash only, and no name."""
     import json
 
-    from cairnmind.storage.sql import update_document
     with store.transaction() as tx:
-        audit = json.loads(tx.query("SELECT content FROM sources WHERE id=:id", {"id": audit_id})[0]["content"])
+        audit = json.loads(tx.find("sources", {"id": audit_id}, columns=["content"])[0]["content"])
         kept = ("actor", "action", "record_id", "previous_version", "previous_status", "status", "reason", "at",
                 "content_sha256")
-        update_document(tx, "sources", {"content": json.dumps({name: audit[name] for name in kept if name in audit})},
-                        "id=:id", {"id": audit_id})
+        tx.update_where("sources", set_fields={"content": json.dumps({name: audit[name] for name in kept if name in audit})}, where={"id": audit_id})
 
 
 def test_a_0_10_0_review_marks_a_record_that_says_what_it_said_and_names_nobody(old):
@@ -319,11 +315,11 @@ def test_a_record_the_step_cannot_read_stays_before_the_rule_and_the_store_opens
     record, _ = old.reviewed("Reviewed, then its metadata lost")
     readable, _ = old.reviewed("Reviewed and readable")
     with old.store.transaction() as tx:
-        tx.command("UPDATE records SET metadata = null WHERE id=:id", {"id": record["id"]})
-    old.store.command(f"DELETE FROM devbrain_meta WHERE name='{META_NAME}'")
+        tx.update_where("records", set_fields={"metadata": None}, where={"id": record["id"]})
+    old.store.delete_where("devbrain_meta", {"name": META_NAME})
 
     reopened = Store(old.store.data_dir)
 
     assert reopened.confirmations_before_rule["marked"] >= 1
     assert confirmation_of(old.record(readable["id"]))["by"] == "person"
-    assert old.store.query(f"SELECT FROM devbrain_meta WHERE name='{META_NAME}'")
+    assert old.store.find("devbrain_meta", {"name": META_NAME})

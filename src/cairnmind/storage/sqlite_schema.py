@@ -1,6 +1,7 @@
 """SQLite schema constants, DDL initialization, transaction handle, and client proxy."""
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -10,7 +11,10 @@ from uuid import uuid4
 from cairnmind.storage.sql import json_text
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
 
-SQLITE_SCHEMA_VERSION = 4
+# 5: the full-text tables hold words cut like ArcadeDB's (fts_text), rebuilt on upgrade (#581)
+# 6: an index on the kind of a node (#408, #428); an upgrade from 5 builds only that index
+SQLITE_SCHEMA_VERSION = 6
+FTS_SCHEMA_VERSION = 5
 BUSY_TIMEOUT_MS = 5000
 MAX_BUSY_RETRIES = 6
 
@@ -161,6 +165,37 @@ _RAW_SQL_DISABLED = (
 )
 
 
+_FTS_KEEP_OR_SPLIT = re.compile(
+    r"(?P<keep>(?<=[^\W\d_])[.:](?=[^\W\d_])|(?<=\d)\.(?=\d))|[.:/-]"
+)
+
+
+def fts_text(text: str) -> str:
+    """The text as the full-text index holds it, split into words the way ArcadeDB's analyzer splits it (#581).
+
+    ``.`` or ``:`` between two letters, or ``.`` between two digits, stays inside a word (``foo.bar``, ``c.py``,
+    ``3.14``); every other ``.``, ``:``, ``/`` and ``-`` ends a word (``timeout.``, ``key: v``, ``a/b``, ``kebab-case``).
+    ``_`` stays in a word. A search applies the same function to its words, so both sides cut in the same places.
+    """
+    return _FTS_KEEP_OR_SPLIT.sub(lambda m: m.group() if m.group("keep") else " ", text)
+
+
+def reindex_fts(conn: sqlite3.Connection) -> None:
+    """Fill both full-text tables from the rows they index, exactly as ``_sync_fts_upsert`` would (schema 5 upgrade)."""
+    for table, fts, column, wanted in (
+        ("chunks", "chunks_fts", "text", "(is_current IS NULL OR is_current <> 0)"),
+        ("records", "records_fts", "content", "status IS NOT 'superseded'"),
+    ):
+        cursor = conn.execute(
+            f'SELECT id, COALESCE(project_id, \'\'), "{column}" FROM "{table}" WHERE typeof("{column}") = \'text\' AND {wanted}'
+        )
+        while batch := cursor.fetchmany(2000):
+            conn.executemany(
+                f'INSERT INTO "{fts}"(id, project_id, "{column}") VALUES (?, ?, ?)',
+                [(row_id, project, fts_text(text)) for row_id, project, text in batch],
+            )
+
+
 def quote_fts5_query(words: list[str]) -> str:
     """Safely quote tokens for SQLite FTS5 MATCH (prevents operator/punctuation injection)."""
     quoted = []
@@ -197,6 +232,21 @@ def _table_column_names(table: str) -> set[str]:
     return cols
 
 
+class SchemaTooNew(ValueError):
+    """The database was written by a release with a newer schema than this one reads."""
+
+
+def refuse_newer_schema(conn: sqlite3.Connection) -> None:
+    """Fail closed on a store of a newer schema; every open calls it before any pragma or write, so none stamps it back."""
+    row = conn.execute("PRAGMA user_version").fetchone()
+    found = int(row[0]) if row is not None else 0
+    if found > SQLITE_SCHEMA_VERSION:
+        raise SchemaTooNew(
+            f"The SQLite store has schema version {found} and this release reads version {SQLITE_SCHEMA_VERSION}; "
+            "open it with the release that wrote it. Nothing was changed."
+        )
+
+
 def init_sqlite_schema(backend: Any, conn: sqlite3.Connection) -> None:
     """Create or migrate all 28 collections, FTS5 tables, and indexes."""
     ver_row = conn.execute("PRAGMA user_version").fetchone()
@@ -226,17 +276,25 @@ def init_sqlite_schema(backend: Any, conn: sqlite3.Connection) -> None:
             conn.execute(
                 f'CREATE INDEX IF NOT EXISTS "idx_{collection}_{field}" ON "{collection}"("{field}")'
             )
-        # FTS5 tables with code-aware unicode61 tokenchars (PR #7 spec)
+        # FTS5 tables over fts_text(): `_`, and `.` or `:` inside a word, stay in a token; the rest was cut by fts_text.
+        # An older store is rebuilt here, in the transaction that stamps the new version: a rebuild that stops
+        # leaves the old tables and the old version, and the next opening starts it again.
+        upgrading = 0 < current_version < FTS_SCHEMA_VERSION  # a version-5 store already holds the new tables
+        if upgrading:
+            conn.execute("DROP TABLE IF EXISTS chunks_fts")
+            conn.execute("DROP TABLE IF EXISTS records_fts")
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5("
             "id UNINDEXED, project_id UNINDEXED, text, "
-            "tokenize=\"unicode61 tokenchars '_-.:/'\")"
+            "tokenize=\"unicode61 tokenchars '_.:'\")"
         )
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5("
             "id UNINDEXED, project_id UNINDEXED, content, "
-            "tokenize=\"unicode61 tokenchars '_-.:/'\")"
+            "tokenize=\"unicode61 tokenchars '_.:'\")"
         )
+        if upgrading:
+            reindex_fts(conn)
         # Ensure initial journal_state & schema_version meta rows
         if not conn.execute("SELECT id FROM journal_state WHERE id='current'").fetchone():
             backend._insert_row(
@@ -523,7 +581,7 @@ class _SQLiteClientProxy:
         return self._backend.delete_where(self._backend, collection, where, limit=limit)
 
     def transaction(self, commit_timeout: float = 30.0, *, commit: bool = True):
-        return self._backend.raw_transaction(commit_timeout=commit_timeout)
+        return self._backend.raw_transaction(commit_timeout=commit_timeout, commit=commit)
 
     def close(self) -> None:
         self._backend.close()

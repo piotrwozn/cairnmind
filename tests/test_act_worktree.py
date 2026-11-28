@@ -225,7 +225,7 @@ def test_plan_save_on_the_command_line_stores_a_plan_and_a_confirm_plan_is_refus
                                        "--idempotency-key", "k1", "--worktree", str(other)])
     assert run.exit_code == 0, run.output
     # A save is no person's act (#214), in a person's terminal either: no note names a person.
-    assert not [row for row in store.query("SELECT uri FROM sources WHERE project_id=:p", {"p": pid})
+    assert not [row for row in store.find("sources", {"project_id": pid}, columns=["uri"])
                 if row["uri"].startswith(("person://", "review://"))]
     sent = {}
     monkeypatch.setattr(cli, "request", lambda settings, method, path, json=None: sent.update(json) or {})

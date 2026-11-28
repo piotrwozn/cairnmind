@@ -9,6 +9,7 @@ test_round_trips counts the requests of ArcadeDB, and bounded for each backend b
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -336,13 +337,16 @@ def test_the_index_of_the_kind_of_a_node_is_built_on_a_new_sqlite_store_and_on_a
     assert expected and "idx_nodes_kind" in indexes(path)  # a new store
     version = store.backend._conn().execute("PRAGMA user_version").fetchone()[0]
     store.close()
-    # As a store made before this index left it (only unreleased SQLite stores): no index, the same schema version.
+    # As a store of schema version 5, made before this index (#428): no index, the earlier version in both places.
     conn = sqlite3.connect(path)
     conn.execute("DROP INDEX idx_nodes_kind")
+    conn.execute("PRAGMA user_version = 5")
+    conn.execute("UPDATE devbrain_meta SET doc = ? WHERE name = 'schema_version'",
+                 (json.dumps({"name": "schema_version", "value": 5}),))
     conn.commit()
     conn.close()
     assert "idx_nodes_kind" not in indexes(path)
-    # A reader builds nothing and reads the same definitions, slower.
+    # The storage layer's reader builds nothing and reads the same definitions, slower.
     reader = SQLiteBackend(path, read_only=True)
     try:
         read = [(row["label"], row["source_id"]) for row in reader.search_definition_nodes(
@@ -350,7 +354,7 @@ def test_the_index_of_the_kind_of_a_node_is_built_on_a_new_sqlite_store_and_on_a
     finally:
         reader.close()
     assert read == expected and "idx_nodes_kind" not in indexes(path)
-    # The writer's next start builds it, without a new schema version: an earlier version works with the index unchanged.
+    # The writer's next start builds it and stamps version 6.
     reopened = Store(data_dir, settings=settings, backend="sqlite")
     try:
         assert "idx_nodes_kind" in indexes(path)

@@ -30,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cairnmind.config import BACKUP_SUFFIXES
+from cairnmind.pal.private_files import is_link
 
 JOBS_PER_TRANSACTION = 200  # below the journal's limit, under which every changed row is still named
 DEFAULT_JOB_HISTORY_DAYS = 30
@@ -128,7 +129,7 @@ def safety_backups(directory) -> list[dict]:
     Only regular files named ``before-schema-*`` or ``before-restore-*`` with a backup suffix; a link or a
     directory with such a name is not listed, and so never deleted."""
     directory, found = Path(directory), []
-    if not directory.is_dir() or directory.is_symlink():
+    if not directory.is_dir() or is_link(directory):
         return []
     for path in directory.iterdir():
         kind = next((name for prefix, name in SAFETY_KINDS.items() if path.name.startswith(prefix)), None)
@@ -138,7 +139,7 @@ def safety_backups(directory) -> list[dict]:
             info = os.lstat(path)
         except OSError:
             continue  # removed meanwhile
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or is_link(path):
             continue
         found.append({"name": path.name, "kind": kind, "bytes": info.st_size, "mtime": info.st_mtime,
                       "modified": datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")})
@@ -164,7 +165,15 @@ KEPT_FOR_AN_UNKNOWN_MARK = ("Kept every before-restore-* copy ({names}): whether
                             "that did not finish could not be read ({reason}), and that mark names the copy to go back "
                             "to. Start the database engine, or finish the restore with `cairnmind restore FILE`, and "
                             "run this command again.")
+KEPT_FOR_AN_UNREADABLE_FILE = ("Kept every before-restore-* copy ({names}): whether the store carries the mark of a restore "
+                               "that did not finish could not be read ({reason}), and that mark names the copy to go back "
+                               "to. Check the store file, or finish the restore with `cairnmind restore FILE`, and run "
+                               "this command again.")
 MESSAGES = {
+    KEPT_FOR_AN_UNREADABLE_FILE: ("Zachowano każdą kopię before-restore-* ({names}): nie udało się odczytać, czy magazyn ma "
+                                  "znacznik niedokończonego przywracania ({reason}), a ten znacznik wskazuje kopię, do "
+                                  "której się wraca. Sprawdź plik magazynu albo dokończ przywracanie poleceniem "
+                                  "`cairnmind restore PLIK` i uruchom to polecenie ponownie."),
     KEPT_FOR_A_RESTORE: ("Zachowano: magazyn ma znacznik niedokończonego przywracania, a ten znacznik wskazuje tę kopię "
                          "jako tę, do której się wraca ({names}). Dokończ przywracanie poleceniem `cairnmind restore "
                          "PLIK`, potem uruchom to polecenie ponownie."),
@@ -181,18 +190,29 @@ def named_by_a_restore(settings) -> set[str] | str:
 
     The same reader the refusal of every opening uses (``restore_staged.unfinished``), on a client, because a marked
     store cannot be opened."""
+    import sqlite3
+
+    from cairnmind.config import resolved_backend, sqlite_db_path
     from cairnmind.storage.arcade import ArcadeClient, ArcadeError
     from cairnmind.storage.restore_staged import unfinished
     from cairnmind.storage.storage_query import db_list_collections
+    sqlite = resolved_backend(settings) == "sqlite"
     try:
-        client = ArcadeClient(settings)
+        if sqlite:  # the file is read as it is: the store of a SQLite installation has no engine to start
+            from cairnmind.storage.sqlite_backend import SQLiteBackend
+            target = sqlite_db_path(settings)
+            if not Path(target).is_file():
+                return set()  # no store here, so no restore of it
+            client = SQLiteBackend(target, read_only=True)
+        else:
+            client = ArcadeClient(settings)
         try:
-            if not client.database_exists() or "devbrain_meta" not in db_list_collections(client):
+            if not (sqlite or client.database_exists()) or "devbrain_meta" not in db_list_collections(client):
                 return set()  # no store here, so no restore of it
             mark = unfinished(client)
         finally:
             client.close()
-    except (ArcadeError, ValueError) as exc:
+    except (ArcadeError, ValueError, sqlite3.Error) as exc:
         return type(exc).__name__
     if mark is None:
         return set()

@@ -224,8 +224,8 @@ CATALOG = {
         "źródło się zmieniło; brak zweryfikowanego cytatu do porównania",
     "orphaned: no supporting source has a current version":
         "osierocone: żadne źródło nie ma aktualnej wersji",
-    "stale quote reference: the quoted content changed (SHA-256 mismatch)":
-        "nieaktualna referencja cytatu: treść cytatu uległa zmianie (niezgodność SHA-256)",
+    "stale quote reference: the quoted content changed or moved; a person decides":
+        "nieaktualna referencja cytatu: treść cytatu zmieniła się lub się przesunęła; decyduje człowiek",
     "quote validation failed: partial line modification rejected; intervention required":
         "walidacja cytatu nie powiodła się: odrzucono częściową modyfikację linii; wymagana interwencja",
     "ambiguous quote context: multiple identical blocks found without unique context":

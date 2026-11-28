@@ -16,16 +16,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from datetime import date, datetime, timezone
 import json
 import os
-from pathlib import Path
 import random
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import UTC, date, datetime
+from itertools import pairwise
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EVENT_SIZES = (200, 1024, 8192)  # bytes of text of an event
@@ -38,7 +39,7 @@ class FakeEmbedder:
     """Seeded pseudo-random vectors: a constant would compress to nothing and make the backup figure false."""
 
     def __init__(self, dimension: int, seed: int):
-        self.dimension, self.random = dimension, random.Random(seed)
+        self.dimension, self.random = dimension, random.Random(seed)  # noqa: S311 - seeded test data, not a secret
 
     async def embed(self, texts):
         return [[self.random.random() - 0.5 for _ in range(self.dimension)] for _ in texts]
@@ -51,7 +52,7 @@ class Text:
     """Text of seeded pseudo-random words from one vocabulary: it compresses about as words of prose do."""
 
     def __init__(self, seed: int):
-        self.random = random.Random(seed)
+        self.random = random.Random(seed)  # noqa: S311 - seeded test data, not a secret
         self.vocabulary = ["".join(self.random.choices("abcdefghijklmnopqrstuvwxyz", k=self.random.randint(3, 10)))
                            for _ in range(2000)]
 
@@ -98,7 +99,7 @@ def measured(store, scratch: Path, step: str, units: int, unit: str, settle=None
 
 def per_unit(steps: list[dict]) -> None:
     """Add to each step what it added per unit: the difference to the step before, over its units."""
-    for earlier, later in zip(steps, steps[1:]):
+    for earlier, later in pairwise(steps):
         def value(step, key):
             return step["collections"][key]["rows"] if key in step["collections"] else step[key]
         later["per_unit"] = {key: (value(later, key) - value(earlier, key)) / later["units"] for key in PER_UNIT}
@@ -123,7 +124,7 @@ def grow(store, scratch, *, events: int = 500, event_sizes=EVENT_SIZES, files: i
                 body = text.line(size)
                 handle.write(json.dumps({
                     "type": role, "sessionId": f"growth-{size}", "cwd": str(root), "uuid": f"{size}-{number}",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                     "message": {"role": role, "content": body if role == "user" else [{"type": "text", "text": body}]},
                 }) + "\n")
         done = ingest.import_history(store, path, project, "claude")
@@ -190,8 +191,8 @@ def main() -> int:
     parser.add_argument("--dimension", type=int, default=DIMENSION, help="numbers in a fake vector (default 1024)")
     parser.add_argument("--json", type=Path, help="also write the whole report here")
     arguments = parser.parse_args()
-    from cairnmind.pal import process_identity
     from cairnmind.config import Settings, env_value
+    from cairnmind.pal import process_identity
     from cairnmind.storage.engine import install_engine, start_engine, stop_engine
     from cairnmind.store import Store
     with tempfile.TemporaryDirectory(prefix="cairnmind-growth-") as temporary:

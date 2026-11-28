@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import own_module
 from typer.testing import CliRunner
 
 import cairnmind.memory.scope as scope_module
@@ -150,7 +151,7 @@ def test_the_note_stays_on_this_machine(workspace):
     assert digest not in exported and "scope-baselines" not in exported
     assert '"scope": ["src/auth/**"]' in exported or '"scope":["src/auth/**"]' in exported  # the declared scope travels
     stored = json.dumps([clean_row(row) for name in ("records", "record_revisions", "plan_revisions", "nodes", "worktree_states")
-                         for row in store.query(f"SELECT FROM {name}")], default=str)
+                         for row in store.find(name)], default=str)
     assert digest not in stored
 
 
@@ -163,7 +164,7 @@ def test_drift_is_a_warning_that_changes_no_record_and_blocks_nothing(workspace)
     def rows():
         return sorted(json.dumps(clean_row(row), sort_keys=True, default=str)
                       for name in ("records", "record_revisions", "plans", "plan_revisions", "check_runs")
-                      for row in store.query(f"SELECT FROM {name}"))
+                      for row in store.find(name))
 
     before = rows()
     status = verification_status(store, task, root)
@@ -505,7 +506,7 @@ def test_a_worktree_that_cannot_be_read_gives_unknown(workspace, monkeypatch):
 
     def slow(*args, **kwargs):
         raise subprocess.TimeoutExpired("git", 20)
-    monkeypatch.setattr(scope_module.subprocess, "run", slow)
+    own_module(monkeypatch, "cairnmind.memory.git_worktree", "subprocess", run=slow)
     drift = verification_status(store, task, root)["scope_drift"]
     assert drift["status"] == "unknown" and "cannot be read" in drift["reasons"][0]
 

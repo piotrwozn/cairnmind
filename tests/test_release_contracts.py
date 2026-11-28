@@ -93,8 +93,8 @@ def _load_raw_release_database(settings: Settings, release_dir: Path) -> dict:
                     node,
                 )
             for edge in tables.get("edges") or []:
-                props = {k: v for k, v in edge.items() if k not in {"from_id", "to_id"}}
-                sets = ", ".join(f"{quote_name(k)}=:{k}" for k in props)
+                # The ends are properties of the edge too, as every release wrote them (CREATE EDGE ... CONTENT).
+                sets = ", ".join(f"{quote_name(k)}=:{k}" for k in edge)
                 tx.command(
                     "CREATE EDGE edges FROM (SELECT FROM nodes WHERE id=:from_id) "
                     "TO (SELECT FROM nodes WHERE id=:to_id)"
@@ -165,11 +165,13 @@ def test_upgrade_from_published_release_preserves_every_row_and_records_backup(t
     for collection in EXPORT_TYPES:
         missing_ids = sorted(set(exp_by_table[collection]) - set(act_by_table[collection]))
         assert not missing_ids, f"{release_dir.name} lost rows in {collection}: {missing_ids}"
-        if collection == "records":
-            for rid, exp_row in exp_by_table[collection].items():
-                act_row = act_by_table[collection][rid]
-                for field in ("id", "project_id", "kind", "key", "content", "status", "source_ids", "version"):
-                    assert act_row[field] == exp_row[field], (release_dir.name, rid, field)
+        # Every field of every row, not only its id: an upgrade that empties or rewrites a source's text, a chunk,
+        # a revision, a journal event or any metadata changes a row it must keep (#556).
+        for rid, exp_row in exp_by_table[collection].items():
+            act_row = act_by_table[collection][rid]
+            changed = {field: (value, act_row.get(field)) for field, value in exp_row.items()
+                       if act_row.get(field) != value}
+            assert not changed, (release_dir.name, collection, rid, changed)
 
     # Opening a second time upgrades nothing again and creates no duplicate safety backup.
     store2 = Store(data_dir)

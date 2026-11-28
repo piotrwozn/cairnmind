@@ -6,6 +6,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 import pytest
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.pal import service_autostart
@@ -36,7 +37,7 @@ def test_install_status_remove_lifecycle_with_mocked_schtasks(tmp_path, monkeypa
     settings = Settings(data_dir=tmp_path / "data")
     monkeypatch.setattr(service_autostart.sys, "platform", "win32")
     monkeypatch.setattr(service_autostart, "_schtasks_path", lambda: "schtasks.exe")
-    monkeypatch.setattr(service_autostart.shutil, "which", lambda name: r"C:\Tools\cairnmind.exe")
+    own_module(monkeypatch, service_autostart, "shutil", which=lambda name: r"C:\Tools\cairnmind.exe")
 
     registered = {}
 

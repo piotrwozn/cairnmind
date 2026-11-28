@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import own_package
 from fastapi.testclient import TestClient
 
 from cairnmind.config import Settings
@@ -99,7 +100,7 @@ def test_deferred_open_keeps_scanner_snapshots_and_only_processes_explicit_proje
         eventually(lambda: source_a["id"] in model.extracted)
         assert source_b["id"] not in model.extracted
         assert "Memory for B" not in model.embedded
-        assert store.query("SELECT state,attempts FROM jobs WHERE id=:id", {"id": job_b}) == [{"state": "pending", "attempts": 0}]
+        assert store.find("jobs", {"id": job_b}, columns=["state", "attempts"]) == [{"state": "pending", "attempts": 0}]
         assert client.post("/background-inference/enable", json={"project": a["id"]}, headers=headers(settings)).json()["project_ids"] == [a["id"]]
     # Consent is process-local; restarting a deferred service does not replay it.
     fresh = MemoryModel()
@@ -121,18 +122,17 @@ def test_empty_claim_filter_never_consumes_any_project_and_scoped_repair_stays_s
     assert store.claim_job("test", kinds=["extract"], project_ids=[]) is None
     claimed = store.claim_job("test", kinds=["extract"], project_ids=[a["id"]])
     assert claimed["id"] == job_a and claimed["project_id"] == a["id"]
-    assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": job_b}) == [{"state": "pending"}]
-    before = store.query("SELECT id FROM jobs")
+    assert store.find("jobs", {"id": job_b}, columns=["state"]) == [{"state": "pending"}]
+    before = store.find("jobs", columns=["id"])
     assert schedule_embeddings(store, "empty-filter", project_ids=[]) == 0
-    assert store.query("SELECT id FROM jobs") == before
+    assert store.find("jobs", columns=["id"]) == before
     from cairnmind.scip.ingest import index_project
     index_project(store, b["id"])  # B gets chunks without vectors, whose embed jobs are done.
-    store.command("UPDATE jobs SET state='completed' WHERE kind='embed' AND project_id=:p", {"p": b["id"]})
-    rows = "SELECT id,state FROM jobs WHERE project_id=:p ORDER BY id"
-    before = store.query(rows, {"p": b["id"]})
+    store.update_where("jobs", set_fields={"state": "completed"}, where={"kind": "embed", "project_id": b["id"]})
+    before = store.find("jobs", {"project_id": b["id"]}, columns=["id", "state"], order_by=("id",))
     assert any(row["state"] == "completed" for row in before)
     assert schedule_embeddings(store, "only-a", project_ids=[a["id"]]) == 0
-    assert store.query(rows, {"p": b["id"]}) == before
+    assert store.find("jobs", {"project_id": b["id"]}, columns=["id", "state"], order_by=("id",)) == before
 
 
 def test_enable_requires_auth_registered_scope_and_current_ack_but_ack_alone_does_not_enable(memory):
@@ -171,7 +171,7 @@ def test_only_successful_explicit_model_job_retry_enables_its_project(memory):
         result = client.post(f"/jobs/{job_a}/retry", json=body, headers=headers(settings))
         assert result.status_code == 200, result.text
         assert inference_state(client, settings)["project_ids"] == [a["id"]]
-        assert store.query("SELECT state FROM jobs WHERE id=:id", {"id": job_b}) == [{"state": "failed"}]
+        assert store.find("jobs", {"id": job_b}, columns=["state"]) == [{"state": "failed"}]
 
 
 def test_explicit_ask_and_remember_work_without_enabling_background(memory, monkeypatch):
@@ -201,7 +201,7 @@ def test_tui_service_autostart_is_deferred_and_existing_service_is_never_restart
     commands = []
     alive = iter([False, True])
     monkeypatch.setattr(cli, "service_alive", lambda settings: next(alive))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **kwargs: commands.append(command) or SimpleNamespace())
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda command, **kwargs: commands.append(command) or SimpleNamespace())
     cli.ensure_service(settings, background_inference=False)
     assert commands[0][-2:] == ["serve", "--defer-background-inference"]
     monkeypatch.setattr(cli, "service_alive", lambda settings: True)

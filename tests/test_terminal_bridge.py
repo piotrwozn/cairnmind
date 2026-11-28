@@ -17,7 +17,7 @@ if sys.platform != "win32":
     import termios
 
 import pytest
-from conftest import status_flags, terminal_attributes
+from conftest import own_module, status_flags, terminal_attributes
 
 from cairnmind.config import Settings
 from cairnmind.terminal import native_worker
@@ -184,7 +184,7 @@ def test_pendin_is_left_out_of_the_comparison_on_macos_only(pty_pair):
 
 def test_the_written_mark_is_left_out_of_the_flags_on_macos_only(monkeypatch):
     # F_GETFL of a pty on macOS after its first write: O_RDWR and the kernel's written mark (#236).
-    monkeypatch.setattr(fcntl, "fcntl", lambda fd, command: os.O_RDWR | 0x10000)
+    own_module(monkeypatch, "conftest", "fcntl", fcntl=lambda fd, command: os.O_RDWR | 0x10000)
     monkeypatch.setattr(sys, "platform", "linux")  # set both ways, so the test does not depend on the system it runs on
     assert status_flags(0) == os.O_RDWR | 0x10000
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -344,12 +344,12 @@ def test_native_worker_rebinds_actual_inner_tmux_identity(tmp_path, monkeypatch,
     else:
         monkeypatch.setenv("TERM", inner_term)
     monkeypatch.setattr("sys.argv", ["worker", "--spec", str(spec)])
-    monkeypatch.setattr(native_worker.os, "chdir", lambda path: None)
+    own_module(monkeypatch, native_worker, "os", chdir=lambda path: None)
     seen = []
     def executed(binary, argv, environment):
         seen.append(environment)
         raise SystemExit(0)
-    monkeypatch.setattr(native_worker.os, "execve", executed)
+    own_module(monkeypatch, native_worker, "os", execve=executed)
     with pytest.raises(SystemExit):
         native_worker.main()
     expected = {"TMUX": "/inner/socket,2,0", "TMUX_PANE": "%3", "CODEX_HOME": "/fixture/config"}
@@ -367,12 +367,12 @@ def test_native_attach_helper_drops_outer_tmux_markers(tmp_path, monkeypatch):
     monkeypatch.setenv("TMUX_PANE", "%8")
     monkeypatch.setattr("sys.argv", ["worker", "--attach", "--tmux-bin", str(tmux),
         "--socket", "/inner/socket", "--session", "private"])
-    monkeypatch.setattr(native_worker.fcntl, "ioctl", lambda *args: None)
+    own_module(monkeypatch, native_worker, "fcntl", ioctl=lambda *args: None)
     seen = []
     def executed(binary, argv, environment):
         seen.append(environment)
         raise SystemExit(0)
-    monkeypatch.setattr(native_worker.os, "execve", executed)
+    own_module(monkeypatch, native_worker, "os", execve=executed)
     with pytest.raises(SystemExit):
         native_worker.main()
     assert "TMUX" not in seen[0] and "TMUX_PANE" not in seen[0]
