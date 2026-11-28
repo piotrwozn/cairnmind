@@ -178,6 +178,8 @@ STOP_NOT_RUNNING = "The Cairnmind service at {url} was not running, so nothing w
 STOP_REFUSED = "The Cairnmind service at {url} answered but did not stop; cairnmind status shows its state."
 ENGINE_LEFT_RUNNING = "The database engine is not stopped by this; cairnmind engine stop stops it."
 BROKER_LEFT_RUNNING = "The interface broker is not stopped by this; cairnmind cockpit stop stops it."
+WORKSPACE_RESTARTS_BROKER = ("A workspace of this data directory is open, and it starts the interface broker again "
+                             "within seconds. To keep the broker stopped, stop the workspace first with `{command}`.")
 ENGINE_STOPPED = "The database engine of {data_dir} was stopped; the next command that needs it starts it again."
 ENGINE_STOPPED_CONNECT = ("The engine this data directory started earlier was stopped; this installation only connects "
                           "to its database server, so nothing starts that engine again.")
@@ -433,7 +435,10 @@ MESSAGES[OWN_ENGINE_REFUSED] = ("Silnik bazy danych tego katalogu danych pod {ur
                                 "logowaniach ArcadeDB odrzuca każde przez około 30 sekund: poczekaj i uruchom polecenie "
                                 "ponownie. Jeśli dalej odmawia, logowanie z {data_dir}/config.json nie pasuje do tego "
                                 "silnika.")
-MESSAGES[READER_ROLE] = "Baza: ta instalacja tylko ją czyta; usługa celowo tu nie działa."
+MESSAGES[WORKSPACE_RESTARTS_BROKER] = (
+    "Otwarte jest środowisko tego katalogu danych i uruchamia broker interfejsu ponownie w ciągu kilku sekund. Aby "
+    "broker pozostał zatrzymany, najpierw zatrzymaj środowisko poleceniem `{command}`.")
+MESSAGES[READER_ROLE] ="Baza: ta instalacja tylko ją czyta; usługa celowo tu nie działa."
 MESSAGES[JOBS_HELD_STOPPED] = ("Zadania ekstrakcji i osadzania w kolejce: {count}. Wykonuje je usługa Cairnmind, a ona "
                                "nie działa; project add jej nie uruchamia. cairnmind index {project} uruchamia ją "
                                "od razu.")

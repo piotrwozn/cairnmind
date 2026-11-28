@@ -99,7 +99,20 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def cockpit_stop(ctx: typer.Context, clients: bool = False):
         """Stop the cockpit; --clients explicitly stops the managed terminals too."""
         from cairnmind.terminal.cockpit import stop_cockpit
-        _io.output(stop_cockpit(ctx.obj, stop_clients=clients))
+        result = stop_cockpit(ctx.obj, stop_clients=clients)
+        from cairnmind.cli_cmds.first_start import WORKSPACE_RESTARTS_BROKER
+        from cairnmind.pal.process_control import format_command
+        from cairnmind.terminal.terminal_i18n import language_for, tr
+        from cairnmind.terminal.workspace import workspace_status
+        with suppress(OSError, ValueError):  # the same check as `workspace status`; the stop itself is done either way
+            if workspace_status(ctx.obj)["available"]:
+                # The workspace's panel reconnects the broker (BrokerClient.reconnect): the stop looks like nothing happened (#483).
+                note = tr(WORKSPACE_RESTARTS_BROKER, language_for(ctx.obj), command=format_command(
+                    ["cairnmind", *_io._data_dir_arguments(ctx.obj.data_dir), "workspace", "stop"]))
+                result = {**result, "workspace_open": True, "note": note}
+                if _io._stdout_is_terminal():
+                    typer.echo(note, err=True)
+        _io.output(result)
 
     @app.command("try")
     def try_command(
