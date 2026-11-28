@@ -95,8 +95,8 @@ class IndexerSpec:
     # Platform key: (sys_platform_norm, arch_norm) -> BinaryAsset
     # sys_platform_norm in {"linux", "darwin", "windows"}; arch_norm in {"x64", "arm64"}
     assets: dict[tuple[str, str], BinaryAsset]
-    # Ecosystem installer fallback when no direct prebuilt binary exists for a platform:
-    # "go" | "dotnet" | "composer" | None
+    # How the person installs it when no checksum-pinned binary exists for a platform ("go" | "dotnet" | "composer"):
+    # Cairnmind never runs that installer; it uses the tool only when it is on PATH.
     ecosystem_installer: str | None = None
     ecosystem_package: str = ""
     # Host tools required at indexing time (e.g. ("go",), ("cargo",), ("java",), ("dotnet",), ("php", "composer"))
@@ -227,12 +227,12 @@ INDEXERS: dict[str, IndexerSpec] = {
     ),
     "scip-php": IndexerSpec(
         indexer_id="scip-php",
-        version="dev-main",
+        version="dev-main",  # no release with a checksum is kept here, so it is never fetched: PATH only (label frozen in the contract)
         languages=("php",),
         assets={},
         ecosystem_installer="composer",
         ecosystem_package="davidrjenni/scip-php",
-        required_tools=("php", "composer"),
+        required_tools=("php",),
     ),
     "scip-ruby": IndexerSpec(
         indexer_id="scip-ruby",

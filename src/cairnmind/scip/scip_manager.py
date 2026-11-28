@@ -1,7 +1,11 @@
 """Download, verify, isolate, and execute pinned SCIP indexers across Linux, macOS, and Windows.
 
 Security invariants:
-- Direct binary downloads are verified against exact pinned SHA-256 digests before use.
+- Direct binary downloads are verified against exact pinned SHA-256 digests before use, and a cached binary is
+  checked again against the digest recorded at install.
+- An indexer with no pinned digest is never fetched or installed (no go install, dotnet tool, composer,
+  docker pull): it is used only when the person put it on PATH, never through the current directory.
+- Indexers and the builds they start get a minimal environment (see ``_ENV_KEEP``), never the service's own.
 - Non-loopback downloads require HTTPS with TLS verification enabled.
 - All downloaded binaries, toolchains, and temporary index outputs live under
   ``<data_dir>/runtime/scip/`` with owner-only private permissions.
@@ -78,8 +82,8 @@ class InstalledIndexer:
     """Resolved installation state for one SCIP indexer on the current host."""
     indexer_id: str
     version: str
-    status: str  # ready | docker | missing_toolchain | unsupported_platform | download_disabled | install_failed
-    mode: str  # native | ecosystem | docker | none
+    status: str  # ready | docker | missing_toolchain | not_installed | unsupported_platform | download_disabled | install_failed
+    mode: str  # native | path | docker | none
     executable: Path | None = None
     missing_tools: list[str] = field(default_factory=list)
     docker_image: str = ""
@@ -141,22 +145,44 @@ def _missing_host_tools(settings: Settings, spec: IndexerSpec, *, passive: bool 
     return [tool for tool in spec.required_tools if not _find_host_tool(settings, tool, passive=passive)]
 
 
-def _ecosystem_binary_path(install_dir: Path, spec: IndexerSpec, os_name: str) -> Path:
-    suffix = ".exe" if os_name == "windows" else ""
-    if spec.ecosystem_installer == "go":
-        return install_dir / f"scip-go{suffix}"
-    if spec.ecosystem_installer == "dotnet":
-        return install_dir / f"scip-dotnet{suffix}"
-    if spec.ecosystem_installer == "composer":
-        return install_dir / "vendor" / "bin" / "scip-php"
-    return install_dir / f"{spec.indexer_id}{suffix}"
-
-
 def _is_usable_file(path: Path) -> bool:
     try:
         return path.is_file() and not path.is_symlink() and not is_reparse_point(path)
     except OSError:
         return False
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_COPY_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _is_verified_install(target: Path, install_dir: Path) -> bool:
+    """A cached binary counts only while it still has the digest recorded when it was verified and extracted."""
+    if not _is_usable_file(target):
+        return False
+    try:
+        recorded = json.loads((install_dir / ".installed.json").read_text(encoding="utf-8")).get("binary_sha256")
+        return isinstance(recorded, str) and hmac.compare_digest(_sha256_file(target), recorded)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _path_indexer(name: str) -> str | None:
+    """The indexer named ``name`` on PATH, never one found through the current directory (a repository's own binary)."""
+    def inside_cwd(candidate: Path) -> bool:
+        try:
+            return Path.cwd().resolve() in (candidate.resolve(), *candidate.resolve().parents)
+        except OSError:
+            return True
+
+    entries = [e for e in os.environ.get("PATH", "").split(os.pathsep) if e and Path(e).is_absolute()]
+    found = shutil.which(name, path=os.pathsep.join(e for e in entries if not inside_cwd(Path(e))))
+    # On Windows which() tries the current directory first: what it returns must be absolute and outside it.
+    return found if found and Path(found).is_absolute() and not inside_cwd(Path(found)) else None
 
 
 def _validate_download_url(url: str) -> None:
@@ -297,18 +323,30 @@ def _extract_asset(downloaded: Path, asset: BinaryAsset, install_dir: Path) -> P
         downloaded.unlink(missing_ok=True)
 
 
+# What an indexer, and any build it starts, may see: where tools and caches live, never a token, a password or a
+# CAIRNMIND_* variable of the service. Names only; a proxy is left out because its value can carry credentials.
+_ENV_KEEP = frozenset({
+    "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC",
+    "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "JAVA_HOME", "CARGO_HOME", "RUSTUP_HOME",
+    "GOPATH", "GOROOT", "GOCACHE", "DOTNET_ROOT", "GRADLE_USER_HOME", "DOCKER_HOST", "DOCKER_CONFIG",
+})
+
+
+def _indexer_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key.upper() in _ENV_KEEP}
+
+
 def _run_managed_process(
     argv: list[str],
     *,
     cwd: Path | None = None,
-    env: dict[str, str] | None = None,
     timeout: float = 300.0,
 ) -> tuple[int, str, str]:
     """Run subprocess in an isolated process group / Windows Job Object, killing whole tree on timeout."""
     proc = subprocess.Popen(
         argv,
         cwd=str(cwd) if cwd is not None else None,
-        env=env,
+        env=_indexer_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -336,85 +374,6 @@ def _run_managed_process(
     return proc.returncode, stdout, stderr
 
 
-def _install_ecosystem(
-    settings: Settings,
-    spec: IndexerSpec,
-    install_dir: Path,
-    os_name: str,
-    timeout: float,
-) -> Path:
-    """Install an ecosystem-managed SCIP indexer strictly into ``install_dir``."""
-    target = _ecosystem_binary_path(install_dir, spec, os_name)
-    if spec.ecosystem_installer == "go":
-        go_exe = shutil.which("go")
-        if not go_exe:
-            raise ScipError("go executable is not installed on PATH")
-        env = dict(os.environ)
-        env["GOBIN"] = str(install_dir)
-        rc, _, stderr = _run_managed_process(
-            [go_exe, "install", spec.ecosystem_package],
-            env=env,
-            timeout=timeout,
-        )
-        if rc != 0 or not _is_usable_file(target):
-            raise ScipError(f"go install failed (exit {rc}): {stderr.strip()[-500:]}")
-        make_executable(target)
-        return target
-
-    if spec.ecosystem_installer == "dotnet":
-        dotnet_exe = shutil.which("dotnet")
-        if not dotnet_exe:
-            raise ScipError("dotnet executable is not installed on PATH")
-        rc, stdout, stderr = _run_managed_process(
-            [
-                dotnet_exe,
-                "tool",
-                "install",
-                "--tool-path",
-                str(install_dir),
-                spec.ecosystem_package,
-                "--version",
-                spec.version,
-            ],
-            timeout=timeout,
-        )
-        if rc != 0 or not _is_usable_file(target):
-            detail = (stderr or stdout).strip()[-500:]
-            raise ScipError(f"dotnet tool install failed (exit {rc}): {detail}")
-        make_executable(target)
-        return target
-
-    if spec.ecosystem_installer == "composer":
-        composer_exe = shutil.which("composer")
-        if not composer_exe:
-            raise ScipError("composer executable is not installed on PATH")
-        composer_json = install_dir / "composer.json"
-        if not composer_json.exists():
-            write_durable_private(
-                composer_json,
-                json.dumps({"minimum-stability": "dev", "prefer-stable": True}, indent=2) + "\n",
-                prefix=".composer-",
-            )
-        rc, stdout, stderr = _run_managed_process(
-            [
-                composer_exe,
-                "require",
-                spec.ecosystem_package,
-                "--no-interaction",
-                "--no-progress",
-                "--prefer-dist",
-            ],
-            cwd=install_dir,
-            timeout=timeout,
-        )
-        if rc != 0 or not _is_usable_file(target):
-            detail = (stderr or stdout).strip()[-500:]
-            raise ScipError(f"composer require failed (exit {rc}): {detail}")
-        return target
-
-    raise ScipError(f"Unsupported ecosystem installer: {spec.ecosystem_installer!r}")
-
-
 def ensure_indexer(
     settings: Settings,
     indexer_id: str,
@@ -436,7 +395,7 @@ def ensure_indexer(
     # 1. Direct pinned binary release asset for this platform.
     if asset is not None:
         target = install_dir / asset.binary_name
-        if not _is_usable_file(target):
+        if not _is_verified_install(target, install_dir):
             if not allow_download:
                 return InstalledIndexer(
                     indexer_id=spec.indexer_id,
@@ -444,13 +403,15 @@ def ensure_indexer(
                     status="download_disabled",
                     mode="native",
                     missing_tools=missing_tools,
-                    detail="Indexer binary is not installed locally and downloading is disabled.",
+                    detail=("Indexer binary is present but no longer matches the digest recorded at install: "
+                            "run `cairnmind scip install`." if _is_usable_file(target)
+                            else "Indexer binary is not installed locally and downloading is disabled."),
                 )
             _ensure_private_tree(settings.data_dir, "runtime", "scip", spec.indexer_id, spec.version)
             staging_dir = _ensure_private_tree(settings.data_dir, "runtime", "scip", "downloads")
             lock_path = runtime_root / f".{spec.indexer_id}.lock"
             with locked_path(lock_path):
-                if not _is_usable_file(target):
+                if not _is_verified_install(target, install_dir):
                     downloaded = _download_verified(asset.url, asset.sha256, staging_dir)
                     target = _extract_asset(downloaded, asset, install_dir)
                     write_durable_private(
@@ -460,6 +421,7 @@ def ensure_indexer(
                                 "indexer_id": spec.indexer_id,
                                 "version": spec.version,
                                 "sha256": asset.sha256,
+                                "binary_sha256": _sha256_file(target),
                                 "binary": asset.binary_name,
                                 "installed_at": time.time(),
                             },
@@ -486,71 +448,28 @@ def ensure_indexer(
             executable=target,
         )
 
-    # 2. Isolated ecosystem installer (go install, dotnet tool --tool-path, isolated composer).
+    # 2. No checksum is kept for it, so Cairnmind never fetches or installs it (no go install, dotnet tool, composer):
+    # it is used only when the person put it on PATH.
     if spec.ecosystem_installer:
-        target = _ecosystem_binary_path(install_dir, spec, os_name)
-        if _is_usable_file(target):
-            if missing_tools:
-                return InstalledIndexer(
-                    indexer_id=spec.indexer_id,
-                    version=spec.version,
-                    status="missing_toolchain",
-                    mode="ecosystem",
-                    executable=target,
-                    missing_tools=missing_tools,
-                    detail=f"Missing required host tool(s): {', '.join(missing_tools)}",
-                )
+        found = _path_indexer(spec.indexer_id)
+        if not found:
             return InstalledIndexer(
                 indexer_id=spec.indexer_id,
                 version=spec.version,
-                status="ready",
-                mode="ecosystem",
-                executable=target,
-            )
-        if missing_tools:
-            return InstalledIndexer(
-                indexer_id=spec.indexer_id,
-                version=spec.version,
-                status="missing_toolchain",
-                mode="ecosystem",
+                status="not_installed",
+                mode="path",
                 missing_tools=missing_tools,
-                detail=f"Install {', '.join(missing_tools)} to enable {spec.indexer_id}.",
+                detail=(f"{spec.indexer_id} has no pinned checksum, so Cairnmind does not download it: install it "
+                        f"yourself ({spec.ecosystem_installer}: {spec.ecosystem_package}) and put it on PATH."),
             )
-        if not allow_download:
-            return InstalledIndexer(
-                indexer_id=spec.indexer_id,
-                version=spec.version,
-                status="download_disabled",
-                mode="ecosystem",
-                detail="Indexer is not installed locally and downloading is disabled.",
-            )
-        _ensure_private_tree(settings.data_dir, "runtime", "scip", spec.indexer_id, spec.version)
-        lock_path = runtime_root / f".{spec.indexer_id}.lock"
-        with locked_path(lock_path):
-            if not _is_usable_file(target):
-                target = _install_ecosystem(settings, spec, install_dir, os_name, settings.scip_timeout)
-                write_durable_private(
-                    install_dir / ".installed.json",
-                    json.dumps(
-                        {
-                            "indexer_id": spec.indexer_id,
-                            "version": spec.version,
-                            "ecosystem": spec.ecosystem_installer,
-                            "package": spec.ecosystem_package,
-                            "binary": str(target.relative_to(install_dir)),
-                            "installed_at": time.time(),
-                        },
-                        indent=2,
-                    )
-                    + "\n",
-                    prefix=".meta-",
-                )
         return InstalledIndexer(
             indexer_id=spec.indexer_id,
             version=spec.version,
-            status="ready",
-            mode="ecosystem",
-            executable=target,
+            status="missing_toolchain" if missing_tools else "ready",
+            mode="path",
+            executable=Path(found),
+            missing_tools=missing_tools,
+            detail=f"Missing required host tool(s): {', '.join(missing_tools)}" if missing_tools else "",
         )
 
     # 3. Optional Docker fallback for platforms without native binaries (e.g. scip-clang/scip-ruby on Windows).
@@ -561,7 +480,8 @@ def ensure_indexer(
             status="docker",
             mode="docker",
             docker_image=spec.docker_image,
-            detail=f"Using Docker fallback ({spec.docker_image}) with --network=none.",
+            detail=(f"Using Docker fallback ({spec.docker_image}) with --network=none; Cairnmind never pulls it, "
+                    f"so `docker pull {spec.docker_image}` yourself first."),
         )
 
     return InstalledIndexer(
@@ -595,6 +515,7 @@ def _indexer_command(
             docker_exe,
             "run",
             "--rm",
+            "--pull=never",  # the image is a mutable tag with no digest here: never fetched, used only if already present
             "--network=none",
             "-v",
             f"{root}:/workspace:ro",
@@ -669,7 +590,7 @@ def run_indexer(
     root = Path(root).resolve()
     if not root.is_dir():
         raise ScipRunError(f"Project directory does not exist: {root}")
-    resolved = installed or ensure_indexer(settings, indexer_id, allow_download=True)
+    resolved = installed or ensure_indexer(settings, indexer_id, allow_download=False)
     if resolved.status not in {"ready", "docker"}:
         raise ScipRunError(resolved.detail or f"Indexer {indexer_id} unavailable ({resolved.status})")
 
@@ -716,12 +637,13 @@ def scip_status(
         install_dir = runtime_root / spec.indexer_id / spec.version
         if asset is not None:
             candidate = install_dir / asset.binary_name
-            is_installed = _is_usable_file(candidate)
+            is_installed = _is_verified_install(candidate, install_dir)
             mode = "native"
         elif spec.ecosystem_installer:
-            candidate = _ecosystem_binary_path(install_dir, spec, os_name)
-            is_installed = _is_usable_file(candidate)
-            mode = "ecosystem"
+            found = _path_indexer(spec.indexer_id)
+            candidate = Path(found) if found else None
+            is_installed = candidate is not None
+            mode = "path"
         elif spec.docker_image and settings.scip_docker_fallback and docker_ok:
             candidate = None
             is_installed = False

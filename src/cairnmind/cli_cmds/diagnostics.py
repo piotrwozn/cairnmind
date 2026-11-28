@@ -283,6 +283,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["project_folders"] = None  # the folders this machine cannot read, by project (#371); None likewise
         result["vertices_stored_twice"] = result["edges_stored_twice"] = None  # rows that share an id with another (#456); None likewise
         result["graphs_stored_twice"] = []  # the projects that hold such rows, each with its counts
+        result["scip_stale"] = None  # files edited since an indexer described them, by project; None likewise
         store = None
         try:
             # What a person accepted as technical, per project, and how to withdraw it (#210).
@@ -295,6 +296,15 @@ def register(apps: dict[str, typer.Typer]) -> None:
             result["vertices_stored_twice"], result["edges_stored_twice"] = surplus(store), surplus(store, None, "edges")
             if result["vertices_stored_twice"] or result["edges_stored_twice"]:
                 result["graphs_stored_twice"] = by_project(store)
+            from cairnmind.cli_cmds.first_start import SCIP_STALE
+            from cairnmind.scip.scip_ingest import stale_scip_files
+            try:
+                result["scip_stale"] = stale_scip_files(store)  # edited since an indexer described them (#9005)
+            except Exception as exc:  # noqa: BLE001 - only this answer is unavailable, not the store
+                _log.debug("Doctor stale SCIP query failed: %s", exc)
+                result["scip_stale"] = {"unavailable": type(exc).__name__}
+            if result["scip_stale"] and "unavailable" not in result["scip_stale"]:
+                result["environment_notes"].append(SCIP_STALE.format(count=sum(result["scip_stale"].values())))
         except RestoreUnfinished as exc:
             # A required thing is missing: the store holds part of a backup. The sentence names the way out.
             result["restore_unfinished"] = exc.mark or {"unreadable": True}
