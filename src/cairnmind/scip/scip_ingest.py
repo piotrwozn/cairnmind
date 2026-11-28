@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -38,6 +39,7 @@ from cairnmind.scip.scip_registry import (
 from cairnmind.storage.storage_query import col, db_find, db_update_where, eq
 
 SCIP_ANALYSIS_PREFIX = "scip-v1:"
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 
 
 def is_scip_analysis_version(version: Any) -> bool:
@@ -340,6 +342,54 @@ def _current_sources(store, project_id: str) -> dict[Path, dict[str, Any]]:
     return found
 
 
+def _inside(root: Path, relative: str) -> Path:
+    """The resolved path of a repository-relative ``relative``; ValueError when it leaves ``root``."""
+    try:
+        path = (root / PurePosixPath(relative)).resolve()
+        path.relative_to(root)
+    except (OSError, ValueError):
+        raise ValueError(f"The path {relative!r} lies outside the repository.") from None
+    return path
+
+
+def read_manifest(manifest: Path, root: Path) -> dict[Path, str]:
+    """A manifest (JSON list of ``{"path", "sha256"}``: the SHA-256 of each file the index was built from) as
+    resolved path -> hash. A path that leaves ``root`` refuses the whole manifest."""
+    root = Path(root).resolve()
+    with Path(manifest).open("rb") as stream:
+        raw = stream.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("The manifest is too large.")
+    try:
+        rows = json.loads(raw)
+    except ValueError:
+        raise ValueError("The manifest is not JSON.") from None
+    hashes: dict[Path, str] = {}
+    for row in rows if isinstance(rows, list) else [None]:
+        digest = row.get("sha256") if isinstance(row, dict) else None
+        if not (isinstance(row, dict) and isinstance(row.get("path"), str) and isinstance(digest, str)
+                and re.fullmatch(r"[0-9a-f]{64}", digest.lower())):
+            raise ValueError("The manifest must be a list of entries with a path and a SHA-256.")
+        hashes[_inside(root, row["path"])] = digest.lower()
+    return hashes
+
+
+def write_manifest(scip_path: Path, root: Path) -> tuple[Path, int]:
+    """Write the manifest of the files the index at ``scip_path`` names, as hashed in ``root`` now, beside it."""
+    root = Path(root).resolve()
+    rows = []
+    for doc in parse_scip_file(scip_path).documents:
+        try:
+            path = _inside(root, doc.relative_path)
+        except ValueError:
+            continue
+        if path.is_file():  # a document without its file stays unnamed, and is named when imported
+            rows.append({"path": doc.relative_path, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    out = Path(scip_path).with_name(Path(scip_path).name + ".manifest.json")
+    out.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    return out, len(rows)
+
+
 def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[str, Any]],
                       content_hashes: Mapping[Path, str | None] | None) -> tuple[list[Any], list[dict[str, str]]]:
     """The documents that describe the stored content, and the others with the reason each is left out."""
@@ -352,7 +402,10 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
             kept.append(doc)  # scip_to_file_analyses refuses it
             continue
         row = by_path.get(path)
-        reason = None if row is None else _mismatch(doc, path, row, content_hashes)  # no row: counted as unmatched
+        if row is not None:
+            reason = _mismatch(doc, path, row, content_hashes)
+        else:  # no stored copy: counted as unmatched, but with hashes given the tree is still checked
+            reason = None if content_hashes is None else _unstored_mismatch(path, content_hashes)
         if reason:
             skipped.append({"path": doc.relative_path, "reason": reason})
         else:
@@ -364,17 +417,32 @@ def _mismatch(doc: Any, path: Path, row: dict[str, Any], content_hashes: Mapping
     # By the file's own extension: the language an untrusted index declares for it decides nothing.
     if EXTENSION_TO_LANGUAGE.get(path.suffix.lower()) not in LANGUAGE_TO_INDEXER:
         return "not a source file of a SCIP language"
-    if content_hashes is not None and content_hashes.get(path) != row.get("sha256"):
-        return "the file differs from what the indexer read"
+    if content_hashes is not None:
+        if path not in content_hashes:
+            return "no hash was given for the file"
+        if content_hashes[path] != row.get("sha256"):
+            return "the file differs from what the indexer read"
     try:
         raw = path.read_bytes()
     except OSError:
-        return "the file cannot be read"
+        return "the file is absent or cannot be read"
     if hashlib.sha256(raw).hexdigest() != row.get("sha256"):
         return "the file on disk is not the stored copy"
     last = max((max(o.start_line, o.end_line, o.enclosing_end_line or 0) for o in doc.occurrences), default=0)
     if last >= raw.count(b"\n") + 1:
         return "the index names lines the file does not have"
+    return None
+
+
+def _unstored_mismatch(path: Path, content_hashes: Mapping[Path, str | None]) -> str | None:
+    if path not in content_hashes:
+        return "no hash was given for the file"
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return "the file is absent or cannot be read"
+    if hashlib.sha256(raw).hexdigest() != content_hashes[path]:
+        return "the file differs from what the indexer read"
     return None
 
 
@@ -387,14 +455,21 @@ def apply_scip_index(
     indexer: str = "",
     version: str = "",
     content_hashes: Mapping[Path, str | None] | None = None,
+    stated_by_person: bool = False,
 ) -> dict[str, Any]:
     """Decode ``scip_path``, persist SCIP analyses on matching project sources, and rebuild the graph.
 
     A document is attached only to a source it describes: ``content_hashes`` (path -> SHA-256 of the file when the
     indexer started, given by a run Cairnmind made itself) and the file on disk must both equal the stored copy,
     and no line it names may lie beyond the file. The others are left out and listed in ``skipped``. An index
-    imported from elsewhere carries no hash, so for it only the file on disk and its line count can be checked."""
+    imported from elsewhere carries its hashes in a manifest (``content_hashes``); without one only the person's
+    statement that the index matches the tree (``stated_by_person``) lets it in, and it is recorded in the result.
+    Only the command line sets that flag: the service, MCP and agents never reach it."""
     from cairnmind.scip.ingest import forget_index_signature, index_project
+
+    if content_hashes is None and not stated_by_person:
+        raise ValueError("An index is imported only with a manifest of the hashes of its files or the person's "
+                         "statement that it matches the current tree.")
 
     project = store.resolve_project(project_id)
     pid = project["id"]
@@ -460,6 +535,8 @@ def apply_scip_index(
         "files_unmatched": unmatched,
         "files_skipped": len(skipped),
         "skipped": skipped[:20],
+        "skipped_not_listed": max(0, len(skipped) - 20),
+        "tree_match": "hashes" if content_hashes is not None else "stated by the person",
         "symbols": symbols_total,
         "calls": calls_total,
         "references": refs_total,

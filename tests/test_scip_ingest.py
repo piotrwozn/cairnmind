@@ -146,7 +146,7 @@ def test_scip_import_builds_full_arcadedb_graph_and_survives_reindexing(tmp_path
     # Apply binary SCIP index
     scip_file = tmp_path / "billing.scip"
     scip_file.write_bytes(_build_go_scip_bytes())
-    applied = apply_scip_index(store, pid, repo, scip_file)
+    applied = apply_scip_index(store, pid, repo, scip_file, stated_by_person=True)
     assert applied["files_updated"] == 3
     assert applied["symbols"] == 6
     assert applied["calls"] >= 2
@@ -267,7 +267,7 @@ def test_cli_project_add_never_queues_scip_until_enabled_and_scip_import(tmp_pat
     # 3. cairnmind scip import ingests external index.scip into ArcadeDB
     res_imp = runner.invoke(
         cli_app,
-        ["--data-dir", str(data_dir), "scip", "import", "go-skip", str(scip_file)],
+        ["--data-dir", str(data_dir), "scip", "import", "go-skip", str(scip_file), "--matches-current-tree"],
     )
     assert res_imp.exit_code == 0, res_imp.output
     imp_body = json.loads(res_imp.output)
@@ -305,7 +305,7 @@ def test_service_scip_worker_processes_queued_job_in_background(tmp_path, monkey
     def fake_index_project_scip(st, cfg, project_id, *, languages=None, worktree=None, allow_download=True,
                                 background=False):
         seen_background.append(background)
-        applied = apply_scip_index(st, project_id, Path(worktree or repo), scip_file)
+        applied = apply_scip_index(st, project_id, Path(worktree or repo), scip_file, stated_by_person=True)
         return {"project_id": project_id, "errors": [], "indexers": [applied]}
 
     monkeypatch.setattr("cairnmind.scip.scip_ingest.index_project_scip", fake_index_project_scip)
@@ -466,7 +466,7 @@ def test_a_remembered_pass_does_not_wipe_what_another_process_wrote(tmp_path, mo
     memory = (dict(ingest._INDEXED), dict(ingest._REMEMBERED))
     scip_file = tmp_path / "billing.scip"
     scip_file.write_bytes(_build_go_scip_bytes())
-    apply_scip_index(store, pid, repo, scip_file)  # `cairnmind scip import` in another process
+    apply_scip_index(store, pid, repo, scip_file, stated_by_person=True)  # `cairnmind scip import` in another process
     ingest._INDEXED.update(memory[0])  # the service's memory knows nothing of it
     ingest._REMEMBERED.update(memory[1])
     (repo / "NOTES.md").write_text("notes\n", encoding="utf-8")
@@ -500,7 +500,7 @@ def test_an_index_of_other_content_is_left_out_and_said(tmp_path):
     index_project(store, pid)
     scip_file = tmp_path / "other.scip"
     scip_file.write_bytes(encode_scip_index(other))
-    applied = apply_scip_index(store, pid, repo, scip_file)
+    applied = apply_scip_index(store, pid, repo, scip_file, stated_by_person=True)
     assert applied["files_updated"] == 0 and applied["files_skipped"] == 3
     reasons = {item["path"]: item["reason"] for item in applied["skipped"]}
     assert "lines the file does not have" in reasons["pkg/engine.go"]
@@ -596,7 +596,7 @@ def test_editing_an_indexed_file_marks_it_stale_until_an_indexer_runs_again(tmp_
     index_project(store, pid)
     scip_file = tmp_path / "billing.scip"
     scip_file.write_bytes(_build_go_scip_bytes())
-    apply_scip_index(store, pid, repo, scip_file)
+    apply_scip_index(store, pid, repo, scip_file, stated_by_person=True)
     assert stale_scip_files(store) == {}
     pristine = (repo / "main.go").read_text(encoding="utf-8")
     (repo / "main.go").write_text(pristine + "\n// edited\n", encoding="utf-8")
@@ -615,7 +615,7 @@ def test_editing_an_indexed_file_marks_it_stale_until_an_indexer_runs_again(tmp_
     (repo / "main.go").write_text(pristine, encoding="utf-8")  # back to what the index describes
     index_project(store, pid)
     assert stale_scip_files(store) == {pid: 1}
-    applied = apply_scip_index(store, pid, repo, scip_file)
+    applied = apply_scip_index(store, pid, repo, scip_file, stated_by_person=True)
     assert applied["files_updated"] >= 1 and stale_scip_files(store) == {}
 
 

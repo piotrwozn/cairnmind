@@ -248,6 +248,10 @@ SCIP_ENABLE_NOTE = ("Nothing runs yet. An indexer marked may_run_project_build r
                     "change. Repeat the command with --yes to turn this on for the project; `cairnmind scip disable` "
                     "turns it off.")
 
+SCIP_IMPORT_NEEDS_TREE = ("An index is imported only with a manifest of the hashes of its files (--manifest PATH; "
+                          "`cairnmind scip manifest INDEX_FILE` makes one) or with your statement that it matches the "
+                          "current tree (--matches-current-tree).")
+
 MESSAGES = {
     WORKSPACE_NEEDS: "Środowisko terminalowe wymaga tmux 3.4 lub nowszego.",
     TMUX_NOT_FOUND: "Nie znaleziono tmux.",
@@ -482,6 +486,9 @@ MESSAGES[SCIP_ENABLE_NOTE] = ("Nic jeszcze nie działa. Indekser oznaczony may_r
                               "projektu (skrypty budowania, Gradle, Maven, MSBuild, cargo), z dostępem do sieci, "
                               "przy każdej zmianie jego plików. Powtórz polecenie z --yes, aby włączyć to dla projektu; "
                               "`cairnmind scip disable` wyłącza.")
+MESSAGES[SCIP_IMPORT_NEEDS_TREE] = ("Indeks importuje się tylko z manifestem skrótów jego plików (--manifest ŚCIEŻKA; "
+                                    "`cairnmind scip manifest PLIK_INDEKSU` go tworzy) albo z Twoim oświadczeniem, że "
+                                    "pasuje do bieżącego drzewa (--matches-current-tree).")
 MESSAGES[CLONE_PUBLISHED_FOUND] = ("Wykryto opublikowaną pamięć zespołu w {published}. Przejrzyj i zaimportuj ją "
                                    "poleceniem cairnmind memory import-published {quoted_published} --project {project} "
                                    "--dry-run.")
