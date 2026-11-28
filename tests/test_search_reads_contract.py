@@ -2,7 +2,7 @@
 
 The reads that make a search cost a fraction of its requests are methods of the storage layer, so each runs on
 ArcadeDB and on SQLite and gives the same rows: the sources of many hits in one statement, a ranking read without a
-list of every current source, equal scores ordered by id, the state of the embed jobs in one query, the definitions of
+list of every current source, equal scores in the order stored, the state of the embed jobs in one query, the definitions of
 an answer from one read for each kind of match. The statements of a search or an answer are counted the way
 test_round_trips counts the requests of ArcadeDB, and bounded for each backend by what was measured.
 """
@@ -176,7 +176,7 @@ def _chunks_of_equal_text(store, project, root, count=12):
     return source, ids
 
 
-def test_a_ranking_read_without_a_source_filter_is_the_filtered_one_and_ties_go_by_id(contract_store, tmp_path):  # noqa: F811
+def test_a_ranking_read_without_a_source_filter_is_the_filtered_one_and_ties_go_as_stored(contract_store, tmp_path):  # noqa: F811
     store = contract_store
     project, root = _seed_project(store, tmp_path)
     source, ids = _chunks_of_equal_text(store, project, root)
