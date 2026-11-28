@@ -8,12 +8,12 @@ with any kind of error.
 import json
 import os
 import sqlite3
-import stat
 
 import pytest
 from test_store_writer import second_installation
 
 from cairnmind.config import Settings
+from cairnmind.pal.private_files import is_private_stat
 from cairnmind.storage import restore_groups, restore_staged
 from cairnmind.storage.restore_staged import RestoreFailed, RestoreUnfinished
 from cairnmind.storage.sql import utc_now
@@ -183,8 +183,6 @@ def sqlite_in_open_folder(tmp_path):
 
 
 def test_the_sqlite_database_and_its_copies_are_private_whatever_the_folder_and_umask(tmp_path):
-    if os.name == "nt":
-        pytest.skip("POSIX modes; the Windows DACL is not judged here")
     old = os.umask(0o022)
     try:
         store, folder = sqlite_in_open_folder(tmp_path)
@@ -195,12 +193,10 @@ def test_the_sqlite_database_and_its_copies_are_private_whatever_the_folder_and_
     names = sorted(path.name for path in folder.iterdir())
     assert "state.db" in names and "state.db.pre-v3.bak" in names and "state.db-wal" in names
     for path in folder.iterdir():
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.name
+        assert is_private_stat(path.stat(), path), path.name  # 0600 and ours on POSIX, the DACL on Windows
 
 
 def test_a_database_an_earlier_release_left_readable_by_others_is_private_with_its_wal_and_shm(tmp_path):
-    if os.name == "nt":
-        pytest.skip("POSIX modes; the Windows DACL is not judged here")
     old = os.umask(0o022)
     try:
         store, folder = sqlite_in_open_folder(tmp_path)
@@ -213,7 +209,7 @@ def test_a_database_an_earlier_release_left_readable_by_others_is_private_with_i
         os.umask(old)
     assert {"state.db", "state.db-wal", "state.db-shm"} <= {path.name for path in folder.iterdir()}
     for path in folder.iterdir():
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path.name
+        assert is_private_stat(path.stat(), path), path.name
 
 
 def test_a_find_with_columns_distinct_and_limit_runs_them_in_sql_and_a_definition_search_stops_at_its_limit(tmp_path, monkeypatch):
