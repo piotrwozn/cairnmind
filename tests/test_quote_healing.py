@@ -237,11 +237,11 @@ def test_a_quote_without_a_symbol_heals_when_a_line_directly_next_to_it_is_still
 @pytest.mark.parametrize(("old", "new", "line"), [
     # neither adjacent line holds; a line two lines away survives elsewhere
     ("# Spec\nIntro.\nQ\nSee ADR 12.\nTail.\n", "# Spec\nIntro changed.\nNew.\nQ\nSee other.\nTail.\n", 3),
-    # the adjacent line is a common one that exists elsewhere but not next to the new place
-    ("a\n}\nQ\n}\nb\n", "x\ny\nQ\nz\n}\n", 3),
+    # the adjacent line is a common one that survives elsewhere but not next to the new place
+    ("a\n}\nQ\n}\nb\n", "a\n}\nx\nQ\nz\nb\n", 3),
     ("# Spec\nIntro.\nQ\n# Spec\n", "# Spec\nNew.\nQ\nOther.\n", 3),
-    # both adjacent lines are blank: no evidence
-    ("Intro.\n\nQ\n\nTail.\n", "New.\n\nQ\n\nOther.\n", 3),
+    # both adjacent lines are blank: no evidence, though the lines two away survive
+    ("# Spec\n\nQ\n\n## Next\n", "# Spec\n\n## Overview\n\nIntro.\n\nQ\n\n## Next\n", 3),
     # the first line of the file, its one neighbour is gone
     ("Q\nSee ADR 12.\n", "# Title\nQ\nOther.\nSee ADR 12.\n", 1),
 ])
@@ -251,9 +251,9 @@ def test_a_quote_without_a_symbol_is_changed_when_no_adjacent_line_holds(old, ne
     assert (outcome.new_line_start, outcome.new_line_end) == (None, None)
 
 
-def test_a_quote_that_is_the_whole_file_and_stays_the_whole_file_is_unchanged_not_healed():
-    outcome = _scopeless(QUOTE_MD + "\n", QUOTE_MD + "\n", QUOTE_MD, 1)
-    assert outcome.status == "unchanged" and outcome.strategy == "unchanged"
+def test_a_quote_that_is_the_whole_file_and_loses_its_final_newline_is_reported_not_called_unchanged():
+    outcome = _scopeless(QUOTE_MD + "\n", QUOTE_MD, QUOTE_MD, 1)
+    assert outcome.status == "healed" and (outcome.new_line_start, outcome.new_line_end) == (1, 1)
 
 
 def test_a_quote_that_was_the_whole_file_and_gains_a_neighbour_is_changed():

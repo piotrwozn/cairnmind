@@ -380,7 +380,7 @@ def locate_and_validate_quote(
         new_adjacent = _adjacent_lines(new_lines, cand_start, cand_end)
         whole_file = not old_scope and old_adjacent == new_adjacent == (None, None)
         if (target_path == old_path and cand_start == old_line_start and cand_end == old_line_end
-                and ((old_commit_sha == new_commit_sha and norm_old == norm_new) or whole_file)):
+                and old_commit_sha == new_commit_sha and norm_old == norm_new):
             return HealOutcome(
                 status="unchanged",
                 ref_status="valid",
