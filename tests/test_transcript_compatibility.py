@@ -9,6 +9,7 @@ import pytest
 
 from cairnmind.memory.sessions import SessionManager
 from cairnmind.scip import ingest
+from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
 TECHNICAL_TYPES = {"world_state", "token_usage_record"}
@@ -45,16 +46,16 @@ def workspace(tmp_path):
 
 
 def source_rows(store, path):
-    return store.query("SELECT FROM sources WHERE metadata.import_path=:path ORDER BY metadata.byte_offset",
-                       {"path": str(path)})
+    rows = [row for row in store.find("sources") if row["metadata"].get("import_path") == str(path)]
+    return sorted(rows, key=lambda row: row["metadata"]["byte_offset"])
 
 
 def chunk_rows(store, source_ids):
-    return store.query("SELECT FROM chunks WHERE source_id IN :ids ORDER BY id", {"ids": source_ids})
+    return store.find("chunks", is_in("source_id", source_ids), order_by=("id",))
 
 
 def cursor(store, path):
-    return store.query("SELECT FROM import_cursors WHERE path=:path", {"path": str(path)})[0]
+    return store.find("import_cursors", {"path": str(path)})[0]
 
 
 def seed_legacy(workspace, tmp_path, monkeypatch, extra_line=None):
@@ -89,8 +90,7 @@ def seed_legacy(workspace, tmp_path, monkeypatch, extra_line=None):
         for source in source_rows(store, path):
             metadata = dict(source["metadata"])
             metadata.pop("transcript_parser_revision", None)
-            store.command("UPDATE sources SET metadata=:metadata WHERE id=:id",
-                          {"metadata": metadata, "id": source["id"]})
+            store.update_where("sources", set_fields={"metadata": metadata}, where={"id": source["id"]})
         pending = manager.prepare(project["id"], "codex", timeout=0)
     assert imported["unknown"] >= 7
     assert cursor(store, path)["offset"] == path.stat().st_size
@@ -195,8 +195,8 @@ def test_eof_import_reclassifies_legacy_unknowns_without_changing_archive_or_chu
     assert all(row["metadata"]["role"] == "metadata" for row in after_chunks)
     assert cursor(store, path)["offset"] == before_cursor["offset"] == len(original)
     assert path.read_bytes() == original
-    assert not store.query("SELECT id FROM jobs WHERE kind='extract'")
-    assert not store.query("SELECT id FROM records")
+    assert not store.find("jobs", {"kind": "extract"}, columns=["id"])
+    assert not store.find("records", columns=["id"])
     again = ingest.import_history(store, path, project["id"], "codex")
     assert again["archived"] == 0
     assert ingest.reparse_history_sources(store, path, project["id"], "codex")["repaired"] == 0
@@ -216,7 +216,7 @@ def test_prepare_repairs_the_real_seven_record_horizon_without_creating_ack(work
     assert horizon["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert horizon["source_count"] == len(before) == 8
     assert {row["id"] for row in source_rows(store, path)} == {row["id"] for row in before}
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
     assert not manager.status(ready["session_id"])["acknowledged"]
     with pytest.raises(ValueError, match="resume_required"):
         manager.require_ack(ready["session_id"])
@@ -237,7 +237,7 @@ def test_other_unknown_or_invalid_records_still_block_ready(workspace, tmp_path,
     remaining = [row for row in source_rows(store, path) if row["kind"] == "transcript_unknown"]
     assert len(remaining) == 1 and remaining[0]["content"] == line
     assert remaining[0]["metadata"]["schema_warning"]
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 @pytest.mark.parametrize("damage", ["stale_hash", "content_changed", "cwd_wrong_project", "other_warning", "uri_changed"])
@@ -246,25 +246,25 @@ def test_reparse_never_clears_hash_scope_or_provenance_conflicts(workspace, tmp_
     path, pending = seed_legacy(workspace, tmp_path, monkeypatch)
     source = next(row for row in source_rows(store, path) if row["kind"] == "transcript_unknown")
     if damage == "stale_hash":
-        store.command("UPDATE sources SET sha256=:value WHERE id=:id", {"value": "f" * 64, "id": source["id"]})
+        store.update_where("sources", set_fields={"sha256": "f" * 64}, where={"id": source["id"]})
     elif damage == "content_changed":
-        store.command("UPDATE sources SET content=:value WHERE id=:id", {"value": source["content"] + " ", "id": source["id"]})
+        store.update_where("sources", set_fields={"content": source["content"] + " "}, where={"id": source["id"]})
     elif damage == "cwd_wrong_project":
         other = tmp_path / "other"
         other.mkdir()
         store.add_project("other", other)
         metadata = {**source["metadata"], "cwd": str(other)}
-        store.command("UPDATE sources SET metadata=:value WHERE id=:id", {"value": metadata, "id": source["id"]})
+        store.update_where("sources", set_fields={"metadata": metadata}, where={"id": source["id"]})
     elif damage == "other_warning":
         metadata = {**source["metadata"], "schema_warning": "Declared working directory belongs to another project"}
-        store.command("UPDATE sources SET metadata=:value WHERE id=:id", {"value": metadata, "id": source["id"]})
+        store.update_where("sources", set_fields={"metadata": metadata}, where={"id": source["id"]})
     else:
-        store.command("UPDATE sources SET uri=:value WHERE id=:id", {"value": "transcript://untrusted/offset", "id": source["id"]})
+        store.update_where("sources", set_fields={"uri": "transcript://untrusted/offset"}, where={"id": source["id"]})
     result = manager.prepare(project["id"], "codex", session_id=pending["session_id"], timeout=0)
     assert result["status"] == "partial", result
     assert store.get_source(source["id"])["kind"] == "transcript_unknown"
     assert store.get_source(source["id"])["metadata"].get("schema_warning")
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])
 
 
 def test_reparse_cannot_reassign_sources_to_a_different_project(workspace, tmp_path, monkeypatch):
@@ -277,7 +277,7 @@ def test_reparse_cannot_reassign_sources_to_a_different_project(workspace, tmp_p
     result = ingest.reparse_history_sources(store, path, other["id"], "codex")
     assert result["repaired"] == 0
     assert source_rows(store, path) == before
-    assert not store.query("SELECT id FROM sources WHERE project_id=:project", {"project": other["id"]})
+    assert not store.find("sources", {"project_id": other["id"]}, columns=["id"])
 
 
 def test_reparse_preserves_durable_records_when_original_is_missing_but_does_not_invent_archive_proof(
@@ -293,4 +293,4 @@ def test_reparse_preserves_durable_records_when_original_is_missing_but_does_not
     state = manager.prepare(project["id"], "codex", session_id=pending["session_id"], timeout=0)
     assert state["status"] == "partial"
     assert state["packet"]["archive"]["status"] == "partial"
-    assert not store.query("SELECT id FROM resume_acks")
+    assert not store.find("resume_acks", columns=["id"])

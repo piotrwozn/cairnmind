@@ -396,17 +396,20 @@ def test_cli_scan_diff_is_strictly_readonly_and_enforces_exit_codes(tmp_path, mo
     payload = json.loads(clean.output)
     assert payload["counts"]["total"] == 0
     assert payload["counts"]["unchanged"] == 2
-    assert changes(sent) == []
-    assert stored_files(store.data_dir) == before
+    assert stored_files(store.data_dir) == before  # on SQLite this byte-and-time comparison is the read-only proof
 
-    # Verify every queried table belongs to READ_KINDS["scan"].
-    queried = {
-        table
-        for _, path, command in sent
-        if path.startswith("/api/v1/query/")
-        for table in re.findall(r"\bFROM\s+`?([a-z_]+)", command or "")
-    } - BOOKKEEPING
-    assert {TABLE_TYPES[t] for t in queried} <= cli.READ_KINDS["scan"]
+    # Engine only: the requests sent to ArcadeDB are recorded, and SQLite sends none. Nothing is sent but reads, and
+    # every queried table belongs to READ_KINDS["scan"] (a scan that read nothing would pass, so it must read).
+    if store.backend.backend_kind != "sqlite":
+        assert changes(sent) == []
+        queried = {
+            table
+            for _, path, command in sent
+            if path.startswith("/api/v1/query/")
+            for table in re.findall(r"\bFROM\s+`?([a-z_]+)", command or "")
+        } - BOOKKEEPING
+        assert queried
+        assert {TABLE_TYPES[t] for t in queried} <= cli.READ_KINDS["scan"]
 
     # Mutate refresh_token body and delete revoke_token -> exit code 1 with both findings.
     (root / "src" / "auth.py").write_text(
@@ -422,7 +425,7 @@ def test_cli_scan_diff_is_strictly_readonly_and_enforces_exit_codes(tmp_path, mo
     by_id = {row["id"]: row for row in drift_payload["records"]}
     assert by_id[rec_refresh["id"]]["state"] == "symbol_changed"
     assert by_id[rec_revoke["id"]]["state"] == "symbol_gone"
-    assert changes(sent) == []
+    assert store.backend.backend_kind == "sqlite" or changes(sent) == []  # engine only, as above
 
     # Also test range diff syntax (`main...HEAD` after committing on a branch).
     base_sha = git(root, "rev-parse", "HEAD")
