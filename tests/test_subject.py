@@ -26,6 +26,7 @@ from cairnmind.agents.subject import (
     found_names,
     inflecting,
     mentions,
+    missing_answer_names,
     missing_subject,
     name_in,
     names_directory,
@@ -756,3 +757,11 @@ def test_the_headline_case_forms_of_the_questions_with_known_answers_are_not_wit
         headline = " ".join(word[:1].upper() + word[1:] for word in case["question"].split(" "))
         text = (REPOSITORY / case["file"]).read_text(encoding="utf-8")
         assert missing_subject(headline, [text, case["file"]], ["cairnmind"]) == [], headline
+
+
+def test_a_word_in_capitals_next_to_a_generic_word_in_an_answer_is_a_name_the_answer_introduces():
+    # subject_terms also reads names from answers (the replay script, the disabled CHECK_ANSWER_NAMES): #452.
+    question = "What is the port?"
+    assert missing_answer_names(question, "The INTERNAL port is 8765.", ["port: int = 8765"]) == ["INTERNAL"]
+    assert missing_answer_names(question, "The INTERNAL port is 8765.", ["the INTERNAL port: 8765"]) == []
+    assert missing_answer_names(question, "The SMTP port is 8765. WARNING: it can change.", ["port: 8765"]) == []
