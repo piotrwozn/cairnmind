@@ -14,7 +14,6 @@ from __future__ import annotations
 import logging
 import math
 import random
-import shutil
 import sqlite3
 import threading
 import time
@@ -24,6 +23,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from cairnmind.pal.private_files import make_private_best_effort
 from cairnmind.storage import sqlite_vectors as _vec
 from cairnmind.storage.domain_types import (
     BackendKind,
@@ -203,6 +203,10 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         else:
             if not self._is_memory:
                 conn.execute("PRAGMA journal_mode=WAL")
+                # The store holds every source and record: owner-only whatever the umask or folder (#497). SQLite
+                # gives -wal and -shm the mode of the database file, so the file is made private before they exist.
+                for suffix in ("", "-wal", "-shm"):
+                    make_private_best_effort(str(self.db_path) + suffix)
             conn.execute("PRAGMA synchronous=NORMAL")
         # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
         try:
@@ -275,7 +279,16 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             return None
         backup = self.db_path.with_name(f"{self.db_path.name}.pre-v{old_version}.bak")
         if not backup.exists():
-            shutil.copy2(self.db_path, backup)
+            # The online backup API reads the pages still in the WAL; a file copy of state.db alone would not (#499).
+            copy = sqlite3.connect(str(backup), isolation_level=None)
+            try:
+                self._conn().backup(copy)
+            except BaseException:
+                copy.close()
+                backup.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
+                raise
+            copy.close()
+            make_private_best_effort(backup)
         return backup
 
     def init_schema(self, store: Any = None) -> None:
@@ -285,17 +298,20 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         init_sqlite_schema(self, self._conn())
 
     @contextmanager
-    def raw_transaction(self, commit_timeout: float = 30.0) -> Iterator[SQLiteTransaction]:
-        """Low-level SQLite transaction with BEGIN IMMEDIATE + jittered SQLITE_BUSY retry."""
+    def raw_transaction(self, commit_timeout: float = 30.0, *, commit: bool = True) -> Iterator[SQLiteTransaction]:
+        """Low-level SQLite transaction with BEGIN IMMEDIATE + jittered SQLITE_BUSY retry.
+
+        ``commit=False`` is a reader's: deferred (no write lock taken from the writer) and always rolled back."""
         conn = self._conn()
+        reading = self._read_only or not commit
         lock = self._memory_lock if self._is_memory else None
         if lock is not None:
             lock.acquire()
         try:
             if conn.in_transaction:
-                yield SQLiteTransaction(self, conn, read_only=self._read_only)
+                yield SQLiteTransaction(self, conn, read_only=reading)
                 return
-            begin_sql = "BEGIN DEFERRED" if self._read_only else "BEGIN IMMEDIATE"
+            begin_sql = "BEGIN DEFERRED" if reading else "BEGIN IMMEDIATE"
             for attempt in range(MAX_BUSY_RETRIES):
                 try:
                     conn.execute(begin_sql)
@@ -308,10 +324,10 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                         time.sleep(delay)
                         continue
                     raise
-            tx = SQLiteTransaction(self, conn, read_only=self._read_only)
+            tx = SQLiteTransaction(self, conn, read_only=reading)
             try:
                 yield tx
-                if self._read_only:
+                if reading:
                     conn.execute("ROLLBACK")
                 else:
                     conn.execute("COMMIT")

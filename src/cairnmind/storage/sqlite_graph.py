@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 from collections import deque
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage.sqlite_schema import quote_fts5_query
@@ -316,65 +317,59 @@ class _SQLiteGraphMixin:
             f"AND {src_clause} "
             f"ORDER BY label, json_extract(doc, '$.metadata.path'), json_extract(doc, '$.metadata.line_start'), id",
             [project_id, *src_params],
-        ).fetchall()
-        docs = [json.loads(row[0]) for row in rows]
-        matched: list[dict[str, Any]] = []
-        if mode == "code":
+        )
+        # The rows are read one at a time and the reading stops at `limit` matches, as ArcadeDB's LIMIT does: the
+        # symbols of the project are never all held at once (#498). shortcut: a pattern is matched here in Python,
+        # so a search that matches nothing still reads every row, one by one; push it into SQL if that ever hurts.
+        docs = (json.loads(row[0]) for row in rows)
+        if mode in {"code", "plain"}:
             if not names:
                 return []
             target_set = set(names)
-            for doc in docs:
+
+            def test(doc: dict[str, Any]) -> bool:
                 meta = doc.get("metadata") or {}
-                if doc.get("label") in target_set or meta.get("member") in target_set:
-                    matched.append(doc)
-        elif mode == "plain":
-            if not names:
-                return []
-            target_set = set(names)
-            for doc in docs:
-                meta = doc.get("metadata") or {}
-                if meta.get("kind") in {"constant", "field"} and (
+                return (mode == "code" or meta.get("kind") in {"constant", "field"}) and (
                     doc.get("label") in target_set or meta.get("member") in target_set
-                ):
-                    matched.append(doc)
+                )
         elif mode == "pattern":
             if not pattern:
                 return []
             rx = re.compile(pattern)
-            for doc in docs:
+
+            def test(doc: dict[str, Any]) -> bool:
                 meta = doc.get("metadata") or {}
                 mkind = meta.get("kind")
                 member = str(meta.get("member") or "").lower()
                 label = str(doc.get("label") or "").lower()
-                if (mkind in {"field", "parameter"} and rx.fullmatch(member)) or (
-                    mkind == "constant" and rx.fullmatch(label)
-                ):
-                    matched.append(doc)
+                return (mkind in {"field", "parameter"} and bool(rx.fullmatch(member))) or (
+                    mkind == "constant" and bool(rx.fullmatch(label))
+                )
         elif mode == "context":
             if not pattern or not owner or not file_pattern:
                 return []
             rx_name = re.compile(pattern)
             rx_owner = re.compile(owner)
             rx_file = re.compile(file_pattern)
-            for doc in docs:
+
+            def test(doc: dict[str, Any]) -> bool:
                 meta = doc.get("metadata") or {}
                 mkind = meta.get("kind")
                 member = str(meta.get("member") or "").lower()
                 label = str(doc.get("label") or "").lower()
                 mowner = str(meta.get("owner") or "").lower()
                 mpath = str(meta.get("path") or "").lower()
-                if (
+                return (
                     mkind == "field"
-                    and rx_name.fullmatch(member)
-                    and (rx_owner.fullmatch(mowner) or rx_file.fullmatch(mpath))
-                ) or (mkind == "constant" and rx_name.fullmatch(label) and rx_file.fullmatch(mpath)):
-                    matched.append(doc)
+                    and bool(rx_name.fullmatch(member))
+                    and bool(rx_owner.fullmatch(mowner) or rx_file.fullmatch(mpath))
+                ) or (mkind == "constant" and bool(rx_name.fullmatch(label)) and bool(rx_file.fullmatch(mpath)))
         else:
             raise ValueError(f"Unknown definition search mode: {mode!r}")
 
         return [
             {k: doc.get(k) for k in ("id", "label", "source_id", "metadata")}
-            for doc in matched[: int(limit)]
+            for doc in islice((doc for doc in docs if test(doc)), int(limit))
         ]
 
     def search_sources_by_uri_substring(
