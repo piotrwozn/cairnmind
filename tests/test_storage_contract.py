@@ -187,25 +187,6 @@ def test_contract_fts_chunks_and_records(contract_store: Store, tmp_path: Path):
     assert "backoff" in rec_hits[0]["content"].lower()
 
 
-def test_contract_fts_finds_the_word_that_ends_a_sentence_or_stands_before_a_colon(contract_store: Store, tmp_path: Path):
-    project, root = _seed_project(contract_store, tmp_path, "fts_punctuation")
-    source = contract_store.snapshot(
-        project["id"], f"file://{root / 'notes.md'}", "Thanks, note pelicanlantern. Decision: zebrafinch", "document",
-        {"root": str(root), "relative_path": "notes.md", "path": str(root / "notes.md")},
-    )
-    chunk_id = str(uuid4())
-    with contract_store.transaction() as tx:
-        contract_store.backend.insert_document(tx, "chunks", {
-            "id": chunk_id, "project_id": project["id"], "source_id": source["id"],
-            "text": "Thanks, note pelicanlantern. Decision: zebrafinch",
-            "line_start": 1, "line_end": 1, "is_current": True, "metadata": {},
-        })
-    for word in ("pelicanlantern", "decision", "zebrafinch"):
-        hits = contract_store.backend.search_chunks_fts(project["id"], [word], [source["id"]], limit=5)
-        assert [row["id"] for row in hits] == [chunk_id], word
-    assert not contract_store.backend.search_chunks_fts(project["id"], ["pelican"], [source["id"]], limit=5)
-
-
 def test_contract_vectors_embed_search_and_delete(contract_store: Store, tmp_path: Path):
     project, root = _seed_project(contract_store, tmp_path, "vec_proj")
     src_a = contract_store.snapshot(

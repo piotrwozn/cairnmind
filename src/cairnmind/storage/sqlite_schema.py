@@ -160,13 +160,8 @@ _RAW_SQL_DISABLED = (
 )
 
 
-def quote_fts5_query(words: list[str], *, closing_punctuation: bool = False) -> str:
-    """Safely quote tokens for SQLite FTS5 MATCH (prevents operator/punctuation injection).
-
-    The tokenizer keeps ``.`` and ``:`` inside a token (code names), so the last word of a sentence is
-    indexed as ``word.`` and the word before a colon as ``word:``. With ``closing_punctuation`` a word
-    that ends in a letter or digit also matches a token that is that word and then one of them.
-    """
+def quote_fts5_query(words: list[str]) -> str:
+    """Safely quote tokens for SQLite FTS5 MATCH (prevents operator/punctuation injection)."""
     quoted = []
     for raw in words:
         token = str(raw).strip()
@@ -174,8 +169,6 @@ def quote_fts5_query(words: list[str], *, closing_punctuation: bool = False) -> 
             continue
         escaped = token.replace('"', '""')
         quoted.append(f'"{escaped}"')
-        if closing_punctuation and token[-1].isalnum():
-            quoted.extend(f'"{escaped}{mark}"*' for mark in (".", ":"))
     return " OR ".join(quoted)
 
 
