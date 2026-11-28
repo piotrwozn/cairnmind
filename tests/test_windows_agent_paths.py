@@ -1,6 +1,7 @@
 """The built-in agent's file tools on native Windows: a model's path is read with Windows' own rules (#514, #515)."""
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 
@@ -29,6 +30,7 @@ def _tools(tmp_path, asked):
 async def test_a_path_that_windows_reads_as_leaving_the_worktree_is_refused(tmp_path):
     secret = tmp_path / "outside.txt"
     secret.write_text("SECRET-OUTSIDE", encoding="utf-8")
+    digest = hashlib.sha256(b"SECRET-OUTSIDE").hexdigest()  # the real hash: a refusal is the path's, not the hash's
     asked: list = []
     tools = _tools(tmp_path, asked)
     spellings = [
@@ -42,10 +44,10 @@ async def test_a_path_that_windows_reads_as_leaving_the_worktree_is_refused(tmp_
         assert read["ok"] is False and "SECRET" not in str(read), spelling
         write = await tools.execute("write_file", {"path": spelling, "content": "pwned", "expected_sha256": None})
         assert write["ok"] is False, spelling
-        patch = await tools.execute("apply_patch", {"path": spelling, "expected_sha256": "0" * 64,
+        patch = await tools.execute("apply_patch", {"path": spelling, "expected_sha256": digest,
                                                     "old_text": "SECRET-OUTSIDE", "new_text": "changed"})
         assert patch["ok"] is False, spelling
-        deleted = await tools.execute("delete_file", {"path": spelling, "expected_sha256": "0" * 64})
+        deleted = await tools.execute("delete_file", {"path": spelling, "expected_sha256": digest})
         assert deleted["ok"] is False, spelling
     assert secret.read_text(encoding="utf-8") == "SECRET-OUTSIDE"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["data", "outside.txt", "worktree"]
@@ -83,15 +85,18 @@ async def test_a_junction_in_the_worktree_is_not_a_way_out_for_any_file_tool(tmp
     made = subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "worktree" / "door"), str(outside)],
                           capture_output=True, text=True, check=False)
     assert made.returncode == 0, made.stderr
-    for name, arguments in (("read_file", {"path": "door/secret.txt"}),
-                            ("write_file", {"path": "door/new.txt", "content": "x", "expected_sha256": None}),
-                            ("apply_patch", {"path": "door/secret.txt", "expected_sha256": "0" * 64,
-                                             "old_text": "do-not-touch", "new_text": "changed"}),
-                            ("delete_file", {"path": "door/secret.txt", "expected_sha256": "0" * 64})):
-        result = await tools.execute(name, arguments)
-        assert result["ok"] is False and "do-not-touch" not in str(result), name
+    digest = hashlib.sha256(b"do-not-touch").hexdigest()
+    for door in ("door/", "door\\"):  # the backslash spelling is the one the old per-part check let through
+        for name, arguments in (("read_file", {"path": door + "secret.txt"}),
+                                ("write_file", {"path": door + "new.txt", "content": "x", "expected_sha256": None}),
+                                ("apply_patch", {"path": door + "secret.txt", "expected_sha256": digest,
+                                                 "old_text": "do-not-touch", "new_text": "changed"}),
+                                ("delete_file", {"path": door + "secret.txt", "expected_sha256": digest})):
+            result = await tools.execute(name, arguments)
+            assert result["ok"] is False and "do-not-touch" not in str(result), (door, name)
     assert sorted(path.name for path in outside.iterdir()) == ["secret.txt"]
     assert (outside / "secret.txt").read_text(encoding="utf-8") == "do-not-touch"
+
 
 def test_the_names_windows_does_not_keep_are_told_from_ordinary_ones():
     from cairnmind.agents.agent_tools import _NOT_A_WINDOWS_NAME as refused

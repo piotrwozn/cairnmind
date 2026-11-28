@@ -847,7 +847,7 @@ class ToolExecutor:
                         job.close()
                     else:
                         self._jobs[process.pid] = job
-                stop =asyncio.ensure_future(self._terminate(process, process_start(process.pid)))
+                stop = asyncio.ensure_future(self._terminate(process, process_start(process.pid)))
                 await _settle(stop)
                 if IS_WINDOWS:
                     closed = self._jobs.pop(process.pid, None)

@@ -406,6 +406,7 @@ if sys.platform == "win32":
                     _kernel32.LocalFree(sd)
         except OSError:
             return False
+
     def _ace_sid_offset(ace_ptr: Any, ace_type: int) -> int | None:
         """Where the SID is in an ACE that grants access; None for a kind that is not understood."""
         if ace_type in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_ALLOWED_CALLBACK_ACE_TYPE):

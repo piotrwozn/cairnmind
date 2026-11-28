@@ -27,6 +27,23 @@ def test_on_posix_a_rooted_path_is_absolute(module, monkeypatch):
     assert not module._is_absolute_command("/usr/../bin/tool") and not module._is_absolute_command("C:\\x")
 
 
+def test_a_stored_server_that_is_no_longer_valid_does_not_block_an_unrelated_preference(tmp_path):
+    import json
+
+    from cairnmind.config import Settings
+    from cairnmind.terminal.cockpit_state import CockpitState
+
+    state = CockpitState(Settings.load(tmp_path / "data", create=True))
+    state.update({"language": "en"})
+    stored = state.load()
+    stored["project_mcp_servers"] = {"proj-a": [{"id": "srv", "command": "relative-srv", "args": [], "env": {}}]}
+    state.path.write_text(json.dumps(stored), encoding="utf-8")
+    assert state.update({"language": "pl"})["language"] == "pl"  # was refused with the server's message
+    assert state.load()["project_mcp_servers"] == stored["project_mcp_servers"]
+    with pytest.raises(ValueError):  # a change of the server lists still judges them
+        state.update({"project_mcp_servers": stored["project_mcp_servers"]})
+
+
 def test_the_autostart_fallback_command_runs_the_module_that_has_a_main(tmp_path, monkeypatch):
     import shutil
     import subprocess

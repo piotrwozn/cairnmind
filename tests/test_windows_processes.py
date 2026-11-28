@@ -136,7 +136,7 @@ def test_engine_stop_asks_the_server_to_shut_down_and_forces_only_after_the_wait
     monkeypatch.setattr(engine.process_identity, "command_line", lambda pid: ["java", "com.arcadedb.server.ArcadeDBServer",
                                                                           str(tmp_path)])
     monkeypatch.setattr(engine, "terminate_pid", lambda pid, force=False, verify=None: killed.append((pid, force, verify())))
-    settings = SimpleNamespace()
+    settings = SimpleNamespace(arcade_url="http://127.0.0.1:2480")
 
     alive["value"] = False  # the server closed its databases and left after the command
     engine._stop_windows(settings, 4242, tmp_path)
@@ -145,6 +145,16 @@ def test_engine_stop_asks_the_server_to_shut_down_and_forces_only_after_the_wait
     alive["value"] = True  # one that does not leave is forced, with its identity re-read at the kill
     engine._stop_windows(settings, 4242, tmp_path)
     assert asked == ["shutdown", "shutdown"] and killed == [(4242, True, True)]
+
+    # connect-only: the address is another server's, so no command goes there; the recorded process is ended
+    connected = SimpleNamespace(arcade_url="http://127.0.0.1:2480", arcade_connect_url="http://127.0.0.1:2480")
+    engine._stop_windows(connected, 4242, tmp_path)
+    assert asked == ["shutdown", "shutdown"] and killed[-1] == (4242, True, True)
+
+    # a process alive at the kill whose command line cannot be read is not reported as stopped
+    monkeypatch.setattr(engine.process_identity, "command_line", lambda pid: None)
+    with pytest.raises(engine.ArcadeError):
+        engine._stop_windows(settings, 4242, tmp_path)
 
 
 @windows_only

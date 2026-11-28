@@ -187,17 +187,21 @@ def test_tests_hidden_on_windows_do_not_grow():
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         lines = source.splitlines()
+        # a mark kept in a module-level name (`posix_only = pytest.mark.skipif(...)`) hides as its source does
+        named = {t.id: ast.get_source_segment(source, node) or "" for node in tree.body
+                 if isinstance(node, ast.Assign) for t in node.targets if isinstance(t, ast.Name)}
         for node in tree.body:
             if (isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytestmark" for t in node.targets)
                     and hides(ast.get_source_segment(source, node) or "")):
                 hidden += tests_in(tree)
         for node in ast.walk(tree):
             decorated = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            if decorated and any(hides(ast.get_source_segment(source, d) or "") for d in node.decorator_list):
+            if decorated and any(hides(named.get(d.id, "") if isinstance(d, ast.Name)
+                                       else ast.get_source_segment(source, d) or "") for d in node.decorator_list):
                 hidden += tests_in(node) if isinstance(node, ast.ClassDef) else int(node.name.startswith("test_"))
         hidden += sum("pytest.skip(" in line and bool(windows.search("\n".join(lines[max(0, number - 3):number + 1])))
                       for number, line in enumerate(lines))
-    assert hidden <= 188, f"{hidden} tests are hidden on Windows (budget 188): run a new one there, or justify it"
+    assert hidden <= 194, f"{hidden} tests are hidden on Windows (budget 194): run a new one there, or justify it"
 
 
 @pytest.mark.asyncio

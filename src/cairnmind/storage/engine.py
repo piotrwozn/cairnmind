@@ -523,21 +523,31 @@ def _stop_windows(settings: Settings, pid: int, state: Path) -> None:
     the server is asked to shut down through its own command, and ended by force only if it is still running
     after a bounded wait (#517). The kill re-reads the identity once the process is held by a handle."""
     asked = False
-    try:
-        client = ArcadeClient(settings)
+    # In connect-only mode arcade_url names the server this installation only connects to, not the recorded
+    # process: it is never asked to shut down, the recorded process is ended after the identity check below.
+    if not connect_only(settings):
         try:
-            client.server_command("shutdown")
-            asked = True
-        finally:
-            client.close()
-    except (ArcadeError, OSError, ValueError):
-        pass  # a server that does not take the command is ended below, without waiting for it
+            client = ArcadeClient(settings)
+            try:
+                client.server_command("shutdown")
+                asked = True
+            finally:
+                client.close()
+        except (ArcadeError, OSError, ValueError):
+            pass  # a server that does not take the command is ended below, without waiting for it
     deadline = time.monotonic() + (WINDOWS_STOP_SECONDS if asked else 0)
     while process_identity.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
+
+    def verify() -> bool:
+        argv = process_identity.command_line(pid)
+        if argv is None and process_identity.alive(pid):
+            from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
+            raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))  # unreadable now: not stopped, not "already gone"
+        return argv is not None and _matches_engine_state(argv, state)
+
     if process_identity.alive(pid):
-        terminate_pid(pid, force=True,
-                      verify=lambda: _matches_engine_state(process_identity.command_line(pid) or [], state))
+        terminate_pid(pid, force=True, verify=verify)
 
 
 def stop_engine(settings: Settings) -> dict:

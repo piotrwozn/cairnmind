@@ -2,7 +2,12 @@
 
 On Windows, locks a single byte at offset 2**62 (OffsetHigh = 0x40000000) so mandatory
 byte-range locking never blocks reads or writes to real file content at offset 0.
-Handles opened via locked_path are marked non-inheritable.
+Handles opened via locked_path are marked non-inheritable. Each handle also locks bytes of its own (see
+_own_byte), the record of what that handle holds.
+
+A lock descriptor must not be duplicated (os.dup): on Windows a lock belongs to the file object, so a duplicate keeps
+it after the original closes, and a later open that is given the same handle value would take it for its own. flock
+treats a second open as another holder; no product code duplicates a lock descriptor.
 """
 from __future__ import annotations
 
