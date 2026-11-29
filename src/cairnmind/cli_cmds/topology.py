@@ -288,7 +288,10 @@ def _storage_line(place: dict, language: str) -> str:
     if "variable" in storage:
         parts.append(_say(FROM_VARIABLE, language, variable=_safe(storage["variable"])))
     if "problem" in storage:
-        parts.append(_say(STORAGE_PROBLEM, language, problem=_safe(storage["problem"], 400)))
+        from cairnmind.terminal.terminal_i18n import (
+            tr_said,  # imported here, as in _say: terminal_i18n imports this module
+        )
+        parts.append(_say(STORAGE_PROBLEM, language, problem=_safe(tr_said(storage["problem"], language), 400)))
     writer = storage.get("writer")
     if writer:
         # A refused sign-in carries the way out ("The database engine ..."): doctor says it once, under Required (#313).

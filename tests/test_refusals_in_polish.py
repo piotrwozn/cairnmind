@@ -24,7 +24,13 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind.config import sqlite_db_path
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.storage import database_mode, migration, migration_messages, schema_messages
+from cairnmind.storage import (
+    credential_messages,
+    database_mode,
+    migration,
+    migration_messages,
+    schema_messages,
+)
 from cairnmind.storage.said import Said
 from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION, SchemaTooNew
 from cairnmind.storage.store_readonly import StoreNotReady
@@ -85,7 +91,7 @@ def field_names(text):
     return sorted(name for _, name, _, _ in string.Formatter().parse(text) if name)
 
 
-@pytest.mark.parametrize("module", [migration_messages, schema_messages])
+@pytest.mark.parametrize("module", [migration_messages, schema_messages, credential_messages])
 def test_every_sentence_has_a_polish_form_with_the_same_values_and_commands(module):
     sentences = {value for name, value in vars(module).items()
                  if name.isupper() and name != "MESSAGES" and isinstance(value, str)}
