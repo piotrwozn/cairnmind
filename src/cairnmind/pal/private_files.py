@@ -579,15 +579,16 @@ if sys.platform == "win32":
         try:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd, False)
             delay = 0.001
-            handle, err = _INVALID_HANDLE_VALUE, _ERROR_FILE_NOT_FOUND  # bound before the loop, for the type check
-            for attempt in range(_MISSING_ATTEMPTS):
+            attempts = 0
+            while True:
                 handle = _kernel32.CreateFileW(
                     str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
                 )
                 err = 0 if handle != _INVALID_HANDLE_VALUE else ctypes.get_last_error()
+                attempts += 1
                 # A file that is replaced at this moment is for a few milliseconds "not found" under its name (#589):
                 # an open that expects an existing file waits for it, and a file still missing then is an honest error.
-                if err != _ERROR_FILE_NOT_FOUND or disposition != _OPEN_EXISTING or attempt == _MISSING_ATTEMPTS - 1:
+                if err != _ERROR_FILE_NOT_FOUND or disposition != _OPEN_EXISTING or attempts >= _MISSING_ATTEMPTS:
                     break
                 time.sleep(delay)
                 delay *= 2
