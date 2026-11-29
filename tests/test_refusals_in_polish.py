@@ -25,6 +25,7 @@ from cairnmind import cli
 from cairnmind.config import sqlite_db_path
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.storage import (
+    connect_messages,
     credential_messages,
     database_mode,
     migration,
@@ -91,7 +92,7 @@ def field_names(text):
     return sorted(name for _, name, _, _ in string.Formatter().parse(text) if name)
 
 
-@pytest.mark.parametrize("module", [migration_messages, schema_messages, credential_messages])
+@pytest.mark.parametrize("module", [migration_messages, schema_messages, credential_messages, connect_messages])
 def test_every_sentence_has_a_polish_form_with_the_same_values_and_commands(module):
     sentences = {value for name, value in vars(module).items()
                  if name.isupper() and name != "MESSAGES" and isinstance(value, str)}
