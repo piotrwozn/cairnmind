@@ -233,6 +233,7 @@ def start_service(settings: Settings) -> None:
     standard error (#287)."""
     from cairnmind.cli import (
         ServiceOfOtherVersion,
+        ServiceSilent,
         SetupInProgress,
         UpgradeInProgress,
         _data_dir_arguments,
@@ -256,8 +257,9 @@ def start_service(settings: Settings) -> None:
     try:
         if ensure_service(settings):
             say_service_started(settings)  # standard error, which the client logs; stdout stays MCP's
-    except ServiceOfOtherVersion as exc:
-        raise RuntimeError(str(exc)) from None  # its own command, not SERVICE_NOT_STARTED's `cairnmind serve` (#319)
+    except (ServiceOfOtherVersion, ServiceSilent) as exc:
+        # Its own words, not SERVICE_NOT_STARTED's "not running ... `cairnmind serve`" (#319, #602).
+        raise RuntimeError(str(exc)) from None
     except UpgradeInProgress as exc:
         # Not SERVICE_NOT_STARTED, whose "start it with `cairnmind serve`" would be wrong advice now (#298).
         raise RuntimeError(BRIDGE_UPGRADE.format(reason=str(exc))) from None

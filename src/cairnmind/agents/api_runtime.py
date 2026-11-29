@@ -28,7 +28,7 @@ def _read_private(path):
     fd = open_no_follow(target, os.O_RDONLY, private_on_create=False)
     with os.fdopen(fd, encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
-        if not is_private_stat(info, target, directory=False) or info.st_size > 256 * 1024:
+        if not is_private_stat(info, target, directory=False, fd=stream.fileno()) or info.st_size > 256 * 1024:
             raise ValueError("agent_configuration_invalid")
         value = json.load(stream)
     if not isinstance(value, dict):

@@ -123,6 +123,7 @@ EXCLUSIVE_MODULES = frozenset({"test_terminal_latency080"})
 
 # The directory, under the run's temporary root, of the engine that parallel workers share.
 SHARED_ENGINE = "arcade-engine-shared"
+SLOW_REQUESTS = "slow-requests.jsonl"  # in the run's root: what stall_watch.note_slow appends and the summary prints (#558)
 
 # Server mode (#218): with CAIRNMIND_TEST_ARCADE_SERVER_URL (http://127.0.0.1:PORT of a running ArcadeDB) and
 # CAIRNMIND_TEST_ARCADE_SERVER_PASSWORD_FILE (a private file with its root password), the engine tests install, start
@@ -161,6 +162,14 @@ LEFT_OUT_ON_A_SERVER = {
         "starts an engine of its own with the default heap, which a run against a server does not own",
     "test_release_contracts::test_upgrade_from_published_release_preserves_every_row_and_records_backup":
         "loads a raw release database of its own name, which a connect-only installation never creates",
+    "test_connect_sentences_in_polish::test_the_note_of_the_saved_mode_is_said_in_both_languages_and_never_written_to_a_file":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
+    "test_connect_sentences_in_polish::test_the_command_says_the_saved_mode_and_the_refusal_in_the_chosen_language":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
+    "test_connect_sentences_in_polish::test_the_hook_says_the_saved_mode_in_the_chosen_language":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
+    "test_connect_sentences_in_polish::test_the_mcp_command_says_the_saved_mode_in_the_chosen_language":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
     "test_release_to_sqlite":
         "loads a raw release database of its own name, which a connect-only installation never creates",
     "test_release_contracts::test_frozen_cli_json_and_mcp_tool_examples_match_contract":
@@ -596,6 +605,16 @@ def is_xdist_controller(config) -> bool:
     return not is_xdist_worker(config) and getattr(config.option, "numprocesses", None) not in (None, 0)
 
 
+def pytest_terminal_summary(terminalreporter, config):
+    """Name every request of the test engine that took longer than 10 s, so a stall names itself next time (#558)."""
+    factory = None if is_xdist_worker(config) else getattr(config, "_tmp_path_factory", None)
+    lines = stall_watch.slow_summary(factory.getbasetemp() / SLOW_REQUESTS) if factory else []
+    if lines:
+        terminalreporter.section(f"requests of the test engine that took more than {stall_watch.SLOW_AFTER:.0f} s")
+        for line in lines:
+            terminalreporter.write_line(line)
+
+
 @contextlib.contextmanager
 def file_lock(path: Path):
     with file_locks.locked_path(path):
@@ -981,7 +1000,7 @@ def created_as_root(original, prefix: str, template):
     return ensure_database
 
 
-def explained_when_unavailable(settings: Settings, original):
+def explained_when_unavailable(settings: Settings, original, slow_log: Path | None = None):
     """A request the test engine does not answer says, in the failing test's captured stderr, what it waited for (#221).
 
     One CREATE PROPERTY once got no answer in 30 s and nothing in the report showed whether the engine was busy,
@@ -989,7 +1008,7 @@ def explained_when_unavailable(settings: Settings, original):
     connection is instant and says nothing here); the error itself is raised unchanged. A request still pending
     after 20 s is recorded by stall_watch while it waits, which includes the thread dump.
     """
-    original = stall_watch.watch(settings, original)
+    original = stall_watch.watch(settings, original, slow_log=slow_log)
 
     def request(client, method, path, **kwargs):
         started = time.monotonic()
@@ -1067,7 +1086,9 @@ def arcade_test_engine(tmp_path_factory, request):
                    "CAIRNMIND_ARCADE_DB_PREFIX": prefix}
         os.environ.update(changes)
     original_ensure, original_request = ArcadeClient.ensure_database, ArcadeClient._request
-    ArcadeClient._request = explained_when_unavailable(settings, original_request)
+    # The run's root, which the controller's summary reads: a worker's own base directory is one level below it (#558).
+    run_dir = tmp_path_factory.getbasetemp().parent if worker else tmp_path_factory.getbasetemp()
+    ArcadeClient._request = explained_when_unavailable(settings, original_request, run_dir / SLOW_REQUESTS)
     template = None
     try:
         # Built inside the try: a schema that fails to initialise must still stop the engine and restore the environment.

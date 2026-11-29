@@ -257,7 +257,7 @@
     "data_dir": {
       "bytes": 0,
       "exists": true,
-      "files": 8,
+      "files": 9,
       "path": "<DATA_DIR>"
     },
     "database": {

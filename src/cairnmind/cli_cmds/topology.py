@@ -280,7 +280,11 @@ def _storage_line(place: dict, language: str) -> str:
         elif storage["engine"] == "docker":
             parts = [_say(STORAGE_DOCKER, language, url=url)]
         else:
-            parts = [_say(STORAGE_ENGINE_UNKNOWN, language, url=url, problem=_safe(storage.get("engine_problem", ""), 400))]
+            from cairnmind.terminal.terminal_i18n import (
+                tr_said,  # imported here: terminal_i18n imports this module
+            )
+            problem = tr_said(storage.get("engine_problem", ""), language)
+            parts = [_say(STORAGE_ENGINE_UNKNOWN, language, url=url, problem=_safe(problem, 400))]
     elif storage["on_this_machine"]:
         parts = [_say(STORAGE_CONNECT_HERE, language, url=url)]
     else:
@@ -288,7 +292,10 @@ def _storage_line(place: dict, language: str) -> str:
     if "variable" in storage:
         parts.append(_say(FROM_VARIABLE, language, variable=_safe(storage["variable"])))
     if "problem" in storage:
-        parts.append(_say(STORAGE_PROBLEM, language, problem=_safe(storage["problem"], 400)))
+        from cairnmind.terminal.terminal_i18n import (
+            tr_said,  # imported here, as in _say: terminal_i18n imports this module
+        )
+        parts.append(_say(STORAGE_PROBLEM, language, problem=_safe(tr_said(storage["problem"], language), 400)))
     writer = storage.get("writer")
     if writer:
         # A refused sign-in carries the way out ("The database engine ..."): doctor says it once, under Required (#313).

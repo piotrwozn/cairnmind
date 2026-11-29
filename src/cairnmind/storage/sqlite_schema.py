@@ -8,6 +8,8 @@ from collections.abc import Iterator
 from typing import Any
 from uuid import uuid4
 
+from cairnmind.storage import schema_messages
+from cairnmind.storage.said import Said
 from cairnmind.storage.sql import json_text
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
 
@@ -241,10 +243,7 @@ def refuse_newer_schema(conn: sqlite3.Connection) -> None:
     row = conn.execute("PRAGMA user_version").fetchone()
     found = int(row[0]) if row is not None else 0
     if found > SQLITE_SCHEMA_VERSION:
-        raise SchemaTooNew(
-            f"The SQLite store has schema version {found} and this release reads version {SQLITE_SCHEMA_VERSION}; "
-            "open it with the release that wrote it. Nothing was changed."
-        )
+        raise SchemaTooNew(Said(schema_messages.SCHEMA_TOO_NEW, found=found, current=SQLITE_SCHEMA_VERSION))
 
 
 def init_sqlite_schema(backend: Any, conn: sqlite3.Connection) -> None:

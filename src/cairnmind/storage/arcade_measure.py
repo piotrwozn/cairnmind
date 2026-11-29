@@ -6,8 +6,10 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from cairnmind.storage import schema_messages
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.arcade_graph import vector_type_name
+from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, json_text, quote_name
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS
 
@@ -115,7 +117,7 @@ class _ArcadeMeasureMixin:
         version, indexed = meta.get("schema_version"), meta.get("lookup_indexes")
         if version is not None:
             if version not in {1, 2, 3, SCHEMA_VERSION}:
-                raise ValueError("Database schema version is incompatible")
+                raise ValueError(Said(schema_messages.INCOMPATIBLE, version=version, current=SCHEMA_VERSION))
             if version == SCHEMA_VERSION:
                 if indexed != LOOKUP_INDEX_SET:
                     self._lookup_indexes(owner, indexed)

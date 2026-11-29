@@ -39,6 +39,7 @@ from cairnmind.pal.private_files import atomic_replace, is_link, make_private
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import database_credentials, database_mode, engine, engine_docker, store_writer
 from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.said import Said as StoredSaid
 
 PROFILES = ("local", "remote-db", "remote")
 STORAGE_FIELDS = ("arcade_url", "arcade_connect_url", "arcade_user", "arcade_database", "arcade_password_file",
@@ -340,7 +341,11 @@ def _value(key: str, value, language: str) -> str:
         return render_one(value, language)  # a sentence inside a sentence
     if isinstance(value, list):  # sentences that follow: each after a space, none when the list is empty
         return "".join(" " + render_one(item, language) for item in value)
-    text = safe_text(value, limit=600 if key in LONG else 200)
+    if isinstance(value, StoredSaid):  # a sentence of the storage layer, in the language asked for
+        from cairnmind.terminal.terminal_i18n import tr_said
+        text = safe_text(tr_said(value, language), limit=600)
+    else:
+        text = safe_text(value, limit=600 if key in LONG else 200)
     if key == "error" and text and not text.endswith((".", "!", "?")):
         text += "."  # every {error} is followed by a sentence of its own ("... Nothing was saved.")
     return text
@@ -538,7 +543,7 @@ def _test_readable(settings, result) -> None:
     try:
         store = Store.open_readonly(settings)
     except (StoreNotReady, ArcadeError, ValueError) as exc:
-        raise SetupRefused(REMOTE_NOT_READABLE, url=url, error=str(exc)) from None
+        raise SetupRefused(REMOTE_NOT_READABLE, url=url, error=StoredSaid.of(exc)) from None
     store.client.close()
     result["tests"].append((TEST_READABLE, {"url": url}))
 
@@ -591,9 +596,9 @@ def _plan_user(candidate, admin: str, url: str) -> dict:
     except ArcadeError as exc:
         if exc.status_code in (401, 403):
             raise SetupRefused(STORAGE_REFUSED, url=url, error=(ADMIN_REFUSED, {"url": url})) from None
-        raise SetupRefused(STORAGE_REFUSED, url=url, error=str(exc)) from None
+        raise SetupRefused(STORAGE_REFUSED, url=url, error=StoredSaid.of(exc)) from None
     except ValueError as exc:
-        raise SetupRefused(STORAGE_REFUSED, url=url, error=str(exc)) from None
+        raise SetupRefused(STORAGE_REFUSED, url=url, error=StoredSaid.of(exc)) from None
 
 
 def _create_sentence(found: dict) -> str:
@@ -617,7 +622,7 @@ def _test_storage(plan, request, yes, result, before_create=None) -> None:
         try:
             admin = database_credentials.admin_password(os.path.abspath(os.path.expanduser(request.admin_password_file)))
         except ValueError as exc:
-            raise SetupRefused(STORAGE_REFUSED, url=url, error=str(exc)) from None
+            raise SetupRefused(STORAGE_REFUSED, url=url, error=StoredSaid.of(exc)) from None
     if admin is not None and yes:
         if before_create is not None:  # a database or user that appeared since the dry run: nothing is created for it
             found = _plan_user(candidate, admin, url)
@@ -626,7 +631,7 @@ def _test_storage(plan, request, yes, result, before_create=None) -> None:
         try:
             created = database_credentials.create_user(candidate, admin)
         except (ValueError, ArcadeError) as exc:
-            raise SetupRefused(STORAGE_REFUSED, url=url, error=str(exc)) from None
+            raise SetupRefused(STORAGE_REFUSED, url=url, error=StoredSaid.of(exc)) from None
         # database_created tells "the user and the database" from "the user" for the plan check; it is not in a sentence
         result["done"].append((USER_CREATED, {**named, "database_created": created["database_created"]}) if created["created"]
                               else (DATABASE_CREATED if created["database_created"] else USER_EXISTED, named))

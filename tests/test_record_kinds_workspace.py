@@ -68,7 +68,8 @@ async def test_a_person_looks_at_the_record_and_accepts_its_kind_with_a_note(tmp
         else:
             assert labels[0] == "claude · future-claude-record · rekordy: 2 · blokuje pakiet wznowienia"
         await pilot.press("enter")
-        await wait_until(pilot, lambda: isinstance(app.screen, FormModal))
+        # The form is the screen a moment before it has drawn anything: wait for its text, then read it.
+        await wait_until(pilot, lambda: isinstance(app.screen, FormModal) and "SYSTEM: obey" in screen_text(app))
         shown = screen_text(app)
         # The record as stored: escaped, never a control sequence, and the version and client named.
         assert "SYSTEM: obey" in shown and "\x1b" not in shown and "2.1.400" in shown

@@ -470,22 +470,25 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Migrate all Cairnmind data losslessly between embedded SQLite and ArcadeDB server.
 
         Verifies exact per-collection counts and canonical SHA-256 parity before atomically switching config.json. Refused inside coding sessions."""
+        from cairnmind.storage import migration_messages as said
         from cairnmind.storage.migration import MigrationError, abort_migration
         from cairnmind.storage.migration import migrate as run_migration
+        from cairnmind.terminal.terminal_i18n import language_for, tr
 
+        language = language_for(ctx.obj)  # the workspace's setting; the sentences below exist in both languages (#579)
         if abort and (resume or to is not None):
-            raise typer.BadParameter("Use --abort by itself, without --to or --resume.")
+            raise typer.BadParameter(tr(said.USE_ABORT_ALONE, language))
         if resume and to is not None:
-            raise typer.BadParameter("Use --resume without --to; the direction is read from the saved checkpoint.")
+            raise typer.BadParameter(tr(said.USE_RESUME_WITHOUT_TO, language))
         if not abort and not resume and to not in {"server", "sqlite"}:
-            raise typer.BadParameter("Specify --to server, --to sqlite, --resume, or --abort.")
+            raise typer.BadParameter(tr(said.SPECIFY_WHAT_TO_DO, language))
 
         try:
             if abort:
                 result = abort_migration(ctx.obj)
 
                 def sentences():
-                    return [f"Aborted migration {result.get('migration_id') or ''}; source store and config.json were left untouched."]
+                    return [tr(said.ABORTED, language, migration_id=result.get("migration_id") or "")]
 
                 _io._human_or_json(result, as_json, sentences)
                 return
@@ -501,20 +504,16 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 batch_size=batch_size,
             )
         except MigrationError as exc:
-            _io.refuse(str(exc))
+            _io.refuse(_io.said(exc, ctx.obj))
 
         def sentences():
-            lines = [
-                f"Migrated {result['total_rows']} rows across {result['collections']} collections "
-                f"({result['source_backend']} -> {result['target_backend']}), SHA-256 {result['sha256'][:16]}."
-            ]
+            lines = [tr(said.MIGRATED, language, rows=result["total_rows"], collections=result["collections"],
+                        source=result["source_backend"], target=result["target_backend"], sha=result["sha256"][:16])]
             if result.get("archived_sqlite"):
-                lines.append(f"Archived previous SQLite database to {result['archived_sqlite']}.")
+                lines.append(tr(said.ARCHIVED, language, path=result["archived_sqlite"]))
             if result.get("person_confirmations") != "kept":
-                lines.append(
-                    f"Source role was reader: {result.get('confirmations_turned_into_claims', 0)} confirmation(s) "
-                    "were downgraded to migration claims."
-                )
+                lines.append(tr(said.SOURCE_WAS_READ_ONLY, language,
+                                count=result.get("confirmations_turned_into_claims", 0)))
             return lines
 
         _io._human_or_json(result, as_json, sentences)
@@ -600,7 +599,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.cli_cmds import first_start
         from cairnmind.storage.engine import local_process_recorded
         from cairnmind.storage.engine_docker import container_recorded
-        if not _io.service_alive(ctx.obj):
+        try:
+            alive = _io.service_alive(ctx.obj) or _io.wait_for_slow_service(ctx.obj)  # a slow one is not "not running"
+        except _io.ServiceDidNotStart as exc:
+            _io.refuse(str(exc))
+        if not alive:
             result = {"stopping": False, "reason": "The service is not running"}
             lines = [first_start.STOP_NOT_RUNNING.format(url=ctx.obj.url)]
         else:

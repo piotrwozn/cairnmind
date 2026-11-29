@@ -288,6 +288,11 @@ class StorageBackend(Protocol):
         limit: int,
     ) -> list[MemoryRecord]: ...
 
+    def words_in_current_chunks(self, project_id: str, words: list[str]) -> list[str]:
+        """The ``words`` that stand as a whole word, in any letter case, in the text of a current chunk of the project
+        (its indexed sources: no record, no other project), in one request however many words (#452)."""
+        ...
+
     # --- Vectors (ADR-03 parity) ---
     def ensure_vector_index(
         self,
