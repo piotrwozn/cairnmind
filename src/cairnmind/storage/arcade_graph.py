@@ -77,6 +77,20 @@ class _ArcadeGraphMixin:
             {"query": " OR ".join(words), "project": project_id, "eligible_records": eligible_records},
         )
 
+    def words_in_current_chunks(self, project_id: str, words: list[str]) -> list[str]:
+        words = list(dict.fromkeys(str(word) for word in words if str(word).strip()))
+        if not words:
+            return []
+        lets = ", ".join(
+            f"$w{index} = (SELECT id FROM chunks WHERE SEARCH_INDEX('chunks[text]', :w{index})=true "
+            "AND project_id=:project AND is_current=true LIMIT 1)" for index in range(len(words)))
+        shown = ", ".join(f"$w{index} AS w{index}" for index in range(len(words)))
+        rows = self._store.query(
+            f"SELECT {shown} FROM projects LET {lets} WHERE id=:project LIMIT 1",
+            {"project": project_id, **{f"w{index}": '"' + word.replace('"', "") + '"' for index, word in enumerate(words)}},
+        )
+        return [word for index, word in enumerate(words) if rows and rows[0].get(f"w{index}")]
+
     # --- Vectors ---
 
     def ensure_vector_index(

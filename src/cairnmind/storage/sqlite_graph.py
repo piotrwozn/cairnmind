@@ -98,6 +98,18 @@ class _SQLiteGraphMixin:
         self._fts_latencies_ms.append((time.monotonic() - t0) * 1000.0)
         return [{**json.loads(row[0]), "search_score": float(row[1])} for row in rows]
 
+    def words_in_current_chunks(self, project_id: str, words: list[str]) -> list[str]:
+        words = list(dict.fromkeys(str(word) for word in words if str(word).strip()))
+        if not words:
+            return []
+        one = ("SELECT ? WHERE EXISTS (SELECT 1 FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.id "
+               "WHERE chunks_fts MATCH ? AND c.project_id = ? AND c.is_current = 1)")
+        rows = self._conn().execute(
+            " UNION ALL ".join([one] * len(words)),
+            [value for word in words for value in (word, quote_fts5_query([word]), project_id)],
+        ).fetchall()
+        return [word for word in words if word in {row[0] for row in rows}]
+
     # --- Graph (Vertices, Edges, Cycle-Guarded WITH RECURSIVE Bounded BFS) ---
 
     def upsert_vertex(self, tx: Any, node: dict[str, Any], *, existing: bool = False) -> dict[str, Any]:
