@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import functools
 import json
 import logging
@@ -159,6 +160,26 @@ log = logging.getLogger(__name__)
 # ends the job as the budget (code timeout). A stuck model holds the one extraction worker 3 minutes at most.
 EXTRACTION_TIMEOUT = 180.0
 SECOND_LOOK_MIN_SECONDS = 5.0
+
+
+# What the model reads in place of a tool result that did not fit the context (#604).
+LEFT_OUT_BY_BUDGET = ("This result was left out because it does not fit the context; nothing in it can be cited. "
+                      "Make no more tool calls: give your final JSON answer now from the evidence you already "
+                      "have, or answer \"unknown\" and list what is missing.")
+
+
+def _snapshot(evidence: dict) -> tuple[dict, list]:
+    """The sources of ``evidence`` as they are now, to put back what a tool result registered."""
+    return dict(evidence), [(source, copy.deepcopy(source)) for source in {id(s): s for s in evidence.values()}.values()]
+
+
+def _restore(evidence: dict, saved: tuple[dict, list]) -> None:
+    keys, sources = saved
+    for source, before in sources:
+        source.clear()
+        source.update(before)
+    evidence.clear()
+    evidence.update(keys)
 
 
 def extraction_work_budget() -> float:
@@ -345,15 +366,18 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                     prompt["answer_schema"] = answer_schema
                 messages: list[dict[str, Any]] = [system, {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}]
                 gone = None  # set when the last refresh of the scope failed: the repair then has no catalog
+                # The only failed ask of the guard (#604): even the first prompt, with no tool result, does not
+                # fit. A later result that does not fit is left out below and the model answers from what it has.
+                if sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) > context_chars:
+                    return self._result("partial", "The analysis reached the context budget; narrow the question.",
+                                        evidence, ["The budget for read sources was exceeded."], started,
+                                        code="context_budget")
+                answer_now = False
                 for _step in range(self.settings.max_steps):
-                    if sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) > context_chars:
-                        return self._result("partial", "The analysis reached the context budget; narrow the question.",
-                                            evidence, ["The budget for read sources was exceeded."], started,
-                                            code="context_budget")
                     # The second look fills the context with whole chunks: a search on top of them
                     # would end in the context guard, so that pass answers from what it is shown.
                     diagnostics["_last_call_at"] = time.monotonic()
-                    response = await self.ollama.chat(messages, tools=None if whole else TOOLS)
+                    response = await self.ollama.chat(messages, tools=None if whole or answer_now else TOOLS)
                     diagnostics["model_calls"] = [*diagnostics["model_calls"][-1:],
                                                   _model_diagnostics(response, "discovery")]
                     message = response["message"]
@@ -411,7 +435,13 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                         return self._result("partial", "The model returned an invalid list of tool calls.", evidence,
                                             ["The model broke the tool protocol."], started,
                                             code="tool_protocol_invalid")
-                    messages.append({"role": "assistant", "content": message.get("content", ""), "tool_calls": calls})
+                    if answer_now:  # asked for a tool after being told to answer: nothing more is read
+                        return self._result("partial", "There are not enough sources for a confirmed answer.",
+                                            evidence, ["The model asked for more sources after the last search "
+                                                       "did not fit the context."], started,
+                                            code="insufficient_evidence")
+                    assistant = {"role": "assistant", "content": message.get("content", ""), "tool_calls": calls}
+                    messages.append(assistant)
                     # One value for the calls of this step, a new one for each step (about 5 requests): a folder
                     # removed since the last step is not read from. A root that is gone refuses the step's calls.
                     gone = None
@@ -420,10 +450,13 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                     except ValueError as exc:
                         gone = exc
                     for call in calls:
+                        if answer_now:  # the rest of the round is not run and gets no row: one note is enough
+                            break
                         function = call.get("function", {}) if isinstance(call, dict) else {}
                         if not isinstance(function, dict):
                             function = {}
                         name, arguments = function.get("name", ""), function.get("arguments", {})
+                        saved = _snapshot(evidence)
                         try:
                             if isinstance(arguments, str):
                                 arguments = json.loads(arguments)
@@ -434,8 +467,27 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             result = await self._tool(name, arguments, project_id, evidence, worktree, scope)
                         except (ValueError, KeyError, TypeError, OSError) as exc:
                             result = {"error": str(exc)[:250]}
-                        messages.append({"role": "tool", "tool_name": name,
-                                         "content": json.dumps(result, ensure_ascii=False)})
+                        row = {"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False)}
+                        if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+                                + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                            # #604: the result does not fit. The model never receives it, so what it found cannot be
+                            # cited or support an answer, and it answers (or refuses) from what it already holds.
+                            _restore(evidence, saved)
+                            answer_now = True
+                            shed = diagnostics.setdefault("excerpts_shed", {"results": 0, "hits": 0, "chars": 0})
+                            shed["results"] += 1
+                            shed["hits"] += len(result["hits"]) if isinstance(result, dict) and isinstance(
+                                result.get("hits"), list) else 0
+                            shed["chars"] += len(row["content"])
+                            row["content"] = LEFT_OUT_BY_BUDGET
+                            # The final call stays under the guard too: the model's own text of this turn goes first.
+                            assistant["content"] = ""
+                            if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+                                    + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                                return self._result("partial", "The analysis reached the context budget; narrow the question.",
+                                                    evidence, ["The budget for read sources was exceeded."], started,
+                                                    code="context_budget")
+                        messages.append(row)
                 return self._result("partial", "The analysis reached its step limit; narrow the question.", evidence,
                                     ["The agent's step limit was exceeded."], started, code="step_budget")
         except TimeoutError:
