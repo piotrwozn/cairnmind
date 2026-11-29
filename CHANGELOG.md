@@ -236,6 +236,7 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ### Fixes
 
+- On Windows, reading a private file that another process replaces at that moment (the workspace state, the stored API keys, the run registry of the native runtime, the answer log, an agent configuration or a password file) no longer refuses the user's own file as not private; the access list is now judged on the handle that was opened and never on a name that by then holds another file, and a file that really is not private is still refused at once (#589).
 - Two installations that first open one store at the same moment now end as one writer and one reader also when the database server runs in production mode, as the image of `deploy/arcadedb` does; before, the second one's command failed with the server's bare error (#277).
 - A confirmation, review or conflict decision made in a second worktree now records that worktree's branch and commit in its audit instead of the project root's; `cairnmind memory confirm-plan` accepts `--worktree`, and a worktree that is not a registered root of the project is refused (#247).
 - An audit made on a detached head now says `detached HEAD` with its commit instead of the branch `HEAD`; a confirmation that cannot name its worktree in a project with several worktrees records no branch or commit instead of the project root's (#247).
@@ -367,6 +368,7 @@ The SQLite schema is now version 5: the first time the writer opens an older SQL
 
 ### Development and CI
 
+- One hammer test per kind of private file the product replaces while it reads it (a writer replaces it in a loop, a reader reads it) runs on Linux and on native Windows, with a test that a file which really is not private is still refused and one that the judged file is the one opened (#589).
 - A workflow run by hand from main builds the database image of `deploy/arcadedb` for linux/amd64 and linux/arm64 and publishes it to `ghcr.io/piotrwozn/cairnmind-arcadedb`, tagged with the pinned ArcadeDB version; its summary gives the digest (#218).
 - The engine tests can run against an ArcadeDB server you already have, through connect-only mode (`CAIRNMIND_TEST_ARCADE_SERVER_URL` and `CAIRNMIND_TEST_ARCADE_SERVER_PASSWORD_FILE`); a CI job that is not required, `server-tests`, does it on pushes to main and by hand against the published database image at its pinned digest, and lists each test it leaves out with the reason (#218).
 - Tests no longer reach a Cairnmind service or an Ollama running on the default ports of the machine that runs them; a test engine request that gets no answer for more than 5 s prints the statement, the wait, the load and the engine log; the stand-in pane process of the focus-column test no longer logs an older size after a newer one (#221).
