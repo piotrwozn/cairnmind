@@ -1029,10 +1029,13 @@ def explained_when_unavailable(settings: Settings, original, slow_log: Path | No
                           file=sys.stderr)
             # The engine's HTTP server sometimes never reads a request that waits in its socket (#558): the next request,
             # on a new connection, is answered at once. A read is safe to send twice, so it is, once, and the run says so.
-            # Never a write (the engine may have applied it). Only here: a person would still wait the 30 s in the product.
-            if (waited > stall_watch.STALL_AFTER and "(ReadTimeout)" in str(exc)
+            # Never a write (the engine may have applied it), never inside a session: the engine drops an idle transaction
+            # after 30 s, so the retry would fail with a misleading 404 (as arcade.py's own `repeatable`). A real timeout
+            # cannot be told apart from a lost read; the request stays named in the 10 s section of the summary.
+            # Only here: a person would still wait the 30 s in the product.
+            if (waited > stall_watch.STALL_AFTER and "(ReadTimeout)" in str(exc) and not client.session_id
                     and (method == "GET" or path.startswith("/api/v1/query/"))):
-                warnings.warn(f"ENGINE LOST A READ: no answer for {waited:.0f}s, so it was sent again once: "
+                warnings.warn(f"ENGINE LOST A READ: no answer for {waited:.0f}s (or a real timeout), so it was sent again once: "
                               f"{method} {path} {stall_watch.statement((kwargs.get('json') or {}).get('command', ''), path)!r}",
                               stacklevel=2)
                 return original(client, method, path, **kwargs)

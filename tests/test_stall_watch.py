@@ -226,6 +226,26 @@ def test_a_write_or_a_quick_failure_is_never_sent_again(tmp_path, monkeypatch):
     assert calls.count("/api/v1/command/stall_test") == 1
 
 
+def test_a_read_inside_a_session_is_never_sent_again(tmp_path, monkeypatch):
+    calls, client, request = lost_read_client(tmp_path, monkeypatch, "/query/stall_test")
+    client.session_id = "AS-1"  # the engine drops an idle transaction: a second try would meet a misleading 404
+    with pytest.raises(ArcadeError, match="ReadTimeout"):
+        request(client, "POST", "/api/v1/query/stall_test", json={"language": "sql", "command": "SELECT 1"})
+    assert calls.count("/api/v1/query/stall_test") == 1
+
+
+def test_one_bad_line_or_a_failing_log_changes_neither_the_summary_nor_the_request(tmp_path, monkeypatch):
+    log = tmp_path / "slow-requests.jsonl"
+    row = {"seconds": 12.0, "request": "GET /x", "pid": 1, "statement": "", "outcome": "answered"}
+    log.write_text(json.dumps(row) + '\n{"seconds": 3\ngarbage\n', encoding="utf-8")
+    lines = stall_watch.slow_summary(log)
+    assert lines[0].startswith("12.0s answered: GET /x") and "2 unreadable" in lines[1]
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.0)
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"result": []})))
+    request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=tmp_path)  # a directory: appending fails
+    assert request(client, "GET", "/api/v1/databases").status_code == 200
+
+
 def test_a_read_that_stalls_again_fails_after_one_more_try(tmp_path, monkeypatch):
     import conftest
     monkeypatch.setattr(stall_watch, "STALL_AFTER", 0.2)

@@ -161,12 +161,23 @@ def note_slow(slow_log: Path, method, path, kwargs, started, outcome: str) -> No
 def slow_summary(slow_log: Path) -> list[str]:
     """The lines of the summary section: every request that took longer than SLOW_AFTER, slowest first."""
     try:
-        rows = [json.loads(line) for line in slow_log.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError):
+        text = slow_log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return []
+    rows, skipped = [], 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:  # appends of several workers are not atomic on Windows: skip the one bad line, not the run
+            row = json.loads(line)
+            row["seconds"], row["outcome"], row["request"], row["statement"], row["pid"]
+            rows.append(row)
+        except (ValueError, KeyError, TypeError):
+            skipped += 1
     rows.sort(key=lambda row: -row["seconds"])
-    return [f"{row['seconds']:.1f}s {row['outcome']}: {row['request']} {row['statement']!r} (worker pid {row['pid']})"
-            for row in rows]
+    lines = [f"{row['seconds']:.1f}s {row['outcome']}: {row['request']} {row['statement']!r} (worker pid {row['pid']})"
+             for row in rows]
+    return lines + ([f"({skipped} unreadable line(s) of {slow_log.name} skipped)"] if skipped else [])
 
 
 def watch(settings, original, after: float = STALL_AFTER, slow_log: Path | None = None):
@@ -193,7 +204,10 @@ def watch(settings, original, after: float = STALL_AFTER, slow_log: Path | None 
             timer.cancel()
             timer.join()
             if slow_log is not None and time.monotonic() - started > SLOW_AFTER:
-                note_slow(slow_log, method, path, kwargs, started, outcome)
+                try:  # diagnostics never replace the answer or the error of the request
+                    note_slow(slow_log, method, path, kwargs, started, outcome)
+                except Exception as problem:
+                    print(f"slow request not recorded: {problem!r}", file=_report_stream(), flush=True)
         if record:  # a passing test shows no stderr: a warning reaches the summary
             warnings.warn(
                 f"SLOW REQUEST, answered after {time.monotonic() - started:.0f}s, not lost:\n{record[0]}",
