@@ -172,6 +172,8 @@ LEFT_OUT_ON_A_SERVER = {
         "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
     "test_release_to_sqlite":
         "loads a raw release database of its own name, which a connect-only installation never creates",
+    "test_service_slow_answer::test_engine_stop_does_not_stop_the_engine_beneath_a_service_that_holds_the_lock":
+        "stops the engine of a managed installation, which a connect-only one refuses earlier with its own sentence",
     "test_release_contracts::test_frozen_cli_json_and_mcp_tool_examples_match_contract":
         "checks the frozen status and doctor shapes of a managed installation, which a connect-only one reports as connect mode",
 }

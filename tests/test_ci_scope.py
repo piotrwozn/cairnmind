@@ -76,6 +76,7 @@ def test_every_document_a_test_names_runs_the_suite(tmp_path):
 @pytest.mark.parametrize("path", [
     "src/cairnmind/storage/store_graph.py", "src/cairnmind/store.py", "src/cairnmind/config.py", "src/cairnmind/storage/engine.py", "src/cairnmind/scip/code_graph.py",
     ".github/workflows/ci.yml", "deploy/arcadedb/Dockerfile", "tests/test_restore_groups.py",
+    "tests/test_service_slow_answer.py", "tests/conftest.py", "src/cairnmind/cli_cmds/engine_cmds.py",  # #608
 ])
 def test_a_change_to_the_store_the_engine_the_graph_write_or_the_workflows_runs_the_heavy_jobs(path):
     assert ci_scope.scope([path])["heavy"] is True
@@ -83,6 +84,7 @@ def test_a_change_to_the_store_the_engine_the_graph_write_or_the_workflows_runs_
 
 def test_a_change_elsewhere_does_not_run_the_heavy_jobs():
     assert ci_scope.scope(["src/cairnmind/terminal/terminal_panels.py", UNREAD])["heavy"] is False
+    assert ci_scope.scope(["tests/fixtures/contracts/cli_json/brief.json"])["heavy"] is False  # no test module
 
 
 def test_every_module_of_the_storage_package_is_heavy():

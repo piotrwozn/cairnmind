@@ -26,7 +26,8 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     # code=false only for a pull request that changes Markdown no test reads; heavy=true when a pull request
-    # touches the store, the engine, the graph write or the workflows: then server-tests and restore-size run
+    # touches the store, the engine, the graph write, the commands, a test module or the workflows: then
+    # server-tests and restore-size run
     # on it too. Both are true on a push to main and by hand. See scripts/ci_scope.py.
     outputs:
       code: ${{ steps.filter.outputs.code }}
@@ -724,7 +725,8 @@ jobs:
   server-tests:
     # The engine tests against a server this job does not own (#218). `full-tests` waits for it, so it is part
     # of the required check, on main always and on a pull request that touches the store, the engine's errors,
-    # the graph write, deploy/arcadedb or the workflows (`changes.outputs.heavy`, scripts/ci_scope.py): a
+    # the graph write, deploy/arcadedb, the commands, a test module or the workflows
+    # (`changes.outputs.heavy`, scripts/ci_scope.py): a
     # pull request that skips it is one that cannot change what it tests. Also by hand
     # (`gh workflow run ci.yml --ref BRANCH`).
     # It pulls the published database image by the digest pinned in src/cairnmind/config.py (no sign-in, no
