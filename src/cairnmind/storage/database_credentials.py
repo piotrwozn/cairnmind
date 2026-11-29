@@ -230,12 +230,12 @@ def problem(settings) -> str | None:
         refusal = Said(said.ROOT_REFUSED, host=parsed.host)
         if not settings.arcade_password:
             # Everything the command lacks at once (#242): the password and the database too, not root alone.
-            refusal = Said.join("", [refusal, " ", _no_password(parsed.host, origin), _unset(settings, user=False)])
+            refusal = Said.joined("", [refusal, " ", _no_password(parsed.host, origin), _unset(settings, user=False)])
         return refusal
     if not USER_NAME.fullmatch(settings.arcade_user or ""):
         return Said(said.USER_NAME_INVALID)
     if not settings.arcade_password:
-        return Said.join("", [_no_password(parsed.host, origin), _unset(settings)])
+        return Said.joined("", [_no_password(parsed.host, origin), _unset(settings)])
     return None
 
 
@@ -260,7 +260,7 @@ def _unset(settings, *, user: bool = True) -> str:
         missing.append(Said(said.DATABASE_DERIVED, database=settings.arcade_database))
     if not missing:
         return ""
-    return Said(said.NOT_SET_EITHER, missing=Said.join(" and ", missing))
+    return Said(said.NOT_SET_EITHER, missing=Said.joined(" and ", missing))
 
 
 def tls_context(settings) -> ssl.SSLContext:

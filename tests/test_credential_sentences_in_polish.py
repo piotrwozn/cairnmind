@@ -75,7 +75,7 @@ def test_every_sentence_has_a_polish_form_and_no_english_in_it():
         assert CATALOG[english] == polish and polish != english
         in_polish_only(polish)
     # the join of two missing settings is the key Said.join makes
-    assert Said.join(" and ", ["a", "b"]).template == credential_messages.JOIN_AND
+    assert Said.joined(" and ", ["a", "b"]).template == credential_messages.JOIN_AND
 
 
 # --- A password file ----------------------------------------------------------------------------------------------

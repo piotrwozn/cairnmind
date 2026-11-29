@@ -185,7 +185,7 @@ class ArcadeClient:
                         safe_message = (safe_message.rstrip(".") + ". "
                                         + sentence.format(url=self._base_url, data_dir=self.settings.data_dir))
                 text = f"ArcadeDB HTTP {response.status_code}: {safe_message}"
-                raise ArcadeError(Said.join("", [text, advice]) if advice else text,
+                raise ArcadeError(Said.joined("", [text, advice]) if advice else text,
                                   status_code=response.status_code,
                                   exception_name=str(error.get("exception", "")),
                                   exception_args=str(error.get("exceptionArgs", "")))
