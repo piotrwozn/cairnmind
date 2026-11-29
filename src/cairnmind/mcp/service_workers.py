@@ -477,6 +477,11 @@ async def run_fingerprint_start(ctx: ServiceContext) -> None:
             await asyncio.sleep(30)
             continue
         ctx.background_status["embedding_fingerprint"] = result
+        stale = (None, memory_fingerprint.UNCHECKED_TEXT, memory_fingerprint.CHANGED_TEXT)
+        if ctx.background_status.get("model_error") in stale:
+            # The model worker only looks again in its next round; until then the status must not keep an older answer.
+            changed = result["status"] == "changed"
+            ctx.background_status["model_error"] = memory_fingerprint.CHANGED_TEXT if changed else None
         if result["status"] == "changed":
             log.warning("The embedding model answers the fixed check differently: run cairnmind rebuild-vectors")
         return
