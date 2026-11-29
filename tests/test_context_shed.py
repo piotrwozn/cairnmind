@@ -74,6 +74,20 @@ async def test_a_model_that_asks_for_a_tool_after_a_result_was_left_out_ends_wit
     assert len(model.calls) == 4 and model.calls[3]["tools"] is None  # the fourth is the second look, without tools
 
 
+async def test_the_call_after_a_left_out_result_stays_under_the_guard(workspace):  # noqa: F811
+    store, project, settings = workspace
+    retry, _ = shape(store, project)
+    # three searches in one turn, with model text of 6,000 characters beside them: one note, and the text goes
+    turn = {**calls(*[("search", {"query": "zebra stripes quota"})] * 3), "content": "x" * 6000}
+    model = FakeOllama([SEARCHES[0], turn, final(retry[0]["id"], RETRY_QUOTE, "Five attempts.")])
+    result = await KnowledgeAgent(store, settings, model).ask(project["id"], QUESTION)
+    limit = result["diagnostics"]["budget"]["context_limit_chars"]
+    assert len(model.calls) == 3, json.dumps(result["diagnostics"])
+    assert size(model.calls[2]["messages"]) <= limit and result["status"] == "complete"
+    assert sum(m["role"] == "tool" for m in model.calls[2]["messages"]) == 2  # the first search and one note
+    assert result["diagnostics"]["excerpts_shed"]["results"] == 1
+
+
 async def test_a_first_prompt_that_does_not_fit_is_still_a_failed_ask(workspace):  # noqa: F811
     store, project, settings = workspace
     retry, _ = shape(store, project)

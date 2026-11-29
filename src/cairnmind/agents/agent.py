@@ -435,37 +435,44 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                                             evidence, ["The model asked for more sources after the last search "
                                                        "did not fit the context."], started,
                                             code="insufficient_evidence")
-                    messages.append({"role": "assistant", "content": message.get("content", ""), "tool_calls": calls})
+                    assistant = {"role": "assistant", "content": message.get("content", ""), "tool_calls": calls}
+                    messages.append(assistant)
                     for call in calls:
+                        if answer_now:  # the rest of the round is not run and gets no row: one note is enough
+                            break
                         function = call.get("function", {}) if isinstance(call, dict) else {}
                         if not isinstance(function, dict):
                             function = {}
                         name, arguments = function.get("name", ""), function.get("arguments", {})
                         saved = _snapshot(evidence)
-                        result = None
-                        if not answer_now:
-                            try:
-                                if isinstance(arguments, str):
-                                    arguments = json.loads(arguments)
-                                if not isinstance(arguments, dict):
-                                    raise ValueError("Tool arguments must be an object")
-                                result = await self._tool(name, arguments, project_id, evidence, worktree)
-                            except (ValueError, KeyError, TypeError, OSError) as exc:
-                                result = {"error": str(exc)[:250]}
+                        try:
+                            if isinstance(arguments, str):
+                                arguments = json.loads(arguments)
+                            if not isinstance(arguments, dict):
+                                raise ValueError("Tool arguments must be an object")
+                            result = await self._tool(name, arguments, project_id, evidence, worktree)
+                        except (ValueError, KeyError, TypeError, OSError) as exc:
+                            result = {"error": str(exc)[:250]}
                         row = {"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False)}
-                        if not answer_now and (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
-                                               + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                        if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+                                + len(json.dumps(row, ensure_ascii=False))) > context_chars:
                             # #604: the result does not fit. The model never receives it, so what it found cannot be
                             # cited or support an answer, and it answers (or refuses) from what it already holds.
                             _restore(evidence, saved)
                             answer_now = True
-                        if answer_now:
                             shed = diagnostics.setdefault("excerpts_shed", {"results": 0, "hits": 0, "chars": 0})
                             shed["results"] += 1
                             shed["hits"] += len(result["hits"]) if isinstance(result, dict) and isinstance(
                                 result.get("hits"), list) else 0
-                            shed["chars"] += len(row["content"]) if result is not None else 0
+                            shed["chars"] += len(row["content"])
                             row["content"] = LEFT_OUT_BY_BUDGET
+                            # The final call stays under the guard too: the model's own text of this turn goes first.
+                            assistant["content"] = ""
+                            if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+                                    + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                                return self._result("partial", "The analysis reached the context budget; narrow the question.",
+                                                    evidence, ["The budget for read sources was exceeded."], started,
+                                                    code="context_budget")
                         messages.append(row)
                 return self._result("partial", "The analysis reached its step limit; narrow the question.", evidence,
                                     ["The agent's step limit was exceeded."], started, code="step_budget")
