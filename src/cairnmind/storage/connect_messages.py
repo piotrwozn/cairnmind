@@ -30,30 +30,34 @@ SAVED_NOTE = ("Saved arcade_connect_url = {address} in {path}: this data directo
               "for a command started without the variable. To go back to the engine Cairnmind manages, remove "
               "arcade_connect_url from that file and unset the variable.")
 
+CERTIFICATE_REFUSED = ("The certificate of ArcadeDB at {url} could not be verified; name a private certificate "
+                       "authority with arcade_ca_file")
 CONNECT_NOT_AN_ADDRESS = "arcade_connect_url must be an address, such as https://db.example:2490."
 CONNECT_AND_URL_DIFFER = ("CAIRNMIND_ARCADE_URL and arcade_connect_url (CAIRNMIND_ARCADE_CONNECT_URL) name different "
                           "database addresses; set only one of them.")
 
 MESSAGES = {
     ADDRESS_NOT_VALID: "adres, który nie jest poprawny",
-    WHY_SETTING: "ten adres wskazuje arcade_connect_url",
+    WHY_SETTING: "wskazuje go arcade_connect_url",
     WHY_REMOTE: "ten adres nie jest na tym komputerze",
-    WHY_HTTPS: "ten adres jest https, którego silnik zarządzany przez Cairnmind nigdy nie obsługuje",
+    WHY_HTTPS: "ten adres używa https, którego silnik zarządzany przez Cairnmind nigdy nie obsługuje",
     ACTION_INSTALL: "instaluje silnika",
     ACTION_START: "uruchamia silnika",
     ACTION_STOP: "zatrzymuje silnika",
     ACTION_DATABASE: "tworzy ani nie usuwa bazy",
     REFUSAL: ("Ta instalacja tylko się łączy z ArcadeDB pod adresem {address} ({why}); nie {action}. Serwer jest "
               "instalowany, uruchamiany i zatrzymywany tam, gdzie działa (zob. {guide}). `cairnmind engine status` "
-              "pokazuje, czy odpowiada i jaką wersję uruchamia."),
-    MANAGED_ONLY: ("{what} tworzy i usuwa tymczasowe bazy. {refusal} Uruchom je w instalacji z silnikiem na tym "
-                   "komputerze."),
+              "pokazuje, czy odpowiada i w jakiej wersji działa."),
+    MANAGED_ONLY: ("{what} tworzy i usuwa tymczasowe bazy. {refusal} Uruchom to polecenie w instalacji z silnikiem "
+                   "na tym komputerze."),
     UNAVAILABLE: ("ArcadeDB pod adresem {address} jest niedostępna{reason}. Ta instalacja tylko się z nią łączy "
                   "({why}) i nie uruchamia własnego silnika: uruchom serwer tam, gdzie działa, albo sprawdź adres, "
-                  "sieć oraz przekierowanie portu lub tunel pomiędzy nimi."),
+                  "sieć oraz przekierowanie portu lub tunel po drodze."),
     SAVED_NOTE: ("Zapisano arcade_connect_url = {address} w {path}: ten katalog danych od teraz tylko się łączy z "
                  "bazą, także dla polecenia uruchomionego bez tej zmiennej. Aby wrócić do silnika zarządzanego przez "
                  "Cairnmind, usuń arcade_connect_url z tego pliku i usuń tę zmienną ze środowiska."),
+    CERTIFICATE_REFUSED: ("Nie udało się zweryfikować certyfikatu ArcadeDB pod adresem {url}; wskaż prywatny urząd "
+                          "certyfikacji w arcade_ca_file"),
     CONNECT_NOT_AN_ADDRESS: "arcade_connect_url musi być adresem, na przykład https://db.example:2490.",
     CONNECT_AND_URL_DIFFER: ("CAIRNMIND_ARCADE_URL i arcade_connect_url (CAIRNMIND_ARCADE_CONNECT_URL) wskazują różne "
                              "adresy bazy danych; ustaw tylko jedno z nich."),

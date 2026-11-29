@@ -23,6 +23,7 @@ from cairnmind.cli_cmds import io as cli_io
 from cairnmind.config import Settings
 from cairnmind.storage import connect_messages, database_credentials, database_mode, engine
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
+from cairnmind.storage.said import Said
 from cairnmind.storage.store_readonly import StoreNotReady
 from cairnmind.store import Store
 from cairnmind.terminal import setup_profiles, terminal_i18n
@@ -250,6 +251,27 @@ def test_the_hook_says_the_saved_mode_in_the_chosen_language(tmp_path, monkeypat
     spoken = plain_words(capsys.readouterr().err)
     assert (f"Saved arcade_connect_url = {url}" in spoken) == (chosen == "en")
     assert (f"Zapisano arcade_connect_url = {url}" in spoken) == (chosen == "pl")
+
+
+@pytest.mark.parametrize("chosen", ["en", "pl"])
+def test_the_mcp_command_says_the_saved_mode_in_the_chosen_language(tmp_path, monkeypatch, capsys, language, chosen):
+    url = nothing_listens()
+    connect_environment(monkeypatch, url)
+    data = config(tmp_path / "data")
+    monkeypatch.setattr("cairnmind.mcp.mcp_server.run", lambda settings, **kwargs: None)
+    language(chosen)
+    entry(monkeypatch, capsys, "--data-dir", str(data), "mcp")
+    spoken = plain_words(capsys.readouterr().err)
+    assert (f"Saved arcade_connect_url = {url}" in spoken) == (chosen == "en")
+    assert (f"Zapisano arcade_connect_url = {url}" in spoken) == (chosen == "pl")
+
+
+def test_the_certificate_refusal_of_a_connect_only_https_server_is_said_in_both_languages():
+    english, polish = both(Said(connect_messages.CERTIFICATE_REFUSED, url=URL), URL, "arcade_ca_file")
+    assert english == (f"The certificate of ArcadeDB at {URL} could not be verified; "
+                       "name a private certificate authority with arcade_ca_file")
+    assert polish.startswith("Nie udało się zweryfikować certyfikatu")
+    in_polish_only(polish)
 
 
 @pytest.mark.parametrize("chosen", ["en", "pl"])
