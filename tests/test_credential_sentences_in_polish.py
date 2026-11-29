@@ -56,7 +56,7 @@ def language(monkeypatch):
 
 def in_polish_only(polish):
     """No English fragment is left inside a Polish sentence (the words, not the setting names and commands)."""
-    prose = re.sub(r"`[^`]*`|\{\w+\}|\S*/\S*|\b[A-Za-z_]+(?:\.[a-z]+|_[A-Za-z_]+)\b|[A-Z_]{4,}", " ", polish)
+    prose = re.sub(r"`[^`]*`|\{\w+\}|\S*[/\\]\S*|\b[A-Za-z_]+(?:\.[a-z]+|_[A-Za-z_]+)\b|[A-Z_]{4,}", " ", polish)
     assert not set(re.findall(r"[a-z]+", prose.lower())) & ENGLISH_WORDS, polish
 
 
