@@ -175,7 +175,7 @@ async def test_menu_shows_a_description_whole_or_marks_the_cut_at_80_columns(tmp
     app = CommandPaletteApp(SimpleNamespace(settings=settings))
     async with app.run_test(size=(80, 40)) as pilot:
         await pilot.pause()
-        await pilot.pause()
+        await wait_until(pilot, lambda: all(" " + tr(name, language) + " " in screen_text(app) for name, *_ in COMMANDS))
         screen = screen_text(app)
     whole = " ".join(screen.replace("▏", " ").split())  # a wrapped description continues on the next line
     for name, description, *_ in COMMANDS:
@@ -265,7 +265,7 @@ async def test_graph_key_footer_fits_and_hidden_keys_still_work(panel, monkeypat
     CockpitState(settings).update({"language": language})
     help_app = CommandPaletteApp(SimpleNamespace(settings=settings), help_only=True)
     async with help_app.run_test(size=(160, 40)) as pilot:
-        await pilot.pause()
+        await wait_until(pilot, lambda: {"en": "Graph:", "pl": "Graf:"}[language] in " ".join(screen_text(help_app).split()))
         text = " ".join(screen_text(help_app).split())
     assert {"en": "Graph: a switches between all memory and the project; r resets the camera; Backspace goes up.",
             "pl": "Graf: a przełącza między całą pamięcią a projektem; r resetuje kamerę; Backspace przechodzi wyżej.",

@@ -109,7 +109,7 @@ async def test_import_summary_keeps_destination_visible_and_details_never_approv
         await settle(app, pilot)
         modal = ConfirmModal("Import memory", value)
         app.push_screen(modal, results.append)
-        await pilot.pause()
+        await wait_for(pilot, lambda: "/synthetic/target" in screen_text(app), "the text of the dialog")
         assert "/synthetic/target" in screen_text(app)
         modal.query_one("#message-details", Button).focus()
         await pilot.press("enter")
@@ -190,7 +190,7 @@ async def test_keyboard_project_open_then_one_explicit_assistant(tmp_path, monke
         assert app.page == "project"
         await focus_with_keyboard(app, pilot, "assistant-select")
         await pilot.press("enter")
-        await pilot.pause()
+        await wait_for(pilot, lambda: "GitHub Copilot" in screen_text(app), "the assistant list")
         assert "GitHub Copilot" in screen_text(app)
         assert "private-2" not in screen_text(app)
         await pilot.press("down", "enter")
