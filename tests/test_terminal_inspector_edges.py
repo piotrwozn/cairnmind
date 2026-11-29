@@ -5,6 +5,7 @@ import asyncio
 from copy import deepcopy
 
 import pytest
+from conftest import wait_for
 from test_terminal_panels import FakeBroker, FakeWorkspace, settle
 from textual.widgets import Button, DataTable, Input, Select, Static
 
@@ -269,7 +270,8 @@ async def test_inspector_review_conflict_memory_ops_and_journal(tmp_path, monkey
         broker.pending_events.append({"event": "change", "data": {"project_id": "project-a", "entity_type": "record"}})
         app.watch_journal()
         await settle(app, pilot)
-        await pilot.pause(0.3)
+        await wait_for(pilot, lambda: app.preview_scope is None and app.query_one("#memory-save", Button).disabled is True,
+                       "the journal event to reset the preview scope")
         assert app.preview_scope is None
         assert app.query_one("#memory-save", Button).disabled is True
         broker.fail_events = True

@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
+from conftest import wait_for
 from test_terminal_panels import settle
 from test_terminal_ux080 import setup_ui
 from textual.widgets import Button, Checkbox, DataTable, Input, Static
@@ -79,10 +80,7 @@ def text(widget):
 
 
 async def wait(pilot, until):
-    for _ in range(150):
-        await pilot.pause(.02)
-        if until():
-            return
+    await wait_for(pilot, until, "the condition of the wait")
 
 
 async def open_impact(app, pilot, identifier="rec-rule"):

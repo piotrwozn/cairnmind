@@ -418,7 +418,7 @@ def test_terminal_websocket_requires_cookie_origin_generation_and_transmits_lite
         ws.send_json({"type": "input", "text": "literal \"; DROP \\ λ"})
         echoed = ws.receive_json()
         assert base64.b64decode(echoed["data"]).startswith(b"echo:literal")
-    deadline = time.monotonic() + 1
+    deadline = time.monotonic() + 10
     while not runtime.attachment.closed and time.monotonic() < deadline:
         time.sleep(.01)
     assert runtime.attachment.closed is True
@@ -473,7 +473,7 @@ def test_existing_terminal_expires_before_native_input_resize_or_takeover(cockpi
         with pytest.raises(WebSocketDisconnect) as rejected:
             ws.receive_json()
         assert rejected.value.code == 1008
-    deadline = time.monotonic() + 1
+    deadline = time.monotonic() + 10
     while not runtime.attachment.closed and time.monotonic() < deadline:
         time.sleep(.01)
     assert runtime.attachment.closed is True

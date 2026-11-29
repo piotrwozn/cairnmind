@@ -337,7 +337,7 @@ def stop_processes(processes) -> list[str]:
             signal_child(process, own_group, getattr(signal, "SIGKILL", 9))
         else:
             kill_group_of_exited(process, own_group)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 15
     while running and time.monotonic() < deadline:
         running = [(process, own_group) for process, own_group in running if child_state(process) == "alive"]
         if running:

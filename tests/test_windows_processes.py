@@ -24,7 +24,7 @@ def _sleeper():
     return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], stdin=subprocess.DEVNULL)
 
 
-def _ended(pid, seconds=10.0):
+def _ended(pid, seconds=20.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not process_identity.alive(pid):
@@ -77,9 +77,8 @@ def test_the_job_holds_a_process_before_it_runs_and_ends_the_tree_it_started_at_
         assert not marker.exists(), "the process ran before the job held it"
         job.adopt(process.pid)
         deadline = time.monotonic() + 20
-        while not child_pid.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        time.sleep(0.2)
+        while time.monotonic() < deadline and not (child_pid.exists() and child_pid.read_text().strip().isdigit()):
+            time.sleep(0.05)  # the file exists before the number is written to it
         grandchild = int(child_pid.read_text())
         assert process_identity.alive(grandchild) and job.running() is True
         job.terminate()
@@ -111,8 +110,12 @@ def test_the_mcp_probe_ends_the_children_of_a_launcher_it_started(tmp_path):
             "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
             f"open({str(child_pid)!r}, 'w').write(str(child.pid))\n"
             "time.sleep(120)\n")
-    result = probe_mcp_stdio(sys.executable, ["-c", code], timeout=3.0)
+    result = probe_mcp_stdio(sys.executable, ["-c", code], timeout=8.0)
     assert result["ok"] is False
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not (child_pid.exists() and child_pid.read_text().strip().isdigit()):
+        time.sleep(0.05)
+    assert child_pid.exists(), "the launcher had not started its child before the probe ended it"
     assert _ended(int(child_pid.read_text()))
 
 

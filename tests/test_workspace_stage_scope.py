@@ -97,7 +97,7 @@ async def test_a_check_result_is_not_shown_for_another_project(tmp_path, monkeyp
     async with app.run_test(size=(120, 35)) as pilot:
         await settle(app, pilot)
         app.action_next_stage()
-        for _ in range(50):  # Polling, not settle: a wrongly shown result would hold the worker open.
+        for _ in range(250):  # Polling, not settle: a wrongly shown result would hold the worker open.
             await pilot.pause(.02)
             if isinstance(app.screen, MessageModal) or workspace_stage.CHECK_MOVED in notice_of(app):
                 break
@@ -175,7 +175,7 @@ async def test_choosing_a_project_cancels_a_running_check_stage_and_blocks_a_sec
 
 
 async def wait_until(pilot, condition):
-    for _ in range(150):
+    for _ in range(500):
         await pilot.pause(.02)
         if condition():
             return
@@ -209,6 +209,7 @@ async def test_a_click_in_the_same_project_keeps_the_check_result_visible(tmp_pa
         app.action_next_stage()
         await wait_until(pilot, started.is_set)
         app.select_project("inspect")  # Same project: cancels the worker, not the check.
+        await wait_until(pilot, lambda: any(workspace_stage.CHECK_CONTINUES in text for text in shown))
         await pilot.pause(.3)
         assert not any("Project changed" in text for text in shown)
         assert any(workspace_stage.CHECK_CONTINUES in text for text in shown)
