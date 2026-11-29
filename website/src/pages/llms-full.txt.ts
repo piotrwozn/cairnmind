@@ -62,7 +62,7 @@ cairnmind doctor --check-mcp
 ## 1.0 Stable Contract Summary
 
 - Locked in 1.0: documented CLI commands, exit codes (0/1/2/3), \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), 8 MCP tools (\`ask\`, \`remember\`, \`checkpoint\`, \`save_plan\`, \`next_task\`, \`resume_context\`, \`ack_resume\`, \`check_status\`, ${REPO_META.mcpContractFixtures} frozen captures), resume packet v2, lossless ArcadeDB store upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), out-of-process transcript converters (\`importers.json\` v1), \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants.
-- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`), NLI/VCR verification cascade (\`cairnmind[nli]\`), and local web Engineer Cockpit (\`cairnmind ui\`).
+- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`) and local web Engineer Cockpit (\`cairnmind ui\`).
 
 ## Explicit Non-Guarantees
 

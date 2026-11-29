@@ -21,6 +21,7 @@ CAIRNMIND_TEST_SCHEMA_TEMPLATE=0 builds every database from nothing instead.
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import os
 import re
@@ -58,7 +59,7 @@ pytest_plugins = ("run_guard",)
 
 # Verified on 2026-11-09: each passes in full with no ArcadeDB engine available.
 NO_ARCADE_MODULES = frozenset({
-    "test_agent_journal", "test_agent_tools", "test_answer_contract", "test_api_broker",
+    "test_agent_journal", "test_environment_empty", "test_copilot_sdk_missing", "test_cockpit_stop_workspace_note", "test_release_fixture_builder", "test_agent_tools", "test_answer_contract", "test_api_broker",
     "test_api_credentials", "test_api_panels", "test_api_profiles", "test_api_providers",
     "test_api_runtime", "test_api_worker", "test_arcade_transport", "test_client_auth", "test_repository_evaluation",
     "test_client_runtime", "test_json_wait", "test_pty_drain", "test_cockpit_cli", "test_cockpit_server", "test_cockpit_state",
@@ -72,7 +73,7 @@ NO_ARCADE_MODULES = frozenset({
     "test_terminal_ux080", "test_topology", "test_usage", "test_workspace","test_workspace_cli", "test_workspace_locale",
     "test_workspace_state", "test_workspace_ux080", "test_workspace_focus_column", "test_shards",
     "test_run_guard", "test_process_identity", "test_machine_identity", "test_socket_base", "test_python_pin",
-    "test_ci_macos_job", "test_notice_outcome_stays",
+    "test_ci_macos_job", "test_ci_scope", "test_notice_outcome_stays",
     "test_system_links", "test_legacy_groups_workspace",
     "test_install_macos",
     "test_first_start_round2", "test_first_start_round3", "test_engine_docker", "test_tmux_optional", "test_external_mcp_start",
@@ -88,7 +89,7 @@ NO_ARCADE_MODULES = frozenset({
     "test_setup_mark", "test_setup_change", "test_terminal_setup_change", "test_project_forget_workspace",
     "test_server_mode", "test_restore_messages", "test_command_start",
     "test_model_client_kept", "test_no_process_wide_time_patch",
-    "test_phase1_cli_demo", "test_phase2_snapshot_privacy", "test_phase3a_cache_vcr", "test_phase3b_nli_cascade",
+    "test_phase1_cli_demo", "test_phase2_snapshot_privacy", "test_phase3a_cache_vcr",
     "test_phase4b_sqlite_try", "test_phase5_scale_telemetry",
     "test_file_locks", "test_private_files", "test_process_control", "test_windows_guards",
     "test_ci_windows_job", "test_install_windows", "test_person_pipe", "test_terminal_standalone",
@@ -107,6 +108,8 @@ NO_ARCADE_MODULES = frozenset({
     "test_pulse", "test_mcp_presets", "test_doctor_preflight",
     "test_ui_packaging", "test_storage_dal_guard", "test_import_graph",
     "test_sqlite_vec_ann",
+    "test_sqlite_backup_during_writes", "test_sqlite_schema_upgrade",
+    "test_sqlite_newer_schema", "test_ui_mock_person_acts",
 })
 
 TMUX_MODULES = frozenset({
@@ -120,6 +123,7 @@ EXCLUSIVE_MODULES = frozenset({"test_terminal_latency080"})
 
 # The directory, under the run's temporary root, of the engine that parallel workers share.
 SHARED_ENGINE = "arcade-engine-shared"
+SLOW_REQUESTS = "slow-requests.jsonl"  # in the run's root: what stall_watch.note_slow appends and the summary prints (#558)
 
 # Server mode (#218): with CAIRNMIND_TEST_ARCADE_SERVER_URL (http://127.0.0.1:PORT of a running ArcadeDB) and
 # CAIRNMIND_TEST_ARCADE_SERVER_PASSWORD_FILE (a private file with its root password), the engine tests install, start
@@ -157,6 +161,8 @@ LEFT_OUT_ON_A_SERVER = {
     "test_graph_size":
         "starts an engine of its own with the default heap, which a run against a server does not own",
     "test_release_contracts::test_upgrade_from_published_release_preserves_every_row_and_records_backup":
+        "loads a raw release database of its own name, which a connect-only installation never creates",
+    "test_release_to_sqlite":
         "loads a raw release database of its own name, which a connect-only installation never creates",
     "test_release_contracts::test_frozen_cli_json_and_mcp_tool_examples_match_contract":
         "checks the frozen status and doctor shapes of a managed installation, which a connect-only one reports as connect mode",
@@ -273,6 +279,12 @@ def make_private_again(path: Path, *, directory: bool = False) -> None:
     private_files.make_private(path, directory=directory)
 
 
+def absolute(posix_path: str) -> str:
+    """A POSIX absolute path as an absolute path of this platform: itself, or the same path on drive C: on Windows,
+    where a path with one leading slash is relative to the current drive and no server command may be one (#524)."""
+    return "C:" + posix_path.replace("/", "\\") if sys.platform == "win32" else posix_path
+
+
 def make_symlink_or_skip(link: Path, target: Path, *, target_is_directory: bool = False) -> None:
     """Create a symlink, falling back to an NTFS junction for directories or skipping on WinError 1314."""
     try:
@@ -385,12 +397,54 @@ def workspace_person(monkeypatch):
     return {person_proof.KEY_HEADER: TEST_KEY, person_proof.SOCKET_HEADER: TEST_SOCKET}
 
 
-def own_time(monkeypatch, module, **replaced):
-    """Replace ``module``'s own ``time`` name by a copy of the clock with ``replaced`` functions changed (#417).
+class _SharedModuleView:
+    """A shared module as one module of ours sees it: ``replaced`` are the stand-ins, every other name is the real one's."""
 
-    ``monkeypatch.setattr(module.time, "sleep", ...)`` would change the one ``time`` module the whole process shares."""
-    clock = {name: getattr(time, name) for name in dir(time) if not name.startswith("_")}
-    monkeypatch.setattr(module, "time", types.SimpleNamespace(**{**clock, **replaced}))
+    def __init__(self, real, replaced):
+        object.__setattr__(self, "_real", real)
+        object.__setattr__(self, "_replaced", replaced)
+
+    def __getattr__(self, name):
+        replaced = object.__getattribute__(self, "_replaced")
+        if name in replaced:
+            return replaced[name]
+        return getattr(object.__getattribute__(self, "_real"), name)
+
+
+def own_module(monkeypatch, module, shared, /, **replaced):
+    """Replace ``module``'s own name for the shared module ``shared`` by a view with ``replaced`` changed (#417, #429).
+
+    ``monkeypatch.setattr(module.subprocess, "run", ...)`` would change the one ``subprocess`` module the whole process
+    shares: the engine's helper thread, a background worker and every other module get the stand-in too. This changes
+    only what ``module`` reaches through its own name (``module`` may be a dotted name). A name that is not a keyword
+    (``os.name``) is fine: ``module`` and ``shared`` are positional only."""
+    if isinstance(module, str):
+        module = importlib.import_module(module)
+    head, *rest = shared.split(".")  # "urllib.request": the submodule is replaced inside the view of its parent
+    chain = [getattr(module, head)]
+    for name in rest:
+        chain.append(getattr(chain[-1], name))
+    view = _SharedModuleView(chain[-1], replaced)
+    for parent, name in zip(reversed(chain[:-1]), reversed(rest), strict=True):
+        view = _SharedModuleView(parent, {name: view})
+    monkeypatch.setattr(module, head, view)
+
+
+def own_package(monkeypatch, package, shared, /, **replaced):
+    """``own_module`` for every loaded module of ``package`` that has the name ``shared``.
+
+    For a test that says nothing in the product starts or reads something (a stand-in that must never be reached), where
+    the module that would is not named by the test: the whole product sees it, the standard library and other packages
+    do not (#429)."""
+    for name, module in list(sys.modules.items()):
+        if ((name == package or name.startswith(package + "."))
+                and isinstance(getattr(module, shared, None), (types.ModuleType, _SharedModuleView))):
+            own_module(monkeypatch, module, shared, **replaced)
+
+
+def own_time(monkeypatch, module, **replaced):
+    """``own_module`` for ``time`` (#417)."""
+    own_module(monkeypatch, module, "time", **replaced)
 
 
 def counted_waits(monkeypatch, module):
@@ -440,15 +494,13 @@ def confirmed_before_rule(store, record_id):
 
     Writes the rows directly, as an old store holds them: status confirmed and no confirmation mark.
     """
-    from cairnmind.storage.sql import clean_row, update_document
+    from cairnmind.storage.sql import clean_row
     with store.transaction() as tx:
-        row = clean_row(tx.query("SELECT FROM records WHERE id=:id", {"id": record_id})[0])
+        row = clean_row(tx.find("records", {"id": record_id})[0])
         row["status"] = "confirmed"
         row["metadata"] = {key: value for key, value in row["metadata"].items() if key != "confirmation"}
-        update_document(tx, "records", {"status": "confirmed", "metadata": row["metadata"]},
-                        "id=:id", {"id": record_id})
-        update_document(tx, "record_revisions", {"snapshot": row}, "id=:id",
-                        {"id": f"{record_id}:{row['version']}"})
+        tx.update_where("records", set_fields={"status": "confirmed", "metadata": row["metadata"]}, where={"id": record_id})
+        tx.update_where("record_revisions", set_fields={"snapshot": row}, where={"id": f"{record_id}:{row['version']}"})
     return row
 
 
@@ -543,6 +595,16 @@ def is_xdist_worker(config) -> bool:
 
 def is_xdist_controller(config) -> bool:
     return not is_xdist_worker(config) and getattr(config.option, "numprocesses", None) not in (None, 0)
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    """Name every request of the test engine that took longer than 10 s, so a stall names itself next time (#558)."""
+    factory = None if is_xdist_worker(config) else getattr(config, "_tmp_path_factory", None)
+    lines = stall_watch.slow_summary(factory.getbasetemp() / SLOW_REQUESTS) if factory else []
+    if lines:
+        terminalreporter.section(f"requests of the test engine that took more than {stall_watch.SLOW_AFTER:.0f} s")
+        for line in lines:
+            terminalreporter.write_line(line)
 
 
 @contextlib.contextmanager
@@ -810,7 +872,10 @@ def no_mcp_server_outlives_its_test(request):
         left = mcp_fixture_processes()
     for pid in left:
         if sys.platform == "win32":
-            process_control.terminate_pid(pid, force=True)
+            # Still the fixture server when the process is held: the number may be another process by now (#487).
+            with contextlib.suppress(ProcessLookupError):
+                process_control.terminate_pid(pid, force=True, verify=lambda pid=pid: any(
+                    MCP_FIXTURE in argument for argument in process_identity.command_line(pid) or []))
         else:
             for kill in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
                 with contextlib.suppress(OSError):
@@ -927,7 +992,7 @@ def created_as_root(original, prefix: str, template):
     return ensure_database
 
 
-def explained_when_unavailable(settings: Settings, original):
+def explained_when_unavailable(settings: Settings, original, slow_log: Path | None = None):
     """A request the test engine does not answer says, in the failing test's captured stderr, what it waited for (#221).
 
     One CREATE PROPERTY once got no answer in 30 s and nothing in the report showed whether the engine was busy,
@@ -935,7 +1000,7 @@ def explained_when_unavailable(settings: Settings, original):
     connection is instant and says nothing here); the error itself is raised unchanged. A request still pending
     after 20 s is recorded by stall_watch while it waits, which includes the thread dump.
     """
-    original = stall_watch.watch(settings, original)
+    original = stall_watch.watch(settings, original, slow_log=slow_log)
 
     def request(client, method, path, **kwargs):
         started = time.monotonic()
@@ -1013,7 +1078,9 @@ def arcade_test_engine(tmp_path_factory, request):
                    "CAIRNMIND_ARCADE_DB_PREFIX": prefix}
         os.environ.update(changes)
     original_ensure, original_request = ArcadeClient.ensure_database, ArcadeClient._request
-    ArcadeClient._request = explained_when_unavailable(settings, original_request)
+    # The run's root, which the controller's summary reads: a worker's own base directory is one level below it (#558).
+    run_dir = tmp_path_factory.getbasetemp().parent if worker else tmp_path_factory.getbasetemp()
+    ArcadeClient._request = explained_when_unavailable(settings, original_request, run_dir / SLOW_REQUESTS)
     template = None
     try:
         # Built inside the try: a schema that fails to initialise must still stop the engine and restore the environment.

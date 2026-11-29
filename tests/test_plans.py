@@ -62,8 +62,8 @@ def test_atomic_plan_remaps_keys_preserves_input_order_and_native_graph(manager,
     source = store.get_source(result["plan"]["source_ids"][0])
     assert json.loads(source["content"])["steps"] == definitions()
     assert source["kind"] == "plan" and all(source["id"] in task["source_ids"] for task in result["tasks"])
-    assert len(store.query("SELECT id FROM edges WHERE kind='has_step'")) == 2
-    edge = store.query("SELECT from_id,to_id FROM edges WHERE kind='depends_on'")[0]
+    assert store.count("edges", {"kind": "has_step"}) == 2
+    edge = store.find("edges", {"kind": "depends_on"}, columns=["from_id", "to_id"])[0]
     assert edge["from_id"] == f"record:{tasks['ship']['id']}"
     assert edge["to_id"] == f"record:{tasks['design']['id']}"
     assert manager.next_task(project["id"])["task"]["id"] == tasks["design"]["id"]
@@ -74,8 +74,8 @@ def test_idempotency_replays_original_even_after_progress_and_rejects_changed_pa
     progress(store, project, original, "design", "in_progress")
     replay = save(manager, project)
     assert replay == {**original, "replayed": True}
-    assert len(store.query("SELECT id FROM plans")) == 1
-    assert len(store.query("SELECT id FROM sources")) == 1
+    assert store.count("plans") == 1
+    assert store.count("sources") == 1
     with pytest.raises(ValueError, match="different payload"):
         manager.save(project["id"], {"title": "Changed"}, definitions(), "initial")
 
@@ -94,7 +94,7 @@ def test_invalid_final_plan_leaves_no_partial_state(manager, store, project, ste
     with pytest.raises(ValueError, match=error):
         manager.save(project["id"], {"title": "Bad"}, steps, "bad")
     for collection in ("plans", "records", "sources", "plan_revisions", "plan_requests", "nodes", "edges"):
-        assert not store.query(f"SELECT id FROM {collection}")
+        assert not store.count(collection)
 
 
 def test_mid_batch_error_rolls_back_sources_records_graph_and_activation(manager, store, project, monkeypatch):
@@ -112,7 +112,7 @@ def test_mid_batch_error_rolls_back_sources_records_graph_and_activation(manager
     with pytest.raises(RuntimeError):
         save(manager, project, activate=True)
     for collection in ("plans", "records", "sources", "record_revisions", "plan_revisions", "plan_requests", "worktree_states", "nodes", "edges"):
-        assert not store.query(f"SELECT id FROM {collection}")
+        assert not store.count(collection)
 
 
 def test_valid_dependency_reversal_and_key_swap_are_validated_as_final_state(manager, store, project):
@@ -130,7 +130,7 @@ def test_valid_dependency_reversal_and_key_swap_are_validated_as_final_state(man
                          expected_version=2, task_versions=versions(second))
     assert by_key(third)["design"]["id"] == old["ship"]["id"]
     assert len(store.record_history(old["ship"]["id"])) == 3
-    assert [row["version"] for row in store.query("SELECT version FROM plan_revisions ORDER BY version")] == [1, 2, 3]
+    assert [row["version"] for row in store.find("plan_revisions", columns=["version"], order_by=("version",))] == [1, 2, 3]
 
 
 def test_progress_plan_cas_is_atomic_and_definition_updates_preserve_done(manager, store, project):
@@ -150,7 +150,7 @@ def test_progress_plan_cas_is_atomic_and_definition_updates_preserve_done(manage
                            expected_version=2, task_versions=versions(current))
     assert by_key(updated)["design"]["metadata"]["state"] == "done"
     assert by_key(updated)["design"]["metadata"]["plan_context_hash"] != done["metadata"]["plan_context_hash"]
-    history = store.query("SELECT snapshot FROM plan_revisions WHERE plan_id=:id ORDER BY version", {"id": first["plan"]["id"]})
+    history = store.find("plan_revisions", {"plan_id": first["plan"]["id"]}, columns=["snapshot"], order_by=("version",))
     assert history[1]["snapshot"]["tasks"][1]["metadata"]["state"] == "done"
 
 
@@ -167,8 +167,8 @@ def test_concurrent_clients_cannot_overwrite_plan_or_other_task_progress(manager
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(update, ["codex", "claude"]))
     assert results.count(2) == 1 and results.count("conflict") == 1
-    assert len(store.query("SELECT id FROM plan_revisions")) == 2
-    assert len(store.query("SELECT id FROM plan_requests")) == 2
+    assert store.count("plan_revisions") == 2
+    assert store.count("plan_requests") == 2
     current = manager.get(project["id"], first["plan"]["id"])
     stale = versions(first)
     with pytest.raises(ValueError, match="Task version conflict"):
@@ -187,7 +187,7 @@ def test_removed_step_is_archived_with_history_and_stale_plan_cannot_erase_progr
     history = store.record_history(removed["id"])
     assert len(history) == 2 and history[-1]["status"] == "superseded"
     assert history[-1]["metadata"]["plan_archived"] is True
-    assert not store.query("SELECT id FROM edges WHERE kind='has_step' AND to_id=:id", {"id": f"record:{removed['id']}"})
+    assert not store.count("edges", {"kind": "has_step", "to_id": f"record:{removed['id']}"})
     with pytest.raises(ValueError, match="Plan version conflict"):
         manager.save(project["id"], {"id": first["plan"]["id"]}, [], "stale",
                      expected_version=1, task_versions=versions(first))
@@ -243,7 +243,7 @@ def test_legacy_groups_are_not_reinterpreted_until_explicit_adoption(manager, st
     assert adopted["metadata"]["plan_id"] == "old-group"
     assert "worktree" not in adopted["metadata"]
     assert adopted["metadata"]["plan_ref"] == result["plan"]["id"]
-    assert not store.query("SELECT id FROM check_runs")
+    assert not store.count("check_runs")
     assert manager.adopt_legacy(project["id"], "old-group", idempotency_key="adopt", activate=True) == {**result, "replayed": True}
 
 

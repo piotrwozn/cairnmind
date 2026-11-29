@@ -25,26 +25,20 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-24.04
+    # code=false only for a pull request that changes Markdown no test reads; heavy=true when a pull request
+    # touches the store, the engine, the graph write or the workflows: then server-tests and restore-size run
+    # on it too. Both are true on a push to main and by hand. See scripts/ci_scope.py.
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      heavy: ${{ steps.filter.outputs.heavy }}
     steps:
       - uses: actions/checkout@v7
-        if: ${{ github.event_name == 'pull_request' }}
         with:
           fetch-depth: 0
       - id: filter
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          changed=$(git diff --name-only "FETCH_HEAD...HEAD")
-          if [ -z "$changed" ] || printf '%s\n' "$changed" | grep -qvE '^(docs/|.*\.md$)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+        run: python3 scripts/ci_scope.py "$BASE_REF"
 
   lint:
     runs-on: ubuntu-24.04
@@ -55,7 +49,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - run: uv sync --locked --extra dev
-      - run: uv run ruff check src tests hatch_build.py
+      - run: uv run ruff check src tests scripts hatch_build.py
       - run: uv run pyright
       - run: uv run pyright -p pyrightconfig.standard.json
 
@@ -123,7 +117,7 @@ jobs:
       - name: Fast tier
         run: |
           if [ "${{ needs.changes.outputs.code }}" = "false" ]; then
-            uv run pytest tests/test_doc_links.py tests/test_deployment.py -q
+            uv run pytest tests/test_doc_links.py tests/test_deployment.py tests/test_contract_pr_check.py tests/test_ci_scope.py -q
           else
             uv run pytest -n 4 -m "not arcade and not tmux" -q
           fi
@@ -171,14 +165,131 @@ jobs:
             tests/test_store_growth.py \
             tests/test_quick_finding.py \
             tests/test_acts_after_project_switch.py \
-            tests/test_reload_after_saved_act.py
+            tests/test_reload_after_saved_act.py \
+            tests/test_heal_package_source.py \
+            tests/test_restore_staged.py::test_a_store_with_the_mark_is_refused_by_every_opening_but_a_restore \
+            tests/test_evidence.py \
+            tests/test_evidence_state_truth.py \
+            tests/test_symbol_evidence_and_decisions.py \
+            tests/test_citation_match.py \
+            tests/test_quote_healing.py \
+            tests/test_quote_healing_integration.py \
+            tests/test_ingest.py \
+            tests/test_ingest_and_service_routes_edges.py \
+            tests/test_scip_ingest.py \
+            tests/test_mcp_sources.py \
+            tests/test_replaced_chunks.py \
+            tests/test_snapshot_graph_rows.py \
+            tests/test_measure_snapshot.py \
+            tests/test_phase2_snapshot_privacy.py \
+            tests/test_memory_bindings.py \
+            tests/test_portable_memory.py \
+            tests/test_incremental_index.py \
+            tests/test_index_batching.py \
+            tests/test_transcript_compatibility.py \
+            tests/test_claude_transcript_compatibility.py \
+            tests/test_verification.py \
+            tests/test_ask_freshness.py \
+            tests/test_importers.py \
+            tests/test_ack_under_extraction.py \
+            tests/test_act_worktree.py \
+            tests/test_adopt_old_groups.py \
+            tests/test_agent_memory.py \
+            tests/test_answer_log.py \
+            tests/test_api_agent.py \
+            tests/test_api_memory_integration.py \
+            tests/test_api_storage_scope.py \
+            tests/test_backup_without_vectors.py \
+            tests/test_capture_recovery.py \
+            tests/test_case_insensitive_guards.py \
+            tests/test_cli.py \
+            tests/test_confirmed_before_rule_marks.py \
+            tests/test_confirmed_by_person.py \
+            tests/test_confirmed_elsewhere.py \
+            tests/test_confirmed_stays.py \
+            tests/test_conflicts.py \
+            tests/test_definitions.py \
+            tests/test_deterministic_mode.py \
+            tests/test_diagnostic_cli.py \
+            tests/test_embedding_fingerprint.py \
+            tests/test_evaluation.py \
+            tests/test_external_mcp.py \
+            tests/test_external_session.py \
+            tests/test_external_session_review.py \
+            tests/test_external_session_writes.py \
+            tests/test_extraction_grounding.py \
+            tests/test_extraction_safety.py \
+            tests/test_extraction_stats.py \
+            tests/test_idle_requests.py \
+            tests/test_impact.py \
+            tests/test_impact_and_release_need_the_key.py \
+            tests/test_impact_verdicts.py \
+            tests/test_impact_workspace.py \
+            tests/test_inspector.py \
+            tests/test_integrations.py \
+            tests/test_job_diagnostics.py \
+            tests/test_journal.py \
+            tests/test_knowledge.py \
+            tests/test_memory_adversarial.py \
+            tests/test_memory_stabilization.py \
+            tests/test_packet_record_origin.py \
+            tests/test_person_routes.py \
+            tests/test_plan_contract.py \
+            tests/test_plans.py \
+            tests/test_project_folders.py \
+            tests/test_project_forget.py \
+            tests/test_project_in_data_dir.py \
+            tests/test_project_remove.py \
+            tests/test_project_resolution.py \
+            tests/test_published_import_person.py \
+            tests/test_published_memory.py \
+            tests/test_published_memory_main.py \
+            tests/test_published_memory_projects.py \
+            tests/test_published_memory_release.py \
+            tests/test_published_memory_seams.py \
+            tests/test_published_supersession_order.py \
+            tests/test_readme_first_ask.py \
+            tests/test_record_kind_acceptance.py \
+            tests/test_record_replace.py \
+            tests/test_recorder_session.py \
+            tests/test_reextract.py \
+            tests/test_remote_classes.py \
+            tests/test_restore_claims.py \
+            tests/test_resume_mcp_protocol.py \
+            tests/test_resume_transaction_expiry.py \
+            tests/test_scope_drift.py \
+            tests/test_second_look.py \
+            tests/test_secret_mask.py \
+            tests/test_service.py \
+            tests/test_session_lifecycle.py \
+            tests/test_sessions.py \
+            tests/test_shared_names.py \
+            tests/test_short_resume.py \
+            tests/test_stage_agents.py \
+            tests/test_stage_router.py \
+            tests/test_stale_proposed.py \
+            tests/test_store.py \
+            tests/test_store_prune.py \
+            tests/test_trial011_store.py \
+            tests/test_trial011_workspace_retrial.py \
+            tests/test_usage_cli.py \
+            tests/test_verdict_kept.py \
+            tests/test_windows_paths.py \
+            tests/test_workspace_background_inference.py \
+            tests/test_workspace_stage.py \
+            tests/test_subject.py \
+            tests/test_mcp_round2.py \
+            tests/test_mcp_review_agent.py \
+            tests/test_impact_verdicts_storage.py \
+            tests/test_runtime_names.py \
+            tests/test_cli_messages.py
       - name: SQLite optional cairnmind[vec] (sqlite-vec vec0 ANN)
         env:
           CAIRNMIND_STORAGE_BACKEND: sqlite
         run: |
           uv sync --locked --extra dev --extra vec
           uv run python -c "import sqlite_vec; print('sqlite_vec installed:', sqlite_vec.__file__)"
-          uv run pytest tests/test_sqlite_vec_ann.py -q
+          uv run pytest tests/test_sqlite_vec_ann.py tests/test_sqlite_backup_during_writes.py tests/test_sqlite_schema_upgrade.py -q
           uv run pytest tests/test_storage_contract.py -k "sqlite or temp_table" -q
 
   eval-replay:
@@ -255,7 +366,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
       - run: uv sync --locked --extra dev
-      - run: uv run ruff check src tests hatch_build.py
+      - run: uv run ruff check src tests scripts hatch_build.py
       - run: uv run pyright
       - run: uv run pyright -p pyrightconfig.standard.json
       - name: Fast tier
@@ -263,6 +374,7 @@ jobs:
         timeout-minutes: 25
         env:
           COVERAGE_FILE: .coverage.windows-fast
+          CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl
         run: |
           $ErrorActionPreference = "Continue"
           uv run pytest -n 4 -m "not arcade and not tmux" -q -ra --cov --cov-report= --junitxml=windows-junit.xml 2>&1 | Tee-Object -FilePath windows-pytest.txt
@@ -275,6 +387,14 @@ jobs:
             windows-junit.xml
             windows-pytest.txt
           if-no-files-found: warn
+          retention-days: 7
+      # Every forced termination of the run (what ended, started when, with which command), for a lost worker (#487).
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-fast-tests-kill-log
+          path: ${{ runner.temp }}/kill-log.jsonl
+          if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -329,6 +449,9 @@ jobs:
       - name: ArcadeDB tier
         shell: pwsh
         timeout-minutes: 35
+        env:
+          CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
         run: |
           $ErrorActionPreference = "Continue"
           uv run pytest -n 4 -m "arcade and not tmux" -q -ra --shard ${{ matrix.shard }}/6 --junitxml=windows-arcade-junit.xml 2>&1 | Tee-Object -FilePath windows-arcade-pytest.txt
@@ -341,6 +464,20 @@ jobs:
             windows-arcade-junit.xml
             windows-arcade-pytest.txt
           if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-arcade-tests-kill-log-${{ matrix.shard }}
+          path: ${{ runner.temp }}/kill-log.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-arcade-tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
           retention-days: 7
 
   tests:
@@ -389,26 +526,62 @@ jobs:
       # all sharing one ArcadeDB engine (see tests/conftest.py). No coverage here: this decides the
       # required check, and a hiccup of coverage's tracer must never decide a merge.
       - run: uv run pytest -n 4 -q --shard ${{ matrix.shard }}/6
+        env:
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
+      # What the test engine looked like after a read timeout: its threads, its sockets, the request without values (#558).
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
+          retention-days: 7
 
   full-tests:
-    # The required check. It passes only when every part of `tests` passed (or `tests` was skipped
-    # solely because `changes` confirmed a docs-only PR); it always runs, because a skipped required
-    # check would count as passed.
-    needs: tests
+    # The required check, and the one gate of a pull request: it passes only when `tests`, `sqlite-tests`,
+    # `windows-fast-tests`, `windows-arcade-tests`, `coverage` (with its floors), `eval-replay`, `ui-tests-and-wheel` and, where they run,
+    # `server-tests` and `restore-size` all passed. A job may be skipped only for the reason that skips it:
+    # `changes` confirmed a pull request of Markdown that no test reads (all but `eval-replay`), or one that touches
+    # neither the store, the engine, the graph write nor the workflows (the last two). It always runs, because a
+    # skipped required check would count as passed. The other required checks are `lint`, `fast-tests` and the
+    # macOS fast tier.
+    needs: [changes, tests, sqlite-tests, windows-fast-tests, windows-arcade-tests, coverage, eval-replay, ui-tests-and-wheel, server-tests, restore-size]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Every part of the suite passed
+      - name: Every job that guards a merge passed
         env:
-          RESULT: ${{ needs.tests.result }}
           EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
+          WHEN_CODE: >-
+            tests=${{ needs.tests.result }} sqlite-tests=${{ needs.sqlite-tests.result }}
+            windows-fast-tests=${{ needs.windows-fast-tests.result }}
+            windows-arcade-tests=${{ needs.windows-arcade-tests.result }} coverage=${{ needs.coverage.result }}
+            eval-replay=${{ needs.eval-replay.result }} ui-tests-and-wheel=${{ needs.ui-tests-and-wheel.result }}
+          WHEN_HEAVY: >-
+            server-tests=${{ needs.server-tests.result }} restore-size=${{ needs.restore-size.result }}
         run: |
-          echo "tests: $RESULT (event: $EVENT)"
-          test "$RESULT" = success || (test "$EVENT" = pull_request && test "$RESULT" = skipped)
+          echo "event: $EVENT, changes: $CHANGES (code=$CODE heavy=$HEAVY)"
+          echo "$WHEN_CODE $WHEN_HEAVY"
+          test "$CHANGES" = success || { echo "changes did not succeed"; exit 1; }
+          failed=0
+          for pair in $WHEN_CODE; do
+            test "${pair#*=}" = success && continue
+            test "$EVENT" = pull_request && test "$CODE" = false && test "${pair#*=}" = skipped && continue
+            echo "not passed: $pair"; failed=1
+          done
+          for pair in $WHEN_HEAVY; do
+            test "${pair#*=}" = success && continue
+            test "$EVENT" = pull_request && test "$HEAVY" = false && test "${pair#*=}" = skipped && continue
+            echo "not passed: $pair"; failed=1
+          done
+          exit $failed
 
   coverage-tests:
     # The same six parts with coverage, beside `tests`. Each part keeps its coverage data as an
-    # artifact; `coverage` below combines them. Not required.
+    # artifact; `coverage` below combines them. Not required by name: `full-tests` waits for `coverage`.
     name: coverage tests (${{ matrix.shard }} of 6)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
@@ -452,6 +625,14 @@ jobs:
       - run: uv run pytest -n 4 -q --cov --cov-report= --shard ${{ matrix.shard }}/6
         env:
           COVERAGE_FILE: .coverage.part${{ matrix.shard }}
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: coverage-tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -464,9 +645,10 @@ jobs:
   coverage:
     # Coverage of the whole suite, combined from the six Linux parts plus the Windows and macOS fast tiers
     # (so platform-specific code such as Win32 DACLs/pipes/Job Objects is measured where it actually runs).
-    # Not a required check: it may go red without blocking anything. Reported in the log and the job summary;
+    # Not a check of its own, but `full-tests` waits for it. Reported in the log and the job summary;
     # on a push to main its `badge` output goes to coverage-badge, which publishes it to the public `badges`
-    # branch for the README badge. No threshold fails the job.
+    # branch for the README badge. The job fails when the total of all of src/cairnmind is under the floors of
+    # [tool.cairnmind.coverage_floor] in pyproject.toml (lines and branches), so the measure cannot drop.
     needs: [coverage-tests, windows-fast-tests, macos-fast-tests]
     if: ${{ !cancelled() && needs.coverage-tests.result != 'skipped' }}
     runs-on: ubuntu-24.04
@@ -504,7 +686,7 @@ jobs:
         run: |
           set -- --no-patch
           if [ "$EVENT" = pull_request ]; then set -- --compare-branch "origin/$BASE_REF"; fi
-          if [ "$TESTS" != success ]; then set -- "$@" --tests-failed; fi
+          if [ "$TESTS" != success ]; then set -- "$@" --tests-failed; else set -- "$@" --enforce pyproject.toml; fi
           uv run python scripts/coverage_summary.py "$@"
       - name: Every part of the suite passed under coverage
         # A run with failures fails this job, so its number never reaches the badge.
@@ -524,18 +706,9 @@ jobs:
         with:
           fetch-depth: 0
       - id: scope
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          changed=$(git diff --name-only "FETCH_HEAD...HEAD")
-          if [ -z "$changed" ] || printf '%s\n' "$changed" | grep -qvE '^(docs/|.*\.md$)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+        run: python3 scripts/ci_scope.py "$BASE_REF"
       - uses: astral-sh/setup-uv@v7
         if: ${{ steps.scope.outputs.code == 'true' }}
         with:
@@ -549,18 +722,19 @@ jobs:
         if: ${{ steps.scope.outputs.code == 'true' }}
 
   server-tests:
-    # The engine tests against a server this job does not own (#218), beside the other jobs and not a
-    # required check, like deployment-image: nothing needs it, and `full-tests` above does not wait for it.
+    # The engine tests against a server this job does not own (#218). `full-tests` waits for it, so it is part
+    # of the required check, on main always and on a pull request that touches the store, the engine's errors,
+    # the graph write, deploy/arcadedb or the workflows (`changes.outputs.heavy`, scripts/ci_scope.py): a
+    # pull request that skips it is one that cannot change what it tests. Also by hand
+    # (`gh workflow run ci.yml --ref BRANCH`).
     # It pulls the published database image by the digest pinned in src/cairnmind/config.py (no sign-in, no
     # secret), starts it in production mode on a free loopback port with a random root password file, and runs
     # the tests marked `arcade` in server mode (tests/conftest.py): nothing is installed or started by the
     # tests, which connect as a connect-only installation would. The tests left out, each with its reason, are
-    # in the job summary. Not on pull requests: a run has not been timed against a production-mode server,
-    # where every commit reaches the disk, and a long job on every push of a branch costs runner time for
-    # little. It runs on main and by hand (`gh workflow run ci.yml --ref BRANCH`), so a change to the tests or
-    # to deploy/arcadedb can be tried before it is merged. Sharded in 4 parts on main.
+    # in the job summary. Sharded in 4 parts.
     name: server-tests (${{ matrix.shard }} of 4)
-    if: ${{ github.event_name != 'pull_request' }}
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.heavy == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -605,6 +779,16 @@ jobs:
             uv run python -c "import sys; sys.path.insert(0, 'tests'); from conftest import LEFT_OUT_ON_A_SERVER as t; [print(f'- \`{k}\`: {v}') for k, v in t.items()]"
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run pytest -n 4 -q -rs -m arcade --shard ${{ matrix.shard }}/4
+        env:
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
+      # A read timeout here is seen from the client only (the engine is in a container, so no thread dump, #558).
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: server-tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
+          retention-days: 7
       - name: The server's log
         if: ${{ always() }}
         run: docker logs --tail 200 cairnmind-server-tests
@@ -615,10 +799,11 @@ jobs:
   restore-size:
     # The one test of tests/test_restore_size.py (#362): a store of this repository's size restored on an engine of its
     # own with the default heap of 1 GB, and again through a delayed link, about 6 to 7 minutes. Marked `slow_size`,
-    # which no other job and no plain `pytest` run selects. Not a required check and nothing waits for it, like
-    # server-tests; on main and by hand (`gh workflow run ci.yml --ref BRANCH`), not on pull requests. The seconds
-    # and the engine's largest resident memory go to the job summary.
-    if: ${{ github.event_name != 'pull_request' }}
+    # which no other job and no plain `pytest` run selects. `full-tests` waits for it, like server-tests: on main
+    # always, on a pull request that touches the store, the engine, the graph write or the workflows, and by hand
+    # (`gh workflow run ci.yml --ref BRANCH`). The seconds and the engine's largest resident memory go to the job summary.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.heavy == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -703,18 +888,9 @@ jobs:
         with:
           fetch-depth: 0
       - id: scope
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          changed=$(git diff --name-only "FETCH_HEAD...HEAD")
-          if [ -z "$changed" ] || printf '%s\n' "$changed" | grep -qvE '^(docs/|.*\.md$)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+        run: python3 scripts/ci_scope.py "$BASE_REF"
       - uses: astral-sh/setup-uv@v7
         if: ${{ steps.scope.outputs.code == 'true' }}
         with:

@@ -14,6 +14,7 @@ from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
     fsync_directory,
+    is_link,
     is_private_stat,
     is_reparse_point,
     make_private,
@@ -89,7 +90,7 @@ class CredentialStore:
             raise ValueError("The credential store cannot be read safely.") from None
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
-            if not is_private_stat(info, self.path, directory=False) or info.st_size > 1024 * 1024:
+            if not is_private_stat(info, self.path, directory=False, fd=handle.fileno()) or info.st_size > 1024 * 1024:
                 raise ValueError("The credential file must be a private file of the user.")
             try:
                 value = json.load(handle)
@@ -132,7 +133,7 @@ class CredentialStore:
             else:
                 # Explicitly replacing a saved key with a session key must not
                 # resurrect the old saved key after a broker restart.
-                if self.path.exists() or self.path.is_symlink():
+                if self.path.exists() or is_link(self.path):
                     with self._lock():
                         keys = self._read()
                         if profile_id in keys:
@@ -145,7 +146,7 @@ class CredentialStore:
         profile_id = self._id(profile_id)
         with self._mutex:
             self._ephemeral.pop(profile_id, None)
-            if self.path.exists() or self.path.is_symlink():
+            if self.path.exists() or is_link(self.path):
                 with self._lock():
                     keys = self._read()
                     if profile_id in keys:

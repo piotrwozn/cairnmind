@@ -133,7 +133,7 @@ def test_errors_have_safe_paths_and_never_echo_private_values():
 def test_errors_do_not_resolve_external_references_even_if_prepare_was_bypassed(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("No external request may occur")
-    monkeypatch.setattr("urllib.request.urlopen", forbidden)
+    monkeypatch.setattr("urllib.request.urlopen", forbidden)  # process-wide on purpose: jsonschema imports urlopen inside its own functions, so no module name holds it
     with pytest.raises(ValueError, match="unsupported"):
         answer_contract_errors("PRIVATE", {"type": "string", "$ref": "https://example.invalid/private"})
 

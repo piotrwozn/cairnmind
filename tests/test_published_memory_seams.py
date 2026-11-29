@@ -56,8 +56,7 @@ def confirmed(store, project_id, kind, text, key):
 
 def quoting_guide(store, project_id, text, key):
     """A decision quoting the project's indexed docs/GUIDE.md, confirmed by a person."""
-    guide = next(row for row in store.query(
-        "SELECT id,metadata FROM sources WHERE project_id=:project AND is_current=true", {"project": project_id})
+    guide = next(row for row in store.find("sources", {"project_id": project_id, "is_current": True}, columns=["id", "metadata"])
         if row["metadata"].get("relative_path") == "docs/GUIDE.md")
     note = store.snapshot(project_id, f"note://{key}", text, "note")
     record = store.remember(project_id, {"kind": "decision", "key": key, "content": text,

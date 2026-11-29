@@ -16,6 +16,7 @@ import httpx
 import typer
 
 from cairnmind.config import SERVICE_NAMES, Settings, drop_env, session_value, tls_verify
+from cairnmind.pal import kill_log
 from cairnmind.pal.file_locks import lock_exclusive, unlock
 from cairnmind.pal.process_control import detached_popen_kwargs
 from cairnmind.pal.service_token import (
@@ -26,6 +27,7 @@ from cairnmind.pal.service_token import (
     refused_token,
 )
 from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.said import Said
 
 _log = logging.getLogger(__name__)
 
@@ -158,7 +160,7 @@ def store_for(settings: Settings, *, notice: bool = True, for_restore: bool = Fa
     store = Store(settings.data_dir, settings=settings, for_restore=for_restore)
     if store.not_writer and notice:
         # Another installation writes this database (#70): reads work, every write is refused with this reason.
-        typer.echo(f"Cairnmind: {store.not_writer}", err=True)
+        typer.echo(f"Cairnmind: {said(store.not_writer, settings)}", err=True)
         _NOTICES_SHOWN.add(store.not_writer)
     return store
 
@@ -334,6 +336,7 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
     except KeyboardInterrupt:
         # An interrupted start does not leave behind the service it spawned: nobody would know it runs (#339).
         with suppress(OSError):
+            kill_log.record(process.pid)
             process.terminate()
         raise
 
@@ -367,6 +370,7 @@ def _wait_for_start(settings: Settings, process, log: Path, started_at: int) -> 
         # Still starting when the installer began: its stop found nothing to stop. This start's own process goes.
         if process is not None:
             with suppress(OSError):
+                kill_log.record(process.pid)
                 process.terminate()
         raise UpgradeInProgress(upgrade_mark.refusal() or upgrade_mark.UPGRADE_ENDED)
     reason = setup_mark.refusal(settings.data_dir)
@@ -465,6 +469,21 @@ def _refuse_other_version(settings: Settings) -> None:
     reason = refusal(settings)
     if reason:
         refuse(reason)
+
+
+def said(value, settings: Settings | None = None) -> str:
+    """A refusal (or its sentence) in the language of the workspace's setting: Polish when set, else the English text.
+
+    Only a sentence kept with its catalog key (storage.said.Said) has a Polish form; any other text is as it is."""
+    text = value.args[0] if isinstance(value, BaseException) and value.args else value
+    if not isinstance(text, Said):
+        return str(value)
+    from cairnmind.terminal.terminal_i18n import language_for, tr_said
+    try:
+        settings = settings or Settings.load(_INVOCATION["data_dir"], create=False)
+    except (KeyError, OSError, ValueError):
+        return str(value)
+    return tr_said(text, language_for(settings))
 
 
 def refuse(message: str, code: int = 2) -> NoReturn:

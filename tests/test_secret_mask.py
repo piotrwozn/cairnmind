@@ -42,11 +42,12 @@ def user_line(root, text, session="s"):
 
 
 def sources_of(store, project):
-    return store.query("SELECT FROM sources WHERE project_id=:p ORDER BY metadata.byte_offset,id", {"p": project["id"]})
+    rows = store.find("sources", {"project_id": project["id"]})
+    return sorted(rows, key=lambda row: ((row.get("metadata") or {}).get("byte_offset", -1), row["id"]))
 
 
 def chunks_of(store, source_id):
-    return store.query("SELECT FROM chunks WHERE source_id=:s ORDER BY line_start,id", {"s": source_id})
+    return store.find("chunks", {"source_id": source_id}, order_by=("line_start", "id",))
 
 
 # The helper ------------------------------------------------------------------------------------------
@@ -177,8 +178,8 @@ def test_a_metadata_record_chunked_from_its_raw_line_is_masked_and_still_reparse
     # As an earlier parser archived it: an unknown record. Its reparse checks the chunks against the same
     # masked view, so the record is repaired instead of reported as a mismatch.
     from cairnmind.scip.ingest import UNKNOWN_TRANSCRIPT_WARNING
-    store.command("UPDATE sources SET kind='transcript_unknown',metadata=:m WHERE id=:id", {"id": source["id"], "m": {
-        **source["metadata"], "role": "unknown", "schema_warning": UNKNOWN_TRANSCRIPT_WARNING}})
+    store.update_where("sources", set_fields={"kind": "transcript_unknown", "metadata": {
+        **source["metadata"], "role": "unknown", "schema_warning": UNKNOWN_TRANSCRIPT_WARNING}}, where={"id": source["id"]})
     result = reparse_history_sources(store, history, project["id"])
     assert result["errors"] == [] and result["repaired"] == 1
 
@@ -190,14 +191,14 @@ def test_a_reimport_finds_the_same_sources_and_chunks_and_writes_nothing_new(wor
                        + user_line(root, "A plain decision: keep CRLF."))
     import_history(store, history, project["id"], "claude")
     before = ([(s["id"], s["sha256"]) for s in sources_of(store, project)],
-              sorted(c["id"] for c in store.query("SELECT id FROM chunks")),
-              sorted(j["id"] for j in store.query("SELECT id FROM jobs")))
+              sorted(c["id"] for c in store.find("chunks", columns=["id"])),
+              sorted(j["id"] for j in store.find("jobs", columns=["id"])))
     # Forget the cursor, so every line is read and written again.
-    store.command("DELETE FROM import_cursors")
+    store.delete_where("import_cursors")
     assert import_history(store, history, project["id"], "claude")["chunks"] == 0
     after = ([(s["id"], s["sha256"]) for s in sources_of(store, project)],
-             sorted(c["id"] for c in store.query("SELECT id FROM chunks")),
-             sorted(j["id"] for j in store.query("SELECT id FROM jobs")))
+             sorted(c["id"] for c in store.find("chunks", columns=["id"])),
+             sorted(j["id"] for j in store.find("jobs", columns=["id"])))
     assert after == before
 
 
@@ -299,7 +300,7 @@ def test_a_cli_remember_note_is_indexed_masked(tmp_path, monkeypatch):
     token = store.settings.token
     result = runner.invoke(app, ["--data-dir", str(data), "remember", "demo", f"The hook token is {token}"])
     assert result.exit_code == 0, result.output
-    (source,) = store.query("SELECT FROM sources WHERE kind='manual'")
+    (source,) = store.find("sources", {"kind": "manual"})
     assert source["metadata"]["normalized_text"] == f"The hook token is {MASK}"
     index_pending_sources(store)
     assert all(token not in chunk["text"] for chunk in chunks_of(store, source["id"]))
@@ -454,8 +455,8 @@ def test_session_findings_checkpoints_and_tasks_are_indexed_masked(workspace, tm
     result = CliRunner().invoke(app, ["--data-dir", str(store.data_dir), "task", "add", "masking", f"Rotate {token}"])
     assert result.exit_code == 0, result.output
     sources = [store.get_source(finding["source"]["id"])]
-    sources += store.query("SELECT FROM sources WHERE project_id=:p AND (kind='checkpoint' OR uri LIKE 'manual://task/%')",
-                           {"p": project["id"]})
+    sources += [row for row in store.find("sources", {"project_id": project["id"]})
+                if row["kind"] == "checkpoint" or row["uri"].startswith("manual://task/")]
     assert len(sources) == 3
     for source in sources:
         assert token in source["content"] and source["metadata"]["masked"] is True

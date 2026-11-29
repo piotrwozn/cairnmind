@@ -41,6 +41,7 @@ from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
+    is_link,
     is_private_stat,
     is_reparse_point,
     open_no_follow,
@@ -152,7 +153,7 @@ def _read_file(path: Path) -> bytes:
         return b""
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if not is_private_stat(info, path, directory=False, strict=False):
+        if not is_private_stat(info, path, directory=False, strict=False, fd=handle.fileno()):
             raise ValueError(f"{path} is not a regular file owned by this user")
         return handle.read(MAX_LOG_BYTES * 2)
 
@@ -250,7 +251,7 @@ def prune(settings, project_id: str, keep: int) -> dict:
 def forget(settings, project_id: str) -> bool:
     """Delete the project's whole answer log, as the project's memory is deleted."""
     folder = _project_dir(settings, project_id)
-    if folder.is_symlink():
+    if is_link(folder):
         folder.unlink()
         return True
     if not folder.exists():

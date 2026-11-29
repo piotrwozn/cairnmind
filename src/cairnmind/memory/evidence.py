@@ -348,6 +348,23 @@ def evidence_states(store, project_id, records, *, quotes=True):
             bodies[source_id] = _text(store.get_source(source_id))
         return bodies[source_id]
 
+    def survival(quote, replaced, squash=None):
+        # A client can store any text as "evidence". Only a quote that really occurs in
+        # the cited version can be said to have survived or to be gone.
+        verified = [replacement for original, replacement in replaced if quote in body(original)]
+        if not verified:
+            return None
+        if squash is None:
+            return any(quote in body(replacement) for replacement in verified)
+        wanted = squash(quote)
+        return any(any(run == wanted for run in _runs(squash(body(replacement)), len(wanted)))
+                   for replacement in verified)
+
+    def formatting(text):
+        # What a formatter changes: whitespace and the quote character, line by line. A reworded or extended
+        # comment is not that.
+        return [" ".join(line.replace('"', "'").split()) for line in text.split("\n") if line.strip()]
+
     result = {}
     for record in records:
         cited = [source_id for source_id in dict.fromkeys(record.get("source_ids") or []) if isinstance(source_id, str)]
@@ -381,27 +398,28 @@ def evidence_states(store, project_id, records, *, quotes=True):
         state = ("degraded" if degraded_origin(_metadata(record))
                  else "anchored" if counts["current"] else "evidence_replaced" if counts["replaced"]
                  else "unverified" if pending else "degraded" if external else "orphaned")
+        quote = _metadata(record).get("evidence")
+        quote = quote.replace("\r\n", "\n").replace("\r", "\n") if isinstance(quote, str) and quote.strip() else None
+
         extra = anchored.get(record["id"])
         if extra and state not in ("degraded", "unverified"):
             sym_state = extra.get("symbol_state")
             com_state = extra.get("comment_state")
             if sym_state == "unchanged" and com_state != "tag_removed":
-                state = "anchored"
+                # Extra evidence, never an override: a quote whose words are no longer in the file (the hash does
+                # not see a reworded comment) stands as gone; only a formatting change leaves it anchored.
+                # Without a quote nothing says the symbol is what the record rests on, so it never lifts a record
+                # whose cited sources are replaced or gone.
+                if state == "anchored" or (state == "evidence_replaced" and quote is not None
+                                           and survival(quote, replaced, formatting)):
+                    state = "anchored"
             elif sym_state == "symbol_changed":
                 state = "evidence_replaced"
             elif sym_state == "symbol_gone":
                 state = "orphaned"
             elif com_state == "tag_removed" and state != "orphaned":
                 state = "evidence_replaced"
-        quote = _metadata(record).get("evidence")
-        survives = None
-        if quotes and state == "evidence_replaced" and isinstance(quote, str) and quote.strip():
-            quote = quote.replace("\r\n", "\n").replace("\r", "\n")
-            # A client can store any text as "evidence". Only a quote that really occurs in
-            # the cited version can be said to have survived or to be gone.
-            verified = [replacement for original, replacement in replaced if quote in body(original)]
-            if verified:
-                survives = any(quote in body(replacement) for replacement in verified)
+        survives = survival(quote, replaced) if quotes and state == "evidence_replaced" and quote is not None else None
         own = _metadata(record)
         raw_quote_ref = own.get("quote_ref")
         quote_ref = raw_quote_ref if isinstance(raw_quote_ref, dict) else None
@@ -427,6 +445,10 @@ def evidence_states(store, project_id, records, *, quotes=True):
             # Only for this cause, so every other result stays exactly what it was.
             result[record["id"]]["degraded_by"] = "third_party_tool"
     return result
+
+
+def _runs(lines, size):
+    return (lines[start:start + size] for start in range(len(lines) - size + 1))
 
 
 def _published_file(metadata):
@@ -527,7 +549,7 @@ def orphans_report(store, project, root, records):
         lines += ["", f"Orphaned: no supporting source has a current version ({len(groups['orphaned'])})"]
         lines += [entry(row) + symbol_note(row) for row in groups["orphaned"]]
     for heal_state, heading in (
-        ("stale_ref", "Stale quote references: quoted content changed and checksum failed"),
+        ("stale_ref", "Stale quote references: the quoted text changed or no longer stands where it was; a person decides"),
         ("validation_failed", "Quote validation failed: partial line modification rejected; intervention required"),
         ("ambiguous_context", "Ambiguous quote context: multiple identical blocks found without unique context"),
     ):

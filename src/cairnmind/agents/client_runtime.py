@@ -39,6 +39,7 @@ from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
     ensure_private_dir,
+    is_link,
     is_private_stat,
     is_reparse_point,
     make_private,
@@ -130,7 +131,7 @@ class NativeRuntime:
                 ensure_private_dir(self.directory)
             except ValueError as exc:
                 raise ValueError("Native runtime directory must be owner-only") from exc
-            if self.config.is_symlink() or is_reparse_point(self.config):
+            if is_link(self.config) or is_reparse_point(self.config):
                 raise ValueError("Native runtime configuration cannot be a symlink")
             if not self.config.exists():
                 self.config.write_text(_CONFIG, encoding="utf-8", newline="\n")
@@ -149,7 +150,7 @@ class NativeRuntime:
             raise ValueError("Native terminal socket directory must be owner-only")
         if len(os.fsencode(self.socket)) > MAX_SOCKET_PATH:
             raise ValueError("Native runtime Unix socket path is too long")
-        if self.config.is_symlink():
+        if is_link(self.config):
             raise ValueError("Native runtime configuration cannot be a symlink")
         if not self.config.exists():
             self.config.write_text(_CONFIG, encoding="utf-8")
@@ -166,12 +167,13 @@ class NativeRuntime:
             yield
 
     def _read(self):
-        if not self.registry.exists():
+        try:
+            fd = open_no_follow(self.registry, os.O_RDONLY, private_on_create=False)
+        except FileNotFoundError:
             return []
-        fd = open_no_follow(self.registry, os.O_RDONLY, private_on_create=False)
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
-            if not is_private_stat(info, self.registry, directory=False):
+            if not is_private_stat(info, self.registry, directory=False, fd=handle.fileno()):
                 raise ValueError("Native runtime registry must be owner-only")
             data = json.load(handle)
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("runs"), list):

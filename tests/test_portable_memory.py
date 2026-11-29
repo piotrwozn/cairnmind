@@ -1,4 +1,4 @@
-"""Portable knowledge snapshots on real ArcadeDB, with isolated Git fixtures."""
+"""Portable knowledge snapshots on a real database, with isolated Git fixtures."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,7 @@ if sys.platform != "win32":
     import fcntl
 
 import pytest
+from conftest import own_module
 
 from cairnmind.memory import memory as portable
 from cairnmind.memory.memory import MemoryConflict, MemoryManager, inspect_snapshot
@@ -76,7 +77,7 @@ def destination(tmp_path, origin, suffix="destination"):
 def core_state(store):
     tables = ("projects", "project_roots", "sources", "records", "record_revisions", "plans", "plan_revisions",
               "worktree_states", "nodes", "edges", "sessions", "resume_packets", "resume_acks", "jobs", "import_cursors")
-    return {table: store.query(f"SELECT FROM {table} ORDER BY id") for table in tables}
+    return {table: store.find(table, order_by=("id",)) for table in tables}
 
 
 def head_path(result):
@@ -181,12 +182,10 @@ def test_roundtrip_preserves_identity_revision_evidence_and_selected_worktree_pl
         assert {key: imported[key] for key in ("id", "uri", "content", "sha256")} == {
             key: evidence[key] for key in ("id", "uri", "content", "sha256")}
     assert PlanManager(target).next_task(project["id"], worktree=str(root))["plan"]["id"] == origin["plan"]["id"]
-    neighbors = target.query("SELECT expand(out('edges')) FROM nodes WHERE id=:id",
-                             {"id": f"record:{restored['id']}"})
-    assert f"source:{origin['second']['id']}" in {row["id"] for row in neighbors}
-    assert {row["path"] for row in target.query("SELECT path FROM project_roots WHERE project_id=:id",
-                                               {"id": project["id"]})} == {str(root.resolve())}
-    assert target.query("SELECT FROM chunks WHERE project_id=:id", {"id": project["id"]})
+    neighbors = target.find("edges", {"from_id": f"record:{restored['id']}"})
+    assert f"source:{origin['second']['id']}" in {row["to_id"] for row in neighbors}
+    assert {row["path"] for row in target.find("project_roots", {"project_id": project["id"]})} == {str(root.resolve())}
+    assert target.find("chunks", {"project_id": project["id"]})
     before = core_state(target)
     repeated = manager.import_snapshot(head_path(published), root)
     assert repeated["status"] == "unchanged" and core_state(target) == before
@@ -214,14 +213,14 @@ def test_operational_receipts_and_remote_machine_check_authority_do_not_transfer
     published = origin["manager"].snapshot(project["id"])
     target, local_root, manager = destination(tmp_path, origin)
     result = manager.import_snapshot(head_path(published), local_root)
-    imported = target.query("SELECT FROM check_runs WHERE id=:id", {"id": run["id"]})[0]
+    imported = target.find("check_runs", {"id": run["id"]})[0]
     assert imported["origin"] == "portable_import"
     imported_task = next(row for row in target.list_records(project["id"]) if row["id"] == task["id"])
     assert verification_status(target, imported_task, local_root)["status"] != "fresh"
     assert result["verification"] == "historical"
     for table in ("sessions", "resume_packets", "resume_acks", "import_cursors"):
-        assert target.query(f"SELECT FROM {table}") == []
-    assert not target.query("SELECT id FROM jobs WHERE id=:id", {"id": job_id})
+        assert target.find(table) == []
+    assert not target.find("jobs", {"id": job_id}, columns=["id"])
 
 
 @pytest.mark.parametrize("damage", ["object_bytes", "source_hash", "foreign_project", "historical_source_closure",
@@ -369,7 +368,8 @@ def test_the_objects_of_a_snapshot_share_one_directory_sync_before_the_manifest(
         real_dir = portable.fsync_directory
         monkeypatch.setattr(portable, "fsync_directory", lambda p: synced.append(str(p)) or real_dir(p))
     else:
-        monkeypatch.setattr(portable.os, "fsync", fsync)
+        own_module(monkeypatch, portable, "os", fsync=fsync)
+        own_module(monkeypatch, "cairnmind.pal.private_files", "os", fsync=fsync)  # the directories
     published = manager.snapshot(project["id"])
     objects = sum(len(rows) for rows in json.loads(Path(published["path"]).read_bytes())["objects"].values())
     folder = Path(published["path"]).parent
@@ -405,7 +405,8 @@ def test_objects_left_by_a_killed_attempt_are_synced_before_the_manifest_that_na
         real_dir = portable.fsync_directory
         monkeypatch.setattr(portable, "fsync_directory", lambda p: synced.append(str(p)) or real_dir(p))
     else:
-        monkeypatch.setattr(portable.os, "fsync", fsync)
+        own_module(monkeypatch, portable, "os", fsync=fsync)
+        own_module(monkeypatch, "cairnmind.pal.private_files", "os", fsync=fsync)  # the directories
     published = manager.snapshot(project["id"])
     folder = Path(published["path"]).parent
     assert synced.count(str(folder / "objects")) == 1

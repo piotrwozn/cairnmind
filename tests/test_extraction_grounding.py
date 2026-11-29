@@ -64,11 +64,11 @@ def output(*records):
 
 
 def diagnostics(store, job):
-    return store.query("SELECT diagnostics FROM jobs WHERE id=:id", {"id": job["id"]})[0]["diagnostics"]
+    return store.find("jobs", {"id": job["id"]}, columns=["diagnostics"])[0]["diagnostics"]
 
 
 def memory_state(store):
-    return {name: store.query(f"SELECT FROM {name} ORDER BY id")
+    return {name: store.find(name, order_by=("id",))
             for name in ("records", "record_revisions", "nodes", "edges")}
 
 

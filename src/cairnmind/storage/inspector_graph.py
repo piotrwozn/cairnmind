@@ -17,7 +17,25 @@ from __future__ import annotations
 
 from collections import Counter
 
-TRANSCRIPT = ("transcript", "transcript_unknown", "converted_transcript")
+from cairnmind.storage.storage_query import (
+    all_of,
+    any_of,
+    asc,
+    col,
+    db_count,
+    db_find,
+    db_group_counts,
+    eq,
+    gt,
+    gte,
+    is_in,
+    is_not_null,
+    is_null,
+    lt,
+    not_in,
+)
+
+TRANSCRIPT =("transcript", "transcript_unknown", "converted_transcript")
 FILE_KINDS = ("code", "document", "file")
 FIELDS = {
     "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
@@ -36,7 +54,17 @@ KEEP_FIELDS = {  # what Held.keeps reads of a row
     "plans": "id", "plan_revisions": "id"}
 PREFIXES = {"sources": "source:", "records": "record:", "plans": "plan:",
             "record_revisions": "revision:record:", "plan_revisions": "revision:plan:"}
-STANDING_IN = "NOT (id LIKE 'source:%' OR id LIKE 'record:%' OR id LIKE 'plan:%')"  # the native vertices no node replaces
+
+def _columns(fields):
+    """The columns of a list of fields written `a,b.c AS d`, for the backend-neutral query."""
+    return [col(*part.split(" AS ")) if " AS " in part else part for part in fields.split(",")]
+
+
+COLUMNS = {table: _columns(fields) for table, fields in FIELDS.items()}
+KEEP_COLUMNS = {table: _columns(fields) for table, fields in KEEP_FIELDS.items()}
+# The native vertices no node replaces: an identifier that does not start with `source:`, `record:` or `plan:` (one that
+# does lies in [prefix, prefix with its last character raised by one), so a range says it on both backends).
+STANDING_IN = [any_of(lt("id", prefix), gte("id", prefix[:-1] + chr(ord(prefix[-1]) + 1))) for prefix in ("source:", "record:", "plan:")]
 
 
 def build(pid, rows):
@@ -125,33 +153,31 @@ class Held:
 
 
 def _checks(held, table):
-    """The conditions that a row of `table` names another worktree by its own fields, and that it does not: (out, keep, params).
+    """The conditions that a row of `table` names another worktree by its own fields, and that it does not: (out, keep).
 
     A field a row does not have names nothing (`NULL` is not in a list, and not out of it either), so each `keep` says so.
     """
-    out, keep, params = [], [], {}
+    out, keep = [], []
     for name in ("root", "worktree"):
         if (table, name) in held.bad:
             field = f"{SCOPED[table]}.{name}"
-            out.append(f"{field} IN :bad_{name}")
-            keep.append(f"({field} IS NULL OR {field} NOT IN :bad_{name})")
-            params[f"bad_{name}"] = held.bad[(table, name)]
+            out.append(is_in(field, held.bad[(table, name)]))
+            keep.append(any_of(is_null(field), not_in(field, held.bad[(table, name)])))
     if (table, "path") in held.bad:
-        out.append("(kind IN :files AND metadata.path IN :bad_path)")
-        keep.append("(kind NOT IN :files OR metadata.path IS NULL OR metadata.path NOT IN :bad_path)")
-        params.update(files=list(FILE_KINDS), bad_path=held.bad[(table, "path")])
-    return out, keep, params
+        bad = held.bad[(table, "path")]
+        out.append(all_of(is_in("kind", FILE_KINDS), is_in("metadata.path", bad)))
+        keep.append(any_of(not_in("kind", FILE_KINDS), is_null("metadata.path"), not_in("metadata.path", bad)))
+    return out, keep
 
 
 def inside(held, table):
-    """` AND ...` and its parameters: the rows of `table` the scope keeps; nothing when it holds back none of them."""
-    _, parts, params = _checks(held, table) if table in SCOPED else ([], [], {})
-    for belongs, ids, name, field in ((table in ("nodes", "edges"), held.sources, "held_sources", "source_id"),
-                                      (table == "record_revisions", held.records, "held_records", "record_id")):
+    """The conditions that keep the rows of `table` the scope keeps; none when it holds back none of them."""
+    parts = _checks(held, table)[1] if table in SCOPED else []
+    for belongs, ids, field in ((table in ("nodes", "edges"), held.sources, "source_id"),
+                                (table == "record_revisions", held.records, "record_id")):
         if belongs and ids:
-            parts.append(f"({field} IS NULL OR {field} NOT IN :{name})")
-            params[name] = ids
-    return "".join(" AND " + part for part in parts), params
+            parts.append(any_of(is_null(field), not_in(field, ids)))
+    return parts
 
 
 def held(inspector, scope, watermark=None):
@@ -167,8 +193,6 @@ def held(inspector, scope, watermark=None):
     keeps the old verdict until the next write; the roots of the request are re-resolved every time (they are in the key).
     """
     store, root = inspector.store, scope[1]
-    if getattr(getattr(store, "backend", None), "backend_kind", None) == "sqlite":
-        return None  # the queries here are ArcadeDB's and SQLite runs no raw SQL: read whole (Inspector._graph_rows)
     result = Held()
     if root is None:
         return result
@@ -176,41 +200,39 @@ def held(inspector, scope, watermark=None):
            tuple(sorted(watermark.items())) if watermark else None)
     if watermark and key in inspector._held:
         return inspector._held[key]
-    params = {"project": scope[0]["id"]}
+    project = eq("project_id", scope[0]["id"])
     for table, field in SCOPED.items():
-        pairs = store.query(f"SELECT {field}.root AS root, {field}.worktree AS worktree FROM {table} WHERE project_id=:project "
-                            f"AND ({field}.root IS NOT NULL OR {field}.worktree IS NOT NULL) GROUP BY {field}.root, {field}.worktree", params)
+        pairs = db_find(store, table, [project, any_of(is_not_null(f"{field}.root"), is_not_null(f"{field}.worktree"))],
+                        columns=[col(f"{field}.root", "root"), col(f"{field}.worktree", "worktree")], distinct=True)
         for name in ("root", "worktree"):
-            values = [pair[name] for pair in pairs if pair[name] is not None]
+            values = [pair[name] for pair in pairs if pair.get(name) is not None]
             out = [value for value in values if not inspector._matches(scope, {"metadata": {name: value}})]
             out = [value for number, value in enumerate(out) if value not in out[:number]]  # each value once, whatever it is
             if out:
                 result.bad[(table, name)] = out
-    paths = [row["value"] for row in store.query(
-        "SELECT metadata.path AS value FROM sources WHERE project_id=:project AND kind IN :kinds "
-        "AND metadata.path IS NOT NULL GROUP BY metadata.path", {**params, "kinds": list(FILE_KINDS)})]
+    paths = [row["value"] for row in db_find(
+        store, "sources", [project, is_in("kind", FILE_KINDS), is_not_null("metadata.path")],
+        columns=[col("metadata.path", "value")], distinct=True)]
     out = [value for value in paths if not inspector._matches(scope, {"kind": "code", "metadata": {"path": value}}, source=True)]
     if out:
         result.bad[("sources", "path")] = out
     if any(not isinstance(value, str) for values in result.bad.values() for value in values):
         return None
     for table in ("sources", "records"):
-        out, _, extra = _checks(result, table)
+        out = _checks(result, table)[0]
         if out:
-            setattr(result, table, [row["id"] for row in store.query(
-                f"SELECT id FROM {table} WHERE project_id=:project AND ({' OR '.join(out)})", {**params, **extra})])
-    out, _, extra = _checks(result, "nodes")
+            setattr(result, table, [row["id"] for row in db_find(store, table, [project, any_of(*out)], columns=("id",))])
+    out = _checks(result, "nodes")[0]
     if out:  # vertices held by their own root or worktree (a record's); those held by their source are not listed
-        result.own = [row["id"] for row in store.query(
-            f"SELECT id FROM nodes WHERE project_id=:project AND ({' OR '.join(out)})", {**params, **extra})]
+        result.own = [row["id"] for row in db_find(store, "nodes", [project, any_of(*out)], columns=("id",))]
     if result.sources:  # a held vertex of a record or plan that is in scope still stands for it in the view
-        owners = {row["id"] for row in store.query("SELECT id FROM records WHERE project_id=:project", params)} - set(result.records)
+        owners = {row["id"] for row in db_find(store, "records", [project], columns=("id",))} - set(result.records)
         names = [*("record:" + identifier for identifier in sorted(owners)),
-                 *("plan:" + row["id"] for row in store.query("SELECT id FROM plans WHERE project_id=:project", params))]
+                 *("plan:" + row["id"] for row in db_find(store, "plans", [project], columns=("id",)))]
         for start in range(0, len(names), 2000):
-            result.kept += [row["id"] for row in store.query(
-                "SELECT id FROM nodes WHERE project_id=:project AND id IN :ids AND source_id IN :held_sources",
-                {**params, "ids": names[start:start + 2000], "held_sources": result.sources})]
+            result.kept += [row["id"] for row in db_find(
+                store, "nodes", [project, is_in("id", names[start:start + 2000]), is_in("source_id", result.sources)],
+                columns=("id",))]
     if len(result.sources) + len(result.records) + len(result.own) > HELD_LIMIT:
         return None
     if watermark:
@@ -224,22 +246,26 @@ def dropped(store, pid, held):
     """The edges of the scope's sources that join a vertex the scope holds back: the whole read leaves them out.
 
     A vertex is held back by its own root or worktree (`own`) or by its source, unless it stands in the view for a record
-    or plan that is in scope (`kept`). The edges that join one are asked of the database by the source of their ends.
+    or plan that is in scope (`kept`). The edges that join one are asked of the database by the identifiers of their ends:
+    those of the held sources' vertices, read first (the edge's own `source_id` is not its ends').
     """
     if held.empty or held.dropped is not None:
         return held.dropped or 0
-    where, params = inside(held, "edges")
-    found, kept, sources = set(), set(held.kept), set(held.sources)
-    if sources:
-        for row in store.query("SELECT id,from_id,to_id,out.source_id AS first,in.source_id AS second FROM edges WHERE project_id=:project "
-                               f"AND (out.source_id IN :held_sources OR in.source_id IN :held_sources){where}", {"project": pid, **params}):
-            if (row["first"] in sources and row["from_id"] not in kept) or (row["second"] in sources and row["to_id"] not in kept):
-                found.add(row["id"])
+    project, where = eq("project_id", pid), inside(held, "edges")
+    found, kept = set(), set(held.kept)
+    if held.sources:
+        ends = sorted(row["id"] for row in db_find(store, "nodes", [project, is_in("source_id", held.sources)], columns=("id",)))
+        held_ends = set(ends)
+        for start in range(0, len(ends), 2000):
+            for row in db_find(store, "edges", [project, any_of(is_in("from_id", ends[start:start + 2000]),
+                                                                  is_in("to_id", ends[start:start + 2000])), *where],
+                               columns=("id", "from_id", "to_id")):
+                if (row["from_id"] in held_ends and row["from_id"] not in kept) or (row["to_id"] in held_ends and row["to_id"] not in kept):
+                    found.add(row["id"])
     for start in range(0, len(held.own), 2000):
         for side in ("from_id", "to_id"):
-            found.update(row["id"] for row in store.query(
-                f"SELECT id FROM edges WHERE project_id=:project AND {side} IN :ids{where}",
-                {"project": pid, "ids": held.own[start:start + 2000], **params}))
+            found.update(row["id"] for row in db_find(
+                store, "edges", [project, is_in(side, held.own[start:start + 2000]), *where], columns=("id",)))
     held.dropped = len(found)  # as long as the scope is remembered, which is as long as nothing was written
     return held.dropped
 
@@ -247,34 +273,31 @@ def dropped(store, pid, held):
 def totals(store, pid, counted=True, held=None):
     """The counts of the whole graph and the sizes of its groups, summed by the database; the session groups' sources."""
     held = held or Held()
+    project = eq("project_id", pid)
+    not_held = [any_of(is_null("source_id"), not_in("source_id", held.sources))] if held.sources else []
 
-    def count(table):
-        where, params = inside(held, table)
-        return store.query(f"SELECT count(*) AS n FROM {table} WHERE project_id=:project{where}", {"project": pid, **params})[0]["n"]
+    def count(table, *where):
+        return db_count(store, table, [project, *where, *inside(held, table)])
 
-    def grouped(table, fields, by, where=""):
-        scope, params = inside(held, table)
-        return store.query(f"SELECT {fields}, count(*) AS n FROM {table} WHERE project_id=:project{where}{scope} GROUP BY {by}",
-                           {"project": pid, **params})
+    def grouped(table, columns):
+        return db_group_counts(store, table, columns, [project, *inside(held, table)], count_alias="n")
 
-    def natives(where=""):
+    def natives(*where):
         """The native vertices the scope keeps, counted by kind: all of them less those of the held sources and the held
         ones of their own (the database counts a source's vertices by its index; a `NOT IN` of them would go over every row)."""
-        kinds = Counter({row["kind"]: row["n"] for row in store.query(
-            f"SELECT kind, count(*) AS n FROM nodes WHERE project_id=:project{where} GROUP BY kind", {"project": pid})})
-        queries = [(f" AND source_id IN :held_sources{where}", {"held_sources": held.sources})] if held.sources else []
-        for start in range(0, len(held.own), 2000):
-            queries.append((" AND id IN :ids" + (" AND (source_id IS NULL OR source_id NOT IN :held_sources)" if held.sources else "") + where,
-                            {"ids": held.own[start:start + 2000], **({"held_sources": held.sources} if held.sources else {})}))
-        for condition, params in queries:
-            kinds.subtract({row["kind"]: row["n"] for row in store.query(
-                f"SELECT kind, count(*) AS n FROM nodes WHERE project_id=:project{condition} GROUP BY kind", {"project": pid, **params})})
+        def by_kind(*more):
+            return {row["kind"]: row["n"] for row in db_group_counts(store, "nodes", ["kind"], [project, *where, *more],
+                                                                     count_alias="n")}
+        kinds = Counter(by_kind())
+        queries = [[is_in("source_id", held.sources)]] if held.sources else []
+        queries += [[is_in("id", held.own[start:start + 2000]), *not_held] for start in range(0, len(held.own), 2000)]
+        for condition in queries:
+            kinds.subtract(by_kind(*condition))
         return +kinds  # the kinds with something left
 
     buckets, sessions, counts = Counter(), {}, {}
     counts["sources"] = counts["records"] = 0
-    for row in grouped("sources", "kind, metadata.client AS client, metadata.session_id AS session_id",
-                       "kind, metadata.client, metadata.session_id"):
+    for row in grouped("sources", ["kind", col("metadata.client", "client"), col("metadata.session_id", "session_id")]):
         if row["kind"] in TRANSCRIPT:
             key = "session:" + str(row.get("client") or "unknown") + ":" + str(row.get("session_id") or "unknown")
             sessions.setdefault(key, []).append(row)
@@ -282,10 +305,10 @@ def totals(store, pid, counted=True, held=None):
             key = "sources:" + row["kind"]
         buckets[key] += row["n"]
         counts["sources"] += row["n"]
-    for row in grouped("records", "kind", "kind"):
+    for row in grouped("records", ["kind"]):
         buckets["records:" + row["kind"]] += row["n"]
         counts["records"] += row["n"]
-    for kind, number in natives(" AND " + STANDING_IN).items():
+    for kind, number in natives(*STANDING_IN).items():
         buckets["native:" + kind] += number
     plans, revisions = count("plans"), {"record_revisions": count("record_revisions"), "plan_revisions": count("plan_revisions")}
     for key, number in (("plans", plans), ("history:record", revisions["record_revisions"]), ("history:plan", revisions["plan_revisions"])):
@@ -293,18 +316,12 @@ def totals(store, pid, counted=True, held=None):
             buckets[key] = number
     if not counted:  # the groups and neighbors routes show no counts
         return None, buckets, sessions
-    edges = store.query("SELECT count(*) AS n FROM edges WHERE project_id=:project", {"project": pid})[0]["n"]
+    edges, nodes = db_count(store, "edges", [project]), db_count(store, "nodes", [project])
     if held.sources:
-        edges -= store.query("SELECT count(*) AS n FROM edges WHERE project_id=:project AND source_id IN :held_sources",
-                             {"project": pid, "held_sources": held.sources})[0]["n"]
-    nodes = store.query("SELECT count(*) AS n FROM nodes WHERE project_id=:project", {"project": pid})[0]["n"]
-    if held.sources:
-        nodes -= store.query("SELECT count(*) AS n FROM nodes WHERE project_id=:project AND source_id IN :held_sources",
-                             {"project": pid, "held_sources": held.sources})[0]["n"]
+        edges -= db_count(store, "edges", [project, is_in("source_id", held.sources)])
+        nodes -= db_count(store, "nodes", [project, is_in("source_id", held.sources)])
     for start in range(0, len(held.own), 2000):  # the ones held by their own root or worktree, not counted with their source
-        nodes -= store.query("SELECT count(*) AS n FROM nodes WHERE project_id=:project AND id IN :ids" + (
-            " AND (source_id IS NULL OR source_id NOT IN :held_sources)" if held.sources else ""),
-            {"project": pid, "ids": held.own[start:start + 2000], **({"held_sources": held.sources} if held.sources else {})})[0]["n"]
+        nodes -= db_count(store, "nodes", [project, is_in("id", held.own[start:start + 2000]), *not_held])
     counts.update(plans=plans, **revisions, nodes=nodes, edges=edges)
     counts.update(display_nodes=sum(buckets.values()),
                   display_edges=counts["edges"] - dropped(store, pid, held) + sum(revisions.values()))
@@ -312,38 +329,34 @@ def totals(store, pid, counted=True, held=None):
 
 
 def _where(table, group, sessions):
-    """The condition that keeps the rows of one group, or None when none of this table's rows is in it."""
+    """The conditions that keep the rows of one group, or None when none of this table's rows is in it."""
     if group is None:
-        return "", {}
+        return []
     key = group.removeprefix("group:")
     if table == "nodes":
-        return ("AND kind=:kind", {"kind": key.removeprefix("native:")}) if key.startswith("native:") else None
+        return [eq("kind", key.removeprefix("native:"))] if key.startswith("native:") else None
     if table == "records":
-        return ("AND kind=:kind", {"kind": key.removeprefix("records:")}) if key.startswith("records:") else None
+        return [eq("kind", key.removeprefix("records:"))] if key.startswith("records:") else None
     if table in ("plans", "record_revisions", "plan_revisions"):
-        return ("", {}) if key == {"plans": "plans", "record_revisions": "history:record", "plan_revisions": "history:plan"}[table] else None
+        return [] if key == {"plans": "plans", "record_revisions": "history:record", "plan_revisions": "history:plan"}[table] else None
     if key.startswith("sources:"):
-        return "AND kind=:kind AND kind NOT IN :transcripts", {"kind": key.removeprefix("sources:"), "transcripts": list(TRANSCRIPT)}
-    parts, params = [], {}
-    for number, row in enumerate(sessions.get(key, [])):
-        clause, params[f"kind{number}"] = [f"kind=:kind{number}"], row["kind"]
+        return [eq("kind", key.removeprefix("sources:")), not_in("kind", TRANSCRIPT)]
+    parts = []
+    for row in sessions.get(key, []):
+        clause = [eq("kind", row["kind"])]
         for field, name in (("metadata.client", "client"), ("metadata.session_id", "session_id")):
-            if row.get(name) is None:
-                clause.append(f"{field} IS NULL")
-            else:
-                clause.append(f"{field}=:{name}{number}")
-                params[f"{name}{number}"] = row[name]
-        parts.append("(" + " AND ".join(clause) + ")")
-    return ("AND (" + " OR ".join(parts) + ")", params) if parts else None
+            clause.append(is_null(field) if row.get(name) is None else eq(field, row[name]))
+        parts.append(all_of(*clause))
+    return [any_of(*parts)] if parts else None
 
 
 def _after(prefix, after):
-    """The condition for the rows whose prefixed identifier sorts after `after`, or None when none does."""
+    """The conditions for the rows whose prefixed identifier sorts after `after`, or None when none does."""
     if after is None:
-        return "", {}
+        return []
     if after.startswith(prefix):
-        return "AND id>:beyond", {"beyond": after[len(prefix):]}
-    return ("", {}) if after < prefix else None
+        return [gt("id", after[len(prefix):])]
+    return [] if after < prefix else None
 
 
 def rows_for(store, pid, identifiers, held=None):
@@ -354,11 +367,11 @@ def rows_for(store, pid, identifiers, held=None):
     for table, prefix in PREFIXES.items():
         found = [identifier[len(prefix):] for identifier in identifiers if identifier.startswith(prefix)]
         if found:
-            rows[table] = [row for row in store.query(f"SELECT {FIELDS[table]} FROM {table} WHERE project_id=:project AND id IN :ids ORDER BY id",
-                                                      {"project": pid, "ids": found}) if held.keeps(table, row)]
+            rows[table] = [row for row in db_find(store, table, [eq("project_id", pid), is_in("id", found)], columns=COLUMNS[table],
+                                                  order_by=[asc("id")]) if held.keeps(table, row)]
     # The native vertices of the same identifiers too: a node that stands in for one keeps the place it has in the view.
-    rows["nodes"] = [row for row in store.query(f"SELECT {FIELDS['nodes']} FROM nodes WHERE project_id=:project AND id IN :ids ORDER BY id",
-                                                {"project": pid, "ids": list(identifiers)}) if held.keeps("nodes", row)]
+    rows["nodes"] = [row for row in db_find(store, "nodes", [eq("project_id", pid), is_in("id", list(identifiers))],
+                                            columns=COLUMNS["nodes"], order_by=[asc("id")]) if held.keeps("nodes", row)]
     return rows
 
 
@@ -371,16 +384,16 @@ def select(store, pid, group, after, size, sessions, held=None):
         where, after_where = _where(table, group, sessions), _after(prefix, after)
         if where is None or after_where is None:
             continue
-        fields = "id" if held.empty else KEEP_FIELDS[table]
-        batch, clause, params = (size + 1) * (1 if held.empty else 2), after_where[0], {**where[1], **after_where[1]}
+        columns = ["id"] if held.empty else KEEP_COLUMNS[table]
+        batch, clause = (size + 1) * (1 if held.empty else 2), after_where
         wanted, kept = size + 1, []
         while len(kept) < wanted:
-            rows = store.query(f"SELECT {fields} FROM {table} WHERE project_id=:project {where[0]} {clause}"
-                               f"{' AND ' + STANDING_IN if table == 'nodes' else ''} ORDER BY id LIMIT {batch}", {"project": pid, **params})
+            rows = db_find(store, table, [eq("project_id", pid), *where, *clause, *(STANDING_IN if table == "nodes" else [])],
+                           columns=columns, order_by=[asc("id")], limit=batch)
             kept += [prefix + row["id"] for row in rows if held.keeps(table, row)]
             if len(rows) < batch:
                 break
-            clause, params = "AND id>:last", {**where[1], "last": rows[-1]["id"]}
+            clause = [gt("id", rows[-1]["id"])]
         found += kept[:wanted]
     found.sort()
     return found[:size], len(found) > size
@@ -390,9 +403,9 @@ def page_rows(store, pid, selected, held=None):
     """The rows of the selected nodes and of the edges between them."""
     held = held or Held()
     rows = rows_for(store, pid, selected, held)
-    rows["edges"] = [row for row in store.query(
-        f"SELECT {FIELDS['edges']} FROM edges WHERE project_id=:project AND from_id IN :ids AND to_id IN :ids ORDER BY id",
-        {"project": pid, "ids": selected}) if held.keeps("edges", row)] if selected else []
+    rows["edges"] = [row for row in db_find(
+        store, "edges", [eq("project_id", pid), is_in("from_id", selected), is_in("to_id", selected)],
+        columns=COLUMNS["edges"], order_by=[asc("id")]) if held.keeps("edges", row)] if selected else []
     return rows
 
 
@@ -423,25 +436,23 @@ def neighbors(store, pid, node_id, after, limit, groups, sessions, held=None):
         return None
     # The identifiers of the node's edges after `after`, at most one more than a page; the native ones with their rows.
     since = after if held.empty else None  # a scope that holds rows back counts the edges before the cursor too
-    params, candidates = {"project": pid, "node": node_id, **({"beyond": since} if since is not None else {})}, {}
-    where, cap = "" if since is None else " AND id>:beyond", f" LIMIT {limit + 1}" if held.empty else ""
+    project, candidates = eq("project_id", pid), {}
+    beyond, cap = [gt("id", since)] if since is not None else [], limit + 1 if held.empty else None
     total = 0
-    for side in ("from", "to"):
-        candidates.update({row["id"]: row for row in store.query(
-            f"SELECT {FIELDS['edges']} FROM edges WHERE project_id=:project AND {side}_id=:node{where} ORDER BY id{cap}", params)
+    for side in ("from_id", "to_id"):
+        candidates.update({row["id"]: row for row in db_find(
+            store, "edges", [project, eq(side, node_id), *beyond], columns=COLUMNS["edges"], order_by=[asc("id")], limit=cap)
             if held.keeps("edges", row)})
-        total += store.query(f"SELECT count(*) AS n FROM edges WHERE project_id=:project AND {side}_id=:node", params)[0]["n"]
-    total -= store.query("SELECT count(*) AS n FROM edges WHERE project_id=:project AND from_id=:node AND to_id=:node", params)[0]["n"]
+        total += db_count(store, "edges", [project, eq(side, node_id)])
+    total -= db_count(store, "edges", [project, eq("from_id", node_id), eq("to_id", node_id)])
     for table, prefix, owner in (("record_revisions", "record:", "record_id"), ("plan_revisions", "plan:", "plan_id")):
         if node_id.startswith(prefix):  # the revisions of a record or plan, each with its version edge
-            own, revision_scope = {"project": pid, "owner": node_id.removeprefix(prefix)}, inside(held, table)
+            own, revision_scope = eq(owner, node_id.removeprefix(prefix)), inside(held, table)
             after_where = _after("history:revision:" + prefix, since)
             if after_where is not None:
-                candidates.update({"history:revision:" + prefix + row["id"]: None for row in store.query(
-                    f"SELECT id FROM {table} WHERE project_id=:project AND {owner}=:owner {after_where[0]}{revision_scope[0]} ORDER BY id{cap}",
-                    {**own, **after_where[1], **revision_scope[1]})})
-            total += store.query(f"SELECT count(*) AS n FROM {table} WHERE project_id=:project AND {owner}=:owner{revision_scope[0]}",
-                                 {**own, **revision_scope[1]})[0]["n"]
+                candidates.update({"history:revision:" + prefix + row["id"]: None for row in db_find(
+                    store, table, [project, own, *after_where, *revision_scope], columns=("id",), order_by=[asc("id")], limit=cap)})
+            total += db_count(store, table, [project, own, *revision_scope])
     own_edges = ["contains:" + node_id, *(["history:" + node_id] if node_id.startswith("revision:") else [])]
     candidates.update({identifier: None for identifier in own_edges})
     total += len(own_edges)

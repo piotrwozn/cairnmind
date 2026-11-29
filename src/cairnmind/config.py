@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import ensure_private_dir, write_durable_private
+from cairnmind.pal.private_files import ensure_private_dir, is_link, read_text_shared, write_durable_private
 
 # Environment variables are spelled CAIRNMIND_<NAME>. The earlier spelling DEVBRAIN_<NAME> is
 # still read, and still set for child processes, so that sessions, project files and shell
@@ -74,10 +74,12 @@ def is_own_variable(name: str) -> bool:
 
 
 def env_value(name: str, default: str | None = None, environ=None) -> str | None:
-    """A configuration variable: the current spelling if it is present, else the earlier one."""
+    """A configuration variable: the first spelling that is not empty, the current one first. An empty variable (a
+    project file can forward one) names nothing, as STABLE_CONTRACT.md says: it never selects another database,
+    directory, port or mode."""
     environ = os.environ if environ is None else environ
     for key in env_names(name):
-        if key in environ:
+        if environ.get(key):
             return environ[key]
     return default
 
@@ -127,8 +129,8 @@ def env_conflicts(environ=None) -> list[str]:
         if (not key.startswith(ENV_PREFIXES[0]) or name in SESSION_NAMES or earlier not in environ
                 or environ[earlier] == environ[key]):
             continue
-        if name == "HOME" and not (environ[key] and environ[earlier]):
-            continue  # an empty spelling names no directory and is passed over
+        if not (environ[key] and environ[earlier]):
+            continue  # an empty spelling counts as unset and is passed over, so nothing is overridden
         found.append(name)
     return sorted(found)
 
@@ -141,7 +143,7 @@ def session_conflicts(environ=None) -> list[str]:
 
 def _holds_a_store(path: Path) -> bool:
     """Whether an earlier version left anything there, even a store that lost its configuration file."""
-    if path.is_symlink():
+    if is_link(path):
         return True  # also a dangling link: stay on it and fail there, as before
     try:
         return any(path.iterdir())
@@ -259,9 +261,9 @@ class Settings:
     engine_log_bytes: int = 10 * 1024 * 1024
     engine_log_copies: int = 3
     job_history_days: int = 30
-    # Automatic SCIP multi-language code indexing: "auto" (enqueue on project add/change),
-    # "manual" (only on explicit `cairnmind scip index`/`import`), or "off".
-    scip_mode: str = "auto"
+    # SCIP multi-language code indexing in the background: never by default. "manual" and "auto" both index
+    # in the background only the projects a person turned on with `cairnmind scip enable`; "off" stops those too.
+    scip_mode: str = "manual"
     scip_timeout: float = 300.0
     scip_docker_fallback: bool = True
     scip_languages: list = field(default_factory=list)
@@ -309,7 +311,7 @@ class Settings:
                 if changed:
                     obj.save()
                 return obj
-        values = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        values = json.loads(read_text_shared(path)) if path.exists() else {}
         values.pop("data_dir", None)
         values = {k: v for k, v in values.items() if k in cls.__dataclass_fields__ and not k.startswith("_")}
         if path.exists():
@@ -336,17 +338,10 @@ class Settings:
                                ("scip_mode", "SCIP_MODE"),
                                ("scip_timeout", "SCIP_TIMEOUT"),
                                ("scip_docker_fallback", "SCIP_DOCKER_FALLBACK")):
-            spelling = ENV_PREFIXES[0] + variable
-            if name in ("port", "cockpit_port", "ollama_url", "arcade_connect_url",
-                        "storage_backend", "db_path",
-                        "scip_mode", "scip_timeout", "scip_docker_fallback"):
-                # an empty variable (a project file can forward one) names nothing: the first spelling that is not empty;
-                # for the connect address it must not turn a connect-only installation into a managed one
-                spelling = next((key for key in env_names(variable) if os.environ.get(key)), None)
-                override = os.environ[spelling] if spelling else None
-            else:
-                override = env_value(variable)
-                spelling = next((key for key in env_names(variable) if key in os.environ), None)
+            # an empty variable names nothing (env_value); for the connect address it must not turn a connect-only
+            # installation into a managed one
+            spelling = next((key for key in env_names(variable) if os.environ.get(key)), None)
+            override = os.environ[spelling] if spelling else None
             if override is None:
                 continue
             if name in ("port", "cockpit_port"):

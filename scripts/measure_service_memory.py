@@ -26,7 +26,6 @@ import argparse
 import contextlib
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import signal
@@ -35,6 +34,7 @@ import statistics
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 FORBIDDEN_PORTS = {8765, 8766, 2480}
 MB = 1024 * 1024
@@ -214,8 +214,8 @@ def serve_child(data: Path, trace: bool, broker: bool = False) -> None:
 
 def index_child(data: Path) -> None:
     """The first index of the project in a process of its own, so the service starts as the store's only writer."""
-    from cairnmind.scip import ingest
     from cairnmind.config import Settings
+    from cairnmind.scip import ingest
     from cairnmind.store import Store
     store = Store(data, settings=Settings.load(data))
     print(json.dumps({k: v for k, v in ingest.index_project(store, store.list_projects()[0]["id"]).items() if k != "errors"}))

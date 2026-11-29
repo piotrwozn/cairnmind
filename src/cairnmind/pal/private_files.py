@@ -7,6 +7,7 @@ atomically via CreateFileW/CreateDirectoryW SECURITY_ATTRIBUTES and reparse-poin
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import os
@@ -54,6 +55,16 @@ if sys.platform == "win32":
     _SE_GROUP_ENABLED = 0x00000004
     _SDDL_REVISION_1 = 1
     _ACCESS_ALLOWED_ACE_TYPE = 0
+    _ACCESS_ALLOWED_COMPOUND_ACE_TYPE = 4
+    _ACCESS_ALLOWED_OBJECT_ACE_TYPE = 5
+    _ACCESS_ALLOWED_CALLBACK_ACE_TYPE = 9
+    _ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE = 11
+    _OTHER_GRANTING_ACE_TYPES = frozenset({_ACCESS_ALLOWED_COMPOUND_ACE_TYPE})
+    _READ_CONTROL = 0x00020000
+    _WRITE_DAC = 0x00040000
+    _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+    _MOVEFILE_REPLACE_EXISTING = 0x1
+    _MOVEFILE_WRITE_THROUGH = 0x8
 
     _SYSTEM_SID_STR = "S-1-5-18"
     _ADMINS_SID_STR = "S-1-5-32-544"
@@ -65,6 +76,9 @@ if sys.platform == "win32":
     _FILE_RENAME_FLAG_REPLACE_IF_EXISTS = 0x00000001
     _FILE_RENAME_FLAG_POSIX_SEMANTICS = 0x00000002
     _RETRYABLE_WINERRORS = frozenset({5, 32, 33})
+    _REPLACE_ATTEMPTS = 30
+    _ERROR_FILE_NOT_FOUND = 2
+    _MISSING_ATTEMPTS = 5  # waits 1+2+4+8 ms: a name in the middle of a replace, not a file that is really missing
 
     class _SECURITY_ATTRIBUTES(ctypes.Structure):
         _fields_ = [
@@ -190,6 +204,22 @@ if sys.platform == "win32":
         ctypes.POINTER(ctypes.c_void_p),
     ]
     _advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    _advapi32.GetSecurityInfo.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    _advapi32.GetSecurityInfo.restype = wintypes.DWORD
+    _advapi32.SetSecurityInfo.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, wintypes.DWORD,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+    ]
+    _advapi32.SetSecurityInfo.restype = wintypes.DWORD
+    _kernel32.FlushFileBuffers.argtypes = [wintypes.HANDLE]
+    _kernel32.FlushFileBuffers.restype = wintypes.BOOL
+    _kernel32.MoveFileExW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    _kernel32.MoveFileExW.restype = wintypes.BOOL
     _advapi32.GetAclInformation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int]
     _advapi32.GetAclInformation.restype = wintypes.BOOL
     _advapi32.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
@@ -296,7 +326,34 @@ if sys.platform == "win32":
             raise ctypes.WinError(ctypes.get_last_error())
         return sd
 
-    def _set_private_dacl(path: Path, *, directory: bool = False) -> None:
+    def _open_security_handle(path: Path | str, access: int) -> int:
+        """A handle on the file or directory itself (a link is not followed) for reading or writing its security."""
+        handle = _kernel32.CreateFileW(
+            str(path), access, _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE, None, _OPEN_EXISTING,
+            _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT, None,
+        )
+        if handle == _INVALID_HANDLE_VALUE:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return handle
+
+    @contextlib.contextmanager
+    def _security_fd(path: Path | str, access: int):
+        """A descriptor on the file or directory itself (a link is not followed), opened to read or write its
+        security: os.fstat of it gives the st_dev and st_ino that os.stat of the same file gives."""
+        handle = _open_security_handle(path, access)
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+        except BaseException:
+            _kernel32.CloseHandle(handle)
+            raise
+        try:
+            yield fd, msvcrt.get_osfhandle(fd)
+        finally:
+            os.close(fd)
+
+    def _set_private_dacl(path: Path, *, directory: bool = False, bound_to: int | None = None) -> None:
+        """Make path private. With `bound_to`, a descriptor already open on the file, the file named must be that
+        file (the same identity) and is changed through a handle, never by a name that may have moved."""
         sd = _build_private_sd(directory=directory)
         try:
             present = wintypes.BOOL()
@@ -309,67 +366,99 @@ if sys.platform == "win32":
             if not present.value or not dacl.value:
                 raise OSError("Failed to build private Windows DACL")
             sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
-            status = _advapi32.SetNamedSecurityInfoW(
-                str(path), _SE_FILE_OBJECT, sec_info, None, None, dacl, None
-            )
+            if bound_to is None:
+                status = _advapi32.SetNamedSecurityInfoW(
+                    str(path), _SE_FILE_OBJECT, sec_info, None, None, dacl, None
+                )
+            else:
+                with _security_fd(path, _READ_CONTROL | _WRITE_DAC) as (named, handle):
+                    named_info, held_info = os.fstat(named), os.fstat(bound_to)
+                    if (named_info.st_dev, named_info.st_ino) != (held_info.st_dev, held_info.st_ino):
+                        raise OSError(errno.ESTALE, "The file changed while it was being made private", str(path))
+                    status = _advapi32.SetSecurityInfo(handle, _SE_FILE_OBJECT, sec_info, None, None, dacl, None)
             if status != 0:
                 raise ctypes.WinError(status)
         finally:
             _kernel32.LocalFree(sd)
 
-    def _check_private_dacl(path: Path) -> bool:
-        """True iff owner is current user (or Administrators/SYSTEM) and every ACCESS_ALLOWED ACE
-        targets only current user, OWNER RIGHTS, SYSTEM, BUILTIN\\Administrators (equivalent to
-        POSIX root), or the current AppContainer SID. Everyone, Users, Authenticated Users, and
-        other accounts are always refused fail-closed."""
+    def _check_private_dacl(path: Path, expect: tuple[int, int] | None = None) -> bool:
+        """True iff the file that `path` names, judged through a handle on it, is owned by the current user (or
+        Administrators/SYSTEM) and its whole access list grants only the current user, OWNER RIGHTS, SYSTEM,
+        BUILTIN\\Administrators (equivalent to POSIX root), or the current AppContainer SID. Entries that grant
+        in any form (plain, callback, object) are all read; one that cannot be read, or another account, is
+        refused fail-closed. With `expect` (st_dev, st_ino), a file that is not that one is not private."""
+        try:
+            with _security_fd(path, _READ_CONTROL) as (fd, handle):
+                if expect is not None:
+                    info = os.fstat(fd)
+                    if (info.st_dev, info.st_ino) != expect:
+                        return False
+                return _handle_is_private(handle)
+        except OSError:
+            return False
+
+    def _handle_is_private(handle: int) -> bool:
+        """The check of `_check_private_dacl` on a handle that is already open: the file it holds, whatever name it has now."""
         owner = ctypes.c_void_p()
         dacl = ctypes.c_void_p()
         sd = ctypes.c_void_p()
-        status = _advapi32.GetNamedSecurityInfoW(
-            str(path), _SE_FILE_OBJECT,
-            _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
+        status = _advapi32.GetSecurityInfo(
+            handle, _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
             ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd),
         )
         if status != 0:
             return False
         try:
-            if not owner.value or not dacl.value:
-                return False
-            me = _windows_current_user_sid()
-            allowed_owners = {me, _SYSTEM_SID_STR, _ADMINS_SID_STR}
-            allowed_sids = {me, _SYSTEM_SID_STR, _ADMINS_SID_STR, _OWNER_RIGHTS_SID_STR}
-            ac_sid = _current_appcontainer_sid()
-            if ac_sid:
-                allowed_sids.add(ac_sid)
-            owner_sid = _sid_to_string(owner.value)
-            if owner_sid not in allowed_owners:
-                return False
-            size_info = _ACL_SIZE_INFORMATION()
-            if not _advapi32.GetAclInformation(dacl, ctypes.byref(size_info), ctypes.sizeof(size_info), 2):
-                return False
-            if size_info.AceCount == 0:
-                return False
-            has_user_ace = False
-            is_admin = _current_token_is_admin()
-            sid_offset = _ACCESS_ALLOWED_ACE.SidStart.offset
-            for index in range(size_info.AceCount):
-                ace_ptr = ctypes.c_void_p()
-                if not _advapi32.GetAce(dacl, index, ctypes.byref(ace_ptr)):
-                    return False
-                header = ctypes.cast(ace_ptr, ctypes.POINTER(_ACE_HEADER)).contents
-                if header.AceType == _ACCESS_ALLOWED_ACE_TYPE:
-                    if not ace_ptr.value:
-                        return False
-                    ace_sid = _sid_to_string(ace_ptr.value + sid_offset)
-                    if ace_sid not in allowed_sids:
-                        return False
-                    if (ace_sid == me
-                            or (ace_sid == _OWNER_RIGHTS_SID_STR and owner_sid == me)
-                            or (ace_sid == _ADMINS_SID_STR and is_admin)):
-                        has_user_ace = True
-            return has_user_ace
+            return _dacl_is_private(owner, dacl)
         finally:
             _kernel32.LocalFree(sd)
+
+    def _ace_sid_offset(ace_ptr: Any, ace_type: int) -> int | None:
+        """Where the SID is in an ACE that grants access; None for a kind that is not understood."""
+        if ace_type in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_ALLOWED_CALLBACK_ACE_TYPE):
+            return _ACCESS_ALLOWED_ACE.SidStart.offset
+        if ace_type in (_ACCESS_ALLOWED_OBJECT_ACE_TYPE, _ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE):
+            flags = wintypes.DWORD.from_address(ace_ptr.value + 8).value
+            return 12 + (16 if flags & 1 else 0) + (16 if flags & 2 else 0)
+        return None
+
+    def _dacl_is_private(owner: Any, dacl: Any) -> bool:
+        if not owner.value or not dacl.value:
+            return False
+        me = _windows_current_user_sid()
+        allowed_owners = {me, _SYSTEM_SID_STR, _ADMINS_SID_STR}
+        allowed_sids = {me, _SYSTEM_SID_STR, _ADMINS_SID_STR, _OWNER_RIGHTS_SID_STR}
+        ac_sid = _current_appcontainer_sid()
+        if ac_sid:
+            allowed_sids.add(ac_sid)
+        owner_sid = _sid_to_string(owner.value)
+        if owner_sid not in allowed_owners:
+            return False
+        size_info = _ACL_SIZE_INFORMATION()
+        if not _advapi32.GetAclInformation(dacl, ctypes.byref(size_info), ctypes.sizeof(size_info), 2):
+            return False
+        if size_info.AceCount == 0:
+            return False
+        has_user_ace = False
+        is_admin = _current_token_is_admin()
+        for index in range(size_info.AceCount):
+            ace_ptr = ctypes.c_void_p()
+            if not _advapi32.GetAce(dacl, index, ctypes.byref(ace_ptr)) or not ace_ptr.value:
+                return False
+            ace_type = ctypes.cast(ace_ptr, ctypes.POINTER(_ACE_HEADER)).contents.AceType
+            if ace_type in _OTHER_GRANTING_ACE_TYPES:
+                return False  # a kind of grant this check does not read
+            sid_offset = _ace_sid_offset(ace_ptr, ace_type)
+            if sid_offset is None:
+                continue  # a deny, audit or label entry grants nothing
+            ace_sid = _sid_to_string(ace_ptr.value + sid_offset)
+            if ace_sid not in allowed_sids:
+                return False
+            if (ace_sid == me
+                    or (ace_sid == _OWNER_RIGHTS_SID_STR and owner_sid == me)
+                    or (ace_sid == _ADMINS_SID_STR and is_admin)):
+                has_user_ace = True
+        return has_user_ace
 
 
     def current_user_sid() -> str | None:
@@ -384,15 +473,21 @@ if sys.platform == "win32":
         return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
 
     def is_private_stat(info: os.stat_result, path: Path | None = None, *,
-                        directory: bool = False, strict: bool = True) -> bool:
-        """Check whether an open/statted file or directory is owned by this user and private."""
+                        directory: bool = False, strict: bool = True, fd: int | None = None) -> bool:
+        """Check whether an open/statted file or directory is owned by this user and private. With `fd`, the
+        descriptor `info` came from (opened by open_no_follow), it is judged through that handle: a file that is
+        replaced under its name while it is read is still the file that was opened, never another one (#589)."""
         if directory and not stat.S_ISDIR(info.st_mode):
             return False
         if not directory and not stat.S_ISREG(info.st_mode):
             return False
+        if fd is not None:
+            return _handle_is_private(msvcrt.get_osfhandle(fd))
         if path is None or is_reparse_point(path):
             return False
-        return _check_private_dacl(path)
+        # Judged through a handle on the file `path` names now, which must be the file `info` describes: a name
+        # swapped after the open is another file, and another file is not private (#522).
+        return _check_private_dacl(path, expect=(info.st_dev, info.st_ino))
 
     def make_private(path: Path | str, *, directory: bool = False) -> None:
         """Restrict path to owner-only (0600/0700 on POSIX, Protected DACL on Windows). Never follows symlinks."""
@@ -410,7 +505,10 @@ if sys.platform == "win32":
 
     def make_private_fd(fd: int, path: Path | str, *, directory: bool = False) -> None:
         """Apply owner-only permissions to an already-open descriptor (fchmod on POSIX, DACL on Windows)."""
-        make_private(path, directory=directory)
+        target = Path(path)
+        if is_reparse_point(target):
+            raise OSError(errno.ELOOP, "Refusing to change permissions on a symbolic link", str(target))
+        _set_private_dacl(target, directory=directory, bound_to=fd)  # only the file the descriptor holds
 
     def make_private_best_effort(path: Path | str, *, directory: bool = False) -> None:
         """Best-effort equivalent of make_private for housekeeping (e.g. rotated logs)."""
@@ -480,11 +578,21 @@ if sys.platform == "win32":
         sd = _build_private_sd(directory=False) if (creating and private_on_create) else None
         try:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd, False)
-            handle = _kernel32.CreateFileW(
-                str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
-            )
+            delay = 0.001
+            attempts = 0
+            while True:
+                handle = _kernel32.CreateFileW(
+                    str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
+                )
+                err = 0 if handle != _INVALID_HANDLE_VALUE else ctypes.get_last_error()
+                attempts += 1
+                # A file that is replaced at this moment is for a few milliseconds "not found" under its name (#589):
+                # an open that expects an existing file waits for it, and a file still missing then is an honest error.
+                if err != _ERROR_FILE_NOT_FOUND or disposition != _OPEN_EXISTING or attempts >= _MISSING_ATTEMPTS:
+                    break
+                time.sleep(delay)
+                delay *= 2
             if handle == _INVALID_HANDLE_VALUE:
-                err = ctypes.get_last_error()
                 if err == _ERROR_ACCESS_DENIED and target.is_dir():
                     raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
                 raise ctypes.WinError(err)
@@ -509,6 +617,23 @@ if sys.platform == "win32":
             _kernel32.CloseHandle(handle)
             raise
         return fd
+
+    def read_text_shared(path: Path | str) -> str:
+        """Read a whole UTF-8 file through a handle that shares delete, so that another process can replace the
+        file while it is read (Python's open() does not share delete, and an atomic replace waits for it, #518)."""
+        handle = _kernel32.CreateFileW(
+            str(path), _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE, None,
+            _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
+        )
+        if handle == _INVALID_HANDLE_VALUE:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        except BaseException:
+            _kernel32.CloseHandle(handle)
+            raise
+        with os.fdopen(fd, "rb") as stream:
+            return stream.read().decode("utf-8")
 
     def _fchmod_if_posix(fd: int, mode: int) -> None:
         return None
@@ -549,20 +674,32 @@ if sys.platform == "win32":
         """Atomic file replacement: os.replace on POSIX; POSIX-semantics FileRenameInfoEx + bounded retry on Windows."""
         if _win_posix_replace(src, dst):
             return
+        # A reader that opened the target without FILE_SHARE_DELETE (Python's open(), a scanner, a debugger) makes
+        # the rename fail with a sharing violation until it closes: about three seconds of retries, then the error.
         delay = 0.01
-        for attempt in range(6):
-            try:
-                os.replace(src, dst)
+        for attempt in range(_REPLACE_ATTEMPTS):
+            if _kernel32.MoveFileExW(str(src), str(dst), _MOVEFILE_REPLACE_EXISTING | _MOVEFILE_WRITE_THROUGH):
                 return
-            except PermissionError as exc:
-                if attempt == 5 or getattr(exc, "winerror", None) not in _RETRYABLE_WINERRORS:
-                    raise
-                time.sleep(delay)
-                delay = min(delay * 2, 0.1)
+            error = ctypes.get_last_error()
+            if attempt == _REPLACE_ATTEMPTS - 1 or error not in _RETRYABLE_WINERRORS:
+                raise ctypes.WinError(error)
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
 
     def fsync_directory(path: Path | str) -> None:
-        """Fsync a directory descriptor on POSIX; no-op on Windows (NTFS does not support dir fsync)."""
-        return None
+        """Flush a directory so that a rename in it is on disk when the call returns: fsync of its descriptor on
+        POSIX, FlushFileBuffers of a handle on it on Windows, where NTFS accepts that for a handle that may write.
+        A volume that refuses leaves what NTFS's journal gives: the old name or the new one, whole (#520)."""
+        handle = _kernel32.CreateFileW(
+            str(path), _GENERIC_WRITE, _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE, None,
+            _OPEN_EXISTING, _FILE_FLAG_BACKUP_SEMANTICS, None,
+        )
+        if handle == _INVALID_HANDLE_VALUE:
+            return
+        try:
+            _kernel32.FlushFileBuffers(handle)
+        finally:
+            _kernel32.CloseHandle(handle)
 
     def current_uid() -> int | None:
         """os.getuid() on POSIX, None on Windows."""
@@ -610,8 +747,8 @@ else:
         return Path(path).is_symlink()
 
     def is_private_stat(info: os.stat_result, path: Path | None = None, *,
-                        directory: bool = False, strict: bool = True) -> bool:
-        """Check whether an open/statted file or directory is owned by this user and private."""
+                        directory: bool = False, strict: bool = True, fd: int | None = None) -> bool:
+        """Check whether an open/statted file or directory is owned by this user and private (`fd`: Windows only)."""
         if directory and not stat.S_ISDIR(info.st_mode):
             return False
         if not directory and not stat.S_ISREG(info.st_mode):
@@ -677,6 +814,10 @@ else:
         """Open path without following a symlink/reparse point."""
         return os.open(Path(path), flags | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), mode)
 
+    def read_text_shared(path: Path | str) -> str:
+        """Read a whole UTF-8 file; on POSIX a replace never waits for a reader."""
+        return Path(path).read_text(encoding="utf-8")
+
     def _fchmod_if_posix(fd: int, mode: int) -> None:
         os.fchmod(fd, mode)
 
@@ -726,6 +867,13 @@ else:
     def change_time_ns(path: Path | str, status: os.stat_result) -> int:
         """Inode/metadata change time in Unix nanoseconds: st_ctime_ns on POSIX, NTFS ChangeTime on Windows."""
         return status.st_ctime_ns
+
+
+def is_link(path: os.PathLike[str] | str) -> bool:
+    """True for a symlink and, on Windows, for a directory junction. Every guard that refuses a link asks this
+    and never `Path.is_symlink()`, which is False for a junction, a link any user can make (#516)."""
+    target = Path(path)
+    return target.is_symlink() or target.is_junction()
 
 
 def write_durable_private(path: Path | str, data: bytes | str, *, mode: int = 0o600,

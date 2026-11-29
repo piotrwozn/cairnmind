@@ -5,8 +5,13 @@ Implements the 5-step crash-safe migration protocol (ADR-01, ADR-02, ADR-04, ADR
    version, free disk space (`>= 2x` source size), SQLite scale thresholds on reverse migration
    (unless `--force`), and non-empty target protection (unless `--overwrite` or `--target-namespace`).
 2. **Quiesce:** acquires exclusive `migration.lock`, writes `migration-in-progress` marker
-   (causing any running HTTP service to answer 503 `migration_in_progress`), and locks
-   `service.lock` when no service is active.
+   (causing any running HTTP service to answer 503 `migration_in_progress`), and holds
+   `database-writer.lock` until the configuration is saved: every writer of the installation, the
+   service's workers included, waits on it, and one that had the store open before the migration
+   is refused (StoreMoved) when it gets the lock, as the configuration then names another storage.
+   So no row reaches the source after the copy began, and none is written to the old one after.
+   The rows of `devbrain_meta` that belong to the data (the history of forgotten projects, the
+   one-time markers of upgrade steps) are copied and compared too.
 3. **Idempotent batched streaming (`batch_size=1000`):** streams all 28 collections in
    dependency-safe order (`nodes` before `edges`) with durable checkpoints in
    `data_dir/runtime/migration-state.json` supporting `--resume` and `--abort`, optional
@@ -28,8 +33,8 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,12 +45,15 @@ import httpx
 
 from cairnmind.config import Settings, resolved_backend, session_value, sqlite_db_path, tls_verify
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.private_files import make_private
+from cairnmind.pal.private_files import make_private, make_private_best_effort
+from cairnmind.storage import migration_messages as messages
 from cairnmind.storage import store_writer
 from cairnmind.storage.restore_claims import BackupClaims
+from cairnmind.storage.restore_staged import MARK
+from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.sqlite_telemetry import DEFAULT_THRESHOLDS, evaluate_sqlite_health
-from cairnmind.storage.storage_backend import ALL_COLLECTIONS
+from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
 
 MIGRATION_LOCK_FILE = "migration.lock"
 log = logging.getLogger(__name__)
@@ -59,7 +67,8 @@ MIGRATION_COLLECTIONS: tuple[str, ...] = tuple(ALL_COLLECTIONS)
 
 
 class MigrationError(ValueError):
-    """Base error for refused or failed storage migrations."""
+    """Base error for refused or failed storage migrations. The message is a ``Said`` sentence (English as text, and
+    the key and values the command line says in the person's language, #579) except the engine's own version problem."""
 
     def __init__(self, message: str, *, code: str = "migration_error") -> None:
         super().__init__(message)
@@ -67,7 +76,8 @@ class MigrationError(ValueError):
 
 
 class MigrationRefused(MigrationError):
-    """Preflight or safety gate refused the migration without changing config or source data."""
+    """Preflight or safety gate refused the migration without changing source data (``source_in_use`` comes after
+    the cutover: the configuration is saved and only the cleanup of the old file is left to ``--resume``)."""
 
 
 class MigrationParityError(MigrationError):
@@ -204,7 +214,7 @@ def _check_arcade_server(target_settings: Settings) -> dict[str, Any]:
         info = client.server_info()
     except ArcadeError as exc:
         raise MigrationRefused(
-            f"Target ArcadeDB server at {target_settings.arcade_url} is unreachable: {exc}",
+            Said(messages.TARGET_UNREACHABLE, url=target_settings.arcade_url, reason=str(exc)),
             code="target_unreachable",
         ) from exc
     finally:
@@ -260,6 +270,23 @@ def _sync_writer_meta(source_store: Any, target_store: Any, target_backend: str,
     target_store.backend.upsert_meta_row(writer_row)
 
 
+# The rows of devbrain_meta the target makes for itself or that name the source's own state.
+_META_NOT_CARRIED = frozenset({"schema_version", "lookup_indexes", "writer", MARK})
+
+
+def _carried_meta(store: Any) -> list[dict[str, Any]]:
+    """The rows of devbrain_meta that belong to the data and not to the engine: the history of forgotten projects,
+    the one-time markers of upgrade steps (#496). Sorted by name, in the canonical form the parity pass compares."""
+    from cairnmind.storage.storage_query import db_find
+    rows = [canonical_row(row) for row in db_find(store.client, META_COLLECTION) if row.get("name") not in _META_NOT_CARRIED]
+    return sorted(rows, key=lambda row: str(row.get("name")))
+
+
+def _carry_meta(source_store: Any, target_store: Any) -> None:
+    for row in _carried_meta(source_store):
+        target_store.backend.upsert_meta_row(row)
+
+
 def _verify_verdict_cache(data_dir: Path) -> dict[str, Any]:
     cache_path = data_dir / "verdict_cache.sqlite3"
     if not cache_path.is_file():
@@ -294,11 +321,22 @@ def _archive_sqlite_file(db_path: Path) -> Path | None:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:
                 conn.close()
-        except sqlite3.Error:
-            pass
-    os.replace(db_path, backup)
+        except sqlite3.Error as exc:
+            log.debug("The WAL of the migrated database was not checkpointed: %s", exc)
+    try:
+        os.replace(db_path, backup)
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) != 32:  # only a sharing violation means another process holds the file
+            raise
+        raise MigrationRefused(Said(messages.SOURCE_IN_USE, name=db_path.name), code="source_in_use") from exc
+    # A checkpoint that failed or was busy leaves commits only in the WAL: it travels with the copy, under its name,
+    # so the copy opens whole (#500).
+    if wal.is_file() and wal.stat().st_size:
+        os.replace(wal, Path(str(backup) + "-wal"))
     wal.unlink(missing_ok=True)
     shm.unlink(missing_ok=True)
+    make_private_best_effort(backup)
+    make_private_best_effort(str(backup) + "-wal")
     return backup
 
 
@@ -322,18 +360,27 @@ def _notify_service_reload(settings: Settings) -> dict[str, Any]:
         return {"reloaded": False, "reason": "service_not_running"}
 
 
+@contextmanager
+def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
+    """Hold database-writer.lock of the data directory. Both stores of a migration lock that same file on every write
+    of their own (an index, a command), so the target counts it as held by this thread, as the source does."""
+    with source_store.held():
+        target_store._local.lock_held = True
+        try:
+            yield
+        finally:
+            target_store._local.lock_held = False
+
+
 def abort_migration(settings: Settings) -> dict[str, Any]:
     """Abort an interrupted migration, cleaning partial target state while keeping source & config untouched."""
     if session_value("SESSION_ID", strict=False):
-        raise MigrationRefused(
-            "cairnmind migrate --abort cannot run inside a coding session; run it from your own shell.",
-            code="in_session",
-        )
+        raise MigrationRefused(Said(messages.ABORT_IN_SESSION), code="in_session")
     data_dir = settings.data_dir
     state = load_migration_state(data_dir)
     marker = migration_marker_path(data_dir)
     if state is None and not marker.exists():
-        raise MigrationRefused("No in-progress or interrupted migration found to abort.", code="no_migration_state")
+        raise MigrationRefused(Said(messages.NO_MIGRATION_TO_ABORT), code="no_migration_state")
 
     lock_path = data_dir / MIGRATION_LOCK_FILE
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -342,10 +389,15 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError as exc:
-            raise MigrationRefused("Another migration process currently holds migration.lock.", code="lock_held") from exc
+            raise MigrationRefused(Said(messages.LOCK_HELD_BY_ANOTHER_PROCESS), code="lock_held") from exc
 
         if state is not None:
             direction = state.get("direction")
+            if resolved_backend(settings) == ("arcade" if direction == "sqlite_to_arcade" else "sqlite"):
+                # The configuration is saved only after the copy was verified, so a configuration that names the
+                # target means the cutover happened and the process stopped before its cleanup: the target is the
+                # live store, and wiping it as "partial" would leave an empty one (#495). Nothing is removed.
+                raise MigrationRefused(Said(messages.CUTOVER_DONE), code="cutover_done")
             if direction == "arcade_to_sqlite":
                 target_db = state.get("target_db_path")
                 if target_db and target_db != ":memory:":
@@ -393,12 +445,9 @@ def migrate(
 ) -> dict[str, Any]:
     """Migrate all 28 collections losslessly between embedded SQLite and ArcadeDB server."""
     if session_value("SESSION_ID", strict=False):
-        raise MigrationRefused(
-            "cairnmind migrate cannot run inside a coding session; run it from your own shell.",
-            code="in_session",
-        )
+        raise MigrationRefused(Said(messages.IN_SESSION), code="in_session")
     if batch_size < 1:
-        raise MigrationRefused("batch_size must be >= 1.", code="invalid_batch_size")
+        raise MigrationRefused(Said(messages.INVALID_BATCH_SIZE), code="invalid_batch_size")
 
     data_dir = settings.data_dir
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -406,10 +455,7 @@ def migrate(
 
     if resume:
         if existing_state is None:
-            raise MigrationRefused(
-                "No interrupted migration checkpoint found to resume.",
-                code="no_migration_state",
-            )
+            raise MigrationRefused(Said(messages.NO_CHECKPOINT_TO_RESUME), code="no_migration_state")
         direction = str(existing_state["direction"])
         source_backend = "sqlite" if direction == "sqlite_to_arcade" else "arcade"
         target_backend = "arcade" if direction == "sqlite_to_arcade" else "sqlite"
@@ -423,26 +469,19 @@ def migrate(
     else:
         if existing_state is not None:
             raise MigrationRefused(
-                f"An unfinished migration ({existing_state.get('migration_id')}) exists. "
-                "Use `cairnmind migrate --resume` to finish it or `cairnmind migrate --abort` to discard it.",
+                Said(messages.MIGRATION_PENDING, migration_id=existing_state.get("migration_id")),
                 code="migration_pending",
             )
         if to not in {"server", "sqlite"}:
-            raise MigrationRefused("Choose --to server or --to sqlite.", code="invalid_target")
+            raise MigrationRefused(Said(messages.INVALID_TARGET), code="invalid_target")
         current_backend = resolved_backend(settings)
         if to == "server":
             if current_backend != "sqlite":
-                raise MigrationRefused(
-                    "Current storage backend is already ArcadeDB server; nothing to migrate to server.",
-                    code="already_on_target",
-                )
+                raise MigrationRefused(Said(messages.ALREADY_ON_SERVER), code="already_on_target")
             source_backend, target_backend, direction = "sqlite", "arcade", "sqlite_to_arcade"
         else:
             if current_backend != "arcade":
-                raise MigrationRefused(
-                    "Current storage backend is already embedded SQLite; nothing to migrate to sqlite.",
-                    code="already_on_target",
-                )
+                raise MigrationRefused(Said(messages.ALREADY_ON_SQLITE), code="already_on_target")
             source_backend, target_backend, direction = "arcade", "sqlite", "arcade_to_sqlite"
         migration_id = uuid4().hex
         started_at = utc_now()
@@ -450,31 +489,43 @@ def migrate(
         rows_copied = {}
 
     if target_namespace and not target_namespace.replace("_", "").replace("-", "").isalnum():
-        raise MigrationRefused(f"Invalid target namespace: {target_namespace!r}", code="invalid_namespace")
+        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=target_namespace), code="invalid_namespace")
 
     # Lock exclusively so two migrations cannot overlap.
     lock_path = data_dir / MIGRATION_LOCK_FILE
     marker_path = migration_marker_path(data_dir)
     source_store = None
     target_store = None
+    hold = ExitStack()
 
     with lock_path.open("a", encoding="utf-8") as lock:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError as exc:
-            raise MigrationRefused(
-                "Another migration is currently running (migration.lock is held).",
-                code="lock_held",
-            ) from exc
+            raise MigrationRefused(Said(messages.MIGRATION_RUNNING), code="lock_held") from exc
 
         try:
+            if resume and existing_state is not None and resolved_backend(settings) == target_backend:  # always set on resume
+                # The process stopped after the configuration was saved (verified copy, cutover done) and before the
+                # cleanup: the target is live, so only the cleanup is left (#495).
+                archived = None
+                if target_backend == "arcade":
+                    # The file the configuration named before the cutover (saved in the state), under the writer lock.
+                    with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
+                        lock_exclusive(writers)
+                        archived = _archive_sqlite_file(Path(existing_state.get("source_db_path") or data_dir / "state.db"))
+                migration_state_path(data_dir).unlink(missing_ok=True)
+                marker_path.unlink(missing_ok=True)
+                return {"migrated": True, "migration_id": migration_id, "direction": direction, "resumed_cleanup": True,
+                        "source_backend": source_backend, "target_backend": target_backend,
+                        "collections": len(MIGRATION_COLLECTIONS), "total_rows": existing_state.get("total_rows", 0),
+                        "sha256": existing_state.get("sha256", ""), "person_confirmations": "kept",
+                        "archived_sqlite": str(archived) if archived else None,
+                        "service_reload": _notify_service_reload(settings)}
             # --- Step 1: Preflight ---
             source_db_path = sqlite_db_path(settings) if source_backend == "sqlite" else None
             if source_backend == "sqlite" and (source_db_path is None or not Path(source_db_path).is_file()):
-                raise MigrationRefused(
-                    f"Source SQLite database does not exist at {source_db_path}.",
-                    code="source_missing",
-                )
+                raise MigrationRefused(Said(messages.SOURCE_MISSING, path=source_db_path), code="source_missing")
 
             source_store, _ = _open_store_for_backend(settings, backend=source_backend)
             source_bytes = _source_size_bytes(settings, source_backend, source_store)
@@ -484,8 +535,7 @@ def migrate(
             required_bytes = max(MIN_FREE_DISK_BYTES, 2 * source_bytes)
             if int(usage.free) < required_bytes:
                 raise MigrationRefused(
-                    f"Insufficient free disk space in {data_dir}: "
-                    f"{usage.free} bytes free, need at least {required_bytes} bytes (>= 2x source size).",
+                    Said(messages.NOT_ENOUGH_DISK, directory=data_dir, free=usage.free, required=required_bytes),
                     code="insufficient_disk_space",
                 )
 
@@ -500,16 +550,16 @@ def migrate(
                 edges_count = db_count(source_store, "edges", {"is_current": True})
                 breaches = []
                 if source_bytes > DEFAULT_THRESHOLDS["max_db_bytes"]:
-                    breaches.append(f"size {round(source_bytes / (1024 * 1024), 1)} MB > 500 MB")
+                    breaches.append(Said(messages.BREACH_SIZE, size=round(source_bytes / (1024 * 1024), 1)))
                 if files_count > DEFAULT_THRESHOLDS["max_files_count"]:
-                    breaches.append(f"files {files_count:,} > {int(DEFAULT_THRESHOLDS['max_files_count']):,}")
+                    breaches.append(Said(messages.BREACH_FILES, count=f"{files_count:,}",
+                                         limit=f"{int(DEFAULT_THRESHOLDS['max_files_count']):,}"))
                 if edges_count > DEFAULT_THRESHOLDS["max_edges_count"]:
-                    breaches.append(f"edges {edges_count:,} > {int(DEFAULT_THRESHOLDS['max_edges_count']):,}")
+                    breaches.append(Said(messages.BREACH_EDGES, count=f"{edges_count:,}",
+                                         limit=f"{int(DEFAULT_THRESHOLDS['max_edges_count']):,}"))
                 if breaches:
                     raise MigrationRefused(
-                        "Source database exceeds embedded SQLite scale limits ("
-                        + ", ".join(breaches)
-                        + "). Pass --force to migrate to SQLite anyway.",
+                        Said(messages.SQLITE_LIMITS_EXCEEDED, breaches=Said.joined(", ", breaches)),
                         code="sqlite_limits_exceeded",
                     )
 
@@ -533,11 +583,7 @@ def migrate(
                 non_empty = _non_bootstrap_rows(target_counts)
                 if non_empty and not overwrite:
                     names = ", ".join(f"{k}={v}" for k, v in sorted(non_empty.items())[:5])
-                    raise MigrationRefused(
-                        f"Target database is not empty ({names}). "
-                        "Use --target-namespace NAME or --overwrite to replace it.",
-                        code="target_not_empty",
-                    )
+                    raise MigrationRefused(Said(messages.TARGET_NOT_EMPTY, names=names), code="target_not_empty")
                 if non_empty and overwrite:
                     _wipe_target_collections(target_store, target_backend)
 
@@ -554,6 +600,10 @@ def migrate(
                 claims = BackupClaims(f"migration:{direction}", at=started_at)
 
             # --- Step 2: Quiesce ---
+            # Every writer of this installation (another command, the service's workers) goes through
+            # database-writer.lock: held from here to the saved configuration, no row can reach the source after
+            # the copy began, whatever the marker below says (#490). Released in `finally`.
+            hold.enter_context(_writers_excluded(source_store, target_store))
             _atomic_write_json(
                 marker_path,
                 {
@@ -574,6 +624,7 @@ def migrate(
                 "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
                 "include_cache": include_cache,
                 "overwrite": overwrite,
+                "source_db_path": str(source_db_path) if source_db_path is not None else None,
                 "source_role": source_role,
                 "person_confirmations": person_policy,
                 "completed_collections": sorted(completed_collections),
@@ -612,6 +663,7 @@ def migrate(
                 _atomic_write_json(migration_state_path(data_dir), state)
 
             _sync_writer_meta(source_store, target_store, target_backend, source_role, me.id)
+            _carry_meta(source_store, target_store)
 
             # --- Step 4: Canonical parity verification (BEFORE cutover!) ---
             # Fresh deterministic BackupClaims instance (same `started_at`) so source parity computes the
@@ -630,6 +682,10 @@ def migrate(
             )
 
             mismatches = []
+            # A row the target made for itself (a one-time marker its own opening wrote) is not a difference.
+            target_meta = {row["name"]: row for row in _carried_meta(target_store)}
+            if any(target_meta.get(row["name"]) != row for row in _carried_meta(source_store)):
+                mismatches.append(Said(messages.PARITY_META_DIFFERS, collection=META_COLLECTION))
             for col in MIGRATION_COLLECTIONS:
                 if src_counts[col] != dst_counts[col] or src_digests[col] != dst_digests[col]:
                     mismatches.append(
@@ -640,12 +696,14 @@ def migrate(
                 state["status"] = "parity_failed"
                 _atomic_write_json(migration_state_path(data_dir), state)
                 raise MigrationParityError(
-                    "Parity verification failed before cutover; config.json was not modified: "
-                    + "; ".join(mismatches[:5]),
+                    Said(messages.PARITY_FAILED, details=Said.joined("; ", mismatches[:5])),
                     code="parity_mismatch",
                 )
 
             cache_report = _verify_verdict_cache(data_dir) if include_cache else None
+            # What a resume that finds the configuration already saved reports (#495).
+            state.update(status="verified", sha256=dst_sha, total_rows=sum(dst_counts.values()))
+            _atomic_write_json(migration_state_path(data_dir), state)
 
             # --- Step 5: Atomic cutover & cleanup ---
             # Close ALL SQLite/Arcade handles BEFORE moving files (critical on Windows!).
@@ -672,6 +730,7 @@ def migrate(
             migration_state_path(data_dir).unlink(missing_ok=True)
             marker_path.unlink(missing_ok=True)
 
+            hold.close()  # the service reopens the store on this lock
             service_reload = _notify_service_reload(updated)
 
             result: dict[str, Any] = {
@@ -705,6 +764,7 @@ def migrate(
                 marker_path.unlink(missing_ok=True)
             raise
         finally:
+            hold.close()
             if source_store is not None:
                 try:
                     source_store.close()

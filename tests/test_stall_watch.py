@@ -1,4 +1,7 @@
 """A request of the test engine that has no answer for a while is recorded while it is still pending (#221)."""
+import contextlib
+import http.server
+import json
 import re
 import socket
 import threading
@@ -8,9 +11,13 @@ from pathlib import Path
 import httpx
 import pytest
 import stall_watch
+from conftest import own_module
 
 from cairnmind.config import Settings
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
+
+# Taken at import, before the session's engine fixture wraps it: a test that counts requests must not meet that wrapper too.
+RAW_REQUEST = ArcadeClient._request
 
 
 def make_client(tmp_path, port=2480, **options):
@@ -53,7 +60,7 @@ def test_statements_are_printed_without_values():
 
 @pytest.mark.skipif(not Path("/proc/net/tcp").exists(), reason="the kernel's socket table is a Linux file")
 def test_without_ss_the_proc_table_is_printed(monkeypatch, tmp_path):
-    monkeypatch.setattr(stall_watch.shutil, "which", lambda name: None)
+    own_module(monkeypatch, stall_watch, "shutil", which=lambda name: None)
     monkeypatch.setattr(stall_watch.sys, "platform", "linux")
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
@@ -103,8 +110,6 @@ def test_one_thread_dump_for_requests_that_stall_together(tmp_path, monkeypatch)
 
 
 def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path):
-    import json
-
     import typer
     from typer.testing import CliRunner
 
@@ -125,3 +130,185 @@ def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path):
         result = CliRunner().invoke(app)
     assert result.exit_code == 0
     assert json.loads(result.output) == {"ok": True}
+
+
+def test_a_request_over_the_limit_is_named_in_the_summary_answered_or_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
+    answers = iter([0.4, 0.0, 0.4])
+
+    def handler(request):
+        time.sleep(next(answers))
+        if request.url.path.endswith("/broken"):
+            return httpx.Response(500, json={"error": "no"})
+        return httpx.Response(200, json={"result": []})
+
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
+    slow_log = tmp_path / "slow-requests.jsonl"
+    request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=slow_log)
+    sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
+    assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200  # slow, answered
+    assert request(client, "GET", "/api/v1/databases").status_code == 200  # fast: not named
+    with pytest.raises(ArcadeError):
+        request(client, "POST", "/api/v1/command/broken", **sql)  # slow, failed
+    lines = stall_watch.slow_summary(slow_log)
+    assert len(lines) == 2
+    assert "answered: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in "\n".join(lines)
+    assert "failed: POST /api/v1/command/broken" in "\n".join(lines)
+    assert "SECRET-VALUE" not in "\n".join(lines)
+    assert stall_watch.slow_summary(tmp_path / "none.jsonl") == []  # a run without a slow request prints nothing
+
+
+def test_the_controller_prints_the_slow_requests_of_the_run(tmp_path):
+    import conftest
+
+    class Factory:
+        def getbasetemp(self):
+            return tmp_path
+
+    class Config:
+        _tmp_path_factory = Factory()
+
+    class Reporter:
+        def __init__(self):
+            self.written = []
+
+        def section(self, title):
+            self.written.append(title)
+
+        def write_line(self, line):
+            self.written.append(line)
+
+    row = {"seconds": 31.0, "request": "POST /api/v1/query/db", "pid": 7, "statement": "SELECT 1", "outcome": "failed"}
+    (tmp_path / conftest.SLOW_REQUESTS).write_text(json.dumps(row) + "\n", encoding="utf-8")
+    reporter = Reporter()
+    conftest.pytest_terminal_summary(reporter, Config())
+    assert "more than 10 s" in reporter.written[0]
+    assert reporter.written[1] == "31.0s failed: POST /api/v1/query/db 'SELECT 1' (worker pid 7)"
+    (tmp_path / conftest.SLOW_REQUESTS).unlink()
+    quiet = Reporter()
+    conftest.pytest_terminal_summary(quiet, Config())
+    assert quiet.written == []
+
+
+def test_one_bad_line_or_a_failing_log_changes_neither_the_summary_nor_the_request(tmp_path, monkeypatch):
+    log = tmp_path / "slow-requests.jsonl"
+    row = {"seconds": 12.0, "request": "GET /x", "pid": 1, "statement": "", "outcome": "answered"}
+    log.write_text(json.dumps(row) + '\n{"seconds": 3\ngarbage\n', encoding="utf-8")
+    lines = stall_watch.slow_summary(log)
+    assert lines[0].startswith("12.0s answered: GET /x") and "2 unreadable" in lines[1]
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.0)
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"result": []})))
+    request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=tmp_path)  # a directory: appending fails
+    assert request(client, "GET", "/api/v1/databases").status_code == 200
+
+
+
+@contextlib.contextmanager
+def answering_engine():
+    """A stand-in that answers every request on a new connection at once, as the engine does after a stall (#558)."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def timing_out_request(tmp_path, port, monkeypatch, **options):
+    """A watched request whose stand-in engine takes 0.5 s, the client's limit here, and then reports a read timeout."""
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
+    monkeypatch.setenv(stall_watch.STALL_DIR, str(tmp_path / "captures"))
+
+    def handler(request):
+        time.sleep(0.5)
+        raise httpx.ReadTimeout("no answer")
+
+    settings, client = make_client(tmp_path, port, transport=httpx.MockTransport(handler), **options)
+    return client, stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=tmp_path / "slow.jsonl")
+
+
+SQL = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
+
+
+def test_a_read_timeout_with_a_live_engine_names_the_known_stall_and_saves_what_it_saw(tmp_path, monkeypatch):
+    with answering_engine() as port:
+        client, request = timing_out_request(tmp_path, port, monkeypatch, session_id="AS-1")
+        with pytest.raises(ArcadeError, match="ReadTimeout"):
+            request(client, "POST", "/api/v1/query/stall_test", timeout=0.5, **SQL)
+        text = "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
+    assert "read timeout: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in text
+    assert "the known engine stall of issue 558" in text and "answered in" in text and "inside an HTTP transaction" in text
+    assert "Rerun the job" in text and "for this signature only" in text
+    saved = list((tmp_path / "captures").glob("read-timeout-*.txt"))
+    assert [path.name for path in saved] == ["read-timeout-1.txt"] and "read-timeout-1.txt" in text
+    content = saved[0].read_text(encoding="utf-8")
+    assert "sockets on port" in content and "engine.log: none" in content and "thread dump:" in content
+    assert "a new connection was answered" in content and "SECRET-VALUE" not in content + text
+
+
+def test_a_read_timeout_that_does_not_fit_the_known_stall_says_so_and_does_not_ask_for_a_rerun(tmp_path, monkeypatch):
+    with socket.socket() as closed:  # nothing listens here any more: the engine is not reachable after the timeout
+        closed.bind(("127.0.0.1", 0))
+        dead = closed.getsockname()[1]
+    client, request = timing_out_request(tmp_path, dead, monkeypatch)
+    with pytest.raises(ArcadeError):
+        request(client, "GET", "/api/v1/databases", timeout=0.5)
+    with answering_engine() as port:
+        client, request = timing_out_request(tmp_path, port, monkeypatch)
+        with pytest.raises(ArcadeError):
+            request(client, "POST", "/api/v1/command/stall_test", timeout=0.5, **SQL)  # a write
+        with pytest.raises(ArcadeError):
+            request(client, "GET", "/api/v1/databases", timeout=30)  # gave up long before its limit
+    lines = [line for line in stall_watch.slow_summary(tmp_path / "slow.jsonl") if "NOT the signature of the known engine stall" in line]
+    assert len(lines) == 3 and not any("Rerun" in line for line in lines)
+    assert any("did not answer a new connection either" in line for line in lines)
+    assert any("not a read" in line for line in lines) and any("did not wait the client's 30 s" in line for line in lines)
+
+
+def test_at_most_a_few_captures_are_saved_in_a_run(tmp_path, monkeypatch):
+    with answering_engine() as port:
+        client, request = timing_out_request(tmp_path, port, monkeypatch)
+        for _ in range(stall_watch.MAX_CAPTURES + 2):
+            with pytest.raises(ArcadeError):
+                request(client, "GET", "/api/v1/databases", timeout=0.5)
+    assert len(list((tmp_path / "captures").glob("read-timeout-*.txt"))) == stall_watch.MAX_CAPTURES
+    assert "no capture saved" in "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
+
+
+def test_a_read_nobody_answered_is_raised_and_never_sent_again(tmp_path):
+    import conftest
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        time.sleep(0.4)
+        raise httpx.ReadTimeout("no answer")
+
+    settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
+    request = conftest.explained_when_unavailable(settings, RAW_REQUEST)
+    with pytest.raises(ArcadeError, match="ReadTimeout"):
+        request(client, "GET", "/api/v1/databases")
+    assert calls == ["/api/v1/databases"]  # the product waits its 30 s and says so; the tests' client does the same
+
+def test_no_thread_dump_of_a_process_that_only_mentions_arcadedb(tmp_path):
+    import subprocess
+    import sys
+
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "arcadedb-lookalike"])
+    try:
+        (tmp_path / "process.json").write_text(json.dumps({"pid": sleeper.pid}))
+        for take in (stall_watch.saved_threads, stall_watch.engine_threads):
+            assert "is not the engine" in take(tmp_path / "engine.log")
+    finally:
+        sleeper.kill()
+        sleeper.wait()

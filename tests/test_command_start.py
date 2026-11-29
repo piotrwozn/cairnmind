@@ -10,7 +10,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from conftest import own_time
+from conftest import own_package, own_time
 from test_other_version import OLD, forbidden, invoke, isolated, old_service  # noqa: F401 - isolated: autouse
 
 from cairnmind import __version__, cli
@@ -107,7 +107,7 @@ def test_one_ask_is_one_health_request_and_the_request(stub):
 def test_an_ask_of_a_service_of_another_version_still_sends_nothing_after_one_health(tmp_path, monkeypatch):
     settings = Settings.load(tmp_path / "data", create=True)
     seen = old_service(monkeypatch, settings, version=OLD)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     result = invoke(settings, "ask", "demo", "a question")
     assert result.exit_code == 2, result.output
     assert [path for _, path, _ in seen] == ["/health"]
@@ -138,7 +138,7 @@ def test_an_unknown_project_is_still_refused_before_a_service_is_started(tmp_pat
     monkeypatch.setattr(cli, "service_alive", lambda settings: False)
     monkeypatch.setattr(cli, "store_for_read", lambda settings: type("S", (), {
         "resolve_project": staticmethod(lambda name: (_ for _ in ()).throw(ValueError("Unknown project: nope")))})())
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
     result = invoke(settings, "ask", "nope", "a question")
     assert result.exit_code == 1 and "Unknown project: nope" in str(result.exception)
 

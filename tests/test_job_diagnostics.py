@@ -42,7 +42,7 @@ def test_scoped_retry_is_one_attempt_cas_and_preserves_history(workspace, tmp_pa
     jid = failed_job(store, project)
     other = store.add_project("other", tmp_path / "other")
     other_id = failed_job(store, other, key="other")
-    original = store.query("SELECT FROM jobs WHERE id=:id", {"id": jid})[0]
+    original = store.find("jobs", {"id": jid})[0]
     peer = Store(store.data_dir)
 
     def retry(connection):
@@ -54,7 +54,7 @@ def test_scoped_retry_is_one_attempt_cas_and_preserves_history(workspace, tmp_pa
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(retry, [store, peer])) == ["conflict", "retried"]
-    current = store.query("SELECT FROM jobs WHERE id=:id", {"id": jid})[0]
+    current = store.find("jobs", {"id": jid})[0]
     assert current["state"] == "pending" and current["attempts"] == 1
     assert current["last_error"] == original["error"]
     assert [event["event"] for event in current["attempt_history"]] == ["finished", "retry_requested"]
@@ -77,7 +77,7 @@ def test_diagnostics_are_bounded_and_fenced_to_current_attempt(workspace):
                    "budget": {"elapsed_seconds": 2.0, "timeout_seconds": float("inf"), "secret": 3},
                    "counts": {"accepted_records": 0, "written_records": 0}}
     assert store.set_job_diagnostics(jid, diagnostics, expected_attempts=job["attempts"], worker="first")
-    store.command("UPDATE jobs SET lease_until=:lease WHERE id=:id", {"lease": time.time() - 1, "id": jid})
+    store.update_where("jobs", set_fields={"lease_until": time.time() - 1}, where={"id": jid})
     new = store.claim_job("second", kinds=["extract"])
     assert new["attempts"] == 2 and new["diagnostics"] == {}
     assert not store.set_job_diagnostics(jid, diagnostics, expected_attempts=1, worker="first")
@@ -100,7 +100,7 @@ def test_stale_finish_cannot_fail_reclaimed_attempt_with_the_same_worker(workspa
     store, project, _ = workspace
     jid = store.enqueue("extract", project["id"], {}, "stale-finish")
     first = store.claim_job("inference", kinds=["extract"])
-    store.command("UPDATE jobs SET lease_until=:lease WHERE id=:id", {"lease": time.time() - 1, "id": jid})
+    store.update_where("jobs", set_fields={"lease_until": time.time() - 1}, where={"id": jid})
     second = store.claim_job("inference", kinds=["extract"])
     with pytest.raises(ValueError, match="stale"):
         store.finish_job(jid, "old failure", worker="inference", expected_attempts=first["attempts"])
@@ -124,7 +124,7 @@ def test_public_legacy_errors_are_actionable_without_raw_exceptions(workspace, e
     assert public["coverage"]["status"] == "scope_unknown"
     assert "PRIVATE" not in json.dumps(public) and "/private/path" not in json.dumps(public)
     assert store.recent_job_errors(project["id"])[0]["error_code"] == code
-    assert store.query("SELECT error FROM jobs WHERE id=:id", {"id": jid})[0]["error"] == error
+    assert store.find("jobs", {"id": jid}, columns=["error"])[0]["error"] == error
 
 
 def test_list_filters_pipeline_counts_and_legacy_global_retry_audit(workspace, tmp_path):
@@ -202,16 +202,18 @@ def test_foreign_capture_receipt_and_invalid_published_source_set_never_complete
     jid = failed_job(store, project, kind="import", payload={"path": "/history", "client": "claude",
         "origin_event_id": "missing", "requested_watermark": capture})
     assert store.job_status(project["id"], jid)["coverage"]["reason"] == "capture_receipt_unavailable"
-    store.command("INSERT INTO session_events CONTENT :event", {"event": {
+    with store.transaction() as tx:
+        tx.insert_document("session_events", {
         "id": "missing", "project_id": project["id"], "client": "claude", "transcript_path": "/history",
-        "transcript_watermark": capture}})
+        "transcript_watermark": capture})
     proof = {"id": "proof", "project_id": project["id"], "created_at": "now", "payload": {"archive_watermarks": [
         {**capture, "path": "/history", "client": "claude", "status": "complete", "archived_offset": 3,
          "source_count": 1, "source_ids_hash": hashlib.sha256(json_text(["missing-source"]).encode()).hexdigest()}]}}
-    store.command("INSERT INTO resume_packets CONTENT :proof", {"proof": proof})
+    with store.transaction() as tx:
+        tx.insert_document("resume_packets", proof)
     assert store.job_status(project["id"], jid)["coverage"]["reason"] == "published_source_set_unavailable"
-    store.command("UPDATE resume_packets SET payload=:payload WHERE id='proof'", {"payload": {
-        "archive_watermarks": [{**capture, "path": "/history", "client": "claude", "status": "partial"}]}})
+    store.update_where("resume_packets", set_fields={"payload": {
+        "archive_watermarks": [{**capture, "path": "/history", "client": "claude", "status": "partial"}]}}, where={"id": "proof"})
     assert store.job_status(project["id"], jid)["coverage"]["status"] == "captured_blocked"
 
 
@@ -229,8 +231,8 @@ def test_hook_import_job_retains_the_exact_durable_capture_receipt(workspace, tm
     (spool / "native-hook.json").write_text(json.dumps(payload))
     result = drain_hook_spool(store.settings, store)
     assert result["queued"] == result["events"] == 1 and not result["errors"]
-    queued = store.query("SELECT payload FROM jobs WHERE kind='import'")[0]["payload"]
-    receipt = store.query("SELECT transcript_watermark FROM session_events WHERE id='native-hook'")[0]
+    queued = store.find("jobs", {"kind": "import"}, columns=["payload"])[0]["payload"]
+    receipt = store.find("session_events", {"id": "native-hook"}, columns=["transcript_watermark"])[0]
     assert queued["origin_event_id"] == payload["event_id"]
     assert queued["requested_watermark"] == receipt["transcript_watermark"] == capture
 

@@ -4,7 +4,7 @@ Keys strictly bind every verification input so any file edit, quote change, cont
 change, prompt/schema revision, verifier upgrade, or model switch triggers an automatic cache miss:
   - verifier_version
   - stage ("support" | "names")
-  - verification_mode ("strict_llm" | "nli")
+  - verification_mode ("strict_llm")
   - question_norm
   - claim_norm
   - citations: sorted [{path, secondary_file, quote_sha256, file_fingerprint, context_window_sha256}]

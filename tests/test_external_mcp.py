@@ -139,10 +139,10 @@ async def test_the_cursor_scenario_ask_packet_ack_remember(tmp_path, clean_env, 
             answer = tool_result(await client.call_tool("ask", {"project": project["id"],
                                                                 "question": "What is decided about VALUE?"}))
             assert "answer" in answer
-            assert not store.query("SELECT FROM sessions")
+            assert not store.find("sessions")
             rejected(await client.call_tool("remember", {"project": project["id"], "record": record,
                                                          "sources": [note["id"]]}))
-            assert not store.query("SELECT FROM sessions")
+            assert not store.find("sessions")
 
             context = tool_result(await client.call_tool("resume_context", {}))
             packet = context["packet"]
@@ -154,7 +154,7 @@ async def test_the_cursor_scenario_ask_packet_ack_remember(tmp_path, clean_env, 
                                                          "sources": [note["id"]]}))
             again = tool_result(await client.call_tool("resume_context", {}))
             assert again["session_id"] == context["session_id"] and again["packet"]["id"] == packet["id"]
-            assert len(store.query("SELECT FROM sessions")) == 1
+            assert len(store.find("sessions")) == 1
 
             acknowledged = tool_result(await client.call_tool("ack_resume", ack_arguments(packet)))
             assert acknowledged["packet_id"] == packet["id"]
@@ -165,11 +165,11 @@ async def test_the_cursor_scenario_ask_packet_ack_remember(tmp_path, clean_env, 
                                                                     "sources": [note["id"]]}))
     assert "content" not in saved and "metadata" not in saved and saved["origin_client"] == "external"
     assert saved["metadata_not_stored_as_sent"] == ["origin_client", "origin_evidence"]
-    stored = store.query("SELECT FROM records WHERE id=:id", {"id": saved["id"]})[0]
+    stored = store.find("records", {"id": saved["id"]})[0]
     assert {key: stored["metadata"][key] for key in ORIGIN_METADATA} == {
         "origin_client": "external", "origin_session_id": context["session_id"],
         "origin_history": "unarchived", "origin_evidence": "degraded"}
-    session = store.query("SELECT FROM sessions")[0]
+    session = store.find("sessions")[0]
     assert (session["id"], session["client"], session["native_session_id"]) == (context["session_id"], "external", None)
     assert session["worktree"] == str(root.resolve())
 
@@ -198,8 +198,8 @@ async def test_an_unknown_native_transcript_keeps_the_external_client_from_writi
             assert any("Unparsed or conflicting" in text for text in context["unknowns"])
             rejected(await client.call_tool("ack_resume", ack_arguments(context["packet"])))
             rejected(await client.call_tool("checkpoint", {"project": project["id"], "state": {"x": 1}}))
-    assert not store.query("SELECT FROM resume_acks")
-    assert not store.query("SELECT FROM records WHERE kind='checkpoint'")
+    assert not store.find("resume_acks")
+    assert not store.find("records", {"kind": "checkpoint"})
 
 
 def test_relative_paths_are_resolved_by_the_bridge(tmp_path, clean_env, monkeypatch):
@@ -279,7 +279,7 @@ async def test_a_relative_project_names_the_project_seen_from_the_editor(tmp_pat
             await client.initialize()
             context = tool_result(await client.call_tool("resume_context", {}))
     assert context["packet"]["worktree"] == str(root.resolve())
-    assert store.query("SELECT client FROM sessions")[0]["client"] == "external"
+    assert store.find("sessions", columns=["client"])[0]["client"] == "external"
 
 
 async def test_a_relative_folder_is_read_from_the_editor_not_from_the_service(tmp_path, clean_env):
@@ -300,6 +300,6 @@ async def test_a_relative_folder_is_read_from_the_editor_not_from_the_service(tm
         async with stdio_client(parameters) as (reader, writer), ClientSession(reader, writer) as client:
             await client.initialize()
             await client.call_tool("resume_context", {})
-    sessions = store.query("SELECT project_id,worktree FROM sessions")
+    sessions = store.find("sessions", columns=["project_id", "worktree"])
     assert [(row["project_id"], row["worktree"]) for row in sessions] == [(editor_project["id"], str(mono.resolve()))]
     assert service_side["id"] != editor_project["id"]

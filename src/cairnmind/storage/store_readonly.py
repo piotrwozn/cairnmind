@@ -33,8 +33,10 @@ from pathlib import Path
 from typing import Any
 
 from cairnmind.config import Settings
+from cairnmind.storage import schema_messages
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.database_mode import connect_only, missing_database, version_problem
+from cairnmind.storage.said import Said
 
 _READ = re.compile(r"^\s*\(*\s*(SELECT|MATCH|TRAVERSE)\b", re.I)
 
@@ -56,8 +58,9 @@ class ReadOnlyClient:
 
     def __init__(self, client: Any, refusal: str | None = None):
         self._client = client
-        self.settings = client.settings
-        self.database = client.database
+        # A native transaction of a backend (SQLite's) has neither: it is wrapped for its refusals only.
+        self.settings = getattr(client, "settings", None)
+        self.database = getattr(client, "database", None)
         # Set for a store whose installation is not the writer (#70): a write is then the person's request,
         # refused with this reason (StoreNotWriter), not a programming error.
         self.refusal = refusal
@@ -200,13 +203,16 @@ def check_ready(client: Any, settings: Settings) -> None:
     version = meta_row.get("value") if meta_row else None
     if version is None:
         raise StoreNotReady("The Cairnmind database has no schema yet; create it with `cairnmind init`.")
-    if version in {1, 2, 3}:
+    from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION
+    # SQLite has a schema version of its own (#581).
+    arcade = hasattr(client, "server_info")
+    current = SCHEMA_VERSION if arcade else SQLITE_SCHEMA_VERSION
+    older = {1, 2, 3} if arcade else set(range(1, current))
+    if version in older:
         # Only Store.init upgrades, under the writer lock and after a backup; the version is written last.
-        raise StoreNotReady(f"The Cairnmind database has schema version {version} and needs the upgrade to "
-                            f"{SCHEMA_VERSION}; run `cairnmind init`, which writes a backup first.")
-    if version != SCHEMA_VERSION:
-        raise StoreNotReady(f"Database schema version is incompatible: the database has version {version!r} "
-                            f"and this release reads version {SCHEMA_VERSION}.")
+        raise StoreNotReady(Said(schema_messages.NEEDS_UPGRADE, version=version, current=current))
+    if version != current:
+        raise StoreNotReady(Said(schema_messages.INCOMPATIBLE, version=version, current=current))
     from cairnmind.storage.restore_staged import refuse_if_unfinished
     refuse_if_unfinished(client)  # a restore that did not finish leaves part of a backup (#362)
     if "journal_state" not in types or not db_find_one(client, "journal_state", {"id": "current"}, columns=("id",)):
@@ -268,20 +274,27 @@ def open_readonly(store_class, settings: Settings):
         if str(db_target) != ":memory:" and not Path(db_target).is_file():
             raise StoreNotReady(f"The Cairnmind SQLite database does not exist yet at {db_target}; create it with `cairnmind init --backend sqlite`.")
         from cairnmind.storage.sqlite_backend import SQLiteBackend
-        from cairnmind.store import SCHEMA_VERSION
+        from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION, SchemaTooNew
         store = store_class.__new__(store_class)
         backend = SQLiteBackend(db_target, read_only=True, store=store)
         try:
-            collections = backend.list_collections()
+            try:
+                collections = backend.list_collections()
+            except SchemaTooNew as exc:
+                raise StoreNotReady(exc.args[0]) from None  # the same sentence, still in both languages
             if "devbrain_meta" not in collections:
                 raise StoreNotReady("The Cairnmind database has no schema yet; create it with `cairnmind init --backend sqlite`.")
             meta_row = backend.find_one("devbrain_meta", {"name": "schema_version"}, columns=("value",))
             version = meta_row.get("value") if meta_row else None
-            if version != SCHEMA_VERSION:
+            if type(version) is int and 0 < version < SQLITE_SCHEMA_VERSION:
+                # Only the writer's opening upgrades (it rebuilds the full-text tables), after a copy of the file (#581).
                 raise StoreNotReady(
-                    f"Database schema version is incompatible: the database has version {version!r} "
-                    f"and this release reads version {SCHEMA_VERSION}."
-                )
+                    Said(schema_messages.NEEDS_UPGRADE, version=version, current=SQLITE_SCHEMA_VERSION))
+            if version != SQLITE_SCHEMA_VERSION:
+                raise StoreNotReady(
+                    Said(schema_messages.INCOMPATIBLE, version=version, current=SQLITE_SCHEMA_VERSION))
+            from cairnmind.storage.restore_staged import refuse_if_unfinished
+            refuse_if_unfinished(backend)  # a restore that did not finish leaves part of a backup (#362)
             if "journal_state" not in collections or not backend.find_one("journal_state", {"id": "current"}, columns=("id",)):
                 raise StoreNotReady("The Cairnmind database has no journal state.")
         except BaseException:

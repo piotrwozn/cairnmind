@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from cairnmind.config import BACKUP_FORMATS
+from cairnmind.pal.private_files import is_link
 from cairnmind.storage.sql import clean_row, json_text, utc_now
 
 # Rows are read in pages whose size adapts to the size of the rows: a page whose text is larger than
@@ -194,7 +195,7 @@ def streamed_backup(transaction, destination, collections: Iterable[str], format
 def stale_temporaries(directory, older_than: float) -> list[Path]:
     """Temporary files a killed backup left in ``directory`` and last written more than ``older_than`` seconds ago."""
     directory, cutoff = Path(directory), time.time() - older_than
-    if not directory.is_dir() or directory.is_symlink():
+    if not directory.is_dir() or is_link(directory):
         return []
     return [path for path in directory.glob(TEMPORARY_PREFIX + "*")
-            if path.is_file() and not path.is_symlink() and path.stat().st_mtime < cutoff]
+            if path.is_file() and not is_link(path) and path.stat().st_mtime < cutoff]

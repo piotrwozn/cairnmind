@@ -344,7 +344,7 @@ async def run_scanner(ctx: ServiceContext) -> None:
                     log.exception("Indexing project %s failed", project["name"])
                     continue
                 scan_errors.extend(f"{project['name']}: {err}" for err in indexed.get("errors", []))
-                if indexed.get("changed", 0) > 0 and ctx.settings.scip_mode == "auto":
+                if indexed.get("changed", 0) > 0 and ctx.settings.scip_mode != "off":
                     try:
                         from cairnmind.scip.ingest import tree_signature
                         from cairnmind.scip.scip_ingest import enqueue_project_scip
@@ -421,6 +421,7 @@ async def run_scip_worker(ctx: ServiceContext) -> None:
                     job["project_id"],
                     languages=payload.get("languages"),
                     worktree=payload.get("root"),
+                    background=True,
                 )
                 errors = result.get("errors") or []
                 ctx.background_status["scip_error"] = "; ".join(errors[:5]) or None
@@ -476,6 +477,11 @@ async def run_fingerprint_start(ctx: ServiceContext) -> None:
             await asyncio.sleep(30)
             continue
         ctx.background_status["embedding_fingerprint"] = result
+        stale = (None, memory_fingerprint.UNCHECKED_TEXT, memory_fingerprint.CHANGED_TEXT)
+        if ctx.background_status.get("model_error") in stale:
+            # The model worker only looks again in its next round; until then the status must not keep an older answer.
+            changed = result["status"] == "changed"
+            ctx.background_status["model_error"] = memory_fingerprint.CHANGED_TEXT if changed else None
         if result["status"] == "changed":
             log.warning("The embedding model answers the fixed check differently: run cairnmind rebuild-vectors")
         return

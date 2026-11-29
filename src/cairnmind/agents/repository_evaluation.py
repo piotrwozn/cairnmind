@@ -58,6 +58,7 @@ from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.agents.subject import name_in
 from cairnmind.config import Settings
 from cairnmind.memory.memory_models import from_settings
+from cairnmind.pal.private_files import is_link
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.storage_query import db_find
 
@@ -231,9 +232,9 @@ def tracked_files(root: Path, excluded: list[str]) -> list[str]:
         if any(name == item or (item.endswith("/") and name.startswith(item)) for item in excluded):
             continue
         path = root / name
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+        if is_link(path) or not path.is_file() or not path.resolve().is_relative_to(root):
             continue
-        if any(parent.is_symlink() for parent in path.parents if parent.is_relative_to(root) and parent != root):
+        if any(is_link(parent) for parent in path.parents if parent.is_relative_to(root) and parent != root):
             continue
         files.append(name)
     return files

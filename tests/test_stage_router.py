@@ -69,7 +69,7 @@ def test_cli_stage_next_prints_the_existing_command_and_changes_nothing(planned)
     assert decision["command"] == ["cairnmind", "--data-dir", str(settings.data_dir), "check", "run", "demo", "unit",
                                    "--task", moved["id"], "--worktree", root]
     assert decision["task"]["version"] == moved["version"]
-    assert store.query("SELECT FROM check_runs WHERE project_id=:p", {"p": project["id"]}) == []
+    assert store.find("check_runs", {"project_id": project["id"]}) == []
 
     CockpitState(settings).update({"project_stages": {project["id"]: {"implement": "codex"}}})
     unmapped = runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "stage", "next", "demo"])

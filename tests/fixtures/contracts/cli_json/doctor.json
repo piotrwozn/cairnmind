@@ -243,6 +243,7 @@
     "runtime_dir": "<DATA_DIR>/runtime/scip",
     "timeout": 300.0
   },
+  "scip_stale": {},
   "security_guards": {
     "mcp_auto_approve_disabled": true,
     "person_acts_require_workspace": true,

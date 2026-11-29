@@ -436,20 +436,28 @@ def resolve_symbol_anchor(
     if not candidates:
         return None
 
+    span = None
+    if isinstance(quote, str) and quote.strip():
+        norm_src = _lf(source_text)
+        norm_quote = _lf(quote)
+        pos = norm_src.find(norm_quote)
+        if pos < 0:
+            norm_quote = norm_quote.strip()
+            pos = norm_src.find(norm_quote)
+        if pos >= 0:
+            line_start = norm_src[:pos].count("\n") + 1
+            span = (line_start, line_start + norm_quote.count("\n"))
+
     if isinstance(symbol_name, str) and symbol_name.strip():
         target = symbol_name.strip()
         exact = [sym for sym in candidates if (sym.get("qualified_name") or sym.get("name")) == target]
-        if len(exact) == 1:
-            chosen = exact[0]
-            return make_symbol_anchor(
-                relative_path,
-                chosen.get("qualified_name") or chosen["name"],
-                chosen["kind"],
-                chosen["body_hash"],
-            )
         bare = [sym for sym in candidates if sym.get("name") == target]
-        if len(bare) == 1:
-            chosen = bare[0]
+        chosen = exact[0] if len(exact) == 1 else bare[0] if len(bare) == 1 else None
+        # A symbol is extra evidence only for a quote it contains: a name that does not hold the quote anchors nothing.
+        if chosen is not None and (quote is None or not quote.strip() or (
+                span is not None
+                and chosen.get("decorator_line_start", chosen["line_start"]) <= span[0]
+                and chosen["line_end"] >= span[1])):
             return make_symbol_anchor(
                 relative_path,
                 chosen.get("qualified_name") or chosen["name"],
@@ -458,17 +466,8 @@ def resolve_symbol_anchor(
             )
         return None
 
-    if isinstance(quote, str) and quote.strip():
-        norm_src = _lf(source_text)
-        norm_quote = _lf(quote)
-        pos = norm_src.find(norm_quote)
-        if pos < 0:
-            norm_quote = norm_quote.strip()
-            pos = norm_src.find(norm_quote)
-        if pos < 0:
-            return None
-        line_start = norm_src[:pos].count("\n") + 1
-        line_end = line_start + norm_quote.count("\n")
+    if span is not None:
+        line_start, line_end = span
         enclosing = [
             sym for sym in candidates
             if sym.get("decorator_line_start", sym["line_start"]) <= line_start

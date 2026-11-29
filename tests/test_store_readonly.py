@@ -5,6 +5,8 @@ import re
 import socket
 
 import pytest
+from conftest import own_package
+from said_both import both
 
 from cairnmind.cli import READ_KINDS
 from cairnmind.config import Settings
@@ -22,7 +24,7 @@ def forbid_starting(monkeypatch):
         pytest.fail("Opening the store for reading started the engine or a process")
     monkeypatch.setattr("cairnmind.storage.engine.start_engine", forbidden)
     monkeypatch.setattr("cairnmind.storage.engine.ensure_engine", forbidden)
-    monkeypatch.setattr("subprocess.Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
 
 
 def record_requests(monkeypatch):
@@ -175,10 +177,21 @@ def test_another_schema_version_is_refused_and_not_migrated(tmp_path, monkeypatc
     with pytest.raises(StoreNotReady) as refused:
         Store.open_readonly(store.settings)
     assert message in str(refused.value)
+    assert both(refused.value, version, SCHEMA_VERSION)[1].startswith(
+        "Baza danych Cairnmind ma wersję schematu" if version < SCHEMA_VERSION else "Wersja schematu bazy danych jest niezgodna")
     assert changes(sent) == []
     assert not (store.data_dir / "backups").exists()
     assert store.query("SELECT value FROM devbrain_meta WHERE name='schema_version'")[0]["value"] == version
     assert SCHEMA_VERSION == 4
+
+
+def test_the_writer_refuses_an_arcadedb_store_of_another_version_in_both_languages(tmp_path):
+    store, _ = ready(tmp_path)
+    store.command("UPDATE devbrain_meta SET value=99 WHERE name='schema_version'")
+    with pytest.raises(ValueError) as refused:
+        store.backend.init_schema(store)
+    english, polish = both(refused.value, 99, SCHEMA_VERSION)
+    assert "Database schema version is incompatible" in english and "niezgodna" in polish
 
 
 def test_the_read_commands_work_on_a_ready_store_without_preparing_it(tmp_path, monkeypatch):

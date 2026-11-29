@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 OriginCategory = Literal["ENGINE_VERIFIED", "HUMAN_REPO", "MCP_DEGRADED"]
@@ -18,6 +19,18 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private_key_block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
     ("bearer_secret", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{24,}")),
+)
+
+
+def person_act_refused() -> HTTPException:
+    """The refusal of what only a person's act may do: the sentence says where a person does it."""
+    from cairnmind.terminal import person_proof
+    return HTTPException(403, person_proof.PROOF_MISSING)
+
+
+TASK_OF_A_PLAN_REFUSED = (
+    "A task of a plan is saved by an agent with save_plan and confirmed in the workspace; "
+    "the cockpit stores only a standalone proposed task."
 )
 
 
@@ -78,6 +91,16 @@ def classify_record_origin(
             "degraded",
             origin_client=str(origin_client or "external"),
             source_label=f"{origin_client or 'external'} (degraded)",
+        )
+
+    if origin_source == "cockpit":
+        # Anyone who holds the cockpit's token can post it: an unreviewed proposal, not repository or CI evidence.
+        return make_origin(
+            "MCP_DEGRADED",
+            "degraded",
+            origin_client="cockpit",
+            source_label="cockpit (unreviewed proposal)",
+            detail="origin_evidence=degraded: proposed in the web cockpit and not reviewed by a person yet.",
         )
 
     if origin_source in {

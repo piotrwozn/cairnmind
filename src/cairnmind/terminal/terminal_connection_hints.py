@@ -5,6 +5,8 @@ any other code keeps the sidebar's general line, so nothing a service sends is e
 """
 from __future__ import annotations
 
+from cairnmind.agents.copilot_adapter import SDK_MISSING
+
 NOT_STARTED = "The assistant was not started."
 HINTS = {
     "credential_missing": "No API key is set for this connection. Open Connections, choose the connection, "
@@ -14,6 +16,7 @@ HINTS = {
     "credential_unavailable": "The API key of this connection cannot be read. Open Connections, choose the "
                               "connection, then Set API key.",
     "resume_partial": "The memory of this project is partial. `cairnmind run` names what is missing.",
+    "copilot_sdk_missing": SDK_MISSING,  # its Polish is the catalog's: the sentence is the adapter's own
 }
 MESSAGES = {
     NOT_STARTED: "Asystent nie został uruchomiony.",

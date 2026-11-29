@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import plain_words
+from conftest import own_package, plain_words
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -73,7 +73,7 @@ def _no_diagnostic_mutations(monkeypatch):
     monkeypatch.setattr(Settings, "load", classmethod(load))
     monkeypatch.setattr(cli, "ensure_service", forbidden)
     monkeypatch.setattr(cli, "store_for", forbidden)
-    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=forbidden)
 
 
 def _transport(monkeypatch, handler):
@@ -118,7 +118,7 @@ def test_memory_show_is_offline_read_only_and_does_not_initialize(memory_workspa
     _no_diagnostic_mutations(monkeypatch)
     monkeypatch.delenv("DEVBRAIN_SESSION_ID", raising=False)
     monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: pytest.fail("Offline show made an HTTP call"))
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: pytest.fail("Offline show started a process"))
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda *a, **k: pytest.fail("Offline show started a process"))
     result = CliRunner().invoke(cli.app, ["--data-dir", str(missing), "memory", "show", saved["path"],
                                           "--kind", "fact", "--grep", "ZEPHYR"])
     assert result.exit_code == 0, result.output or repr(result.exception)

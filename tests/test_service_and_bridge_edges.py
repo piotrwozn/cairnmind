@@ -7,6 +7,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind import service
 from cairnmind.config import Settings
@@ -111,7 +112,7 @@ async def test_terminal_bridge_pane_status_and_raw_protocol_edges(tmp_path, monk
     bridge = tb.RawTerminalBridge(None, "run-1", 1, input_fd=0, output_fd=1, pane=bad_pane)
     await bridge._state("readonly")
 
-    monkeypatch.setattr(tb.os, "write", lambda fd, view: 0)
+    own_module(monkeypatch, tb, "os", write=lambda fd, view: 0)
     with pytest.raises(OSError, match="output closed"):
         await bridge._output(b"hi")
 

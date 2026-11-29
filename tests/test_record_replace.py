@@ -29,11 +29,11 @@ NEW = "Use WAL mode with a short checkpoint."
 
 def state(fixture):  # noqa: F811
     """What a refused replacement must leave exactly as it was."""
-    query = fixture.store.query
-    return {"records": sorted((row["id"], row["status"], row["version"]) for row in query(
-                "SELECT id,status,version FROM records WHERE project_id=:p", {"p": fixture.pid})),
-            "sources": query("SELECT count(*) AS n FROM sources")[0]["n"],
-            "revisions": query("SELECT count(*) AS n FROM record_revisions")[0]["n"]}
+    store = fixture.store
+    return {"records": sorted((row["id"], row["status"], row["version"]) for row in store.find(
+                "records", {"project_id": fixture.pid}, columns=["id", "status", "version"])),
+            "sources": store.count("sources"),
+            "revisions": store.count("record_revisions")}
 
 
 def replace(fixture, record, content=NEW, headers=True, **extra):  # noqa: F811
@@ -52,7 +52,7 @@ def test_a_person_replaces_a_proposed_decision_in_one_act(fixture):  # noqa: F81
     assert (new["kind"], new["key"], new["content"], new["supersedes"]) == (old["kind"], old["key"], NEW, old["id"])
     mark = confirmation_of(new)
     assert mark["by"] == "person" and mark["route"] == "inspector_review"
-    note, audit = [fixture.store.query("SELECT FROM sources WHERE id=:id", {"id": i})[0] for i in new["source_ids"]]
+    note, audit = [fixture.store.find("sources", {"id": i})[0] for i in new["source_ids"]]
     assert new["source_ids"] == [saved["note_source_id"], saved["audit_source_id"]]
     assert note["content"] == NEW and note["uri"] == f"workspace://finding/{new['id']}"
     assert note["metadata"]["origin"] == "workspace_form" and note["metadata"]["actor_name"] == "Ada Nowak"
@@ -200,7 +200,7 @@ def test_a_fresh_import_takes_a_record_and_its_replacement_with_one_key_in_any_f
 def confirmed_claims(store, pid, record_id):
     from cairnmind.memory.confirmation import archive_claims
     record = next(row for row in store.list_records(pid) if row["id"] == record_id)
-    sources = {row["id"]: row for row in store.query("SELECT FROM sources WHERE project_id=:p", {"p": pid})}
+    sources = {row["id"]: row for row in store.find("sources", {"project_id": pid})}
     return archive_claims(record, sources)
 
 
@@ -216,7 +216,7 @@ def test_replacing_an_external_sessions_proposal_publishes_the_persons_text(ada)
     assert stored[proposal["id"]]["status"] == "superseded"
     assert stored[proposal["id"]]["metadata"]["superseded_by"] == new["id"]
     assert new["metadata"]["superseded_ids"] == [proposal["id"]] and new["supersedes"] is None
-    audit = json.loads(store.query("SELECT content FROM sources WHERE id=:id", {"id": result["audit_source_id"]})[0]["content"])
+    audit = json.loads(store.find("sources", {"id": result["audit_source_id"]}, columns=["content"])[0]["content"])
     assert audit["identity_sha256"] == identity_hash("decision", "ttl", None)
     published = Publisher(store).publish(pid)
     reasons = {item["id"]: item["reason"] for item in published["held"]["items"]}

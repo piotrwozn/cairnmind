@@ -35,8 +35,12 @@ RUNTIME_VERSION = "1.0.107"
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _SESSION = re.compile(r"^[A-Za-z0-9_-]{1,160}$")
 _MAX_TEXT = 2 * 1024 * 1024
+# The SDK is the optional extra `copilot` since 0.13.0 (0.12.0 installed it with the package): the one sentence that
+# names the command, for the client's error, doctor and the connection hint (Polish in terminal_i18n_messages).
+SDK_MISSING = ("The GitHub Copilot SDK is not installed; it is an optional part of Cairnmind. In the folder of the unpacked "
+               "release, install it with `uv tool install --python 3.12 --reinstall \".[copilot]\"`.")
 _MESSAGES = {
-    "copilot_sdk_missing": "Install Cairnmind's dependencies with Copilot support.",
+    "copilot_sdk_missing": SDK_MISSING,
     "copilot_sdk_unsupported": "The pinned Copilot SDK version is required.",
     "copilot_runtime_missing": "Prepare the Copilot runtime in Cairnmind's settings.",
     "copilot_runtime_invalid": "The Copilot runtime changed; prepare it again.",
@@ -150,14 +154,20 @@ def _tree_manifest(root):
 def _runtime_path(settings):
     directory = _runtime_root(settings)
     receipt = directory / "receipt.json"
-    if not receipt.exists():
-        raise CopilotError("copilot_runtime_missing")
+    from cairnmind.pal.private_files import is_private_stat, open_no_follow
     try:
-        from cairnmind.pal.private_files import is_private_stat
-        info = receipt.lstat()
-        if not is_private_stat(info, receipt, directory=False) or info.st_size > 2 * 1024 * 1024:
-            raise ValueError
-        value = json.loads(receipt.read_text(encoding="utf-8"))
+        fd = open_no_follow(receipt, os.O_RDONLY, private_on_create=False)
+    except FileNotFoundError:
+        raise CopilotError("copilot_runtime_missing") from None
+    except OSError:
+        raise CopilotError("copilot_runtime_invalid") from None
+    try:
+        # One handle for the identity, the privacy and the bytes: _atomic replaces the receipt by name (#589).
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if not is_private_stat(info, receipt, directory=False, fd=handle.fileno()) or info.st_size > 2 * 1024 * 1024:
+                raise ValueError
+            value = json.load(handle)
         bundle = directory / RUNTIME_VERSION
         # Timestamps can collide for consecutive writes (including on WSL).
         # Matching metadata is not proof that executable bytes are unchanged;

@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import evaluation
 from cairnmind.config import Settings
@@ -56,7 +57,7 @@ def test_native_codex_keeps_read_only_isolated_process_and_fixture_permissions(t
     settings = Settings.load(tmp_path / "data", create=True)
     settings.arcade_database = "cairnmind_eval_fixture"
     expected = {"task_id": "actual-fixture-task", "version": 2, "state": "needs_test"}
-    monkeypatch.setattr(evaluation.shutil, "which", lambda name: "/usr/bin/" + name)
+    own_module(monkeypatch, evaluation, "shutil", which=lambda name: "/usr/bin/" + name)
     monkeypatch.setenv("OPENAI_API_KEY", "do-not-forward")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "do-not-forward")
     inherited = {name: os.environ.get(name) for name in ("HOME", "CODEX_HOME")}
@@ -95,7 +96,7 @@ def test_native_codex_keeps_read_only_isolated_process_and_fixture_permissions(t
         ]
         return SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, events)), stderr="")
 
-    monkeypatch.setattr(evaluation.subprocess, "run", execute)
+    own_module(monkeypatch, evaluation, "subprocess", run=execute)
     result = evaluation._native_client("codex", tmp_path, settings, "fixture-project", expected,
                                        session={"session_id": "bound-fixture-session"})
     assert result["status"] == "passed" and result["answer"] == expected
