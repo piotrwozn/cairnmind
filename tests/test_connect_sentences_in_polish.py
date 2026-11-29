@@ -315,5 +315,9 @@ def test_the_json_of_the_connect_commands_keeps_the_english_sentences(tmp_path):
     assert status["mode"] == "connect" and status["reason"] == "arcade_connect_url names that address"
     assert status["error"].startswith("ArcadeDB at ") and "starts no engine of its own" in status["error"]
     block = database_credentials.doctor_block(settings, timeout=1.5)
-    assert json.loads(json.dumps(block))["error"] == status["error"]
+    # The same sentence from both; how the closed port answered (refused at once, or no answer in time, as on
+    # Windows) is the one part that may differ between two attempts.
+    how = re.compile(r"\((?:ConnectError|ConnectTimeout)\)")
+    assert how.sub("()", json.loads(json.dumps(block))["error"]) == how.sub("()", status["error"])
+    assert how.search(status["error"]) and how.search(block["error"])
     assert "niedostępna" not in json.dumps({**status, "block": block})
