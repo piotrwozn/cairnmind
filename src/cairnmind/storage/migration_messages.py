@@ -56,14 +56,14 @@ MESSAGES = {
         "zarchiwizowany i nic nie przepadło. Zamknij ten proces (zatrzymaj usługę), potem uruchom `cairnmind migrate "
         "--resume`, aby dokończyć porządkowanie."),
     ABORT_IN_SESSION: (
-        "cairnmind migrate --abort nie może działać w sesji programistycznej; uruchom je we własnym terminalu."),
+        "cairnmind migrate --abort nie może działać w sesji programistycznej; uruchom to polecenie we własnym terminalu."),
     NO_MIGRATION_TO_ABORT: "Nie znaleziono migracji w toku ani przerwanej, którą można by anulować.",
-    LOCK_HELD_BY_ANOTHER_PROCESS: "Inny proces migracji trzyma teraz migration.lock.",
+    LOCK_HELD_BY_ANOTHER_PROCESS: "Plik migration.lock jest zajęty przez inny proces migracji.",
     CUTOVER_DONE: (
-        "Konfiguracja już wskazuje cel tej migracji: jego kopia została zweryfikowana i przełączenie nastąpiło, więc "
+        "Konfiguracja już wskazuje cel tej migracji: kopia danych została zweryfikowana i przełączenie nastąpiło, więc "
         "nie ma częściowego celu do odrzucenia. Nic nie zostało usunięte. Uruchom `cairnmind migrate --resume`, aby "
         "dokończyć porządkowanie."),
-    IN_SESSION: "cairnmind migrate nie może działać w sesji programistycznej; uruchom je we własnym terminalu.",
+    IN_SESSION: "cairnmind migrate nie może działać w sesji programistycznej; uruchom to polecenie we własnym terminalu.",
     INVALID_BATCH_SIZE: "batch_size musi wynosić co najmniej 1.",
     NO_CHECKPOINT_TO_RESUME: "Nie znaleziono punktu kontrolnego przerwanej migracji do wznowienia.",
     MIGRATION_PENDING: (
@@ -74,7 +74,7 @@ MESSAGES = {
     ALREADY_ON_SQLITE: "Magazyn to już wbudowany SQLite; nie ma czego przenosić do SQLite.",
     INVALID_NAMESPACE: "Niepoprawna docelowa przestrzeń nazw: {namespace!r}",
     MIGRATION_RUNNING: "Inna migracja właśnie trwa (migration.lock jest zajęty).",
-    SOURCE_MISSING: "Źródłowa baza danych SQLite nie istnieje w {path}.",
+    SOURCE_MISSING: "Źródłowa baza danych SQLite nie istnieje pod ścieżką {path}.",
     NOT_ENOUGH_DISK: (
         "Za mało wolnego miejsca na dysku w {directory}: wolnych jest {free} bajtów, potrzeba co najmniej {required} "
         "bajtów (>= 2x rozmiar źródła)."),
@@ -90,10 +90,10 @@ MESSAGES = {
     PARITY_FAILED: "Weryfikacja zgodności nie powiodła się przed przełączeniem; config.json nie został zmieniony: {details}",
     PARITY_META_DIFFERS: "{collection}: wiersze trzymane obok kolekcji różnią się",
     ABORTED: "Anulowano migrację {migration_id}; magazyn źródłowy i config.json pozostały nietknięte.",
-    MIGRATED: "Przeniesiono {rows} wierszy w {collections} kolekcjach ({source} -> {target}), SHA-256 {sha}.",
+    MIGRATED: "Przeniesiono wiersze: {rows}, kolekcje: {collections} ({source} -> {target}), SHA-256 {sha}.",
     ARCHIVED: "Zarchiwizowano poprzednią bazę SQLite do {path}.",
     SOURCE_WAS_READ_ONLY: (
-        "Ta instalacja tylko czytała źródło: potwierdzenia obniżone do ustaleń migracji: {count}."),
+        "Ta instalacja tylko czytała źródło, więc potwierdzenia ({count}) zamieniono na ustalenia migracji."),
     USE_ABORT_ALONE: "Użyj --abort samodzielnie, bez --to ani --resume.",
     USE_RESUME_WITHOUT_TO: "Użyj --resume bez --to; kierunek jest odczytywany z zapisanego punktu kontrolnego.",
     SPECIFY_WHAT_TO_DO: "Podaj --to server, --to sqlite, --resume albo --abort.",

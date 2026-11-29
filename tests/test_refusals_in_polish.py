@@ -24,13 +24,13 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind.config import sqlite_db_path
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.storage import migration, migration_messages, schema_messages
+from cairnmind.storage import database_mode, migration, migration_messages, schema_messages
 from cairnmind.storage.said import Said
 from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION, SchemaTooNew
 from cairnmind.storage.store_readonly import StoreNotReady
-from cairnmind.storage.store_writer import Installation, reader_reason
+from cairnmind.storage.store_writer import Installation, lost_reason, reader_reason
 from cairnmind.store import Store
-from cairnmind.terminal import terminal_i18n
+from cairnmind.terminal import setup_profiles, terminal_i18n
 from cairnmind.terminal.terminal_i18n import CATALOG, tr
 
 runner = CliRunner()
@@ -242,7 +242,7 @@ def test_the_summary_of_a_finished_migration_has_every_value_in_both_languages(t
         migration_messages.ARCHIVED, chosen, path=done["archived_sqlite"])
     assert lines[2] == tr(migration_messages.SOURCE_WAS_READ_ONLY, chosen, count=3)
     if chosen == "pl":
-        assert "Przeniesiono 1234" in lines[0] and "Zarchiwizowano" in lines[1] and "3" in lines[2]
+        assert "wiersze: 1234" in lines[0] and "Zarchiwizowano" in lines[1] and "3" in lines[2]
     monkeypatch.setattr(cli, "_stdout_is_terminal", lambda: False)
     assert json.loads(runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "migrate", "--to", "sqlite"]).output) == done
 
@@ -304,6 +304,42 @@ def test_a_reader_installation_says_who_writes_and_how_to_take_over_in_both_lang
     assert "is a copy" not in both(reader_reason(Installation("b" * 32), row))[0]
     reader.close()
     first.close()
+
+
+def test_a_write_on_a_reader_says_its_notice_once_in_polish_and_once_in_english(tmp_path, monkeypatch, capsys, language):
+    first_settings = sqlite_settings(tmp_path / "first")
+    first = Store(first_settings.data_dir, settings=first_settings)
+    data_dir = second_installation(tmp_path, first)
+    for chosen, start in (("pl", "Cairnmind: Ta instalacja tylko czyta"), ("en", "Cairnmind: This installation only reads")):
+        language(chosen)
+        code, shown = entry(monkeypatch, capsys, "--data-dir", str(data_dir), "remember", "demo", "a note")
+        lines = [line for line in shown.err.splitlines() if line.strip()]
+        # The unknown project is a second, later refusal: the notice itself is said once, in one language.
+        assert code == 1 and lines[0].startswith(start), shown.err
+        assert sum("takeover --yes" in line for line in lines) == 1, shown.err
+    first.close()
+
+
+def test_the_release_and_takeover_sentences_are_said_in_both_languages():
+    settings = SimpleNamespace(arcade_version="26.1.1", arcade_url="http://127.0.0.1:2480", arcade_connect_url="")
+    english, polish = both(database_mode.version_problem(settings, {"version": "1.0"}), "26.1.1")
+    assert "does not match the pinned" in english and "nie zgadza się" in polish
+    settings.arcade_connect_url = "http://example.invalid:2480"
+    english, polish = both(database_mode.version_problem(settings, {"version": "1.0"}), "1.0", "26.1.1")
+    assert "does not support" in english and "nie obsługuje" in polish
+    english, polish = both(lost_reason({"installation_id": "a" * 32, "host": "elsewhere", "since": "2026-11-01"}),
+                           "aaaaaaaa", "elsewhere", "2026-11-01", "cairnmind store takeover --yes")
+    assert "took over writing" in english and "przejęła zapisywanie" in polish
+
+
+def test_the_setup_dialog_shows_a_schema_refusal_in_its_own_language(tmp_path, monkeypatch):
+    settings = settings_for(tmp_path)
+    frozen_database(Path(sqlite_db_path(settings)), 4)
+    with pytest.raises(setup_profiles.SetupRefused) as refused:
+        setup_profiles._test_readable(settings, {"tests": []})
+    english, polish = (setup_profiles.render_one((refused.value.template, refused.value.values), code)
+                       for code in ("en", "pl"))
+    assert "needs the upgrade" in english and "wymaga uaktualnienia" in polish and "needs the upgrade" not in polish
 
 
 def test_a_reader_that_meets_an_older_store_is_told_both_things_in_both_languages(tmp_path):

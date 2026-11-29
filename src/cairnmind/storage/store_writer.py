@@ -279,9 +279,8 @@ def reader_reason(me: Installation, row: dict) -> str:
 
 def lost_reason(row: dict | None) -> str:
     row = row or {}
-    return (f"Installation {short(row.get('installation_id'))} on {label(row.get('host'))} took over writing this "
-            f"store at {label(row.get('since'))}; this installation no longer writes it. Run `{TAKEOVER_COMMAND}` "
-            "here to take it back.")
+    return Said(schema_messages.WRITER_LOST, writer=short(row.get("installation_id")), host=label(row.get("host")),
+                since=label(row.get("since")), command=TAKEOVER_COMMAND)
 
 
 def server_now(tx) -> str:

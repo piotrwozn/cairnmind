@@ -16,17 +16,31 @@ READER_REASON = ("This installation only reads this store: installation {writer}
                  "writing at its next write.")
 READER_COPIED = (" This data directory is a copy of that installation's, or was moved, so it got an identity of its own "
                  "and does not write as the original.")
+WRITER_LOST = ("Installation {writer} on {host} took over writing this store at {since}; this installation no longer "
+               "writes it. Run `{command}` here to take it back.")
+ARCADE_RELEASE_PINNED = "ArcadeDB release does not match the pinned {pinned}"
+ARCADE_RELEASE_UNSUPPORTED = (
+    "ArcadeDB at {address} runs version {actual}, which this release of Cairnmind does not support. Supported: "
+    "{supported}. Run the server from the image of this release ({guide}, \"When the pinned ArcadeDB version "
+    "changes\"), or use the Cairnmind release that matches the server. Nothing was read or written.")
 
 MESSAGES = {
     NEEDS_UPGRADE: ("Baza danych Cairnmind ma wersję schematu {version} i wymaga uaktualnienia do {current}; uruchom "
-                    "`cairnmind init`, które najpierw zapisuje kopię zapasową."),
+                    "polecenie `cairnmind init`, które najpierw zapisuje kopię zapasową."),
     INCOMPATIBLE: ("Wersja schematu bazy danych jest niezgodna: baza ma wersję {version!r}, a to wydanie czyta "
                    "wersję {current}."),
     SCHEMA_TOO_NEW: ("Magazyn SQLite ma wersję schematu {found}, a to wydanie czyta wersję {current}; otwórz go "
                      "wydaniem, które go zapisało. Nic nie zostało zmienione."),
     READER_REASON: ("Ta instalacja tylko czyta ten magazyn: instalacja {writer} na {host} zapisuje go od {since}."
                     "{copied} Aby ta instalacja stała się zapisującą, uruchom `{command}`; tamta przestanie wtedy "
-                    "zapisywać przy swoim następnym zapisie."),
+                    "zapisywać przy swojej następnej próbie zapisu."),
+    WRITER_LOST: ("Instalacja {writer} na {host} przejęła zapisywanie tego magazynu o {since}; ta instalacja już go "
+                  "nie zapisuje. Uruchom tutaj `{command}`, aby go odzyskać."),
+    ARCADE_RELEASE_PINNED: "Wydanie ArcadeDB nie zgadza się z przypiętym {pinned}",
+    ARCADE_RELEASE_UNSUPPORTED: (
+        "ArcadeDB pod adresem {address} działa w wersji {actual}, której to wydanie Cairnmind nie obsługuje. "
+        "Obsługiwane: {supported}. Uruchom serwer z obrazu tego wydania ({guide}, \"When the pinned ArcadeDB version "
+        "changes\") albo użyj wydania Cairnmind zgodnego z serwerem. Nic nie zostało odczytane ani zapisane."),
     READER_COPIED: (" Ten katalog danych jest kopią katalogu tamtej instalacji albo został przeniesiony, więc dostał "
                     "własną tożsamość i nie zapisuje jako oryginał."),
 }
