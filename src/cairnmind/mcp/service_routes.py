@@ -5,6 +5,7 @@ import asyncio
 import hmac
 import json
 import logging
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -323,13 +324,14 @@ def register_middleware_and_handlers(app: FastAPI, ctx: ServiceContext) -> None:
 
 def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> None:
     @app.get("/health")
-    async def health() -> dict[str, Any]:
-        return {
+    async def health() -> JSONResponse:
+        # The command that started this service, if one did, in a header: the body is a frozen contract (#602).
+        return JSONResponse({
             "service": SERVICE_NAMES[0],
             "version": __version__,
             "instance": instance_id(ctx.settings),
             "backend": ctx.active_backend_label(),
-        }
+        }, headers={"X-Cairnmind-Started-By": os.environ.get("CAIRNMIND_STARTED_BY", "")})
 
     @app.post("/internal/reload-store", dependencies=auth)
     async def reload_store() -> dict[str, Any]:

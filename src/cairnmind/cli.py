@@ -81,6 +81,9 @@ from cairnmind.cli_cmds.io import (
     ServiceRefusal as ServiceRefusal,
 )
 from cairnmind.cli_cmds.io import (
+    ServiceSilent as ServiceSilent,
+)
+from cairnmind.cli_cmds.io import (
     SetupInProgress as SetupInProgress,
 )
 from cairnmind.cli_cmds.io import (

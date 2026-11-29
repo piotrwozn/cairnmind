@@ -20,8 +20,8 @@
      "file": "src/cairnmind/config.py", "answer": {"pattern": "^    ask_timeout: float = ([0-9.]+)", "forms": ["{}s"]}},
     {"id": "polish-infinitive", "question": "Sprawdzić, na jakim porcie domyślnie nasłuchuje lokalna usługa.",
      "file": "src/cairnmind/config.py", "answer": {"pattern": "^    port: int = ([0-9]+)"}},
-    {"id": "lower-case-name", "question": "What is the default nginx port in the settings?", "answer": {"absent": true}},
-    {"id": "headline-case-name", "question": "What Is The Default Zookeeper Port Of The Local Service?", "answer": {"absent": true}},
-    {"id": "real-name-other-thing", "question": "What is the default port of the Ollama metrics endpoint?", "answer": {"absent": true}}
+    {"id": "lower-case-name", "question": "What is the default nginx port in the settings?", "answer": {"absent": true, "names": ["nginx"]}},
+    {"id": "headline-case-name", "question": "What Is The Default Zookeeper Port Of The Local Service?", "answer": {"absent": true, "names": ["Zookeeper"]}},
+    {"id": "real-name-other-thing", "question": "What is the default port of the Ollama metrics endpoint?", "answer": {"absent": true, "names": []}}
   ]
 }

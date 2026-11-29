@@ -38,6 +38,7 @@ from websockets.sync.client import connect
 from cairnmind.agents import client_auth
 from cairnmind.agents.client_runtime import NativeRuntime
 from cairnmind.config import Settings
+from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.service import create_app
 from cairnmind.store import Store
 from cairnmind.terminal.cockpit import _birth, create_cockpit_app, instance_id
@@ -199,6 +200,9 @@ class TerminalStack:
             record = self.store.remember(project["id"], {"kind": "decision",
                 "content": "Use explicit local memory for " + name}, [source["id"]])
             self.projects.append({**project, "source": source, "record": record})
+        # Held as `serve` holds it: a panel whose health probe is late waits for this service, not starts another (#602).
+        self.service_lock = (self.settings.data_dir / "service.lock").open("a", encoding="utf-8")
+        lock_exclusive(self.service_lock, blocking=False)
         self.memory = LiveServer(create_app(self.settings, start_worker=False), self.settings.port).start()
         self.broker = None
         self.http = None
@@ -264,8 +268,9 @@ class TerminalStack:
     def stop_what_the_product_started(self):
         """While this stack's broker is stopped, a panel of an open workspace starts a broker of its own, detached
         by design (BrokerClient.reconnect): it is nobody's child, and only `cockpit stop` or this stops it (#457).
-        The same goes for the knowledge service a panel starts when a health probe of the stack's own, in-process
-        one is late (a slow run): it is detached too, and a panel ended while it started leaves it starting."""
+        The same went for the knowledge service a panel started when a health probe of the stack's own, in-process
+        one was late (a slow run): it is detached too, and a panel ended while it started leaves it starting. The
+        stack holds service.lock now, so a late probe waits (#602); this stays as the safety net, and says so."""
         def started(args):
             return args.endswith((" serve", " serve --defer-background-inference"))
         found = [(pid, args) for pid, args in run_guard.processes_under(self.settings.data_dir) if started(args)]
@@ -301,6 +306,7 @@ class TerminalStack:
                 self.runtime.stop(row["id"], row["generation"])
         self.runtime._tmux("kill-server", check=False)
         self.memory.stop()
+        self.service_lock.close()
         client_auth.clear_probe_cache()
 
 

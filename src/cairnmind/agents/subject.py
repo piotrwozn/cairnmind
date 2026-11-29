@@ -20,18 +20,38 @@ What counts as a name is decided by the written shape of the word, never by a li
   capitalised by the language, so there it is a name only when it is not one of the words that
   open a question (OPENERS: question words, auxiliaries, prepositions, requests, the adjectives
   of a short question) and is not written in lower case elsewhere in the question;
-- one word alone between backticks (```consul```).
+- one word alone between backticks (```consul```);
+- a word in capitals of five letters or more that stands next to a generic word (``ZOOKEEPER``,
+  ``KAFKA``, issue #452) and that no indexed source of the project holds in any letter case:
+  ``ELASTICSEARCH port``, ``the ZOOKEEPER timeout``, ``default KAFKA port``, ``the port of REDIS``,
+  ``timeout for the REDIS cache``, ``which port does KAFKA use``, ``port KAFKA``, ``timeout dla
+  REDIS``. Next to means: a generic word is the next word (also after ``'s``), or the word before, or
+  the word before up to two stop words (``of``, ``for``, ``in``, ``does``, ``the``, ``dla``) that
+  come before the name; words separated by a space only, no punctuation between. Capitals are
+  emphasis or an ordinary word as often as a name ("Be BRIEF", "the INTERNAL port", "WARNING:"): a
+  word the project's own sources hold (``held_words``: a whole word, any case, one store request
+  for all such words of a question, see ``unnamed_subject``) is not a name, whatever its capitals;
+  ``INTERNAL port`` in a project whose sources say "internal" asks about no product. Only the
+  exact word counts: Polish case endings are not stripped (``GŁÓWNEJ`` is not found where the
+  sources say "główny"), so such a word stays a name, as does one whose read failed. A name in
+  capitals anywhere but next to a generic word (``Does it support KAFKA?``) is not read: it rests
+  on the support check and the names call, as a lower-case name does. Not read either: a word of
+  four letters or fewer (API, SMTP, HTTP, JSON, CLI: abbreviations; ETCD), an opener, a stop word,
+  one that ends in LY (REALLY, EXACTLY) or one of LOUD_NOT_NAMES (emphasis no project names). The
+  cost that remains: an ordinary word in capitals next to a generic word that no source of the
+  project holds (``the CUSTOMARY port``) is read as a name and the answer is withheld. A question of
+  four or more words wholly in capitals is in headline case below. The names an answer introduces
+  are read without the second condition (below).
 
 Left out: words of the language and words every project has (GENERIC: default, port, file,
-value, setting ...), words written in capitals only (URL, GPU, TTL are more often common words
-than names, and capitals are also emphasis), numbers and versions, pasted values (a token, a
+value, setting ...), numbers and versions, pasted values (a token, a
 hash, an id: a long unbroken run with a digit, or a word with single characters between its
 digits and capitals), and the project's own names, which the caller passes. A question without
 such a word is not checked at all: the gate then does not apply. A product name written in lower
 case without backticks has no shape to go by and is not read either; such a question rests on the
 support check alone. So does one asked with an answer schema, which is a caller's instruction full
 of field names (the caller of ``unnamed_subject`` leaves those out). In a question written in
-headline case (most words capitalised) a capital says nothing; there a capitalised word is read
+headline case (most words capitalised, which a question wholly in capitals is) a capital says nothing; there a capitalised word is read
 only when it stands directly before one of the GENERIC words ("Zookeeper Port", "Redis Version"),
 the place of the name of the thing whose port or version is asked: "Listen" and "Heap" are not
 names. A name elsewhere in such a question is not read, and an ordinary word before a generic one
@@ -56,12 +76,14 @@ to the name.
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import PurePosixPath
 
 from cairnmind.agents.extraction_input import source_text
 from cairnmind.agents.support import support_citations
+from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import db_find_one
 
 # What an answer refused by this check says is missing: this fixed prefix, then the names as the
@@ -77,9 +99,13 @@ CHECK_ANSWER_NAMES = False
 
 # Words of the language that can be capitalised inside a sentence without naming anything.
 STOP = frozenset(["a", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do", "does", "for", "from", "has", "have", "how", "i", "if", "in", "is", "it", "its", "may", "must", "no", "not", "of", "on", "or", "our", "should", "than", "that", "the", "their", "then", "there", "these", "this", "those", "to", "was", "were", "what", "when", "where", "which", "who", "whom", "whose", "why", "will", "with", "would", "you", "your", "e.g", "i.e", "etc", "ok", "yes", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december"])
+# Emphasis words of the language: in capitals never a name, in any project, so that a project whose sources
+# lack the word (no "always" anywhere) does not make one (written in capitals only: "Always" is read as before).
+# Every other word that capitals make look like a name is cleared by the second condition, not by a list.
+LOUD_NOT_NAMES = frozenset(["always", "never", "important"])
 # Polish words no English question has: one of them, or a letter outside ASCII, marks a question
 # whose names may carry a case ending. They also open a sentence without naming anything.
-POLISH = frozenset(["czy", "dla", "ile", "jak", "jaka", "jaki", "jakie", "jaką", "jakiego", "jakiej", "jakim", "jakich", "jakiś", "jakaś", "która", "które", "który", "którą", "którego", "której", "którym", "których", "gdzie", "kiedy", "dlaczego", "czemu", "skąd", "kto", "kogo", "czego", "czym", "oraz", "ale", "więc", "jeśli", "jeżeli", "gdy", "przez", "przy", "bez", "między", "podaj", "pokaż", "wymień", "wyjaśnij", "opisz", "powiedz", "sprawdź", "znajdź", "wypisz", "proszę", "tego", "tej", "tym", "tych", "był", "była", "było", "będzie", "może", "można", "trzeba", "należy", "mają", "się", "są", "że", "jest", "domyślny", "domyślna", "domyślne", "domyślnie", "największy", "największa", "najmniejszy", "najmniejsza", "najdłuższy", "najkrótszy", "maksymalny", "maksymalna", "minimalny", "minimalna", "aktualny", "aktualna", "obecny", "obecna", "adres", "wersja", "nazwa", "wartość", "liczba", "rozmiar", "czas", "ścieżka", "katalog", "plik", "baza", "usługa", "ustawienie", "ustawienia", "licencja", "hasło", "klucz"])
+POLISH = frozenset(["czy", "dla", "ile", "jak", "jaka", "jaki", "jakie", "jaką", "jakiego", "jakiej", "jakim", "jakich", "jakiś", "jakaś", "która", "które", "który", "którą", "którego", "której", "którym", "których", "gdzie", "kiedy", "dlaczego", "czemu", "skąd", "kto", "kogo", "czego", "czym", "oraz", "ale", "więc", "jeśli", "jeżeli", "gdy", "przez", "przy", "bez", "między", "podaj", "pokaż", "wymień", "wyjaśnij", "opisz", "powiedz", "sprawdź", "znajdź", "wypisz", "proszę", "tego", "tej", "tym", "tych", "był", "była", "było", "będzie", "może", "można", "trzeba", "należy", "mają", "się", "są", "że", "jest", "domyślny", "domyślna", "domyślne", "domyślnie", "największy", "największa", "najmniejszy", "najmniejsza", "najdłuższy", "najkrótszy", "maksymalny", "maksymalna", "minimalny", "minimalna", "aktualny", "aktualna", "obecny", "obecna", "adres", "wersja", "nazwa", "wartość", "liczba", "rozmiar", "czas", "ścieżka", "katalog", "plik", "baza", "usługa", "ustawienie", "ustawienia", "licencja", "hasło", "klucz", "naprawdę", "zawsze", "nigdy", "dokładnie", "koniecznie", "ważne"])
 # Words that begin a question or a request: capitalised there by the language, never a name.
 OPENERS = POLISH | frozenset(["what", "which", "who", "whom", "whose", "where", "when", "why", "how", "is", "are", "was", "were", "am", "be", "been", "do", "does", "did", "has", "have", "had", "can", "could", "should", "shall", "would", "will", "may", "might", "must", "please", "show", "list", "tell", "give", "find", "explain", "describe", "name", "print", "get", "check", "look", "say", "summarize", "summarise", "compare", "count", "display", "provide", "return", "report", "state", "specify", "define", "help", "see", "read", "open", "search", "identify", "confirm", "verify", "clarify", "remind", "enumerate", "let", "using", "running", "run", "use", "add", "create", "delete", "remove", "set", "make", "import", "export", "prepare", "need", "want", "question", "in", "on", "at", "by", "for", "from", "with", "within", "without", "under", "over", "above", "below", "after", "before", "during", "about", "against", "between", "into", "through", "via", "per", "since", "until", "upon", "to", "of", "off", "out", "up", "down", "near", "inside", "outside", "across", "along", "and", "or", "but", "so", "also", "now", "then", "currently", "actually", "just", "ok", "okay", "hi", "hello", "hey", "thanks", "thank", "quick", "btw", "fyi", "again", "still", "well", "right", "sure", "maybe", "perhaps", "given", "assuming", "suppose", "if", "while", "once", "according", "regarding", "concerning", "besides", "apart", "except", "despite", "although", "though", "because", "as", "than", "not", "no", "yes", "the", "a", "an", "any", "all", "each", "every", "some", "most", "many", "much", "few", "several", "both", "either", "neither", "another", "other", "such", "same", "our", "my", "your", "his", "her", "their", "its", "this", "that", "these", "those", "there", "here", "one", "two", "three", "first", "second", "last", "next", "previous", "it", "we", "you", "they", "he", "she", "largest", "smallest", "biggest", "highest", "lowest", "longest", "shortest", "latest", "newest", "oldest", "earliest", "fastest", "slowest", "current", "present", "exact", "actual", "total", "full", "main", "primary", "only", "average", "typical", "usual", "recommended", "required", "supported", "allowed", "expected", "new", "old", "big", "small", "long", "short", "high", "low", "co", "na", "nie", "od", "po", "do", "ten", "ta", "te", "to", "ma", "pod", "nad"])
 # Words every project has: naming one of them does not name a subject.
@@ -93,6 +119,9 @@ _VALUE = re.compile(r"(?<![\w+=-])(?=[\w+=-]*\d)[\w+=-]{24,}(?![\w+=-])")
 _VOWELS = "aeiouyąęó"
 _LETTER = r"[^\W\d_]"
 _HUMP = "\x1f"  # stands where an identifier changes case: consulPort is read as consul, HUMP, port
+LOUD_LETTERS = 5  # a word in capitals this long can be a name; a shorter one is an abbreviation (SMTP, HTTP)
+_AFTER = re.compile(r"(?:['’][sS])?[ \t]+(\w+)")  # the word after a name: KAFKA port, KAFKA's port
+_BEFORE = re.compile(r"(?:\w+[ \t]+){1,3}$")  # up to three words before a name, a space between each, no punctuation
 MAX_TERMS = 8
 MAX_TERM_CHARS = 64
 MAX_SPLIT_CHARS = 24  # a longer word is not looked for in two parts: one pattern per place to split
@@ -119,6 +148,20 @@ def _generic(folded: str) -> bool:
     return folded in GENERIC or (folded.endswith("s") and folded[:-1] in GENERIC)
 
 
+def _beside_generic(question: str, match: re.Match) -> bool:
+    """True when a generic word is next to the word ``match`` in ``question``: see the module docstring."""
+    after = _AFTER.match(question, match.end())
+    if after and _generic(after.group(1).casefold()):
+        return True
+    before = _BEFORE.search(question[max(0, match.start() - 60):match.start()])
+    for word in reversed(before.group().casefold().split() if before else []):
+        if _generic(word):
+            return True
+        if word not in STOP and word != "dla":  # only stop words may stand between a generic word and the name
+            return False
+    return False
+
+
 def _starts_sentence(question: str, position: int) -> bool:
     before = question[:position].rstrip(" \t\r\n\"'`([{*")
     return not before or before[-1] in ".?!:;"
@@ -134,27 +177,47 @@ def inflecting(question: str) -> bool:
         for match in _WORD.finditer(question))
 
 
-def subject_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
-    """The names ``question`` uses for its subject, in order, each once; empty when it has none."""
+def subject_terms(question: str, own_names: Iterable[str] = (), held: Iterable[str] = ()) -> list[str]:
+    """The names ``question`` uses for its subject, in order, each once; empty when it has none.
+    ``held`` are words the project's sources hold (``held_words``): a word that is a name only for its
+    capitals is none of them, the second condition of the rule for capitals (#452)."""
+    found, loud = _read(question, own_names)
+    kept = {_key(word) for word in held}
+    return [word for key, word in found.items() if key not in loud or key not in kept][:MAX_TERMS]
+
+
+def capitals_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
+    """Of the names ``subject_terms`` reads, those read only because they are in capitals next to a generic word."""
+    found, loud = _read(question, own_names)
+    return [word for key, word in list(found.items())[:MAX_TERMS] if key in loud]
+
+
+def _read(question: str, own_names: Iterable[str]) -> tuple[dict[str, str], set[str]]:
+    """The names of ``question`` by key, and the keys of those that no shape but capitals made a name."""
     # A long unbroken run with a digit is a pasted value (a token, a hash, an id): blanked, not read.
     question = _VALUE.sub(lambda match: " " * len(match.group()), str(question)[:MAX_QUESTION_CHARS])
     own = {_key(name) for name in own_names if name}
     alone = {match.start(1) for match in _CODE.finditer(question)
              if _WORD.fullmatch(match.group(1))}
     words = list(_WORD.finditer(question))
-    # In a question written in headline case (most words capitalised) a capital names nothing.
+    # In a question written in headline case (most words capitalised, or all in capitals) a capital names nothing.
     inner = [match.group() for match in words
              if _letters(match.group()) >= 2 and not _starts_sentence(question, match.start())]
     headline = len(inner) >= 4 and sum(word[0].isupper() for word in inner) * 2 > len(inner)
     lower = {match.group() for match in words if match.group().islower()}
     found: dict[str, str] = {}
+    loud_only: set[str] = set()
+    shaped: set[str] = set()
     for index, match in enumerate(words):
         word = match.group().strip("_")
         folded = word.casefold()
         if (_letters(word) < 2 or len(word) > MAX_TERM_CHARS or folded in STOP or _generic(folded)
                 or _key(word) in own):
             continue
-        named = word[0].isupper() and not word.isupper()
+        # A word in capitals is a name when it is no abbreviation, no emphasis and stands next to a generic word (#452).
+        loud = (word.isupper() and len(word) >= LOUD_LETTERS and not word.endswith("LY")
+                and folded not in OPENERS and folded not in LOUD_NOT_NAMES and _beside_generic(question, match))
+        named = word[0].isupper() and (not word.isupper() or loud)
         if named and (headline or _starts_sentence(question, match.start())):
             # The language capitalises this word: a name only when it is no opener of a question
             # and the question does not also write it as an ordinary word.
@@ -167,7 +230,9 @@ def subject_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
                              and _generic(after.group().casefold()))
         if _identifier(word) or named or (match.start() in alone and _letters(word) >= 3):
             found.setdefault(_key(word), word)
-    return list(found.values())[:MAX_TERMS]
+            # Capitals alone made it a name (an identifier or a name in backticks is one by its shape).
+            (loud_only if loud and named and not _identifier(word) and match.start() not in alone else shaped).add(_key(word))
+    return found, loud_only - shaped
 
 
 def _key(word: str) -> str:
@@ -245,11 +310,24 @@ def _absent(terms: list[str], spreads: list[str], own: set[str], inflected: bool
                        for spread in spreads)]
 
 
-def missing_subject(question: str, passages: Iterable[str], own_names: Iterable[str] = ()) -> list[str]:
-    """The subject names of ``question`` that none of ``passages`` mentions; empty lets it pass."""
+def missing_subject(question: str, passages: Iterable[str], own_names: Iterable[str] = (),
+                    held: Iterable[str] = ()) -> list[str]:
+    """The subject names of ``question`` that none of ``passages`` mentions; empty lets it pass.
+    ``held`` are the words the project's sources hold, as for ``subject_terms``; without a store, the
+    caller (a test, the replay script) says which."""
     own = {_key(name) for name in own_names if name}
     spreads = [_spread(passage) for passage in passages if passage]
-    return _absent(subject_terms(question, own_names), spreads, own, inflecting(question))
+    return _absent(subject_terms(question, own_names, held), spreads, own, inflecting(question))
+
+
+def held_words(store, project_id: str, words: list[str]) -> list[str]:
+    """Of ``words``, those a current source of the project holds, in any letter case, as a whole word: one
+    request for all of them. A read that fails holds none: the rule then reads the words as names, as
+    it did before the second condition, and says nothing it has not seen (#452)."""
+    try:
+        return _backend(store).words_in_current_chunks(project_id, words) if words else []
+    except (ArcadeError, OSError, sqlite3.Error):
+        return []
 
 
 def unnamed_subject(store, project_id: str, question: str, sources: list[dict], evidence: dict) -> list[str]:
@@ -260,9 +338,16 @@ def unnamed_subject(store, project_id: str, question: str, sources: list[dict], 
     text. A name that is the project's own (its registered name, the name of its root or of a
     directory that holds current sources) is never missing: every answer is about the project.
     The names come from the question, which a person typed; they are returned as written.
-    Each text is read once, and the store is asked only about names that are missing.
+    Each text is read once, and the store is asked only about names that are missing. A word read as a
+    name for its capitals alone is first asked of the store in one request for all of them (and in none
+    when the question has no such word); the project's sources that hold it clear it (``held_words``).
     """
     terms = subject_terms(question)
+    if not terms:
+        return []
+    # A word in capitals that the project's sources hold in some letter case is no name (#452); one request for all.
+    held = held_words(store, project_id, capitals_terms(question))
+    terms = [term for term in terms if term not in held]
     if not terms:
         return []
     whole = {source["id"]: source for source in evidence.values()}
@@ -345,6 +430,11 @@ def missing_answer_names(question: str, answer: str, passages: Iterable[str], ow
     return _absent(_introduced(question, answer, own_names), spreads, own, inflecting(answer))
 
 
+def _backend(store):
+    from cairnmind.storage.arcade_backend import ArcadeBackend
+    return getattr(store, "backend", None) or ArcadeBackend(store)
+
+
 def _not_own(store, project_id: str, absent: list[str], spreads: list[str], inflected: bool) -> list[str]:
     """Of the ``absent`` names, those that are not the project's own (its name, the name of its root
     or of a directory that holds current sources, or an identifier whose prefix is the project's)."""
@@ -357,9 +447,7 @@ def _not_own(store, project_id: str, absent: list[str], spreads: list[str], infl
     for term in absent:
         if _key(term) in own or any(_without_prefix(term, spread, own, inflected) for spread in spreads):
             continue
-        from cairnmind.storage.arcade_backend import ArcadeBackend
-        backend = getattr(store, "backend", None) or ArcadeBackend(store)
-        rows = backend.search_sources_by_uri_substring(project_id, term.casefold(), limit=200) if root else []
+        rows = _backend(store).search_sources_by_uri_substring(project_id, term.casefold(), limit=200) if root else []
         # LIKE treats '_' as a wildcard, and the directories above the root are not parts of the project.
         inside = [str(row.get("uri", ""))[len(root):] for row in rows if str(row.get("uri", "")).startswith(root)]
         if not names_directory(term, inside):
