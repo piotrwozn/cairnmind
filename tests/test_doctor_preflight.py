@@ -195,3 +195,27 @@ def test_doctor_check_mcp_wait_is_bounded_by_the_upper_limit(tmp_path, monkeypat
     assert seen["timeout"] == MCP_PROBE_MAX_TIMEOUT
     doctor_preflight.doctor_mcp_handshake(settings, tmp_path)
     assert seen["timeout"] == MCP_PROBE_TIMEOUT
+
+
+def test_doctor_check_mcp_command_gives_the_probe_the_default_wait(tmp_path, monkeypatch):
+    data_dir = tmp_path / "memory"
+    Settings.load(data_dir, create=True)
+    seen = {}
+    monkeypatch.setattr(doctor_preflight, "probe_mcp_stdio",
+                        lambda *a, **k: seen.update(k) or {"ok": True, "latency_ms": 1, "stdout_clean": True})
+    monkeypatch.setattr(doctor_preflight, "build_server_entry",
+                        lambda *a, **k: ({"command": "x", "args": [], "env": None}, None))
+    runner.invoke(cli.app, ["--data-dir", str(data_dir), "doctor", "--check-mcp", "--json"])
+    assert seen["timeout"] == MCP_PROBE_TIMEOUT
+
+
+def test_mcp_test_connection_waits_by_default_and_accepts_up_to_the_upper_limit(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("cairnmind.mcp.mcp_probe.probe_mcp_stdio",
+                        lambda *a, **k: seen.update(k) or {"ok": True, "latency_ms": 1})
+    base = ["--data-dir", str(tmp_path / "memory"), "mcp", "test-connection", "--project", str(tmp_path), "--json"]
+    assert runner.invoke(cli.app, base).exit_code == 0
+    assert seen["timeout"] == MCP_PROBE_TIMEOUT
+    assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT))]).exit_code == 0
+    assert seen["timeout"] == MCP_PROBE_MAX_TIMEOUT
+    assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT) + 1)]).exit_code == 2
