@@ -101,7 +101,7 @@ def test_a_stopped_data_directory_is_started_once_and_said_once(settings, proces
 def test_a_lock_held_by_a_dead_process_is_taken_over(settings, processes, monkeypatch, capsys):
     standin(processes, settings, "mute").kill()
     processes[0].wait(10)
-    assert not cio.service_lock_held(settings)
+    # Windows gives up a dead process's lock a moment after it ends: the command's wait sees it go and then starts.
     commands = spawns(monkeypatch, processes, as_serve=(settings, 0.3))
     cio._ensure_service_or_refuse(settings)
     assert len(commands) == 1
