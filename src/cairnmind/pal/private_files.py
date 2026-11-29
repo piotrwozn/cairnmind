@@ -391,21 +391,25 @@ if sys.platform == "win32":
                     info = os.fstat(fd)
                     if (info.st_dev, info.st_ino) != expect:
                         return False
-                owner = ctypes.c_void_p()
-                dacl = ctypes.c_void_p()
-                sd = ctypes.c_void_p()
-                status = _advapi32.GetSecurityInfo(
-                    handle, _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
-                    ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd),
-                )
-                if status != 0:
-                    return False
-                try:
-                    return _dacl_is_private(owner, dacl)
-                finally:
-                    _kernel32.LocalFree(sd)
+                return _handle_is_private(handle)
         except OSError:
             return False
+
+    def _handle_is_private(handle: int) -> bool:
+        """The check of `_check_private_dacl` on a handle that is already open: the file it holds, whatever name it has now."""
+        owner = ctypes.c_void_p()
+        dacl = ctypes.c_void_p()
+        sd = ctypes.c_void_p()
+        status = _advapi32.GetSecurityInfo(
+            handle, _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
+            ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd),
+        )
+        if status != 0:
+            return False
+        try:
+            return _dacl_is_private(owner, dacl)
+        finally:
+            _kernel32.LocalFree(sd)
 
     def _ace_sid_offset(ace_ptr: Any, ace_type: int) -> int | None:
         """Where the SID is in an ACE that grants access; None for a kind that is not understood."""
@@ -467,12 +471,16 @@ if sys.platform == "win32":
         return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
 
     def is_private_stat(info: os.stat_result, path: Path | None = None, *,
-                        directory: bool = False, strict: bool = True) -> bool:
-        """Check whether an open/statted file or directory is owned by this user and private."""
+                        directory: bool = False, strict: bool = True, fd: int | None = None) -> bool:
+        """Check whether an open/statted file or directory is owned by this user and private. With `fd`, the
+        descriptor `info` came from (opened by open_no_follow), it is judged through that handle: a file that is
+        replaced under its name while it is read is still the file that was opened, never another one (#589)."""
         if directory and not stat.S_ISDIR(info.st_mode):
             return False
         if not directory and not stat.S_ISREG(info.st_mode):
             return False
+        if fd is not None:
+            return _handle_is_private(msvcrt.get_osfhandle(fd))
         if path is None or is_reparse_point(path):
             return False
         # Judged through a handle on the file `path` names now, which must be the file `info` describes: a name
@@ -727,8 +735,8 @@ else:
         return Path(path).is_symlink()
 
     def is_private_stat(info: os.stat_result, path: Path | None = None, *,
-                        directory: bool = False, strict: bool = True) -> bool:
-        """Check whether an open/statted file or directory is owned by this user and private."""
+                        directory: bool = False, strict: bool = True, fd: int | None = None) -> bool:
+        """Check whether an open/statted file or directory is owned by this user and private (`fd`: Windows only)."""
         if directory and not stat.S_ISDIR(info.st_mode):
             return False
         if not directory and not stat.S_ISREG(info.st_mode):

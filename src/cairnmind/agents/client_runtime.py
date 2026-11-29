@@ -172,7 +172,7 @@ class NativeRuntime:
         fd = open_no_follow(self.registry, os.O_RDONLY, private_on_create=False)
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
-            if not is_private_stat(info, self.registry, directory=False):
+            if not is_private_stat(info, self.registry, directory=False, fd=handle.fileno()):
                 raise ValueError("Native runtime registry must be owner-only")
             data = json.load(handle)
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("runs"), list):

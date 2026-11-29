@@ -149,11 +149,11 @@ def read_private_file(path: str, setting: str) -> str:
     try:
         info = os.fstat(fd)
         if mounted:
-            if not is_private_stat(info, target, directory=False, strict=False) or info.st_size > FILE_LIMIT:
+            if not is_private_stat(info, target, directory=False, strict=False, fd=fd) or info.st_size > FILE_LIMIT:
                 raise ValueError(f"{setting} names {path}, a mounted secret whose file must be a regular file of "
                                  f"this user that group and others cannot read (defaultMode 0400 in Kubernetes) "
                                  f"and at most {FILE_LIMIT} bytes.")
-        elif not is_private_stat(info, target, directory=False, strict=True) or info.st_size > FILE_LIMIT:
+        elif not is_private_stat(info, target, directory=False, strict=True, fd=fd) or info.st_size > FILE_LIMIT:
             raise ValueError(f"{setting} names {path}, which must be a regular file of this user with mode 0600 "
                              f"(chmod 600) and at most {FILE_LIMIT} bytes.")
         handle = os.fdopen(fd, "rb")

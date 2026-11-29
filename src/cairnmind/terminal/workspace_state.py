@@ -55,7 +55,7 @@ class WorkspaceState:
         fd = open_no_follow(self.path, os.O_RDONLY, private_on_create=False)
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
-            if not is_private_stat(info, self.path, directory=False) or info.st_size > 2 * 1024 * 1024:
+            if not is_private_stat(info, self.path, directory=False, fd=handle.fileno()) or info.st_size > 2 * 1024 * 1024:
                 raise ValueError("The workspace state must be a private file of the user.")
             value = json.load(handle)
         if (not isinstance(value, dict) or value.get("version") != 1
