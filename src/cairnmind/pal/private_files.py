@@ -579,6 +579,7 @@ if sys.platform == "win32":
         try:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd, False)
             delay = 0.001
+            handle, err = _INVALID_HANDLE_VALUE, _ERROR_FILE_NOT_FOUND  # bound before the loop, for the type check
             for attempt in range(_MISSING_ATTEMPTS):
                 handle = _kernel32.CreateFileW(
                     str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
