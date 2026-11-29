@@ -153,7 +153,7 @@ def _read_file(path: Path) -> bytes:
         return b""
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if not is_private_stat(info, path, directory=False, strict=False):
+        if not is_private_stat(info, path, directory=False, strict=False, fd=handle.fileno()):
             raise ValueError(f"{path} is not a regular file owned by this user")
         return handle.read(MAX_LOG_BYTES * 2)
 
