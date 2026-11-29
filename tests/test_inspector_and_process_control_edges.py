@@ -130,7 +130,8 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
     monkeypatch.setattr(pc, "IS_WINDOWS", True)
 
     class _FakeK32:
-        def __init__(self, *, open_h=1, term_ok=True, job_h=1, set_ok=True, query_ok=True, last_err=0):
+        def __init__(self, *, open_h=1, term_ok=True, job_h=1, set_ok=True, query_ok=True, last_err=0, exit_code=1):
+            self.exit_code = exit_code
             self.open_h = open_h
             self.term_ok = term_ok
             self.job_h = job_h
@@ -144,6 +145,10 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
 
         def TerminateProcess(self, *a):
             return self.term_ok
+
+        def GetExitCodeProcess(self, handle, code):
+            code._obj.value = self.exit_code  # what ctypes.byref holds
+            return True
 
         def CreateJobObjectW(self, *a):
             return self.job_h
@@ -177,6 +182,10 @@ def test_process_control_windows_and_posix_edge_branches(monkeypatch):
     monkeypatch.setattr(pc, "_kernel32", _FakeK32(open_h=5, term_ok=False))
     monkeypatch.setattr("cairnmind.pal.process_identity.alive", lambda pid: False)
     with pytest.raises(ProcessLookupError):
+        pc.terminate_pid(123)
+    # ... and with a process that still runs (exit code 259, STILL_ACTIVE) the refusal is reported as it is
+    monkeypatch.setattr(pc, "_kernel32", _FakeK32(open_h=5, term_ok=False, exit_code=259))
+    with pytest.raises(PermissionError):
         pc.terminate_pid(123)
 
     # ProcessJob CreateJobObjectW fail & SetInformationJobObject fail
