@@ -250,7 +250,8 @@ async def test_the_inspector_import_notice_belongs_to_the_new_project_and_stays_
         await pilot.click("#confirm-yes")
         await settle(app, pilot)
         await app._poll_workspace()  # what the 0.3 s interval does next
-        await pilot.pause(.5)
+        await wait_for_state(pilot, lambda: notice_of(app) == app.t("Memory imported. No client was started automatically."),
+                             "the import notice on the line")
         assert notice_of(app) == app.t("Memory imported. No client was started automatically.")
         entry = app.notice_history.on_line()
         assert (entry.project_id, entry.worktree) == ("project-a", "/projects/a")

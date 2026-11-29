@@ -9,7 +9,7 @@ import sys
 import time
 
 import pytest
-from conftest import plain_words
+from conftest import plain_words, time_budget
 from typer.testing import CliRunner
 
 from cairnmind.cli import app
@@ -521,7 +521,7 @@ def test_a_long_line_is_scanned_in_linear_time(workspace):
     api_changed(root, {"docs/long.txt": "`login` x " * 50000 + "\n"})
     started = time.monotonic()
     assert mentions(build_impact(store, pid, "HEAD")) == {"docs/long.txt": {"login": [1]}}
-    assert time.monotonic() - started < 5
+    assert time.monotonic() - started < time_budget(5)
 
 
 def test_files_that_were_not_read_are_counted_and_said_even_when_no_page_is_listed(workspace):

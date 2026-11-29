@@ -7,6 +7,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+from conftest import wait_for
 from consent_steps import consent_drawn, form_ready
 from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
 
@@ -169,7 +170,8 @@ async def test_manual_clone_preflight_preserves_snapshot_identity_and_reports_co
         assert app.screen.query_one("#field-path", Input).value == broker.inspect_memory
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
-        await pilot.pause(.2)
+        await wait_for(pilot, lambda: "Corrupt memory" in str(app.screen.query_one("#form-error", Static).render()),
+                       "the import failure on the parent form")
         # The import failure is returned to the still-open parent form.
         assert "Corrupt memory" in str(app.screen.query_one("#form-error", Static).render())
         await pilot.press("escape")
