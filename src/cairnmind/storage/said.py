@@ -23,7 +23,7 @@ class Said(str):
         return exc.args[0] if exc.args and isinstance(exc.args[0], Said) else str(exc)
 
     @classmethod
-    def join(cls, separator: str, parts) -> Said:
+    def joined(cls, separator: str, parts) -> Said:
         """The parts one after the other; each part that is a ``Said`` is said in the language of the whole."""
         parts = list(parts)
         return cls(separator.join(f"{{p{index}}}" for index in range(len(parts))),
