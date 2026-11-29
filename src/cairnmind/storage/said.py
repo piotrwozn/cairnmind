@@ -3,7 +3,8 @@
 The storage layer imports no user interface, so it cannot translate. A ``Said`` is the English sentence, as it was
 before (the text of the exception, the log line, the JSON), that also carries ``template`` (the English sentence with
 its ``{names}``, the key of the terminal catalog) and ``values``. The command line looks both up through
-``terminal_i18n.tr_said``; the sentences and their Polish are in ``migration_messages``, ``schema_messages`` and ``credential_messages``.
+``terminal_i18n.tr_said``; the sentences and their Polish are in ``migration_messages``, ``schema_messages``,
+``credential_messages`` and ``connect_messages``.
 """
 from __future__ import annotations
 

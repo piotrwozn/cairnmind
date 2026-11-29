@@ -60,7 +60,8 @@ def _run_hook(data_dir: str | None, client: str) -> None:
         return
     if settings._origin.get("connect_saved"):
         from cairnmind.storage.database_mode import saved_note
-        print(f"Cairnmind: {saved_note(settings)}", file=sys.stderr)
+        from cairnmind.terminal.terminal_i18n import language_for, tr_said
+        print(f"Cairnmind: {tr_said(saved_note(settings), language_for(settings))}", file=sys.stderr)
     try:
         payload = json.loads(sys.stdin.read() or "{}")
         result = handle_hook(settings, payload, client)

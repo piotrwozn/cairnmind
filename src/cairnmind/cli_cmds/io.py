@@ -86,7 +86,7 @@ def initialized(command):
             ctx.obj.db_path = _INVOCATION["db_path"]
         if ctx.obj._origin.get("connect_saved"):
             from cairnmind.storage.database_mode import saved_note
-            typer.echo(f"Cairnmind: {saved_note(ctx.obj)}", err=True)
+            typer.echo(f"Cairnmind: {said(saved_note(ctx.obj), ctx.obj)}", err=True)
         return command(ctx, *args, **kwargs)
     return invoke
 
@@ -656,14 +656,15 @@ def _engine_command():
     try:
         yield
     except ConnectOnly as exc:
-        refuse(str(exc))
+        refuse(said(exc))
 
 
 def _managed_only(settings: Settings, what: str) -> None:
+    from cairnmind.storage import connect_messages
     from cairnmind.storage.database_mode import connect_only, refusal
     if connect_only(settings):
-        refuse(f"{what} creates and drops temporary databases. " + refusal(settings, "create or drop a database")
-               + " Run it on an installation with the engine on this machine.")
+        refuse(said(Said(connect_messages.MANAGED_ONLY, what=what,
+                         refusal=refusal(settings, connect_messages.ACTION_DATABASE)), settings))
 
 
 def _project_handle(store, project: dict) -> str:

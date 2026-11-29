@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
-from cairnmind.storage import credential_messages, schema_messages
+from cairnmind.storage import connect_messages, credential_messages, schema_messages
 from cairnmind.storage.said import Said
 
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -77,7 +77,7 @@ def shown(url: Any) -> str:
     except (ValueError, TypeError, AttributeError):
         name = port = scheme = None
     if not name or scheme not in ("http", "https"):
-        return "an address that is not valid"
+        return Said(connect_messages.ADDRESS_NOT_VALID)
     name = f"[{name}]" if ":" in name else name
     return f"{scheme}://{name}" + (f":{port}" if port else "") + parsed_path
 
@@ -92,26 +92,23 @@ def savable(url) -> bool:
         return False
 
 
-def saved_note(settings) -> str:
-    """Said once, when the address from the variable is written to config.json (Settings.load)."""
-    return (f"Saved {CONNECT_SETTING} = {address(settings)} in {settings.data_dir / 'config.json'}: this data "
-            "directory is connect-only from now on, also for a command started without the variable. To go back "
-            f"to the engine Cairnmind manages, remove {CONNECT_SETTING} from that file and unset the variable.")
+def saved_note(settings) -> Said:
+    """Said once, when the address from the variable is written to config.json (Settings.load). It is only printed,
+    never written to a file: the person's language is chosen where it is shown."""
+    return Said(connect_messages.SAVED_NOTE, address=address(settings), path=settings.data_dir / "config.json")
 
 
-def why(settings) -> str:
+def why(settings) -> Said:
     """One sentence: what puts this installation in connect-only mode."""
     if getattr(settings, CONNECT_SETTING, ""):
-        return f"{CONNECT_SETTING} names that address"
-    return "that address is not on this machine" if not on_this_machine(settings) else \
-        "that address is https, which the engine Cairnmind manages never serves"
+        return Said(connect_messages.WHY_SETTING)
+    return Said(connect_messages.WHY_REMOTE if not on_this_machine(settings) else connect_messages.WHY_HTTPS)
 
 
-def refusal(settings, action: str) -> str:
-    """Why an engine command does nothing here, for ``action`` such as "start an engine"."""
-    return (f"This installation only connects to ArcadeDB at {address(settings)} ({why(settings)}); it does not "
-            f"{action}. The server is installed, started and stopped where it runs (see {DEPLOYMENT_GUIDE}). "
-            "`cairnmind engine status` shows whether it answers and which version it runs.")
+def refusal(settings, action: str) -> Said:
+    """Why an engine command does nothing here, for ``action``: one of connect_messages.ACTION_*."""
+    return Said(connect_messages.REFUSAL, address=address(settings), why=why(settings), action=Said(action),
+                guide=DEPLOYMENT_GUIDE)
 
 
 def supported_versions(settings) -> tuple[str, ...]:
@@ -134,12 +131,10 @@ def version_problem(settings, info) -> str | None:
                 supported=", ".join(supported), guide=DEPLOYMENT_GUIDE)
 
 
-def unavailable(settings, detail: str | None = None) -> str:
+def unavailable(settings, detail: str | None = None) -> Said:
     """The server did not answer, in connect-only mode: say where it was looked for and that nothing starts here."""
-    reason = f" ({detail})" if detail else ""
-    return (f"ArcadeDB at {address(settings)} is unavailable{reason}. This installation only connects to it "
-            f"({why(settings)}) and starts no engine of its own: start the server where it runs, or check the "
-            "address, the network and a port-forward or tunnel in between.")
+    return Said(connect_messages.UNAVAILABLE, address=address(settings), why=why(settings),
+                reason=f" ({detail})" if detail else "")
 
 
 def missing_database(settings) -> Said:
@@ -173,7 +168,7 @@ def engine_mode(settings) -> str:
         return "native"
     if value in ENGINE_MODES:
         return value
-    raise ValueError(MODE_INVALID.format(value=repr(value)[:80]))
+    raise ValueError(Said(MODE_INVALID, value=repr(value)[:80]))  # its Polish form is in engine_docker.MESSAGES
 
 
 def describe(settings) -> dict:
@@ -186,5 +181,5 @@ def describe(settings) -> dict:
         try:
             result["engine"] = engine_mode(settings)
         except ValueError as exc:
-            result["engine"], result["engine_problem"] = "unknown", str(exc)
+            result["engine"], result["engine_problem"] = "unknown", Said.of(exc)
     return result

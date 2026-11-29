@@ -376,15 +376,16 @@ class Settings:
                 environment[name] = spelling
         # Connect-only (#68): arcade_connect_url is the address. The stored arcade_url stays as it is in
         # config.json, so that removing the setting brings the managed engine back.
+        from cairnmind.storage import connect_messages
+        from cairnmind.storage.said import Said
         connect, conflict = values.get("arcade_connect_url") or "", None
         if connect and not isinstance(connect, str):
-            conflict = "arcade_connect_url must be an address, such as https://db.example:2490."
+            conflict = Said(connect_messages.CONNECT_NOT_AN_ADDRESS)
             values["arcade_connect_url"] = ""
         elif connect:
             named = env_value("ARCADE_URL")
             if named and named.rstrip("/") != connect.rstrip("/"):
-                conflict = (f"{ENV_PREFIXES[0]}ARCADE_URL and arcade_connect_url ({ENV_PREFIXES[0]}ARCADE_CONNECT_URL) "
-                            "name different database addresses; set only one of them.")
+                conflict = Said(connect_messages.CONNECT_AND_URL_DIFFER)
             kept["arcade_url"] = (stored.get("arcade_url"), connect)
             values["arcade_url"] = connect
         # The password: the environment, then arcade_password_file, then config.json for this machine only.

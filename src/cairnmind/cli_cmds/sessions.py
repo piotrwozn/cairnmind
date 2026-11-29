@@ -190,7 +190,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
         if ctx.obj._origin.get("connect_saved"):
             from cairnmind.storage.database_mode import saved_note
-            typer.echo(f"Cairnmind: {saved_note(ctx.obj)}", err=True)
+            typer.echo(f"Cairnmind: {_io.said(saved_note(ctx.obj), ctx.obj)}", err=True)
         from cairnmind.mcp.mcp_server import run
         if client == "native":
             run(ctx.obj)

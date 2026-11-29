@@ -186,7 +186,7 @@ def check_ready(client: Any, settings: Settings) -> None:
                 raise  # the engine answered: its own error says more than "not running"
             if connect_only(settings):
                 # Connect-only (#68): there is no engine to start here; the client's message says where it looked.
-                raise StoreNotReady(str(exc)) from None
+                raise StoreNotReady(Said.of(exc)) from None
             raise StoreNotReady("The database engine is not running; start it with `cairnmind engine start` "
                                 "(this command does not start it).") from None
         refused = version_problem(settings, info)

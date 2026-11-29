@@ -111,6 +111,7 @@ def test_every_help_page_of_the_command_line_is_english(tmp_path):
 # src/cairnmind, not file names: a module of the same name in another subpackage is not exempt.
 POLISH_ALLOWED_MODULES = frozenset({
     "memory/check_profile_messages.py",
+    "storage/connect_messages.py",
     "storage/credential_messages.py",
     "storage/engine_docker.py",
     "storage/graph_duplicates.py",
