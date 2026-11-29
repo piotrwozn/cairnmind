@@ -105,7 +105,7 @@ If a change touches the knowledge agent, retrieval or extraction, include evalua
 2. Keep each pull request focused on one change, with tests.
 3. Make sure lint and the fast tier pass locally. CI runs the full suite.
 4. Describe what you changed, why, and what you could not verify.
-5. A pull request that touches the store, the engine's errors or the graph write (`src/cairnmind/storage/`, `src/cairnmind/scip/`, `deploy/arcadedb/`) or the workflows runs `server-tests` and `restore-size` by itself, and the required `full-tests` check fails until both are green: the engine of production mode words some errors differently from the one the tests start (#455). Windows, the SQLite backend (with sqlite-vec) and the coverage floors are part of the same `full-tests` gate. A pull request that changes only Markdown no test reads skips the suite, and runs lint, the doc-link test and the contract check; a document a test names runs the suite (`scripts/ci_scope.py`).
+5. A pull request that touches the store, the engine's errors or the graph write (`src/cairnmind/storage/`, `src/cairnmind/scip/`, `deploy/arcadedb/`), the commands (`src/cairnmind/cli_cmds/`), any test module or the workflows runs `server-tests` and `restore-size` by itself, and the required `full-tests` check fails until both are green: the engine of production mode words some errors differently from the one the tests start (#455). Windows, the SQLite backend (with sqlite-vec) and the coverage floors are part of the same `full-tests` gate. A pull request that changes only Markdown no test reads skips the suite, and runs lint, the doc-link test and the contract check; a document a test names runs the suite (`scripts/ci_scope.py`).
 
 ## Reporting security issues
 
