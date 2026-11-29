@@ -5,8 +5,9 @@
 code=false only when every changed file is a Markdown file that no test reads (the doc-link test, the
 deployment test, lint and the contract check run anyway). A document a test names, a fixture, anything
 that is not Markdown, or an empty or unreadable diff, is code=true: the whole suite runs.
-heavy=true when the change touches the store, the engine's errors, the graph write, the engine image or
-the workflows themselves: the jobs that used to run only on main (server-tests, restore-size) run too.
+heavy=true when the change touches the store, the engine's errors, the graph write, the engine image, the
+commands, any test module or the workflows themselves: the jobs that used to run only on main (server-tests,
+restore-size) run too. A test module is heavy because server-tests runs it in a mode no other job has (#608).
 Standard library only: the `changes` job runs it before any dependency is installed.
 """
 from __future__ import annotations
@@ -21,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Read by tests whatever the file name says (the secrets scan globs docs/*.md): a change always runs the suite.
 ALWAYS_CODE = re.compile(r"^(tests/|examples/|website/|pilot/|docs/[^/]+\.md$|docs/evaluation/)")
 HEAVY = re.compile(
-    r"^(src/cairnmind/(storage|scip)/|src/cairnmind/(store|config)\.py$|src/cairnmind/ui/graph|deploy/arcadedb/|\.github/workflows/"
-    r"|tests/(conftest|run_guard|test_restore_|test_backup_restore|test_server_mode|test_storage_)"
+    r"^(src/cairnmind/(storage|scip|cli_cmds)/|src/cairnmind/(store|config)\.py$|src/cairnmind/ui/graph|deploy/arcadedb/|\.github/workflows/"
+    r"|tests/[^/]+\.py$"
     r"|pyproject\.toml$|uv\.lock$)")
 
 
