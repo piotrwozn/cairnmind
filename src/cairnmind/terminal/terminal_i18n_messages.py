@@ -93,6 +93,8 @@ ASK_MESSAGES = {
     "The model broke the tool protocol.": "Niepoprawny protokół narzędzi modelu.",
     "The analysis reached its step limit; narrow the question.": "Analiza osiągnęła limit kroków; zawęź pytanie.",
     "The agent's step limit was exceeded.": "Przekroczono limit kroków agenta.",
+    "The model asked for more sources after the last search did not fit the context.":
+        "Model prosił o kolejne źródła, choć ostatnie wyszukiwanie nie zmieściło się w kontekście.",
     "The support check of the answer did not finish within the analysis time limit.":
         "Kontrola poparcia odpowiedzi nie zakończyła się w limicie czasu analizy.",
     "The check of the names the answer gives did not finish within the analysis time limit.":

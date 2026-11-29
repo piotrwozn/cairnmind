@@ -27,7 +27,8 @@ not have, with ``"names": [...]`` the products it is about, each written in the 
 products of the repository itself: Ollama is not absent, a metrics endpoint is); it needs no ``file``, has no accepted form, and is right only when it was refused: its
 answer is not complete, and the ask did not simply break (FAILED_CODES: a timeout, an unavailable
 model, a reply that is not JSON, a broken tool protocol, a spent budget), which says nothing about
-the question.
+the question. A model that keeps asking for tools after a search result was left out for lack of
+room (#604) ends insufficient_evidence, which is no failure: it counts as a refusal here.
 
 Scoring is mechanical. A question is *complete* when the answer's status is complete (its
 citations verified and the support check agreed). It is *right* when an accepted form occurs in
