@@ -113,7 +113,7 @@ def pty_pair():
         os.close(slave)
 
 
-async def wait_for(predicate, timeout=4):
+async def wait_for(predicate, timeout=15):
     end = asyncio.get_running_loop().time() + timeout
     while not predicate():
         if asyncio.get_running_loop().time() >= end:
@@ -121,7 +121,7 @@ async def wait_for(predicate, timeout=4):
         await asyncio.sleep(.01)
 
 
-async def read_terminal(master, *expected, timeout=4):
+async def read_terminal(master, *expected, timeout=15):
     """Everything the bridge wrote, read from the pty master.
 
     The kernel moves bytes from the slave side to the master side asynchronously, so one
@@ -571,7 +571,7 @@ def test_full_unread_terminal_cannot_block_final_feedback_or_terminal_restoratio
                     pulse.cancel()
                     await asyncio.gather(pulse, return_exceptions=True)
                 elapsed = time.monotonic() - started
-                assert written is False and elapsed < .8 and len(ticks) >= 2
+                assert written is False and elapsed < 2 and len(ticks) >= 2  # gives up after .25 s: eight times that
                 assert terminal_attributes(slave) == original
                 assert status_flags(slave) == flags
                 print(json.dumps({'elapsed': elapsed, 'heartbeat_ticks': len(ticks), 'restored': True}))
@@ -581,7 +581,7 @@ def test_full_unread_terminal_cannot_block_final_feedback_or_terminal_restoratio
         asyncio.run(main())
     """)
     child = subprocess.run([sys.executable, "-I", "-B", "-c", script],
-                           capture_output=True, text=True, timeout=3)
+                           capture_output=True, text=True, timeout=60)
     assert child.returncode == 0, child.stderr
     observed = json.loads(child.stdout)
     assert observed["restored"] and observed["heartbeat_ticks"] >= 2

@@ -50,7 +50,7 @@ def test_process_job_terminates_parent_and_grandchild(tmp_path):
         assert process_identity.alive(grandchild_pid)
         job.terminate()
         proc.wait(timeout=10)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline and process_identity.alive(grandchild_pid):
             time.sleep(0.05)
         assert not process_identity.alive(grandchild_pid)

@@ -442,6 +442,9 @@ async def test_the_screen_fits_and_scrolls_at_80_by_24(tmp_path, monkeypatch):
         await settle(app, pilot)
         await choose_the_entry(app, pilot)
         await until(pilot, lambda: screen_open(app), what="the screen Storage and models")
+        await until(pilot, lambda: app.screen.query_one(".cm-dialog-body").max_scroll_y > 0 and all(
+            app.screen.query_one(i, Button).region.width > 0
+            for i in ("#change-local", "#change-remote-db", "#change-remote", "#setup-close")), what="the screen laid out")
         for identifier in ("#change-local", "#change-remote-db", "#change-remote", "#setup-close"):
             region = app.screen.query_one(identifier, Button).region
             assert region.width > 0 and region.x >= 0 and region.right <= 80 and region.bottom <= 24, identifier

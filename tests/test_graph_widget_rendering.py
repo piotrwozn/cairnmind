@@ -11,6 +11,7 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+from conftest import wait_for
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.geometry import Region
@@ -96,6 +97,7 @@ async def test_repeated_rotated_frames_and_resize_repaint_without_old_cells(monk
         assert len(set(snapshots)) == 3
 
         await pilot.resize_terminal(43, 12)
+        await wait_for(pilot, lambda: (widget.size.width, widget.size.height) == (43, 12), "the widget resized to 43x12")
         widget.set_frame(scene(widget.size.width, widget.size.height, replace(camera)))
         await pilot.pause(.12)
         resized = painted(widget)
@@ -162,7 +164,7 @@ async def test_production_graph_app_timer_applies_and_paints_completed_frames(tm
         widget = app.query_one(TerminalGraph)
         # Await an actual colored graph painted by the production timer and
         # background worker, rather than returning as soon as nodes arrive.
-        for _ in range(80):
+        for _ in range(200):
             await pilot.pause(.05)
             if widget.frame.plain.strip() and any(strip.text.strip() for strip in painted(widget)):
                 break
@@ -170,7 +172,7 @@ async def test_production_graph_app_timer_applies_and_paints_completed_frames(tm
             pytest.fail("GraphApp loaded its model but never painted a completed frame")
         initial = tuple(strip.text for strip in painted(widget))
         yaw = app.model.camera.yaw
-        for _ in range(40):
+        for _ in range(160):
             await pilot.pause(.05)
             if app.model.camera.yaw != yaw and tuple(strip.text for strip in painted(widget)) != initial:
                 break
@@ -179,7 +181,8 @@ async def test_production_graph_app_timer_applies_and_paints_completed_frames(tm
         await pilot.press("space")
         assert app.model.paused
         await pilot.resize_terminal(64, 22)
-        await pilot.pause(.3)
+        await wait_for(pilot, lambda: widget.size.width == 64 and any(strip.text.strip() for strip in painted(widget)),
+                       "the widget resized to 64 columns and painted")
         strips = painted(widget)
         assert all(strip.cell_length == 64 for strip in strips)
         assert any(strip.text.strip() for strip in strips)

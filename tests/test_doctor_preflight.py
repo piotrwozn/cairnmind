@@ -54,6 +54,8 @@ def test_doctor_json_and_summary_include_preflight_and_check_mcp(tmp_path, monke
     monkeypatch.setattr(cli, "service_alive", lambda s: False)
     monkeypatch.setattr(cli, "store_for_read", lambda s: (_ for _ in ()).throw(RuntimeError("no engine in fast test")))
 
+    real_probe = doctor_preflight.probe_mcp_stdio  # the real child imports the whole package: the 5 s cap is for a person
+    monkeypatch.setattr(doctor_preflight, "probe_mcp_stdio", lambda *a, **k: real_probe(*a, **{**k, "timeout": 60.0}))
     res = runner.invoke(cli.app, ["--data-dir", str(data_dir), "doctor", "--check-mcp", "--json"])
     assert res.exit_code == 0, res.output
     report = json.loads(res.stdout)

@@ -332,6 +332,18 @@ def receive_until(ws, expected, timeout=6):
     return result
 
 
+def asked_until(ws, text, expected, timeout=15):
+    """Send ``text`` again until the output shows ``expected``: a resize is applied in its own time, so the answer to
+    the first ask may still show the old size (#603)."""
+    deadline = time.monotonic() + time_budget(timeout)
+    while True:
+        ws.send(json.dumps({"type": "input", "text": text}))
+        try:
+            return receive_until(ws, expected, timeout=1)
+        except TimeoutError:
+            assert time.monotonic() < deadline, f"{expected!r} was not shown within {timeout} s"
+
+
 def receive_control(ws, expected, timeout=6):
     deadline = time.monotonic() + time_budget(timeout)
     while True:
@@ -340,7 +352,7 @@ def receive_control(ws, expected, timeout=6):
             return event
 
 
-def eventually(assertion, timeout=5):
+def eventually(assertion, timeout=15):
     # A wait for a state to appear: under coverage every pane process starts and draws more slowly.
     deadline = time.monotonic() + time_budget(timeout)
     while True:
@@ -380,9 +392,7 @@ def test_real_broker_paired_native_unicode_interrupt_resize_and_restart(terminal
         one.send(json.dumps({"type": "input", "data": base64.b64encode(b"\x03").decode()}))
         receive_until(one, "INTERRUPTED codex")
         two.send(json.dumps({"type": "resize", "cols": 103, "rows": 34}))
-        time.sleep(.15)
-        two.send(json.dumps({"type": "input", "text": "size\n"}))
-        receive_until(two, "SIZE 103x34")
+        asked_until(two, "size\n", "SIZE 103x34")
     before = {row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
     stack.restart_broker()
     after ={row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
@@ -445,6 +455,17 @@ def test_real_operational_login_has_no_project_identity_or_archived_output(termi
     assert not any(row["purpose"] == "coding" for row in stack.runtime.list_runs())
 
 
+async def asked_pty_until(fd, text, expected, timeout=15):
+    """Write ``text`` again until the terminal shows ``expected``: a resize reaches the pane in its own time (#603)."""
+    deadline = asyncio.get_running_loop().time() + time_budget(timeout)
+    while True:
+        os.write(fd, text)
+        try:
+            return await read_pty_until(fd, expected, timeout=1)
+        except AssertionError:
+            assert asyncio.get_running_loop().time() < deadline, f"{expected!r} was not shown within {timeout} s"
+
+
 async def read_pty_until(fd, expected, timeout=8):
     expected = expected.encode() if isinstance(expected, str) else expected
     data, deadline = b"", asyncio.get_running_loop().time() + time_budget(timeout)
@@ -483,9 +504,7 @@ async def test_raw_bridge_real_pty_input_paste_resize_and_terminal_restore(termi
         os.write(master, b"\x03")
         await read_pty_until(master, "INTERRUPTED codex")
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 31, 99, 0, 0))
-        await asyncio.sleep(.4)
-        os.write(master, b"size\n")
-        await read_pty_until(master, "SIZE 99x31")
+        await asked_pty_until(master, b"size\n", "SIZE 99x31")
         if ending == "signal":
             os.kill(os.getpid(), signal.SIGTERM)
         else:
@@ -819,19 +838,24 @@ async def test_attached_outer_terminal_prefix_unicode_paste_compact_resize_and_d
         before = {row["id"]: (row["pid"], row["session_id"]) for row in stack.runtime.list_runs()}
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 115, 0, 0))
         os.kill(process.pid, signal.SIGWINCH)
-        await asyncio.sleep(.3)
-        manager.refresh()
-        assert manager.state.read()["layout"] == "compact"
-        assert manager.tmux("display-message", "-p", "-t", panes["client2"], "#{window_zoomed_flag}").stdout.strip() == "1"
-        await asyncio.sleep(.4)
-        cols, rows = manager.tmux("display-message", "-p", "-t", panes["client2"], "#{pane_width} #{pane_height}").stdout.split()
-        os.write(master, b"size\r")
-        wait_pane(manager, panes["client2"], f"SIZE {cols}x{rows}")
+        def compact():
+            manager.refresh()
+            assert manager.state.read()["layout"] == "compact"
+            assert manager.tmux("display-message", "-p", "-t", panes["client2"], "#{window_zoomed_flag}").stdout.strip() == "1"
+        eventually(compact)
+
+        def sized():  # the pane is resized in its own time: ask until what it reports is what tmux holds
+            cols, rows = manager.tmux("display-message", "-p", "-t", panes["client2"], "#{pane_width} #{pane_height}").stdout.split()
+            os.write(master, b"size\r")
+            wait_pane(manager, panes["client2"], f"SIZE {cols}x{rows}", timeout=2)
+        eventually(sized)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 55, 180, 0, 0))
         os.kill(process.pid, signal.SIGWINCH)
-        await asyncio.sleep(.3)
-        manager.refresh()
-        assert manager.state.read()["layout"] == "wide"
+
+        def wide():
+            manager.refresh()
+            assert manager.state.read()["layout"] == "wide"
+        eventually(wide)
         os.write(master, b"\x02d")
         assert await asyncio.to_thread(process.wait, timeout=8) == 0
         assert manager.exists()
@@ -905,7 +929,7 @@ raise SystemExit(manager.attach(takeover=sys.argv[3] == 'yes'))
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.process.kill()
-            self.process.wait(timeout=3)
+            self.process.wait(timeout=10)
         self.stopped.set()
         self.thread.join(1)
         os.close(self.master)

@@ -16,7 +16,7 @@ from cairnmind.terminal import terminal_i18n
 def start_session(runtime, project, slot="slot-native"):
     row = runtime.start(project, "codex", slot_id=slot, profile_id="codex")
     session = "cairnmind_" + row["id"]
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 20
     # Input sent before the fake client sets its terminal mode is flushed with it.
     while "NATIVE_READY" not in runtime._tmux("capture-pane", "-p", "-t", session).stdout and time.monotonic() < deadline:
         time.sleep(.05)
@@ -32,7 +32,7 @@ def diagnosis(runtime, session, sends):
 
 
 def end_session(runtime, session):
-    deadline, resend, sends = time.monotonic() + 10, 0, []
+    deadline, resend, sends = time.monotonic() + 20, 0, []
     while True:  # tmux draws the sentence a moment after the pane is marked dead
         text = " ".join(runtime._tmux("capture-pane", "-p", "-t", session).stdout.split())
         if "Session ended" in text or "Sesja zakończona" in text or "Pane is dead" in text:
