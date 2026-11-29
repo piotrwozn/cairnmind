@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Tests POSIX bas
 
 class Reply:
     def __init__(self, payload):
-        self.payload, self.is_success = payload, True
+        self.payload, self.is_success, self.headers = payload, True, {}
 
     def json(self):
         return self.payload

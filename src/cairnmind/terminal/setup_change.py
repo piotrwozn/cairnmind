@@ -478,18 +478,10 @@ class _Report:
         return state
 
 
-def _lock_free(settings) -> bool:
-    with (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
-        try:
-            lock_exclusive(lock, blocking=False)
-        except BlockingIOError:
-            return False
-        return True
-
-
 def _stop(settings) -> tuple[str, dict] | None:
     """Ask the service to stop and wait until it and its lock are gone; the item that says why not, else None."""
     from cairnmind import cli
+    from cairnmind.cli_cmds.io import service_lock_held
     asked = False
     deadline = time.monotonic() + STOP_SECONDS
     while True:
@@ -506,7 +498,7 @@ def _stop(settings) -> tuple[str, dict] | None:
             if not stopping:
                 return STOP_DECLINED, {}
             asked = True
-        if not alive and _lock_free(settings):
+        if not alive and not service_lock_held(settings):
             return None
         if time.monotonic() >= deadline:
             return STOP_TIMEOUT, {"seconds": STOP_SECONDS}

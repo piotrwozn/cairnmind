@@ -23,6 +23,7 @@ from cairnmind.memory.memory import MemoryManager
 from cairnmind.memory.memory_published import Publisher
 from cairnmind.memory.plans import PlanManager
 from cairnmind.memory.sessions import SessionManager
+from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.service import create_app
 from cairnmind.store import Store
 
@@ -49,7 +50,9 @@ class DisabledOllama:
 @contextmanager
 def run_contract_service(settings: Settings):
     """Run the real FastAPI service on an ephemeral loopback socket for contract example checks."""
-    with socket.socket() as listener:
+    # Held as `serve` holds it: a command whose health probe is late then waits for this service, not starts another (#602).
+    with socket.socket() as listener, (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
+        lock_exclusive(lock, blocking=False)
         listener.bind(("127.0.0.1", 0))
         settings.port = listener.getsockname()[1]
         settings.save()
@@ -551,7 +554,7 @@ def capture_cli_json_contracts(env: dict[str, Any]) -> dict[str, Any]:
             if res.exit_code != 0:
                 raise AssertionError(f"CLI command {name} ({argv}) exited {res.exit_code}:\n{res.output}")
             try:
-                results[name] = json.loads(res.output)
+                results[name] = json.loads(res.stdout)  # not res.output: that merges standard error's notices (#602)
             except ValueError as exc:
                 raise AssertionError(f"CLI command {name} ({argv}) did not emit JSON ({exc}):\n{res.output}") from None
         return results

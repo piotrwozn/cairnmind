@@ -33,8 +33,19 @@ NO_HEALTH = ("The program at {url} did not answer within 5 seconds, so nothing i
              "happening, the program on that port hangs or is not the knowledge service of this data directory: end "
              "it, or give this data directory its own port: `port` in {data_dir}/config.json, or CAIRNMIND_PORT for "
              "one command.")
+# A process holds service.lock and nothing answered: no second service is started beside it. Which process it is cannot
+# be said (the lock records no process number): a service, or a restore or a change of setup, which hold it too.
+SERVICE_SILENT = ("A process holds {lock}, but the knowledge service of {data_dir} did not answer within {seconds} "
+                  "seconds, and no second service was started. The process may be a service that is slow or hangs, or "
+                  "a restore or a change of setup that is running. Wait for it to finish and run the command again; "
+                  "if it is a service that hangs, end the process that runs `cairnmind serve` for this data directory.")
 
 MESSAGES = {
+    SERVICE_SILENT: ("Proces trzyma {lock}, ale usługa wiedzy katalogu danych {data_dir} nie odpowiedziała w ciągu "
+                     "{seconds} sekund i nie uruchomiono drugiej usługi. Tym procesem może być usługa, która działa "
+                     "wolno lub się zawiesiła, albo trwające przywracanie lub zmiana ustawień. Poczekaj, aż się "
+                     "zakończy, i wykonaj polecenie ponownie; jeśli to usługa, która się zawiesiła, zakończ proces, "
+                     "który uruchamia `cairnmind serve` dla tego katalogu danych."),
     OTHER_VERSION: ("Usługa wiedzy tego katalogu danych działa w wersji Cairnmind {service}, a to jest Cairnmind "
                     "{client}, więc nic nie jest do niej wysyłane: obie wersje mogą się nie zgadzać co do tego, na co "
                     "pozwala baza. Zatrzymaj ją poleceniem `{command}`; następne polecenie, "
@@ -81,6 +92,13 @@ def remember(settings, health: dict) -> None:
     _SEEN[settings.url, str(settings.data_dir)] = (time.monotonic(), health)
 
 
+def answered_by(settings) -> str | None:
+    """Who started the service whose answer cli.service_alive just took: the mark of the start that spawned it, "" when
+    it was not started by a command, None when no answer was read."""
+    seen = _SEEN.get((settings.url, str(settings.data_dir)))
+    return str(seen[1].get("started_by") or "") if seen else None
+
+
 def refusal(settings) -> Sentence | None:
     """Why nothing may be sent to this data directory's knowledge service, None when it may (or nothing answers).
     The answer cli.service_alive took a moment ago (ensure_service asks both) is used once instead of a second
@@ -95,7 +113,7 @@ def refusal(settings) -> Sentence | None:
         except httpx.ConnectError:
             return None  # nothing listens: the request that follows fails, or starts the service, on its own
         except httpx.HTTPError:
-            # Nothing is known of the program: `stop` would call it "not running" (it waits 0.7 s), so it is not advised.
+            # Nothing is known of the program: `stop` calls it "not running" unless a service holds service.lock, so it is not advised.
             return Sentence(NO_HEALTH, url=settings.url, data_dir=settings.data_dir)
         try:
             health = response.json()

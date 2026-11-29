@@ -83,7 +83,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         # service runs: it says so, instead of asking to stop the service first (#68).
         nothing_here = (connect_only(ctx.obj) and not local_process_recorded(ctx.obj)
                         and not container_recorded(ctx.obj))
-        if not nothing_here and _io.service_alive(ctx.obj):
+        # A held lock is a service too slow to answer this probe: its engine is not stopped beneath it (#602).
+        if not nothing_here and (_io.service_alive(ctx.obj) or _io.service_lock_held(ctx.obj)):
             _io.refuse("Run cairnmind stop first; the knowledge service is using ArcadeDB")
         with _io._engine_command():
             result = stop_engine(ctx.obj)
