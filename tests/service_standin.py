@@ -5,7 +5,9 @@ usage: python service_standin.py DATA_DIR MODE [SECONDS]
 It takes service.lock as `serve` does and ends at once when another process holds it. It listens on the port of the
 data directory's settings, and then, by MODE:
   late    answers /health, every first, third, ... request only after SECONDS (later than a command waits for one);
+  slow    answers every /health request only after SECONDS;
   mute    accepts connections and never answers;
+  hold    holds the lock and listens to nothing, as `restore` does; setup: the same, with a change of setup's mark;
   serve   as `serve`: answers /health once SECONDS have passed since it started.
 It runs until it is ended.
 """
@@ -34,6 +36,11 @@ try:
 except BlockingIOError:
     print("Error: The service is already running for this store.", file=sys.stderr, flush=True)
     raise SystemExit(2) from None
+if mode in ("hold", "setup"):  # holds the lock as a restore does, or with a change of setup's mark; listens to nothing
+    from cairnmind.terminal import setup_mark
+    with setup_mark.held(data_dir) if mode == "setup" else contextlib.nullcontext():
+        print("READY", flush=True)
+        time.sleep(3600)
 began, requests, guard = time.monotonic(), [0], threading.Lock()
 
 
@@ -41,7 +48,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         with guard:
             requests[0] += 1
-            late = mode == "late" and requests[0] % 2 == 1
+            late = mode == "slow" or (mode == "late" and requests[0] % 2 == 1)
         if mode == "mute":
             time.sleep(3600)
         if late:

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -240,12 +241,12 @@ def actor_write(store, settings: Settings, project_id: str, worktree: Path | str
 _START_WAIT = 60  # seconds a start, and a wait for a service that holds the lock, give the service to answer
 
 
-def service_alive(settings: Settings) -> bool:
+def service_alive(settings: Settings, timeout: float = 0.7) -> bool:
     from cairnmind.cli_cmds import (
         service_version,  # not cairnmind.service: that imports the web framework (#405)
     )
     try:
-        with httpx.Client(trust_env=False, timeout=0.7, verify=tls_verify(settings.url)) as client:
+        with httpx.Client(trust_env=False, timeout=timeout, verify=tls_verify(settings.url)) as client:
             result = client.get(settings.url + "/health")
             data = result.json()
             alive = (result.is_success and data.get("service") in SERVICE_NAMES
@@ -292,20 +293,21 @@ def last_log_line(path: Path) -> str:
     return "".join(char if char.isprintable() else "?" for char in text)[:2000]
 
 
-def _log_says(log: Path, since: int, words: bytes) -> bool:
-    """Whether what this start wrote to the log (from byte ``since``, not an earlier start's) has ``words``. Not only
-    the last line: a start that met another's has the other's lines after its own in the same file."""
+def _log_says(log: Path, since: int, *words: bytes) -> bool:
+    """Whether what this start wrote to the log (from byte ``since``, not an earlier start's) has any of ``words``. Not
+    only the last line: a start that met another's has the other's lines after its own in the same file."""
     try:
         with log.open("rb") as handle:
             handle.seek(since)
-            return words in handle.read(65536).lower()
+            written = handle.read(65536).lower()
     except OSError:
         return False
+    return any(one in written for one in words)
 
 
 def _bind_failed(log: Path, since: int) -> bool:
-    """Whether what this start wrote to the log says the port is taken."""
-    return _log_says(log, since, b"address already in use")
+    """Whether what this start wrote to the log says the port is taken (the system's words: POSIX, then Windows)."""
+    return _log_says(log, since, b"address already in use", b"only one usage of each socket address")
 
 
 def service_lock_held(settings: Settings) -> bool:
@@ -325,24 +327,57 @@ def service_lock_held(settings: Settings) -> bool:
     return False
 
 
-def _service_silent(settings: Settings) -> ServiceDidNotStart:
+def _service_silent(settings: Settings) -> ServiceSilent:
     from cairnmind.cli_cmds import service_version
-    return ServiceDidNotStart(service_version.Sentence(service_version.SERVICE_SILENT, data_dir=settings.data_dir,
+    return ServiceSilent(service_version.Sentence(service_version.SERVICE_SILENT, data_dir=settings.data_dir,
                                                        lock=settings.data_dir / "service.lock", seconds=_START_WAIT))
 
 
 def wait_for_running_service(settings: Settings) -> bool:
     """For a probe that got no answer: True when the service that holds service.lock answers within the wait (it was
     only slow or still starting), False when nothing holds the lock, so a start is allowed. Raises when a holder never
-    answers: a second service is never started beside it."""
+    answers: a second service is never started beside it. An upgrade or a change of setup that holds the lock keeps
+    its own refusal, at once."""
     deadline = time.monotonic() + _START_WAIT
     while service_lock_held(settings):
-        if service_alive(settings):
+        # Longer than the first probe's 0.7 s, so a service whose every answer is late is still told from silence.
+        if service_alive(settings, timeout=min(5.0, max(0.2, deadline - time.monotonic()))):
             return True
+        _refuse_while_changing(settings)
         if time.monotonic() >= deadline:
             raise _service_silent(settings)
         time.sleep(0.2)
     return False
+
+
+def _listening(settings: Settings) -> bool:
+    """Whether something accepts a connection at the service's address (a refused one: nothing is there)."""
+    url = httpx.URL(settings.url)
+    try:
+        with socket.create_connection((url.host, url.port or 80), timeout=0.7):
+            return True
+    except OSError:
+        return False
+
+
+def wait_for_slow_service(settings: Settings) -> bool:
+    """For `stop`, after a probe that got no answer: a service whose lock is held and whose port accepts connections is
+    slow, so it is waited for (as wait_for_running_service does). Where nothing listens, whoever holds the lock (a start
+    in progress, a restore, a change of setup), it is not running, as it always was."""
+    return service_lock_held(settings) and _listening(settings) and wait_for_running_service(settings)
+
+
+def _refuse_while_changing(settings: Settings) -> None:
+    from cairnmind.cli_cmds import upgrade_mark
+    from cairnmind.terminal import setup_mark
+    reason = upgrade_mark.refusal()
+    if reason:
+        # The installer is replacing this code: a start now would run the version being replaced (#298).
+        raise UpgradeInProgress(reason)
+    reason = setup_mark.refusal(settings.data_dir)
+    if reason:
+        # A change of setup stopped this service on purpose (#339).
+        raise SetupInProgress(reason)
 
 
 def ensure_service(settings: Settings, *, background_inference: bool = True) -> bool:
@@ -355,17 +390,7 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
             # anything starts and with started never True, so the caller announces no start.
             raise ServiceOfOtherVersion(reason)
         return False  # used, and stoppable, during an upgrade too: the mark only stops a start
-    from cairnmind.cli_cmds import upgrade_mark
-    reason = upgrade_mark.refusal()
-    if reason:
-        # The installer is replacing this code: a start now would run the version being replaced (#298).
-        # Raised before anything starts, so the caller announces no start.
-        raise UpgradeInProgress(reason)
-    from cairnmind.terminal import setup_mark
-    reason = setup_mark.refusal(settings.data_dir)
-    if reason:
-        # A change of setup stopped this service on purpose (#339); raised before anything starts, as above.
-        raise SetupInProgress(reason)
+    _refuse_while_changing(settings)  # before anything starts, so the caller announces no start
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     log = settings.data_dir / "service.log"
     with log.open("ab") as handle:
@@ -463,6 +488,10 @@ class UpgradeInProgress(ServiceDidNotStart):
 class SetupInProgress(ServiceDidNotStart):
     """A change of where storage and models run stopped this service on purpose (setup_mark.py): nothing starts it
     until the change has finished (#339)."""
+
+
+class ServiceSilent(ServiceDidNotStart):
+    """A process holds service.lock and nothing answered in the wait: no second service is started (#602)."""
 
 
 class ServiceOfOtherVersion(ServiceDidNotStart):

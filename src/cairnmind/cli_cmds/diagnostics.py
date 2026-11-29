@@ -599,7 +599,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.storage.engine import local_process_recorded
         from cairnmind.storage.engine_docker import container_recorded
         try:
-            alive = _io.service_alive(ctx.obj) or _io.wait_for_running_service(ctx.obj)  # a slow one is not "not running"
+            alive = _io.service_alive(ctx.obj) or _io.wait_for_slow_service(ctx.obj)  # a slow one is not "not running"
         except _io.ServiceDidNotStart as exc:
             _io.refuse(str(exc))
         if not alive:

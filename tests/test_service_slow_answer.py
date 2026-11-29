@@ -7,12 +7,15 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
 import typer
 from conftest import own_module
+from typer.testing import CliRunner
 
+from cairnmind import cli
 from cairnmind.cli_cmds import io as cio
 from cairnmind.cli_cmds import service_version, upgrade_mark
 from cairnmind.config import Settings
@@ -47,7 +50,9 @@ def processes():
 
 
 def standin(processes, settings, mode, seconds=0.0):
-    process = subprocess.Popen([sys.executable, STANDIN, str(settings.data_dir), mode, str(seconds)],
+    from cairnmind.terminal import setup_mark
+    extra = [setup_mark.MODULE] if mode == "setup" else []  # the mark names its process by what it runs
+    process = subprocess.Popen([sys.executable, STANDIN, str(settings.data_dir), mode, str(seconds), *extra],
                                stdout=subprocess.PIPE, text=True)
     processes.append(process)
     assert process.stdout.readline().strip() == "READY"
@@ -127,9 +132,6 @@ def test_a_live_process_that_never_answers_is_waited_for_then_named_and_no_secon
 
 
 def test_stop_does_not_call_a_running_but_silent_service_not_running(settings, processes, monkeypatch):
-    from typer.testing import CliRunner
-
-    from cairnmind import cli
     standin(processes, settings, "mute")
     monkeypatch.setattr(cio, "_START_WAIT", 2)
     result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "stop"])
@@ -167,3 +169,57 @@ def test_a_start_that_lost_the_lock_to_another_starter_does_not_say_started(sett
     cio._ensure_service_or_refuse(settings)
     assert len(commands) == 1
     assert "Started" not in announced(capsys)
+
+
+def test_a_service_whose_every_answer_is_late_is_used_not_refused(settings, processes, monkeypatch):
+    standin(processes, settings, "slow", 1.2)  # no answer ever comes within the first probe's 0.7 s
+    commands = spawns(monkeypatch, processes)
+    assert cio.ensure_service(settings) is False
+    assert commands == []
+
+
+def test_a_change_of_setup_that_holds_the_lock_keeps_its_own_refusal_at_once(settings, processes, monkeypatch):
+    from cairnmind.mcp import mcp_server
+    from cairnmind.terminal import setup_mark
+    standin(processes, settings, "setup")
+    commands = spawns(monkeypatch, processes)
+    began = time.monotonic()
+    with pytest.raises(cio.SetupInProgress):
+        cio.ensure_service(settings)
+    with pytest.raises(RuntimeError) as bridge:
+        mcp_server.start_service(settings)
+    assert str(bridge.value).startswith(setup_mark.refusal(settings.data_dir).split(" (process")[0])
+    assert "Call the tool again when the change has finished" in str(bridge.value)
+    result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "stop"])  # as before: not running
+    assert result.exit_code == 0 and "The service is not running" in result.output
+    assert commands == [] and time.monotonic() - began < 20  # not the 60 s of a wait
+
+
+def test_a_lock_held_by_a_restore_is_not_called_a_running_service(settings, processes, monkeypatch):
+    from cairnmind.mcp import mcp_server
+    standin(processes, settings, "hold")
+    commands = spawns(monkeypatch, processes)
+    began = time.monotonic()
+    result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "stop"])
+    assert result.exit_code == 0 and "The service is not running" in result.output
+    assert time.monotonic() - began < 20  # nothing listens: it is not waited for as a slow service is
+    monkeypatch.setattr(cio, "_START_WAIT", 1)
+    with pytest.raises(cio.ServiceSilent) as refused:
+        cio.ensure_service(settings)
+    assert "is running or starting" not in refused.value.args[0] and "restore" in refused.value.args[0]
+    with pytest.raises(RuntimeError) as bridge:  # the client gets that sentence, not "not running ... serve"
+        mcp_server.start_service(settings)
+    assert str(bridge.value) == refused.value.args[0] and "not running" not in str(bridge.value)
+    assert commands == []
+
+
+def test_engine_stop_does_not_stop_the_engine_beneath_a_service_that_holds_the_lock(settings, processes):
+    standin(processes, settings, "mute")  # a service that does not answer in time
+    result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "engine", "stop"])
+    assert result.exit_code == 2 and "Run cairnmind stop first" in result.stderr
+
+
+def test_a_port_taken_on_windows_is_told_from_the_systems_words(tmp_path):
+    log = tmp_path / "service.log"
+    log.write_bytes(b"old\n[WinError 10048] Only one usage of each socket address (protocol/network address/port)")
+    assert cio._bind_failed(log, 4) and not cio._bind_failed(log, len(log.read_bytes()))
