@@ -447,6 +447,7 @@ jobs:
         timeout-minutes: 35
         env:
           CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
         run: |
           $ErrorActionPreference = "Continue"
           uv run pytest -n 4 -m "arcade and not tmux" -q -ra --shard ${{ matrix.shard }}/6 --junitxml=windows-arcade-junit.xml 2>&1 | Tee-Object -FilePath windows-arcade-pytest.txt
@@ -465,6 +466,13 @@ jobs:
         with:
           name: windows-arcade-tests-kill-log-${{ matrix.shard }}
           path: ${{ runner.temp }}/kill-log.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-arcade-tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
           if-no-files-found: ignore
           retention-days: 7
 
@@ -514,6 +522,16 @@ jobs:
       # all sharing one ArcadeDB engine (see tests/conftest.py). No coverage here: this decides the
       # required check, and a hiccup of coverage's tracer must never decide a merge.
       - run: uv run pytest -n 4 -q --shard ${{ matrix.shard }}/6
+        env:
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
+      # What the test engine looked like after a read timeout: its threads, its sockets, the request without values (#558).
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
+          retention-days: 7
 
   full-tests:
     # The required check, and the one gate of a pull request: it passes only when `tests`, `sqlite-tests`,
@@ -603,6 +621,14 @@ jobs:
       - run: uv run pytest -n 4 -q --cov --cov-report= --shard ${{ matrix.shard }}/6
         env:
           COVERAGE_FILE: .coverage.part${{ matrix.shard }}
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: coverage-tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
