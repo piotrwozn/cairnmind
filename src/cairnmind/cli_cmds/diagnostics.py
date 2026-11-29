@@ -204,7 +204,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                output_format: Annotated[str, typer.Option(
                    "--format", help="With --contract: json (default) or text, one line per client and check.")] = "json",
                check_mcp: Annotated[bool, typer.Option(
-                   "--check-mcp", help="Run a bounded 5-second stdio JSON-RPC handshake probe against Cairnmind's MCP server.")] = False,
+                   "--check-mcp", help="Run a bounded (15-second) stdio JSON-RPC handshake probe against Cairnmind's MCP server.")] = False,
                project: Annotated[str | None, typer.Option(
                    "--project", help="Project name, id or folder for Memory Pulse and project-scoped MCP preset detection.")] = None,
                as_json: bool = typer.Option(
@@ -337,7 +337,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["storage_preflight"] = storage_preflight(ctx.obj, project_root=project_root)
         result["security_guards"] = security_guards_status(ctx.obj, project_root=project_root)
         if check_mcp:
-            result["mcp_handshake"] = doctor_mcp_handshake(ctx.obj, project_root=project_root, timeout=5.0)
+            result["mcp_handshake"] = doctor_mcp_handshake(ctx.obj, project_root=project_root)
         from cairnmind.cli_cmds.topology import topology
         # From what doctor found above, so it asks nothing more (#74): first, so the JSON reads top-down.
         java = result.get("java", {})  # a Java below 21 is not named as the engine's: the attention line says what was found
