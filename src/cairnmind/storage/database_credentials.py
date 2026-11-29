@@ -29,14 +29,14 @@ import httpx
 
 from cairnmind.config import env_names
 from cairnmind.pal.private_files import IS_WINDOWS, is_private_stat, is_reparse_point, open_no_follow
+from cairnmind.storage import credential_messages as said
+from cairnmind.storage.said import Said
 
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 # The longest password file read: a password is one line, and a larger file is not one.
 FILE_LIMIT = 4096
 USER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 DATABASE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,100}$")
-PASSWORD_HELP = ("set CAIRNMIND_ARCADE_PASSWORD, or name a private file (mode 0600) with "  # noqa: S105 - user guidance text, not a secret
-                 "arcade_password_file in config.json")
 
 
 def require_safe_user(name: str) -> str:
@@ -69,8 +69,14 @@ _READ = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0
          | getattr(os, "O_NONBLOCK", 0))
 _FOLDER = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
            | getattr(os, "O_CLOEXEC", 0))
-LINK_RULE = ("a link is followed only as Kubernetes mounts a secret: NAME -> ..data/NAME, and ..data -> a "
-             "folder beside it whose name starts with ..; no other link is followed")
+
+
+def _help() -> Said:
+    return Said(said.PASSWORD_HELP)
+
+
+def _linked(setting: str, path: str) -> Said:
+    return Said(said.FILE_IS_LINK, setting=setting, path=path, rule=Said(said.LINK_RULE))
 
 
 def _open_mounted_secret(path: str, setting: str) -> int:
@@ -78,7 +84,7 @@ def _open_mounted_secret(path: str, setting: str) -> int:
     any further link: ``folder/NAME -> ..data/NAME``, ``folder/..data -> ..<time>``, and the regular file
     ``folder/..<time>/NAME``. The kubelet replaces ``..data`` when the secret changes and then removes
     the old folder, so a folder that vanished between the two steps is looked up once more."""
-    refused = ValueError(f"{setting} names {path}, a symbolic link: {LINK_RULE}.")
+    refused = ValueError(_linked(setting, path))
     if sys.platform == "win32":
         raise refused
     folder, name = os.path.split(path)
@@ -122,14 +128,14 @@ def read_private_file(path: str, setting: str) -> str:
     file must then be a regular file of this user that group and others cannot read.
     """
     if not path or not os.path.isabs(path):
-        raise ValueError(f"{setting} must be an absolute path.")
+        raise ValueError(Said(said.SETTING_NOT_ABSOLUTE, setting=setting))
     target = Path(path)
     try:
         if IS_WINDOWS:
             if is_reparse_point(target):
-                raise ValueError(f"{setting} names {path}, a symbolic link: {LINK_RULE}.")
+                raise ValueError(_linked(setting, path))
             if target.is_dir():
-                raise ValueError(f"{setting} names {path}, which must be a regular file of this user.")
+                raise ValueError(Said(said.FILE_IS_FOLDER, setting=setting, path=path))
             mounted = False
             fd = open_no_follow(target, os.O_RDONLY, private_on_create=False)
         else:
@@ -138,24 +144,22 @@ def read_private_file(path: str, setting: str) -> str:
     except ValueError:
         raise
     except FileNotFoundError:
-        raise ValueError(f"{setting} names {path}, which does not exist.") from None
+        raise ValueError(Said(said.FILE_MISSING, setting=setting, path=path)) from None
     except OSError as error:
         if error.errno == errno.ELOOP:  # it became a link between the check and the open
-            raise ValueError(f"{setting} names {path}, a symbolic link: {LINK_RULE}.") from None
-        reason = os.strerror(error.errno) if error.errno else "unknown error"
-        raise ValueError(f"{setting} names {path}, which cannot be opened ({reason}).") from None
+            raise ValueError(_linked(setting, path)) from None
+        # the system's own words for the error (a value, as the system says it), else ours
+        reason = os.strerror(error.errno) if error.errno else Said(said.UNKNOWN_ERROR)
+        raise ValueError(Said(said.FILE_UNOPENABLE, setting=setting, path=path, reason=reason)) from None
     # The checks run on the descriptor before it becomes a file object: os.fdopen refuses a folder with
     # "[Errno 21] Is a directory", which would name neither the setting nor the rule (#242).
     try:
         info = os.fstat(fd)
         if mounted:
             if not is_private_stat(info, target, directory=False, strict=False, fd=fd) or info.st_size > FILE_LIMIT:
-                raise ValueError(f"{setting} names {path}, a mounted secret whose file must be a regular file of "
-                                 f"this user that group and others cannot read (defaultMode 0400 in Kubernetes) "
-                                 f"and at most {FILE_LIMIT} bytes.")
+                raise ValueError(Said(said.MOUNTED_NOT_PRIVATE, setting=setting, path=path, limit=FILE_LIMIT))
         elif not is_private_stat(info, target, directory=False, strict=True, fd=fd) or info.st_size > FILE_LIMIT:
-            raise ValueError(f"{setting} names {path}, which must be a regular file of this user with mode 0600 "
-                             f"(chmod 600) and at most {FILE_LIMIT} bytes.")
+            raise ValueError(Said(said.FILE_NOT_PRIVATE, setting=setting, path=path, limit=FILE_LIMIT))
         handle = os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
@@ -169,7 +173,7 @@ def read_private_file(path: str, setting: str) -> str:
     value = text[:-1] if text.endswith("\n") else text
     value = value[:-1] if value.endswith("\r") else value
     if not valid_password(value):
-        raise ValueError(f"{setting} names {path}, which must hold one line of printable characters without spaces.")
+        raise ValueError(Said(said.FILE_NOT_ONE_LINE, setting=setting, path=path))
     return value
 
 
@@ -190,10 +194,10 @@ def resolve_password(values: dict, environ=None) -> tuple[str, str, str | None]:
         try:
             return read_private_file(path, "arcade_password_file"), "file", None
         except ValueError as exc:
-            return "", "file", str(exc)
+            return "", "file", Said.of(exc)
     stored = values.get("arcade_password") or ""
     if not isinstance(stored, str):
-        return "", "none", "arcade_password in config.json must be text."
+        return "", "none", Said(said.STORED_NOT_TEXT)
     if is_loopback(values.get("arcade_url") or "http://127.0.0.1"):
         return stored, "config" if stored else "none", None
     return "", "config_refused" if stored else "none", None
@@ -206,12 +210,11 @@ def problem(settings) -> str | None:
     try:
         parsed = httpx.URL(settings.arcade_url)
     except (httpx.InvalidURL, TypeError):
-        return f"{named} is not a valid address."
+        return Said(said.ADDRESS_INVALID, named=named)
     if parsed.scheme not in ("http", "https") or not parsed.host:
-        return f"{named} must start with https:// (or http:// for this machine)."
+        return Said(said.ADDRESS_SCHEME, named=named)
     if parsed.userinfo or parsed.query or parsed.fragment:
-        return (f"{named} must not carry a user, a password, a query or a fragment: the user is arcade_user "
-                f"and the password comes from outside the address ({PASSWORD_HELP}).")
+        return Said(said.ADDRESS_CARRIES, named=named, help=_help())
     origin = getattr(settings, "_origin", None) or {}
     if origin.get("problem"):
         return origin["problem"]
@@ -219,31 +222,27 @@ def problem(settings) -> str | None:
         if getattr(settings, "arcade_connect_url", "") and not settings.arcade_password:
             # Connect-only (#68): no engine is started here, so no password is generated for one either.
             from cairnmind.storage.database_mode import address
-            return (f"ArcadeDB at {address(settings)}, which this installation only connects to, needs the "
-                    f"password set where that server runs: {PASSWORD_HELP}.{_unset(settings)}")
+            return Said(said.CONNECT_NEEDS_PASSWORD, address=address(settings), help=_help(), unset=_unset(settings))
         return None
     if parsed.scheme != "https":
-        return (f"ArcadeDB on {parsed.host}, a host other than this machine, must be reached with https://; "
-                "plain http:// is allowed only for 127.0.0.1, localhost and ::1.")
+        return Said(said.PLAIN_HTTP, host=parsed.host)
     if settings.arcade_user == "root":
-        refusal = (f"ArcadeDB user root is refused for {parsed.host}, a host other than this machine. Create a "
-                   "user with rights on this database only (cairnmind db create-user) and set arcade_user.")
+        refusal = Said(said.ROOT_REFUSED, host=parsed.host)
         if not settings.arcade_password:
             # Everything the command lacks at once (#242): the password and the database too, not root alone.
-            refusal += " " + _no_password(parsed.host, origin) + _unset(settings, user=False)
+            refusal = Said.joined("", [refusal, " ", _no_password(parsed.host, origin), _unset(settings, user=False)])
         return refusal
     if not USER_NAME.fullmatch(settings.arcade_user or ""):
-        return "arcade_user must be a user name of letters, digits, _ and -, starting with a letter."
+        return Said(said.USER_NAME_INVALID)
     if not settings.arcade_password:
-        return _no_password(parsed.host, origin) + _unset(settings)
+        return Said.joined("", [_no_password(parsed.host, origin), _unset(settings)])
     return None
 
 
-def _no_password(host: str, origin: dict) -> str:
+def _no_password(host: str, origin: dict) -> Said:
     if origin.get("password") == "config_refused":
-        return (f"The password stored in config.json is used only for the engine on this machine, not for "
-                f"{host}: {PASSWORD_HELP}.")
-    return f"ArcadeDB on {host} needs a password: {PASSWORD_HELP}."
+        return Said(said.PASSWORD_NOT_FOR_HOST, host=host, help=_help())
+    return Said(said.PASSWORD_NEEDED, host=host, help=_help())
 
 
 def _unset(settings, *, user: bool = True) -> str:
@@ -256,14 +255,12 @@ def _unset(settings, *, user: bool = True) -> str:
     origin = getattr(settings, "_origin", None) or {}
     missing = []
     if user and origin.get("user") == "default":
-        missing.append(f"arcade_user ({settings.arcade_user}, the default, would be used)")
+        missing.append(Said(said.USER_DEFAULT, user=settings.arcade_user))
     if origin.get("database") == "derived":
-        missing.append(f"arcade_database (the name {settings.arcade_database}, derived from this data directory's "
-                       "path, would be used)")
+        missing.append(Said(said.DATABASE_DERIVED, database=settings.arcade_database))
     if not missing:
         return ""
-    return (" Not set either, or left at the default: " + " and ".join(missing) + ". Set them in config.json, or as CAIRNMIND_ARCADE_USER and "
-            "CAIRNMIND_ARCADE_DATABASE, to the user and the database created for this installation.")
+    return Said(said.NOT_SET_EITHER, missing=Said.joined(" and ", missing))
 
 
 def tls_context(settings) -> ssl.SSLContext:
@@ -275,11 +272,11 @@ def tls_context(settings) -> ssl.SSLContext:
     """
     authority = getattr(settings, "arcade_ca_file", "") or ""
     if authority and not os.path.isabs(authority):
-        raise ValueError("arcade_ca_file must be an absolute path.")
+        raise ValueError(Said(said.CA_NOT_ABSOLUTE))
     try:
         context = ssl.create_default_context(cafile=authority or None)
     except (OSError, ssl.SSLError):
-        raise ValueError(f"arcade_ca_file names {authority}, which cannot be loaded as PEM certificates.") from None
+        raise ValueError(Said(said.CA_UNLOADABLE, path=authority)) from None
     context.minimum_version = max(context.minimum_version, ssl.TLSVersion.TLSv1_2)
     return context
 
@@ -328,16 +325,13 @@ def doctor_block(settings, *, timeout: float = 1.5) -> dict[str, Any]:
     if connect:
         result["supported_versions"] = list(supported_versions(settings))
         if origin.get("database") == "derived":
-            result["notes"].append("The database name is derived from this data directory's path. Another "
-                                   "installation that should use this database must set arcade_database "
-                                   f"(CAIRNMIND_ARCADE_DATABASE) to {settings.arcade_database}.")
+            result["notes"].append(Said(said.NOTE_DATABASE_DERIVED, database=settings.arcade_database))
     if source == "config":
-        result["notes"].append("The database password is stored in config.json. That is allowed for the engine on "
-                               "this machine only; for a database on another host, " + PASSWORD_HELP + ".")
+        result["notes"].append(Said(said.NOTE_PASSWORD_IN_CONFIG, help=_help()))
     try:
         client = ArcadeClient(settings)
     except ValueError as exc:
-        result["error"] = str(exc)
+        result["error"] = Said.of(exc)
         if connect:
             # Nothing was sent, so whether the server answers is not known: None, as in `engine status` (#242).
             result["available"] = None
@@ -366,7 +360,7 @@ def doctor_block(settings, *, timeout: float = 1.5) -> dict[str, Any]:
                 except ArcadeError:
                     pass
     except (ArcadeError, ValueError, AttributeError) as exc:
-        result["error"] = str(exc) if isinstance(exc, ArcadeError) else type(exc).__name__
+        result["error"] = Said.of(exc) if isinstance(exc, ArcadeError) else type(exc).__name__
         if isinstance(exc, ArcadeError) and exc.status_code == 401:
             result["sign_in_refused"] = True  # a server answers and does not accept this sign-in (#313)
     finally:
@@ -399,7 +393,7 @@ def plan_user(settings, admin_secret: str) -> dict[str, Any]:
             raise ArcadeError(refused)
         exists = admin.database_exists()
     except ArcadeError as exc:
-        raise ArcadeError(str(exc).replace(admin_secret, "[redacted]"), status_code=exc.status_code) from None
+        raise ArcadeError(_without(exc, admin_secret), status_code=exc.status_code) from None
     finally:
         admin.close()
     user = ArcadeClient(settings)
@@ -416,18 +410,29 @@ def plan_user(settings, admin_secret: str) -> dict[str, Any]:
     return {"version": server_version(info), "database_exists": exists, "sign_in": sign_in}
 
 
+def _without(exc: BaseException, *secrets: str) -> str:
+    """The sentence of ``exc`` with each secret replaced. A ``Said`` is kept (and stays sayable in Polish) only
+    when no secret is in it: a server can echo the password in its version, which a ``Said`` carries as a value."""
+    text = Said.of(exc)
+    if isinstance(text, Said) and not any(secret and secret in text for secret in secrets):
+        return text
+    text = str.__str__(text)
+    for secret in secrets:
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
 def _new_user(settings) -> tuple[str, str]:
     """The name and password ``create_user`` would use, or ValueError: what it refuses before it signs in as root."""
     name, secret = settings.arcade_user, settings.arcade_password
     if name == "root" or not USER_NAME.fullmatch(name or ""):
-        raise ValueError("Set arcade_user to the new user's name first (letters, digits, _ and -; not root).")
+        raise ValueError(Said(said.NEW_USER_NAME))
     source = (getattr(settings, "_origin", None) or {}).get("password")
     if source not in ("environment", "file") or not secret:
         problem_text = (getattr(settings, "_origin", None) or {}).get("problem")
-        raise ValueError(problem_text or ("The new user's password must come from outside config.json: "
-                                          + PASSWORD_HELP + "."))
+        raise ValueError(problem_text or Said(said.NEW_USER_PASSWORD_OUTSIDE, help=_help()))
     if not valid_password(secret):
-        raise ValueError("The new user's password must be one line of printable characters without spaces.")
+        raise ValueError(Said(said.NEW_USER_PASSWORD_INVALID))
     return name, secret
 
 
@@ -475,8 +480,8 @@ def create_user(settings, admin_secret: str, *, group: str = "admin") -> dict[st
                 admin.ensure_database()
                 database_created = True
         except ArcadeError as exc:
-            message = str(exc).replace(secret, "[redacted]").replace(admin_secret, "[redacted]")
-            raise ArcadeError(f"The user {name} was not created: {message}", status_code=exc.status_code) from None
+            raise ArcadeError(Said(said.USER_NOT_CREATED, name=name, message=_without(exc, secret, admin_secret)),
+                              status_code=exc.status_code) from None
         check = ArcadeClient(settings)
         try:
             check.query("SELECT 1 AS ok")
@@ -488,12 +493,8 @@ def create_user(settings, admin_secret: str, *, group: str = "admin") -> dict[st
             if database_created:
                 with suppress(ArcadeError):  # empty, made a moment ago by this run
                     admin.server_command(f"drop database {require_safe_database(settings.arcade_database)}")
-            raise ArcadeError(
-                f"The user {name} already exists, and it cannot use the database {settings.arcade_database} with "
-                f"the password this installation reads. Each database gets its own user: set arcade_user to a new "
-                f"name and its password ({PASSWORD_HELP}), then run `cairnmind db create-user` again. If this "
-                "user was created for this database with another password, set that password instead. Nothing "
-                "was created.", status_code=exc.status_code) from None
+            raise ArcadeError(Said(said.USER_UNUSABLE, name=name, database=settings.arcade_database, help=_help()),
+                              status_code=exc.status_code) from None
         finally:
             check.close()
     finally:
