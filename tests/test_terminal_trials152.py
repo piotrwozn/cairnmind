@@ -176,16 +176,24 @@ async def test_menu_shows_a_description_whole_or_marks_the_cut_at_80_columns(tmp
     async with app.run_test(size=(80, 40)) as pilot:
         await pilot.pause()
         await wait_until(pilot, lambda: all(" " + tr(name, language) + " " in screen_text(app) for name, *_ in COMMANDS))
-        screen = screen_text(app)
-    whole = " ".join(screen.replace("▏", " ").split())  # a wrapped description continues on the next line
-    for name, description, *_ in COMMANDS:
-        name, description = tr(name, language), tr(description, language)
-        line = next(row for row in screen.splitlines() if (" " + name + " ") in row)
-        if " ".join(description.split()) in whole:
-            continue
-        shown = line.rstrip().rsplit("  ", 1)[-1].strip()
-        assert shown.endswith("…"), line
-        assert description.startswith(shown[:-1].rstrip()), line
+
+        def badly_cut(screen):
+            whole = " ".join(screen.replace("▏", " ").split())  # a wrapped description continues on the next line
+            for name, description, *_ in COMMANDS:
+                name, description = tr(name, language), tr(description, language)
+                line = next(row for row in screen.splitlines() if (" " + name + " ") in row)
+                if " ".join(description.split()) in whole:
+                    continue
+                shown = line.rstrip().rsplit("  ", 1)[-1].strip()
+                if not shown.endswith("…") or not description.startswith(shown[:-1].rstrip()):
+                    return line
+            return None
+
+        for _ in range(200):  # the names are drawn a frame before the descriptions are laid out (seen on Windows, #603)
+            if badly_cut(screen_text(app)) is None:
+                break
+            await pilot.pause(.05)
+        assert badly_cut(screen_text(app)) is None, badly_cut(screen_text(app))
 
 
 @pytest.mark.asyncio
