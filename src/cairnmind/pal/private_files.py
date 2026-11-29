@@ -77,6 +77,8 @@ if sys.platform == "win32":
     _FILE_RENAME_FLAG_POSIX_SEMANTICS = 0x00000002
     _RETRYABLE_WINERRORS = frozenset({5, 32, 33})
     _REPLACE_ATTEMPTS = 30
+    _ERROR_FILE_NOT_FOUND = 2
+    _MISSING_ATTEMPTS = 5  # waits 1+2+4+8 ms: a name in the middle of a replace, not a file that is really missing
 
     class _SECURITY_ATTRIBUTES(ctypes.Structure):
         _fields_ = [
@@ -576,11 +578,19 @@ if sys.platform == "win32":
         sd = _build_private_sd(directory=False) if (creating and private_on_create) else None
         try:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd, False)
-            handle = _kernel32.CreateFileW(
-                str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
-            )
+            delay = 0.001
+            for attempt in range(_MISSING_ATTEMPTS):
+                handle = _kernel32.CreateFileW(
+                    str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
+                )
+                err = 0 if handle != _INVALID_HANDLE_VALUE else ctypes.get_last_error()
+                # A file that is replaced at this moment is for a few milliseconds "not found" under its name (#589):
+                # an open that expects an existing file waits for it, and a file still missing then is an honest error.
+                if err != _ERROR_FILE_NOT_FOUND or disposition != _OPEN_EXISTING or attempt == _MISSING_ATTEMPTS - 1:
+                    break
+                time.sleep(delay)
+                delay *= 2
             if handle == _INVALID_HANDLE_VALUE:
-                err = ctypes.get_last_error()
                 if err == _ERROR_ACCESS_DENIED and target.is_dir():
                     raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
                 raise ctypes.WinError(err)

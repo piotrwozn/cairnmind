@@ -137,3 +137,50 @@ def test_the_file_that_was_opened_is_judged_not_the_name_it_had(tmp_path):
             assert not private_files.is_private_stat(info, opened)  # judged by the name, it is not
     finally:
         os.close(fd)
+
+
+def test_a_file_that_is_really_missing_is_still_an_honest_error(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        private_files.open_no_follow(tmp_path / "missing", os.O_RDONLY, private_on_create=False)
+
+
+@pytest.mark.skipif(not private_files.IS_WINDOWS, reason="only Windows shows a replaced name as missing")
+def test_a_name_that_is_missing_for_a_moment_is_waited_for(tmp_path):
+    path, away = tmp_path / "file", tmp_path / "away"
+    write_durable_private(path, "x")
+    os.rename(path, away)
+    timer = threading.Timer(0.003, os.rename, (away, path))
+    timer.start()
+    os.close(private_files.open_no_follow(path, os.O_RDONLY, private_on_create=False))
+    timer.join()
+
+
+def test_a_copilot_receipt_replaced_while_read_is_judged_through_its_handle(tmp_path):
+    from cairnmind.agents import copilot_adapter
+
+    settings = SimpleNamespace(data_dir=tmp_path / "data")
+    root = copilot_adapter._runtime_root(settings)
+    with pytest.raises(copilot_adapter.CopilotError, match="copilot_runtime_missing"):
+        copilot_adapter._runtime_path(settings)
+    root.mkdir(parents=True)
+    receipt = root / "receipt.json"
+    write_durable_private(receipt, '{"sdk_version": "other"}')
+    stop, seen = threading.Event(), set()
+
+    def replace():
+        while not stop.is_set():
+            write_durable_private(root / "next", '{"sdk_version": "other"}')
+            private_files.atomic_replace(root / "next", receipt)
+
+    writer = threading.Thread(target=replace)
+    writer.start()
+    try:
+        for _ in range(300):
+            try:
+                copilot_adapter._runtime_path(settings)
+            except copilot_adapter.CopilotError as error:
+                seen.add(str(error))
+    finally:
+        stop.set()
+        writer.join()
+    assert {text.split(":")[0] for text in seen} == {"copilot_runtime_invalid"}  # the content is wrong on purpose; never missing, never unreadable

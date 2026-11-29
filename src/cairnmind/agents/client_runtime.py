@@ -167,9 +167,10 @@ class NativeRuntime:
             yield
 
     def _read(self):
-        if not self.registry.exists():
+        try:
+            fd = open_no_follow(self.registry, os.O_RDONLY, private_on_create=False)
+        except FileNotFoundError:
             return []
-        fd = open_no_follow(self.registry, os.O_RDONLY, private_on_create=False)
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
             if not is_private_stat(info, self.registry, directory=False, fd=handle.fileno()):
