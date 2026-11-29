@@ -284,7 +284,8 @@ def test_mcp_probe_live_clean_stdio_handshake(tmp_path):
     data_dir = tmp_path / "memory"
     res = runner.invoke(
         cli.app,
-        ["--data-dir", str(data_dir), "mcp", "test-connection", "--project", str(repo), "--json"],
+        ["--data-dir", str(data_dir), "mcp", "test-connection", "--project", str(repo), "--json",
+         "--timeout", "30"],  # the child imports the whole package: more than the default 5 s on a loaded runner
     )
     assert res.exit_code == 0, res.output
     data = json.loads(res.stdout)
