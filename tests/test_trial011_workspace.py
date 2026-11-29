@@ -21,7 +21,7 @@ from cairnmind.terminal.terminal_ui import FormModal, MessageModal
 SIZES = [(80, 24), (120, 40)]
 
 
-async def wait_until(pilot, predicate, seconds=4):
+async def wait_until(pilot, predicate, seconds=10):
     for _ in range(int(seconds / .05)):
         if predicate():
             return

@@ -46,7 +46,7 @@ def test_real_tmux_draws_the_keys_on_the_active_border_only(manager, language, s
     workspace.refresh()
     terminal = PreviewTerminal(workspace, size, readonly=False)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while len(workspace.clients()) != 1 and time.monotonic() < deadline:
             time.sleep(.02)
         panes = workspace.panes()
@@ -59,7 +59,7 @@ def test_real_tmux_draws_the_keys_on_the_active_border_only(manager, language, s
         width = int(workspace.tmux("display-message", "-p", "-t", panes["client1"], "#{pane_width}").stdout)
         assert len(shown) <= width  # the hint and the badge fit the border together
         wanted = tr(expected, language).encode()
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         while wanted not in bytes(terminal.output) and time.monotonic() < deadline:
             time.sleep(.02)
         assert wanted in bytes(terminal.output)  # drawn on the terminal, not only stored in an option
@@ -82,7 +82,7 @@ def test_a_read_only_terminal_is_told_only_how_to_leave(manager):  # noqa: F811
     writer = PreviewTerminal(workspace, (180, 55), readonly=False)
     observer = PreviewTerminal(workspace, (180, 55), readonly=True)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while len(workspace.clients()) != 2 and time.monotonic() < deadline:
             time.sleep(.02)
         pane = workspace.panes()["sidebar"]
@@ -155,7 +155,7 @@ def test_the_widest_polish_border_fits_beside_the_key_at_80_columns(manager):  #
     workspace.refresh()
     terminal = PreviewTerminal(workspace, (80, 24), readonly=False)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while len(workspace.clients()) != 1 and time.monotonic() < deadline:
             time.sleep(.02)
         pane = workspace.panes()["client1"]

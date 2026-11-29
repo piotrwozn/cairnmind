@@ -109,7 +109,7 @@ def test_explicit_create_recovers_dead_ui_panel_without_restarting_client_views(
     before = rows(workspace)
     sidebar = workspace.panes()["sidebar"]
     os.kill(before["sidebar"][-1], signal.SIGTERM)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if workspace.tmux("display-message", "-p", "-t", sidebar, "#{pane_dead}").stdout.strip() == "1":
             break

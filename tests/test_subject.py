@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from conftest import time_budget
 from test_knowledge import FakeOllama, document, final, workspace  # noqa: F401 - workspace is a fixture
 from test_storage_contract import _chunk, _seed_project, contract_store  # noqa: F401 - contract_store is a fixture
 
@@ -324,7 +325,7 @@ def test_an_oversized_or_hostile_question_costs_bounded_work_and_never_raises():
     names = " and ".join("Zz" + chr(97 + index) * 60 for index in range(8))
     started = time.perf_counter()
     assert len(missing_subject(f"What about {names} here?", [big, big, big])) == 8
-    assert time.perf_counter() - started < 5
+    assert time.perf_counter() - started < time_budget(5)
 
 
 def test_the_absent_questions_name_their_subject_except_the_two_that_are_marked_as_such():

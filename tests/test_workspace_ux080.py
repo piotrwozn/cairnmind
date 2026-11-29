@@ -249,7 +249,7 @@ def test_real_tmux_status_visible_in_every_focus_and_each_terminal(manager, lang
     try:
         writer = PreviewTerminal(workspace, size, readonly=False)
         observer = PreviewTerminal(workspace, size, readonly=True)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while len(workspace.clients()) != 2 and time.monotonic() < deadline:
             time.sleep(.02)
         assert len(workspace.clients()) == 2
@@ -283,7 +283,7 @@ def test_real_tmux_status_visible_in_every_focus_and_each_terminal(manager, lang
                 assert tr("Control", language) + ":" + tr(control, language) in rows[1]
                 assert "＃{pid}" in rows[0]  # Actual tmux did not expand hostile project text.
         # Status is emitted to actual terminals, not merely stored in an API object.
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 10
         while tr("Read only", language).encode() not in bytes(observer.output) and time.monotonic() < deadline:
             time.sleep(.02)
         assert tr("Read only", language).encode() in bytes(observer.output)
@@ -375,7 +375,7 @@ def test_cockpit_minimum_terminal_includes_both_status_rows(manager):
     workspace.create(start_supervisor=False)
     terminal = PreviewTerminal(workspace, (140, 42), readonly=False)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 20
         while not workspace.clients() and time.monotonic() < deadline:
             time.sleep(.02)
         assert len(workspace.clients()) == 1

@@ -54,7 +54,20 @@ def clean_environment(monkeypatch):
 class Rig:
     """The knowledge service, the stores and the models, replaced; every call is logged."""
 
+    @property
+    def ignores_stop(self):
+        return self._ignores_stop
+
+    @ignores_stop.setter
+    def ignores_stop(self, value):
+        # A stop that is meant to succeed has a limit a slow runner cannot cross (a first poll that took 0.3 s made the
+        # first stop of a start that times out "time out" as well, #603); one that is meant to time out waits it out.
+        self._ignores_stop = value
+        if value:
+            self.monkeypatch.setattr(setup_change, "STOP_SECONDS", 0.3)
+
     def __init__(self, tmp_path, monkeypatch):
+        self.monkeypatch = monkeypatch
         self.tmp, self.data = tmp_path, tmp_path / "data"
         self.world = World(monkeypatch, self.data / "config.json")
         self.role = {"role": "writer"}        # what this installation is to the store it uses now
@@ -73,7 +86,7 @@ class Rig:
         monkeypatch.setattr(service_version, "refusal", lambda settings: None)
         monkeypatch.setattr(setup_change, "httpx", types.SimpleNamespace(
             HTTPError=httpx.HTTPError, Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(self.shutdown))))
-        monkeypatch.setattr(setup_change, "STOP_SECONDS", 0.3)
+        monkeypatch.setattr(setup_change, "STOP_SECONDS", 20)
         monkeypatch.setattr(store_writer, "inspect", self.inspect)
         inner = Store.open_readonly
         rig = self
@@ -618,6 +631,7 @@ def test_the_service_lock_is_waited_for_and_held(rig, monkeypatch):
     make(rig.tmp)
     settings = Settings.load(rig.data)
     rig.alive = False
+    monkeypatch.setattr(setup_change, "STOP_SECONDS", 0.3)  # waited out in full below
     other = (rig.data / "service.lock").open("a")
     try:
         file_locks.lock_exclusive(other, blocking=False)

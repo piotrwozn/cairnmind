@@ -122,7 +122,7 @@ def test_linux_reads_the_birth_command_line_and_program_of_a_process(sleeper):
 def test_linux_a_zombie_has_a_birth_but_does_not_run():
     process = subprocess.Popen(["true"], start_new_session=True)
     try:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while process_identity.start(process.pid, running=True) and time.monotonic() < deadline:
             time.sleep(.01)
         assert process_identity.start(process.pid) and process_identity.start(process.pid, running=True) is None

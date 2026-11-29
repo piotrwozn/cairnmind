@@ -122,14 +122,14 @@ async def test_a_panel_replaces_its_copy_on_start_and_copies_off_the_event_loop(
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     async with app.run_test(size=(120, 35)) as pilot:
         await settle(app, pilot)
-        for _ in range(40):
+        for _ in range(200):
             await pilot.pause(.05)
             if all(entry["text"] != "from an earlier run" for entry in feed.read_all(settings, "default")):
                 break
         assert all(entry["text"] != "from an earlier run" for entry in feed.read_all(settings, "default"))
         app.notice("Check failed: unit", "error")
         app.notice("Check failed: unit", "error")
-        for _ in range(40):
+        for _ in range(200):
             await pilot.pause(.05)
             if any(entry["text"] == "Check failed: unit" for entry in feed.read_all(settings, "default")):
                 break

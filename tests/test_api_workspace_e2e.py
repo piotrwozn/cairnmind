@@ -77,7 +77,7 @@ def contains_screen(stack, run, text):
 
 
 def terminal_status(terminal):
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         event = json.loads(terminal.recv(timeout=max(.01, deadline - time.monotonic())))
         if event.get("type") == "status":

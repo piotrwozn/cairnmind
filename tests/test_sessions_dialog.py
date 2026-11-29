@@ -35,7 +35,7 @@ def run_of(project, lifecycle):
 
 
 async def heading(app, pilot, expected):
-    for _ in range(100):
+    for _ in range(300):
         await pilot.pause(.02)
         if isinstance(app.screen, ChoiceModal) and app.screen.is_mounted and app.screen.heading == expected:
             return

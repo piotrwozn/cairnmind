@@ -103,7 +103,8 @@ async def test_a_view_started_again_by_a_menu_request_runs_it(tmp_path, monkeypa
     app.run_start_request = started_for_it
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(app, pilot)
-        await pilot.pause(.4)  # a few polls: the request runs once, or never for an ordinary start
+        await wait_until(pilot, lambda: app._last_command_id == "before-start")
+        await pilot.pause(.4)  # a few more polls: the request runs once, or never for an ordinary start
         assert (app.focused is not None and app.focused.id == "project-search") is started_for_it
         assert app._last_command_id == "before-start" and not app.run_start_request
 
@@ -128,14 +129,14 @@ async def test_activity_column_stays_and_its_popup_closes(tmp_path, monkeypatch)
     async with app.run_test(size=(60, 30)) as pilot:
         await pilot.pause()
         await pilot.press("ctrl+q", "ctrl+c")
-        await pilot.pause(.2)
+        await wait_until(pilot, lambda: len(app._notifications) >= 2)
         assert app.is_running
         assert [n.message for n in app._notifications] == [app.LEAVE_KEYS, app.LEAVE_HINT]
     popup, *_ = make_activity(tmp_path / "popup", monkeypatch, popup=True)
     async with popup.run_test(size=(60, 30)) as pilot:
         await pilot.pause()
         await pilot.press("ctrl+q")
-        await pilot.pause(.2)
+        await wait_until(pilot, lambda: not popup.is_running)
         assert not popup.is_running
 
 
@@ -174,17 +175,25 @@ async def test_menu_shows_a_description_whole_or_marks_the_cut_at_80_columns(tmp
     app = CommandPaletteApp(SimpleNamespace(settings=settings))
     async with app.run_test(size=(80, 40)) as pilot:
         await pilot.pause()
-        await pilot.pause()
-        screen = screen_text(app)
-    whole = " ".join(screen.replace("▏", " ").split())  # a wrapped description continues on the next line
-    for name, description, *_ in COMMANDS:
-        name, description = tr(name, language), tr(description, language)
-        line = next(row for row in screen.splitlines() if (" " + name + " ") in row)
-        if " ".join(description.split()) in whole:
-            continue
-        shown = line.rstrip().rsplit("  ", 1)[-1].strip()
-        assert shown.endswith("…"), line
-        assert description.startswith(shown[:-1].rstrip()), line
+        await wait_until(pilot, lambda: all(" " + tr(name, language) + " " in screen_text(app) for name, *_ in COMMANDS))
+
+        def badly_cut(screen):
+            whole = " ".join(screen.replace("▏", " ").split())  # a wrapped description continues on the next line
+            for name, description, *_ in COMMANDS:
+                name, description = tr(name, language), tr(description, language)
+                line = next(row for row in screen.splitlines() if (" " + name + " ") in row)
+                if " ".join(description.split()) in whole:
+                    continue
+                shown = line.rstrip().rsplit("  ", 1)[-1].strip()
+                if not shown.endswith("…") or not description.startswith(shown[:-1].rstrip()):
+                    return line
+            return None
+
+        for _ in range(200):  # the names are drawn a frame before the descriptions are laid out (seen on Windows, #603)
+            if badly_cut(screen_text(app)) is None:
+                break
+            await pilot.pause(.05)
+        assert badly_cut(screen_text(app)) is None, badly_cut(screen_text(app))
 
 
 @pytest.mark.asyncio
@@ -264,7 +273,7 @@ async def test_graph_key_footer_fits_and_hidden_keys_still_work(panel, monkeypat
     CockpitState(settings).update({"language": language})
     help_app = CommandPaletteApp(SimpleNamespace(settings=settings), help_only=True)
     async with help_app.run_test(size=(160, 40)) as pilot:
-        await pilot.pause()
+        await wait_until(pilot, lambda: {"en": "Graph:", "pl": "Graf:"}[language] in " ".join(screen_text(help_app).split()))
         text = " ".join(screen_text(help_app).split())
     assert {"en": "Graph: a switches between all memory and the project; r resets the camera; Backspace goes up.",
             "pl": "Graf: a przełącza między całą pamięcią a projektem; r resetuje kamerę; Backspace przechodzi wyżej.",
@@ -656,7 +665,7 @@ async def test_down_from_the_project_search_goes_into_the_list(tmp_path, monkeyp
         assert app.focused.id == "project-rows"
 
 
-def wait_for(predicate, seconds=5):
+def wait_for(predicate, seconds=20):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():

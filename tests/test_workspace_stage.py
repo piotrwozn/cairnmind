@@ -57,7 +57,7 @@ async def wait_for(app, pilot, kind):
     # moving in it earlier sees an empty list. Keys wait in the screen's queue and need no wait.
     from textual.css.query import NoMatches
 
-    for _ in range(250):
+    for _ in range(500):
         await pilot.pause(.02)
         screen = app.screen
         if not isinstance(screen, kind) or not screen.is_mounted:

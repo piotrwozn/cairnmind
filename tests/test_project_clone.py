@@ -539,7 +539,7 @@ async def test_tui_clone_repository_hands_snapshot_to_existing_import_choice(tmp
         app.screen.query_one("#field-parent", Input).value = str(parent)
         await form_ready(app, pilot)
         await pilot.press("ctrl+s")
-        for _ in range(50):
+        for _ in range(250):
             await pilot.pause(0.02)
             if isinstance(app.screen, ChoiceModal):
                 break

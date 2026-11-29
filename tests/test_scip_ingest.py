@@ -320,8 +320,8 @@ def test_service_scip_worker_processes_queued_job_in_background(tmp_path, monkey
 
     app = create_app(settings, start_worker=True, background_inference=False, store=store)
     with TestClient(app):
-        # Wait up to 8s for scip_worker to claim & complete the job
-        end = time.monotonic() + 8.0
+        # Wait up to 30 s for scip_worker to claim & complete the job
+        end = time.monotonic() + 30.0
         state = "pending"
         while time.monotonic() < end:
             row = store.find("jobs", {"id": job_id}, columns=["state"])

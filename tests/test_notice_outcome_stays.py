@@ -383,7 +383,7 @@ async def test_the_workspace_poll_and_a_dying_refresh_worker_yield_too(tmp_path,
             raise KeyError("worker-died")
 
         app.run_worker(dies(), group="sidebar-refresh", exit_on_error=False)
-        await pilot.pause(0.3)
+        await wait_until(pilot, lambda: any("worker-died" in e.text for e in app.notice_history.entries))  # it has failed
         assert line(app) == "outcome two"
         app.run_worker(dies(), group="an-act", exit_on_error=False)
         await wait_until(pilot, lambda: "worker-died" in line(app))  # an act's own failure is shown at once

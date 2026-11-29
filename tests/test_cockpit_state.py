@@ -48,7 +48,7 @@ def test_selected_roots_only_discovery_ignores_dependency_and_symlink_trees(tmp_
     make_symlink_or_skip(root / "linked", outside, target_is_directory=True)
     scanner = ProjectDiscovery()
     scanner.start([str(root)])
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 20
     while scanner.status()["state"] == "running" and time.monotonic() < deadline:
         time.sleep(.01)
     result = scanner.status()
@@ -64,7 +64,7 @@ def test_discovery_budget_reports_incomplete_scan(tmp_path):
         (tmp_path / str(i) / ".git").mkdir(parents=True)
     scanner = ProjectDiscovery()
     scanner.start([str(tmp_path)], max_directories=1)
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 20
     while scanner.status()["state"] == "running" and time.monotonic() < deadline:
         time.sleep(.01)
     assert scanner.status()["truncated"] is True

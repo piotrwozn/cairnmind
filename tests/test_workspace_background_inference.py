@@ -69,7 +69,7 @@ def headers(settings):
     return {"Authorization": "Bearer " + settings.token}
 
 
-def eventually(check, timeout=8):
+def eventually(check, timeout=20):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if check():

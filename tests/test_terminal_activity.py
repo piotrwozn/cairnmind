@@ -138,7 +138,7 @@ def flat(app):
     return " ".join(text_of(app).split())
 
 
-async def until(pilot, condition, timeout=4.0, what=None):
+async def until(pilot, condition, timeout=8.0, what=None):
     for _ in range(int(timeout / .02)):
         await pilot.pause(.02)
         if condition():
@@ -285,7 +285,7 @@ async def test_journal_events_refresh_without_a_key_once_per_burst(tmp_path, mon
                                     PLANS, STAGE)
         for _ in range(3):
             broker.queue.put_nowait({"data": {"entity_type": "record", "project_id": "project-a"}})
-        await until(pilot, lambda: any("Fresh" in row for row in rows(app)), timeout=1.5)
+        await until(pilot, lambda: any("Fresh" in row for row in rows(app)), timeout=8)
         await pilot.pause(.6)
         # One request set, and only what a record can change: tasks and the stage, not the plans.
         assert [call[1] for call in broker.calls[before:]] == ["/api/inspector/tasks", "/api/stage"]
@@ -293,7 +293,7 @@ async def test_journal_events_refresh_without_a_key_once_per_burst(tmp_path, mon
         history.add("A new notice", {"project_id": "project-a", "worktree": PROJECT["root"]}, "error")
         publish(settings, "inspector", history)
         await until(pilot, lambda: any(" error\n    A new notice" in row for row in rows(app, "activity-notices")),
-                    timeout=1.6)
+                    timeout=8)
 
 
 async def test_triggers_are_throttled_and_merged(tmp_path, monkeypatch):
@@ -310,13 +310,13 @@ async def test_triggers_are_throttled_and_merged(tmp_path, monkeypatch):
         app.request_refresh()
         assert len(broker.calls) == start and app._refresh_timer is not None and app._in_flight is None
         shown = lambda: f"{requests(broker, start)}"  # noqa: E731
-        await until(pilot, lambda: len(broker.calls) - start == 3, timeout=3, what=shown)
+        await until(pilot, lambda: len(broker.calls) - start == 3, timeout=8, what=shown)
         await pilot.pause(terminal_activity.THROTTLE + .2)  # a second refresh, if there were one, would be here
         assert len(broker.calls) - start == 3, shown()
         # A trigger after the window has its own refresh, at once.
         app.request_refresh()
         assert app._in_flight is not None and app._refresh_timer is None  # started in the same tick
-        await until(pilot, lambda: len(broker.calls) - start == 6, timeout=3, what=shown)
+        await until(pilot, lambda: len(broker.calls) - start == 6, timeout=8, what=shown)
 
 
 async def test_a_trigger_during_a_refresh_is_not_lost_and_not_repeated(tmp_path, monkeypatch):
@@ -338,7 +338,7 @@ async def test_a_trigger_during_a_refresh_is_not_lost_and_not_repeated(tmp_path,
         assert len(broker.calls) - start == 1 and app._in_flight is not None, f"{requests(broker, start)}"
         broker.hold.set()
         shown = lambda: f"{requests(broker, start)}"  # noqa: E731
-        await until(pilot, lambda: len(broker.calls) - start == 6, timeout=3, what=shown)  # one more, not three
+        await until(pilot, lambda: len(broker.calls) - start == 6, timeout=8, what=shown)  # one more, not three
         await pilot.pause(terminal_activity.THROTTLE + .2)
         assert len(broker.calls) - start == 6, shown()
 
@@ -449,8 +449,8 @@ async def test_a_short_popup_shows_the_tasks_without_scrolling(tmp_path, monkeyp
     async with app.run_test(size=(70, 18)) as pilot:  # the popup at 80x24
         await until(pilot, loaded(app))
         await until(pilot, lambda: len(rows(app, "activity-notices")) > 3)
-        await pilot.pause(.2)
         main = app.query_one("#activity-main", ActivityList)
+        await until(pilot, lambda: "Tasks" in rows(app) and rows(app).index("Tasks") + 1 < main.size.height)
         assert rows(app).index("Tasks") + 1 < main.size.height
         summary = rows(app)[rows(app).index("Tasks") + 1]
         assert summary.startswith("  In progress 1 · Needs review 2 · Needs test 1")
@@ -465,8 +465,8 @@ async def test_notices_are_never_cut_between_their_two_rows(tmp_path, monkeypatc
     async with app.run_test(size=(32, 43)) as pilot:
         await until(pilot, loaded(app))
         await until(pilot, lambda: len(rows(app, "activity-notices")) == 21)
-        await pilot.pause(.2)
         notes = app.query_one("#activity-notices", ActivityList)
+        await until(pilot, lambda: notes.styles.max_height is not None)  # the layout has set its height
         assert (notes.styles.max_height.value - 1) % 2 == 0  # the title, then whole two-row entries
 
 
@@ -474,7 +474,7 @@ async def test_a_wide_popup_shows_more_of_each_group(tmp_path, monkeypatch):
     app, *_ = make(tmp_path, monkeypatch, popup=True)
     async with app.run_test(size=(141, 36)) as pilot:
         await until(pilot, loaded(app))
-        await pilot.pause(.2)
+        await until(pilot, lambda: app.has_class("-columns"))
         assert app.has_class("-columns")
         assert "   · Fourth to do" in rows(app) and "   + 2 more" not in rows(app)
 
@@ -501,10 +501,10 @@ async def test_the_stream_coming_back_or_a_reset_fetches_again(tmp_path, monkeyp
         before = len(broker.calls)
         broker.queue.put_nowait({"event": "unavailable", "data": {"reason": "broker"}})
         broker.queue.put_nowait({"data": {"entity_type": "record", "project_id": "project-b"}})
-        await until(pilot, lambda: len(broker.calls) == before + 3, timeout=1.5)
+        await until(pilot, lambda: len(broker.calls) == before + 3, timeout=8)
         before = len(broker.calls)
         broker.queue.put_nowait({"event": "reset", "data": {"project_id": None, "entity_type": "reset"}})
-        await until(pilot, lambda: len(broker.calls) == before + 3, timeout=1.5)
+        await until(pilot, lambda: len(broker.calls) == before + 3, timeout=8)
 
 
 async def test_a_cut_task_list_says_how_many_are_shown(tmp_path, monkeypatch):

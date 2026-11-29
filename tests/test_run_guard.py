@@ -70,7 +70,7 @@ def inner_run(tmp_path: Path, source: str, *options: str, limit: str = "2", env:
 def ended(probe, pid: int) -> bool:
     """Whether nothing answers `probe` (os.kill or os.killpg) for `pid` within a few seconds: an
     orphan that was killed stays a zombie until init reaps it."""
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 20
     while True:
         try:
             probe(pid, 0)
@@ -233,7 +233,7 @@ def test_a_process_with_no_parent_that_names_the_tests_directory_fails_the_test_
             data.mkdir()
             command = f'{sys.executable} -c "import time; time.sleep(3600)" --data-dir {data} >/dev/null 2>&1 &'
             subprocess.run(["sh", "-c", command], check=True)
-            for _ in range(100):
+            for _ in range(400):
                 found = run_guard.processes_under(tmp_path)
                 if found:
                     break
@@ -266,7 +266,7 @@ ORPHAN = '''
     def leave_an_orphan(folder):
         command = f'{sys.executable} -c "import time; time.sleep(3600)" --data-dir {folder} >/dev/null 2>&1 &'
         subprocess.run(["sh", "-c", command], check=True)
-        for _ in range(100):
+        for _ in range(400):
             found = run_guard.processes_under(folder)
             if found:
                 Path(os.environ["GUARD_PID"]).write_text(str(found[0][0]))

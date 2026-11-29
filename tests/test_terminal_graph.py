@@ -195,7 +195,7 @@ def panel(tmp_path):
     return settings, workspace, broker
 
 
-async def eventually(pilot, predicate, seconds=4):
+async def eventually(pilot, predicate, seconds=10):
     for _ in range(int(seconds / .05)):
         if predicate():
             return
@@ -353,8 +353,8 @@ async def test_group_picker_keeps_the_whole_sentence_inside_the_dialog_with_a_fu
         await eventually(pilot, lambda: isinstance(app.screen, GroupPicker) and len(app.screen.items) == 100)
         notice = app.screen.query_one("#group-notice", Static)
         await eventually(pilot, lambda: "not built yet" in str(notice.render()))
-        await pilot.pause(0.1)
         dialog = app.screen.query_one(".cm-dialog")
+        await eventually(pilot, lambda: notice.region.height >= 3 and notice.region.bottom <= dialog.content_region.bottom)
         assert notice.region.height >= 3
         assert notice.region.bottom <= dialog.content_region.bottom
 

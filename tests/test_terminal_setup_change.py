@@ -86,7 +86,7 @@ def ui(tmp_path, monkeypatch):
     return build
 
 
-async def until(pilot, condition, seconds=8.0, what="the condition"):
+async def until(pilot, condition, seconds=15.0, what="the condition"):
     """Wait, bounded, for ``condition``; the timeout says what the screen showed instead."""
     for _ in range(int(seconds / .02)):
         await pilot.pause(.02)

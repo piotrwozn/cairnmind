@@ -151,7 +151,7 @@ def test_killing_lock_holder_releases_lock_for_next_process(tmp_path):
         # On Windows, holder.pid is uv's .venv\Scripts\python.exe shim while real_pid is the child
         # cpython process; TerminateProcess is asynchronous in the kernel, so wait until real_pid exits.
         from cairnmind.pal import process_identity
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 15.0
         while process_identity.alive(real_pid) and time.monotonic() < deadline:
             time.sleep(0.01)
     finally:

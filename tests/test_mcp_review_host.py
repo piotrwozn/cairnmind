@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -31,7 +32,7 @@ async def until(predicate, seconds=15):
         await asyncio.sleep(.05)
 
 
-async def settled(predicate, seconds=5):
+async def settled(predicate, seconds=15):
     """Wait, with a bound, for a state that the assertion after it then checks as before.
 
     A SIGKILL is sent at once but takes effect when the kernel next runs the process: on a loaded
@@ -77,11 +78,10 @@ async def test_a_stop_goes_on_when_the_task_awaiting_it_is_cancelled(tmp_path):
         await host.start()
         details = json.loads((await host.call("mcp_files_children", {}, 10))["content"][0]["text"])
         stopping = asyncio.create_task(host.servers["files"].stop())
+        await asyncio.sleep(0)  # let stop() begin before cancelling its awaiting task
         if sys.platform != "win32":
-            await asyncio.sleep(.3)  # both ignore SIGTERM; the stop waits a second before SIGKILL
+            # Both ignore SIGTERM and the stop waits a second before SIGKILL: read before that wait can end, not after a pause.
             assert {details["pid"], details["child"]} <= set(mcp_fixture_processes())
-        else:
-            await asyncio.sleep(0)  # let stop() begin before cancelling its awaiting task
         stopping.cancel()
         # Only the SIGKILL of the stop that goes on ends them: nothing else signals them before close().
         mine = {details["pid"], details["child"]}
@@ -191,12 +191,14 @@ def test_schema_subset_rules():
 
 @pytest.mark.asyncio
 async def test_argument_validation_is_bounded_and_never_blocks_the_loop(monkeypatch):
+    release = threading.Event()
+
     class Slow:
         def __init__(self, schema):
             pass
 
         def is_valid(self, arguments):
-            time.sleep(1.5)
+            release.wait(10)  # far longer than the bound; the test ends it once the bound has been shown
             return True
 
     class Broken(Slow):
@@ -212,8 +214,9 @@ async def test_argument_validation_is_bounded_and_never_blocks_the_loop(monkeypa
     monkeypatch.setattr(mcp_schema, "Draft202012Validator", Slow)
     started = time.monotonic()
     results = await asyncio.gather(valid_arguments({"type": "object"}, {}), ticker())
-    assert results[0] is None and time.monotonic() - started < 1 and len(ticks) == 5
-    await asyncio.sleep(1.6)  # the one validation thread finishes the slow check first
+    elapsed = time.monotonic() - started
+    release.set()  # the one validation thread finishes the slow check first
+    assert results[0] is None and elapsed < 3 and len(ticks) == 5  # the check would hold for 10 s: the bound ended the wait
     monkeypatch.setattr(mcp_schema, "Draft202012Validator", Broken)
     assert await valid_arguments({"type": "object"}, {}) is False
 

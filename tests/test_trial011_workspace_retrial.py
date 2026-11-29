@@ -193,6 +193,8 @@ async def test_a_long_notice_keeps_the_focused_project_button_in_view(tmp_path, 
         await pilot.pause(.3)
         await settle(app, pilot)
         page = app.query_one("#project-page")
+        await wait_until(pilot, lambda: page.max_scroll_y > 0 and app.focused is button
+                         and page.region.contains_region(button.region))
         assert page.max_scroll_y > 0  # the page does scroll at this size: the case of the trial
         assert app.focused is button and page.region.contains_region(button.region), (page.region, button.region)
 
@@ -221,6 +223,7 @@ async def test_run_next_stage_records_a_launch_problem_once_per_press(tmp_path, 
         await pilot.pause(.3)
         await settle(app, pilot)
         expected = app.t(app.launch_notice(workspace.read()))
+        await wait_until(pilot, lambda: notice_of(app) == expected)
         assert notice_of(app) == expected
         same = [entry for entry in app.notice_history.entries if entry.text == expected]
         assert sum(entry.count for entry in same) == 1, [(e.text, e.count) for e in app.notice_history.entries]

@@ -186,7 +186,7 @@ async def test_an_unexpected_failure_in_the_stop_is_reported_not_raised(executor
         kill(pid)
 
 
-async def until_gone(pid, seconds=5):
+async def until_gone(pid, seconds=15):
     deadline = time.monotonic() + seconds
     while running(pid):
         assert time.monotonic() < deadline, "the process outlived the stop"
@@ -212,7 +212,7 @@ async def test_a_stop_that_is_itself_cancelled_still_sends_sigkill(executor):
         assert stop.cancelled()
         last = executor.journal.events()[-1]
         assert last["type"] == "action_interrupted" and last["data"]["processes_remaining"]
-        await until_gone(pid, 2)
+        await until_gone(pid, 10)
     finally:
         kill(pid)
 
@@ -254,7 +254,7 @@ async def test_a_group_whose_leader_was_reaped_unrecorded_is_still_signalled():
             returncode = None
 
         assert await ToolExecutor._signal_group(leader.pid, Unrecorded(), 0)
-        await until_gone(pid, 2)
+        await until_gone(pid, 10)
     finally:
         kill(pid)
 
