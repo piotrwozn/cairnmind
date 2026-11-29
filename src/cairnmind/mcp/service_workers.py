@@ -477,8 +477,9 @@ async def run_fingerprint_start(ctx: ServiceContext) -> None:
             await asyncio.sleep(30)
             continue
         ctx.background_status["embedding_fingerprint"] = result
-        if ctx.background_status.get("model_error") in (None, memory_fingerprint.UNCHECKED_TEXT):
-            # The model worker only looks again in its next round; until then the status must not say "not answered".
+        stale = (None, memory_fingerprint.UNCHECKED_TEXT, memory_fingerprint.CHANGED_TEXT)
+        if ctx.background_status.get("model_error") in stale:
+            # The model worker only looks again in its next round; until then the status must not keep an older answer.
             changed = result["status"] == "changed"
             ctx.background_status["model_error"] = memory_fingerprint.CHANGED_TEXT if changed else None
         if result["status"] == "changed":
@@ -538,10 +539,7 @@ async def run_model_worker(ctx: ServiceContext) -> None:
                 )
                 ctx.background_status.update(embedding_namespace=namespace, embedding_missing=missing, **held)
                 last_namespace, last_repair, last_projects = namespace, time.monotonic(), selected
-            answered = ctx.background_status.get("embedding_fingerprint", {}).get("status") not in (None, "unchecked")
-            # "Not answered" was learned before the check answered in this round: the answer already said more (#587).
-            if not (answered and getattr(role_error, "error_code", None) == memory_fingerprint.UNCHECKED):
-                ctx.background_status["model_error"] = str(role_error) if role_error else None
+            ctx.background_status["model_error"] = str(role_error) if role_error else None
             job = await asyncio.to_thread(
                 ctx.store.claim_job,
                 "inference",

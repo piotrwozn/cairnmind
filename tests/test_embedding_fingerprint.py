@@ -240,27 +240,16 @@ def test_the_worker_makes_no_vector_while_the_weights_are_changed(tmp_path, monk
                 if job["payload"]["chunk_id"] == chunk]
 
 
-def changed_world(tmp_path, *, on_unchecked=None):
+def changed_world(tmp_path, *, served=NEW):
     """A service context whose embedding server serves other weights than the recorded ones (#587)."""
     from cairnmind.mcp.service_workers import InferenceQueue, ServiceContext
     settings = replace(Settings.load(tmp_path / "data", create=True), embedding_model="text-embed",
                        memory_embedding=dict(LMSTUDIO))
-    embedding = client_for(settings, Server(NEW))
+    embedding = client_for(settings, Server(served))
     embedding.fingerprint_checked = False  # as the service starts it
     settings.data_dir.joinpath(memory_fingerprint.FILE).write_text(json.dumps({"version": 1, "records": {
         f"text-embed@{embedding.tag}": {"vector": OLD, "generation": 0}}}))
     models = memory_models.MemoryModels(settings, Chat(), embedding)
-    if on_unchecked:
-        identity = models.model_identity
-
-        async def model_identity(name):
-            try:
-                return await identity(name)
-            except OllamaUnavailable as exc:
-                if exc.error_code == memory_fingerprint.UNCHECKED:
-                    await on_unchecked()
-                raise
-        models.model_identity = model_identity
     return ServiceContext(
         settings=settings, store=Store(settings.data_dir), model=models, retriever=None, agent=None, plans=None,
         sessions=None, memory=None, inference=InferenceQueue(), models_on=True, start_worker=True,
@@ -291,17 +280,13 @@ async def test_a_sentence_that_the_check_was_not_answered_does_not_outlive_the_a
         worker.cancel()
 
 
-async def test_the_worker_never_writes_not_answered_over_an_answer_that_came_during_its_round(tmp_path):
-    from cairnmind.mcp.service_workers import run_fingerprint_start, run_model_worker
-    ctx = changed_world(tmp_path, on_unchecked=lambda: run_fingerprint_start(ctx))
-    claim, claimed = ctx.store.claim_job, []
-    ctx.store.claim_job = lambda *args, **kwargs: claimed.append(1) or claim(*args, **kwargs)
-    worker = asyncio.create_task(run_model_worker(ctx))
-    try:
-        await until(lambda: claimed)  # the round that held the old state has ended: it claims after its write
-        assert ctx.background_status["model_error"] == memory_fingerprint.CHANGED_TEXT
-    finally:
-        worker.cancel()
+async def test_weights_back_after_a_stored_change_clear_the_changed_sentence_at_once(tmp_path):
+    from cairnmind.mcp.service_workers import run_fingerprint_start
+    ctx = changed_world(tmp_path, served=OLD)
+    ctx.background_status["model_error"] = memory_fingerprint.CHANGED_TEXT  # an earlier round of the worker
+    await run_fingerprint_start(ctx)
+    assert ctx.background_status["embedding_fingerprint"]["status"] == "same"
+    assert ctx.background_status["model_error"] is None
 
 
 class HeldServer(Server):

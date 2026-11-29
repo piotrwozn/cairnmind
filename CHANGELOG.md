@@ -236,7 +236,6 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ### Fixes
 
-- After the fixed check of the embedding model answered that other weights are served, the status no longer keeps saying for a few seconds that the check was never answered, which sent a person to the model server instead of to `cairnmind rebuild-vectors` (#587).
 - Two installations that first open one store at the same moment now end as one writer and one reader also when the database server runs in production mode, as the image of `deploy/arcadedb` does; before, the second one's command failed with the server's bare error (#277).
 - A confirmation, review or conflict decision made in a second worktree now records that worktree's branch and commit in its audit instead of the project root's; `cairnmind memory confirm-plan` accepts `--worktree`, and a worktree that is not a registered root of the project is refused (#247).
 - An audit made on a detached head now says `detached HEAD` with its commit instead of the branch `HEAD`; a confirmation that cannot name its worktree in a project with several worktrees records no branch or commit instead of the project root's (#247).
