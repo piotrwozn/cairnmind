@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -144,7 +145,7 @@ def test_a_file_that_is_really_missing_is_still_an_honest_error(tmp_path):
         private_files.open_no_follow(tmp_path / "missing", os.O_RDONLY, private_on_create=False)
 
 
-@pytest.mark.skipif(not private_files.IS_WINDOWS, reason="only Windows shows a replaced name as missing")
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows shows a replaced name as missing")  # runs there
 def test_a_name_that_is_missing_for_a_moment_is_waited_for(tmp_path):
     path, away = tmp_path / "file", tmp_path / "away"
     write_durable_private(path, "x")
