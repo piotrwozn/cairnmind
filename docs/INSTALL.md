@@ -276,6 +276,7 @@ This keeps your memory in the data directory that `cairnmind doctor` names ("Mem
 | `Java not found` or `macOS answers so when no JDK is installed` on macOS | No Java 21 is found. If Homebrew's `openjdk@21` is installed, the installer prints the `sudo ln -sfn ...` line that links it where macOS finds it. |
 | `Version 3.4+ is required` for tmux, or `The terminal workspace needs tmux 3.4 or newer` | Only the terminal workspace needs tmux 3.4+; `cairnmind serve`, `run`, `mcp` and `brief` work without it. Ubuntu 24.04 ships tmux 3.4. On older releases, upgrade Ubuntu or build tmux 3.4. On macOS: `brew upgrade tmux`. |
 | `Cannot reach Ollama` | Start `ollama serve`, then run `cairnmind models pull` again. |
+| `Local ArcadeDB is unavailable (ReadTimeout)` after about 30 seconds, while `cairnmind engine status` says the engine runs | Very rarely the engine does not read one request. Nothing is half-written: run the command again. See [STORAGE_AND_MAINTENANCE.md](STORAGE_AND_MAINTENANCE.md#when-the-engine-does-not-read-a-request-558) for backups, restores and indexing. |
 | `cairnmind` exits with code 2 | It needs an interactive terminal. Run it directly in Windows Terminal or another terminal, not through a pipe. |
 | A client is not launched | Run `cairnmind doctor --contract`; the failing check names the missing capability. |
 | The layout looks cramped | Enlarge the terminal, or stay in the default Focus view, which works at 80 × 24. |
