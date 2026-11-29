@@ -17,6 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from cairnmind.config import Settings
+from cairnmind.storage import connect_messages
 from cairnmind.storage.database_credentials import problem, require_safe_database, tls_context
 from cairnmind.storage.database_mode import connect_only, missing_database, sign_in_refused, unavailable
 from cairnmind.storage.said import Said
@@ -192,8 +193,7 @@ class ArcadeClient:
             return response
         except httpx.HTTPError as exc:
             if _certificate_refused(exc):
-                raise ArcadeError(f"The certificate of ArcadeDB at {self._base_url} could not be verified; "
-                                  "name a private certificate authority with arcade_ca_file") from None
+                raise ArcadeError(Said(connect_messages.CERTIFICATE_REFUSED, url=self._base_url)) from None
             if connect_only(self.settings):
                 # Never "start the engine": this installation starts none (#68).
                 raise ArcadeError(unavailable(self.settings, type(exc).__name__)) from None
