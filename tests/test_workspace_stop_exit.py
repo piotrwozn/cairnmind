@@ -35,7 +35,7 @@ real, here = w.WorkspaceManager.tmux, Path(sys.argv[3])
 def tmux(self, *args, **kwargs):
     if args[:1] == ("switch-client",):
         (here / "held").write_text("1")
-        end = time.monotonic() + 8
+        end = time.monotonic() + 40
         while not (here / "go").exists() and time.monotonic() < end:
             time.sleep(.02)
         if (here / "fail").exists():  # tmux refuses although the server is alive
@@ -54,7 +54,7 @@ def _attached(workspace, script=SCRIPT):
                                env={**os.environ, "TERM": "xterm-256color"})
     process.captured = bytearray()  # a terminal nobody reads blocks the tmux client
     process.stop_drain = drain_pty(master, process.captured)
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 20
     while time.monotonic() < deadline and process.poll() is None and not workspace.clients():
         time.sleep(.05)
     assert process.poll() is None and workspace.clients()
@@ -86,17 +86,17 @@ def test_a_stop_that_comes_while_the_attach_is_claiming_still_ends_it_with_zero(
     workspace.create(start_supervisor=False)
     process, master, slave = _attached(workspace, HELD_SCRIPT)
     try:
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not (workspace.directory / "held").exists() and time.monotonic() < deadline:
             time.sleep(.02)
         assert (workspace.directory / "held").exists()  # the attach is inside its claim, the client already there
         module.stop_workspace(workspace.settings)
         (workspace.directory / "go").write_text("1")  # the claim's tmux call now meets a server that is gone
-        assert process.wait(timeout=8) == 0
+        assert process.wait(timeout=20) == 0
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=10)
         process.stop_drain()
         os.close(master)
         os.close(slave)
@@ -108,7 +108,7 @@ def test_a_claim_refused_by_a_living_server_is_a_stop_only_when_the_stop_marker_
     workspace.create(start_supervisor=False)
     process, master, slave = _attached(workspace, HELD_SCRIPT)
     try:
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while not (workspace.directory / "held").exists() and time.monotonic() < deadline:
             time.sleep(.02)
         assert (workspace.directory / "held").exists()
@@ -116,16 +116,16 @@ def test_a_claim_refused_by_a_living_server_is_a_stop_only_when_the_stop_marker_
             (workspace.directory / module.STOP_ASKED).write_text("1")
         (workspace.directory / "fail").write_text("1")
         (workspace.directory / "go").write_text("1")
-        code = process.wait(timeout=8)
+        code = process.wait(timeout=20)
         assert (code == 0) is stop_under_way, code
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         while workspace.clients() and time.monotonic() < deadline:
             time.sleep(.05)
         assert not workspace.clients()  # no unclaimed client stays attached either way
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=10)
         process.stop_drain()
         os.close(master)
         os.close(slave)
@@ -144,14 +144,14 @@ def test_stop_asked_for_by_the_person_ends_the_attached_process_with_zero(manage
             module.stop_workspace(workspace.settings)
         else:
             workspace.tmux("kill-server")  # the server killed from outside
-        code = process.wait(timeout=8)
+        code = process.wait(timeout=20)
         # Killed from outside, tmux reports that the server exited unexpectedly: a failure, not zero.
         assert (code == 0) is (expected == 0), code
         # #169: a stop the person asked for is said in one sentence after tmux's own "server exited".
         # The slave stays open, so the reader never sees EOF: wait for the sentence, or for the output to stop growing.
         def said_now():
             return " ".join(bytes(process.captured).decode(errors="replace").split())
-        deadline, size, still = time.monotonic() + 5, -1, 0
+        deadline, size, still = time.monotonic() + 15, -1, 0
         while time.monotonic() < deadline:
             if by_person and module.STOPPED_ON_PURPOSE in said_now():
                 break
@@ -164,7 +164,7 @@ def test_stop_asked_for_by_the_person_ends_the_attached_process_with_zero(manage
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=10)
         process.stop_drain()
         os.close(master)
         os.close(slave)

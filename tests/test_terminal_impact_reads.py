@@ -98,7 +98,7 @@ async def test_a_second_press_while_a_verdict_is_sent_neither_cancels_nor_repeat
         app.query_one("#impact-verdict", Button).press()
         await wait(pilot, lambda: impact.posted)
         app.query_one("#impact-verdict", Button).press()
-        await pilot.pause(.1)
+        await wait(pilot, lambda: text(app.query_one("#panel-notice", Static)) == "A verdict is being saved. Wait for its answer.")
         assert text(app.query_one("#panel-notice", Static)) == "A verdict is being saved. Wait for its answer."
         app.review("confirm")  # another review action does not cancel it either
         gate.set()
@@ -154,6 +154,7 @@ async def test_repeated_reads_never_stack_and_the_last_one_asked_for_wins(tmp_pa
             app.impact_since = since
             app.refresh_page()
             await pilot.pause(.05)
+        await wait(pilot, lambda: impact.reads)  # the first read has started, held at its gate
         assert len(impact.reads) == 1
         # A change of worktree polled meanwhile does not wait for Git inside the workspace poll.
         moved = {**workspace.read(), "worktree": workspace.value["worktree"] + "-other", "revision": 99}

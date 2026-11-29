@@ -98,7 +98,7 @@ raise SystemExit(workspace.attach())
             str(workspace.settings.data_dir), workspace.binary, locale],
             stdin=slave, stdout=slave, stderr=slave,
             env={**os.environ, "TERM": "xterm-256color"}, start_new_session=True)
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 20
         clients = []
         while time.monotonic() < deadline and process.poll() is None:
             assert not drain_errors, drain_errors
@@ -133,10 +133,10 @@ raise SystemExit(workspace.attach())
             if process is not None and process.poll() is None:
                 process.terminate()
                 try:
-                    process.wait(timeout=3)
+                    process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait(timeout=3)
+                    process.wait(timeout=10)
         except Exception as error:
             cleanup_errors.append(error)
         stopped.set()

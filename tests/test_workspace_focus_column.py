@@ -137,14 +137,19 @@ def attached(workspace, columns, lines):
         os.close(fd)
 
 
-def on_screen(workspace, output):
-    """The marks the attached terminal shows after a full redraw."""
+def on_screen(workspace, output, expected, timeout=20):
+    """The marks the attached terminal shows after a full redraw: redrawn again until they are ``expected``, since the
+    redraw of a slow terminal arrives late (#603); what the last one showed when the time is up."""
     tty = workspace.tmux("list-clients", "-t", SESSION, "-F", "#{client_tty}").stdout.split()[0]
-    output.clear()
-    workspace.tmux("refresh-client", "-t", tty)
-    time.sleep(.5)
-    text = output.decode("latin-1")
-    return {role for role in (*VIEWS, "activity") if f"MARK-{role}" in text}
+    deadline = time.monotonic() + timeout
+    while True:
+        output.clear()
+        workspace.tmux("refresh-client", "-t", tty)
+        time.sleep(.5)
+        text = output.decode("latin-1")
+        found = {role for role in (*VIEWS, "activity") if f"MARK-{role}" in text}
+        if found == expected or time.monotonic() >= deadline:
+            return found
 
 
 def test_at_160x45_the_column_is_beside_the_focused_view_in_a_real_terminal(focus_workspace):
@@ -154,7 +159,7 @@ def test_at_160x45_the_column_is_beside_the_focused_view_in_a_real_terminal(focu
         for role in ("client1", "sidebar", "graph"):
             workspace.focus(role)
             assert_beside(workspace, role, 160)
-            assert on_screen(workspace, output) == {role, "activity"}
+            assert on_screen(workspace, output, {role, "activity"}) == {role, "activity"}
     assert workspace.state.read()["layout"] == "compact"
 
 
@@ -165,14 +170,14 @@ def test_the_layout_follows_the_terminal_when_it_is_resized(focus_workspace):
         assert_beside(workspace, "client1", 160)
         for columns, lines in ((200, 50), (150, 45), (170, 45)):
             fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", lines, columns, 0, 0))
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 20
             while workspace.tmux("list-clients", "-t", SESSION, "-F", "#{client_width}").stdout.strip() != str(columns):
                 assert time.monotonic() < deadline
                 time.sleep(.05)
             workspace._layout()  # what the supervisor does every half second
             if columns >= FOCUS_MIN_WIDTH:
                 assert_beside(workspace, "client1", columns)
-                assert on_screen(workspace, output) == {"client1", "activity"}
+                assert on_screen(workspace, output, {"client1", "activity"}) == {"client1", "activity"}
             else:  # tmux sizes the window by the terminal again, and Focus zooms as before
                 assert workspace.activity_pane() is None and window(workspace, "#{window_zoomed_flag}") == "1"
                 assert window(workspace, "#{window_width} #{window_height}") == f"{columns} {lines - 2}"

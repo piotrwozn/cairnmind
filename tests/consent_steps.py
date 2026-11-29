@@ -13,7 +13,7 @@ from cairnmind.terminal.terminal_panels import ConfirmModal
 from cairnmind.terminal.terminal_ui import FormModal
 
 
-async def consent_drawn(app, pilot, seconds=6.0):
+async def consent_drawn(app, pilot, seconds=15.0):
     """Wait, bounded, until the top screen is a consent dialog past its draw and quiet moment (#318) whose approval
     button is laid out on the screen (a click before that lands at (0, 0), #352); return it."""
     for _ in range(int(seconds / .02)):
@@ -42,8 +42,8 @@ def form_state(screen):
     return f" (error line {error!r}, saving={screen.saving}, submit region={button.region}, disabled={button.disabled})"
 
 
-async def form_ready(app, pilot, seconds=6.0):
-    """Wait, bounded, until the top screen is a form whose submit button is laid out on the screen and enabled.
+async def form_ready(app, pilot, seconds=15.0):
+    """Wait, bounded, until the top screen is a form whose submit button is laid out on the screen, enabled and not pressed.
     A click before that lands at (0, 0) and nothing says so (#352); return the form."""
     for _ in range(int(seconds / .02)):
         await pilot.pause(.02)
@@ -53,7 +53,9 @@ async def form_ready(app, pilot, seconds=6.0):
                 button = screen.query_one("#form-submit", Button)
             except NoMatches:
                 continue
-            if button.region.area and not button.disabled and button.region in screen.size.region:
+            # A click while the button still shows its press effect (0.2 s) is dropped by Textual, without a word.
+            if (button.region.area and not button.disabled and not button.has_class("-active")
+                    and button.region in screen.size.region):
                 return screen
     raise AssertionError("no laid-out form; the top screen is " + type(app.screen).__name__ + form_state(app.screen))
 

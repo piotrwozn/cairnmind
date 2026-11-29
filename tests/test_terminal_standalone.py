@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 
 import pytest
+from conftest import wait_for
 from textual.widgets import DataTable, Static, TabbedContent
 
 from cairnmind.cli_cmds import first_start
@@ -51,10 +52,13 @@ async def test_standalone_workspace_loads_projects_memory_activity_and_graph(tmp
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause(0.2)
         await app.workers.wait_for_complete()
-        await pilot.pause(0.05)
         pt = app.query_one("#projects-table", DataTable)
-        assert pt.row_count == 1
         it = app.query_one("#inspector-table", DataTable)
+        await wait_for(pilot, lambda: pt.row_count == 1 and it.row_count == 1
+                       and "Win32 Named Pipes" in str(app.query_one("#inspector-detail", Static).render())
+                       and "Windows support" in str(app.query_one("#activity-text", Static).render())
+                       and "Nodes: 1" in str(app.query_one("#graph-text", Static).render()), "the loaded panes")
+        assert pt.row_count == 1
         assert it.row_count == 1
         assert "Win32 Named Pipes" in str(app.query_one("#inspector-detail", Static).render())
         assert "Windows support" in str(app.query_one("#activity-text", Static).render())
@@ -116,13 +120,13 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         # Filter inspector rows (matching & non-matching)
         flt = app.query_one("#inspector-filter", Input)
         flt.value = "ArcadeDB"
-        await pilot.pause(0.1)
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 1, "the filtered row")
         assert app.query_one("#inspector-table", DataTable).row_count == 1
         flt.value = "nomatch-xyz"
-        await pilot.pause(0.1)
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 0, "no rows", )
         assert app.query_one("#inspector-table", DataTable).row_count == 0
         flt.value = ""
-        await pilot.pause(0.1)
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "both rows")
         assert app.query_one("#inspector-table", DataTable).row_count == 2
 
         # Change inspector view select
@@ -134,10 +138,10 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
 
         # Toggle language button + refresh_sidebar + action_refresh_all
         app.query_one("#btn-toggle-lang", Button).press()
-        await pilot.pause(0.05)
+        await wait_for(pilot, lambda: app.language == "pl", "the Polish language")
         assert app.language == "pl"
         app.query_one("#btn-toggle-lang", Button).press()
-        await pilot.pause(0.05)
+        await wait_for(pilot, lambda: app.language == "en", "the English language")
         assert app.language == "en"
         app.refresh_sidebar()
         app.action_refresh_all()
@@ -148,6 +152,9 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         for bid in ("#btn-confirm", "#btn-dispute", "#btn-release", "#btn-resolve"):
             app.query_one(bid, Button).press()
             await pilot.pause(0.15)
+        await wait_for(pilot, lambda: {"/api/inspector/records/r1/review", "/api/inspector/records/r1/release",
+                                       "/api/inspector/conflicts/resolve"} <= {c[1] for c in broker.calls if c[0] == "POST"},
+                       "the review requests")
         paths = [c[1] for c in broker.calls if c[0] == "POST"]
         assert "/api/inspector/records/r1/review" in paths
         assert "/api/inspector/records/r1/release" in paths
@@ -159,7 +166,7 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_finding)
         app.action_quick_finding()
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: any(c[1] == "/api/findings" for c in broker.calls), "the finding request")
         assert any(c[1] == "/api/findings" for c in broker.calls)
 
         async def fake_push_add(_modal):
@@ -167,12 +174,12 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_add)
         app.query_one("#btn-add-project", Button).press()
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: any(c[1] == "/api/projects" for c in broker.calls), "the project request")
         assert any(c[1] == "/api/projects" for c in broker.calls)
 
         # Forget project memory
         app.query_one("#btn-forget-project", Button).press()
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: any(c[1] == "/api/inspector/projects/forget" for c in broker.calls), "the forget request")
         assert any(c[1] == "/api/inspector/projects/forget" for c in broker.calls)
 
         # Setup change success & error modal
@@ -188,13 +195,13 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
 
         monkeypatch.setattr(app, "push_screen_wait", capture_modal)
         app.query_one("#btn-change-setup", Button).press()
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: shown_modals, "the error dialog of the setup change")
         assert shown_modals
 
         # Project selection event + empty projects + broker errors handled gracefully
         broker.projects = []
         app.load_all()
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: app.selected_project is None, "no selected project")
         assert app.selected_project is None
 
         # Actions without selected project show notices instead of crashing
