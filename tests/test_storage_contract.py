@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -52,6 +53,8 @@ def contract_store(request, tmp_path: Path):
     """Yield a fresh ``Store`` for each supported ``StorageBackend`` implementation."""
     kind = request.param
     if kind == "arcade":
+        if os.environ.get("CAIRNMIND_STORAGE_BACKEND", "").strip().lower() == "sqlite":
+            pytest.skip("the SQLite run has no engine")  # the case of the engine runs in every other job
         store = Store(tmp_path / "arcade_data", backend="arcade")
         assert isinstance(store.backend, StorageBackend)
         assert store.backend.backend_kind == "arcade"
