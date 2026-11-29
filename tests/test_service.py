@@ -76,10 +76,12 @@ def test_config_concurrent_start_preserves_one_token(tmp_path):
     assert_private(root / "config.json")
 
 
-def test_private_endpoints_require_local_bearer(workspace):
+def test_private_endpoints_require_local_bearer(workspace, monkeypatch):
     settings, store, project, root = workspace
+    monkeypatch.setenv("CAIRNMIND_STARTED_BY", "abc123")  # set by the command that starts the service (#602)
     with TestClient(create_app(settings, start_worker=False, ollama=LocalModelFixture())) as client:
         assert client.get("/health").json()["service"] == "cairnmind"
+        assert client.get("/health").headers["X-Cairnmind-Started-By"] == "abc123"
         assert client.get("/projects").status_code == 401
         assert client.get("/projects", headers={"Authorization": "Bearer wrong"}).status_code == 401
         result = client.get("/projects", headers={"Authorization": f"Bearer {settings.token}"})
