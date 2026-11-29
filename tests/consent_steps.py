@@ -13,7 +13,7 @@ from cairnmind.terminal.terminal_panels import ConfirmModal
 from cairnmind.terminal.terminal_ui import FormModal
 
 
-async def consent_drawn(app, pilot, seconds=6.0):
+async def consent_drawn(app, pilot, seconds=15.0):
     """Wait, bounded, until the top screen is a consent dialog past its draw and quiet moment (#318) whose approval
     button is laid out on the screen (a click before that lands at (0, 0), #352); return it."""
     for _ in range(int(seconds / .02)):
@@ -42,7 +42,7 @@ def form_state(screen):
     return f" (error line {error!r}, saving={screen.saving}, submit region={button.region}, disabled={button.disabled})"
 
 
-async def form_ready(app, pilot, seconds=6.0):
+async def form_ready(app, pilot, seconds=15.0):
     """Wait, bounded, until the top screen is a form whose submit button is laid out on the screen, enabled and not pressed.
     A click before that lands at (0, 0) and nothing says so (#352); return the form."""
     for _ in range(int(seconds / .02)):

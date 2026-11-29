@@ -96,7 +96,7 @@ def test_a_stop_that_comes_while_the_attach_is_claiming_still_ends_it_with_zero(
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=10)
         process.stop_drain()
         os.close(master)
         os.close(slave)
@@ -125,7 +125,7 @@ def test_a_claim_refused_by_a_living_server_is_a_stop_only_when_the_stop_marker_
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=10)
         process.stop_drain()
         os.close(master)
         os.close(slave)
@@ -164,7 +164,7 @@ def test_stop_asked_for_by_the_person_ends_the_attached_process_with_zero(manage
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=3)
+            process.wait(timeout=10)
         process.stop_drain()
         os.close(master)
         os.close(slave)

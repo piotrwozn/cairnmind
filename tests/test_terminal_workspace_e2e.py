@@ -923,7 +923,7 @@ raise SystemExit(manager.attach(takeover=sys.argv[3] == 'yes'))
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.process.kill()
-            self.process.wait(timeout=3)
+            self.process.wait(timeout=10)
         self.stopped.set()
         self.thread.join(1)
         os.close(self.master)

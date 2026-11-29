@@ -133,10 +133,10 @@ raise SystemExit(workspace.attach())
             if process is not None and process.poll() is None:
                 process.terminate()
                 try:
-                    process.wait(timeout=3)
+                    process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    process.wait(timeout=3)
+                    process.wait(timeout=10)
         except Exception as error:
             cleanup_errors.append(error)
         stopped.set()

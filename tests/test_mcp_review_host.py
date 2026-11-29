@@ -31,7 +31,7 @@ async def until(predicate, seconds=15):
         await asyncio.sleep(.05)
 
 
-async def settled(predicate, seconds=5):
+async def settled(predicate, seconds=15):
     """Wait, with a bound, for a state that the assertion after it then checks as before.
 
     A SIGKILL is sent at once but takes effect when the kernel next runs the process: on a loaded

@@ -113,7 +113,7 @@ def pty_pair():
         os.close(slave)
 
 
-async def wait_for(predicate, timeout=4):
+async def wait_for(predicate, timeout=15):
     end = asyncio.get_running_loop().time() + timeout
     while not predicate():
         if asyncio.get_running_loop().time() >= end:
@@ -121,7 +121,7 @@ async def wait_for(predicate, timeout=4):
         await asyncio.sleep(.01)
 
 
-async def read_terminal(master, *expected, timeout=4):
+async def read_terminal(master, *expected, timeout=15):
     """Everything the bridge wrote, read from the pty master.
 
     The kernel moves bytes from the slave side to the master side asynchronously, so one

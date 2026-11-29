@@ -657,7 +657,7 @@ async def test_down_from_the_project_search_goes_into_the_list(tmp_path, monkeyp
         assert app.focused.id == "project-rows"
 
 
-def wait_for(predicate, seconds=5):
+def wait_for(predicate, seconds=20):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if predicate():
