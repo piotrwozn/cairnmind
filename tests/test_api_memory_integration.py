@@ -116,7 +116,7 @@ async def test_actual_ack_file_edit_refresh_checkpoint_and_native_handoff(tmp_pa
     try:
         assert not store.find("resume_acks")
         result = await engine.turn('Change VALUE to 2 and leave the review checkpoint.')
-        assert result['status'] == 'completed', result
+        assert result['status'] == 'completed', json.dumps(result, default=str)  # whole: a report cuts a dict short
         assert (root / 'app.py').read_text() == 'VALUE = 2\n'
         assert len(calls) == 8
         assert len(observed_packets) == 2

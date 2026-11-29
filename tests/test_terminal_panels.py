@@ -10,6 +10,7 @@ import pytest
 from conftest import wait_for
 from consent_steps import consent_drawn, form_ready
 from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
+from textual.worker import WorkerCancelled
 
 from cairnmind.config import Settings
 from cairnmind.pal.terminal_safe import plain, safe_text
@@ -115,8 +116,38 @@ def setup(tmp_path, monkeypatch, *, managed=False, project=True):
 
 async def settle(app, pilot, timeout=30.0):
     for _ in range(3):
-        await asyncio.wait_for(app.workers.wait_for_complete(), timeout)
+        for _replaced in range(20):
+            try:
+                await asyncio.wait_for(app.workers.wait_for_complete(), timeout)
+                break
+            except WorkerCancelled:
+                # An exclusive worker took the place of the one waited for (a journal event starts the page
+                # read again): the app is at work, so the workers that run now are waited for (#615).
+                await pilot.pause()
+        else:
+            raise AssertionError("The app's workers were cancelled twenty times in a row and never settled")
         await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_settle_waits_for_the_worker_that_replaced_the_one_it_waited_for():
+    from textual.app import App
+
+    done = []
+
+    class Replacing(App):
+        async def read(self, name, seconds):
+            await asyncio.sleep(seconds)
+            done.append(name)
+
+    app = Replacing()
+    async with app.run_test() as pilot:
+        app.run_worker(app.read("first", 5), group="read", exclusive=True)
+        await pilot.pause()
+        # the second start cancels the first while settle is waiting for it
+        app.set_timer(.05, lambda: app.run_worker(app.read("second", .2), group="read", exclusive=True))
+        await settle(app, pilot)
+        assert done == ["second"]
 
 
 def test_archived_control_sequences_and_rich_markup_are_literal():
