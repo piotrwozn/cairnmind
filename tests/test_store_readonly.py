@@ -6,6 +6,7 @@ import socket
 
 import pytest
 from conftest import own_package
+from said_both import both
 
 from cairnmind.cli import READ_KINDS
 from cairnmind.config import Settings
@@ -176,6 +177,8 @@ def test_another_schema_version_is_refused_and_not_migrated(tmp_path, monkeypatc
     with pytest.raises(StoreNotReady) as refused:
         Store.open_readonly(store.settings)
     assert message in str(refused.value)
+    assert both(refused.value, version, SCHEMA_VERSION)[1].startswith(
+        "Baza danych Cairnmind ma wersję schematu" if version < SCHEMA_VERSION else "Wersja schematu bazy danych jest niezgodna")
     assert changes(sent) == []
     assert not (store.data_dir / "backups").exists()
     assert store.query("SELECT value FROM devbrain_meta WHERE name='schema_version'")[0]["value"] == version

@@ -46,9 +46,11 @@ import httpx
 from cairnmind.config import Settings, resolved_backend, session_value, sqlite_db_path, tls_verify
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import make_private, make_private_best_effort
+from cairnmind.storage import migration_messages as messages
 from cairnmind.storage import store_writer
 from cairnmind.storage.restore_claims import BackupClaims
 from cairnmind.storage.restore_staged import MARK
+from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.sqlite_telemetry import DEFAULT_THRESHOLDS, evaluate_sqlite_health
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
@@ -65,7 +67,8 @@ MIGRATION_COLLECTIONS: tuple[str, ...] = tuple(ALL_COLLECTIONS)
 
 
 class MigrationError(ValueError):
-    """Base error for refused or failed storage migrations."""
+    """Base error for refused or failed storage migrations. The message is a ``Said`` sentence (English as text, and
+    the key and values the command line says in the person's language, #579) except the engine's own version problem."""
 
     def __init__(self, message: str, *, code: str = "migration_error") -> None:
         super().__init__(message)
@@ -211,7 +214,7 @@ def _check_arcade_server(target_settings: Settings) -> dict[str, Any]:
         info = client.server_info()
     except ArcadeError as exc:
         raise MigrationRefused(
-            f"Target ArcadeDB server at {target_settings.arcade_url} is unreachable: {exc}",
+            Said(messages.TARGET_UNREACHABLE, url=target_settings.arcade_url, reason=str(exc)),
             code="target_unreachable",
         ) from exc
     finally:
@@ -325,12 +328,7 @@ def _archive_sqlite_file(db_path: Path) -> Path | None:
     except PermissionError as exc:
         if getattr(exc, "winerror", None) != 32:  # only a sharing violation means another process holds the file
             raise
-        raise MigrationRefused(
-            f"The data are already in the new database, but {db_path.name} is still open in another process, so it "
-            "was not archived and nothing was lost. Close that process (stop the service), then run "
-            "`cairnmind migrate --resume` to finish the cleanup.",
-            code="source_in_use",
-        ) from exc
+        raise MigrationRefused(Said(messages.SOURCE_IN_USE, name=db_path.name), code="source_in_use") from exc
     # A checkpoint that failed or was busy leaves commits only in the WAL: it travels with the copy, under its name,
     # so the copy opens whole (#500).
     if wal.is_file() and wal.stat().st_size:
@@ -377,15 +375,12 @@ def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
 def abort_migration(settings: Settings) -> dict[str, Any]:
     """Abort an interrupted migration, cleaning partial target state while keeping source & config untouched."""
     if session_value("SESSION_ID", strict=False):
-        raise MigrationRefused(
-            "cairnmind migrate --abort cannot run inside a coding session; run it from your own shell.",
-            code="in_session",
-        )
+        raise MigrationRefused(Said(messages.ABORT_IN_SESSION), code="in_session")
     data_dir = settings.data_dir
     state = load_migration_state(data_dir)
     marker = migration_marker_path(data_dir)
     if state is None and not marker.exists():
-        raise MigrationRefused("No in-progress or interrupted migration found to abort.", code="no_migration_state")
+        raise MigrationRefused(Said(messages.NO_MIGRATION_TO_ABORT), code="no_migration_state")
 
     lock_path = data_dir / MIGRATION_LOCK_FILE
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -394,7 +389,7 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError as exc:
-            raise MigrationRefused("Another migration process currently holds migration.lock.", code="lock_held") from exc
+            raise MigrationRefused(Said(messages.LOCK_HELD_BY_ANOTHER_PROCESS), code="lock_held") from exc
 
         if state is not None:
             direction = state.get("direction")
@@ -402,12 +397,7 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
                 # The configuration is saved only after the copy was verified, so a configuration that names the
                 # target means the cutover happened and the process stopped before its cleanup: the target is the
                 # live store, and wiping it as "partial" would leave an empty one (#495). Nothing is removed.
-                raise MigrationRefused(
-                    "The configuration already names the target of this migration: its copy was verified and the "
-                    "cutover happened, so there is no partial target to discard. Nothing was removed. Run "
-                    "`cairnmind migrate --resume` to finish the cleanup.",
-                    code="cutover_done",
-                )
+                raise MigrationRefused(Said(messages.CUTOVER_DONE), code="cutover_done")
             if direction == "arcade_to_sqlite":
                 target_db = state.get("target_db_path")
                 if target_db and target_db != ":memory:":
@@ -455,12 +445,9 @@ def migrate(
 ) -> dict[str, Any]:
     """Migrate all 28 collections losslessly between embedded SQLite and ArcadeDB server."""
     if session_value("SESSION_ID", strict=False):
-        raise MigrationRefused(
-            "cairnmind migrate cannot run inside a coding session; run it from your own shell.",
-            code="in_session",
-        )
+        raise MigrationRefused(Said(messages.IN_SESSION), code="in_session")
     if batch_size < 1:
-        raise MigrationRefused("batch_size must be >= 1.", code="invalid_batch_size")
+        raise MigrationRefused(Said(messages.INVALID_BATCH_SIZE), code="invalid_batch_size")
 
     data_dir = settings.data_dir
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -468,10 +455,7 @@ def migrate(
 
     if resume:
         if existing_state is None:
-            raise MigrationRefused(
-                "No interrupted migration checkpoint found to resume.",
-                code="no_migration_state",
-            )
+            raise MigrationRefused(Said(messages.NO_CHECKPOINT_TO_RESUME), code="no_migration_state")
         direction = str(existing_state["direction"])
         source_backend = "sqlite" if direction == "sqlite_to_arcade" else "arcade"
         target_backend = "arcade" if direction == "sqlite_to_arcade" else "sqlite"
@@ -485,26 +469,19 @@ def migrate(
     else:
         if existing_state is not None:
             raise MigrationRefused(
-                f"An unfinished migration ({existing_state.get('migration_id')}) exists. "
-                "Use `cairnmind migrate --resume` to finish it or `cairnmind migrate --abort` to discard it.",
+                Said(messages.MIGRATION_PENDING, migration_id=existing_state.get("migration_id")),
                 code="migration_pending",
             )
         if to not in {"server", "sqlite"}:
-            raise MigrationRefused("Choose --to server or --to sqlite.", code="invalid_target")
+            raise MigrationRefused(Said(messages.INVALID_TARGET), code="invalid_target")
         current_backend = resolved_backend(settings)
         if to == "server":
             if current_backend != "sqlite":
-                raise MigrationRefused(
-                    "Current storage backend is already ArcadeDB server; nothing to migrate to server.",
-                    code="already_on_target",
-                )
+                raise MigrationRefused(Said(messages.ALREADY_ON_SERVER), code="already_on_target")
             source_backend, target_backend, direction = "sqlite", "arcade", "sqlite_to_arcade"
         else:
             if current_backend != "arcade":
-                raise MigrationRefused(
-                    "Current storage backend is already embedded SQLite; nothing to migrate to sqlite.",
-                    code="already_on_target",
-                )
+                raise MigrationRefused(Said(messages.ALREADY_ON_SQLITE), code="already_on_target")
             source_backend, target_backend, direction = "arcade", "sqlite", "arcade_to_sqlite"
         migration_id = uuid4().hex
         started_at = utc_now()
@@ -512,7 +489,7 @@ def migrate(
         rows_copied = {}
 
     if target_namespace and not target_namespace.replace("_", "").replace("-", "").isalnum():
-        raise MigrationRefused(f"Invalid target namespace: {target_namespace!r}", code="invalid_namespace")
+        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=target_namespace), code="invalid_namespace")
 
     # Lock exclusively so two migrations cannot overlap.
     lock_path = data_dir / MIGRATION_LOCK_FILE
@@ -525,10 +502,7 @@ def migrate(
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError as exc:
-            raise MigrationRefused(
-                "Another migration is currently running (migration.lock is held).",
-                code="lock_held",
-            ) from exc
+            raise MigrationRefused(Said(messages.MIGRATION_RUNNING), code="lock_held") from exc
 
         try:
             if resume and existing_state is not None and resolved_backend(settings) == target_backend:  # always set on resume
@@ -551,10 +525,7 @@ def migrate(
             # --- Step 1: Preflight ---
             source_db_path = sqlite_db_path(settings) if source_backend == "sqlite" else None
             if source_backend == "sqlite" and (source_db_path is None or not Path(source_db_path).is_file()):
-                raise MigrationRefused(
-                    f"Source SQLite database does not exist at {source_db_path}.",
-                    code="source_missing",
-                )
+                raise MigrationRefused(Said(messages.SOURCE_MISSING, path=source_db_path), code="source_missing")
 
             source_store, _ = _open_store_for_backend(settings, backend=source_backend)
             source_bytes = _source_size_bytes(settings, source_backend, source_store)
@@ -564,8 +535,7 @@ def migrate(
             required_bytes = max(MIN_FREE_DISK_BYTES, 2 * source_bytes)
             if int(usage.free) < required_bytes:
                 raise MigrationRefused(
-                    f"Insufficient free disk space in {data_dir}: "
-                    f"{usage.free} bytes free, need at least {required_bytes} bytes (>= 2x source size).",
+                    Said(messages.NOT_ENOUGH_DISK, directory=data_dir, free=usage.free, required=required_bytes),
                     code="insufficient_disk_space",
                 )
 
@@ -580,16 +550,16 @@ def migrate(
                 edges_count = db_count(source_store, "edges", {"is_current": True})
                 breaches = []
                 if source_bytes > DEFAULT_THRESHOLDS["max_db_bytes"]:
-                    breaches.append(f"size {round(source_bytes / (1024 * 1024), 1)} MB > 500 MB")
+                    breaches.append(Said(messages.BREACH_SIZE, size=round(source_bytes / (1024 * 1024), 1)))
                 if files_count > DEFAULT_THRESHOLDS["max_files_count"]:
-                    breaches.append(f"files {files_count:,} > {int(DEFAULT_THRESHOLDS['max_files_count']):,}")
+                    breaches.append(Said(messages.BREACH_FILES, count=f"{files_count:,}",
+                                         limit=f"{int(DEFAULT_THRESHOLDS['max_files_count']):,}"))
                 if edges_count > DEFAULT_THRESHOLDS["max_edges_count"]:
-                    breaches.append(f"edges {edges_count:,} > {int(DEFAULT_THRESHOLDS['max_edges_count']):,}")
+                    breaches.append(Said(messages.BREACH_EDGES, count=f"{edges_count:,}",
+                                         limit=f"{int(DEFAULT_THRESHOLDS['max_edges_count']):,}"))
                 if breaches:
                     raise MigrationRefused(
-                        "Source database exceeds embedded SQLite scale limits ("
-                        + ", ".join(breaches)
-                        + "). Pass --force to migrate to SQLite anyway.",
+                        Said(messages.SQLITE_LIMITS_EXCEEDED, breaches=Said.join(", ", breaches)),
                         code="sqlite_limits_exceeded",
                     )
 
@@ -613,11 +583,7 @@ def migrate(
                 non_empty = _non_bootstrap_rows(target_counts)
                 if non_empty and not overwrite:
                     names = ", ".join(f"{k}={v}" for k, v in sorted(non_empty.items())[:5])
-                    raise MigrationRefused(
-                        f"Target database is not empty ({names}). "
-                        "Use --target-namespace NAME or --overwrite to replace it.",
-                        code="target_not_empty",
-                    )
+                    raise MigrationRefused(Said(messages.TARGET_NOT_EMPTY, names=names), code="target_not_empty")
                 if non_empty and overwrite:
                     _wipe_target_collections(target_store, target_backend)
 
@@ -719,7 +685,7 @@ def migrate(
             # A row the target made for itself (a one-time marker its own opening wrote) is not a difference.
             target_meta = {row["name"]: row for row in _carried_meta(target_store)}
             if any(target_meta.get(row["name"]) != row for row in _carried_meta(source_store)):
-                mismatches.append(f"{META_COLLECTION}: the rows kept beside the collections differ")
+                mismatches.append(Said(messages.PARITY_META_DIFFERS, collection=META_COLLECTION))
             for col in MIGRATION_COLLECTIONS:
                 if src_counts[col] != dst_counts[col] or src_digests[col] != dst_digests[col]:
                     mismatches.append(
@@ -730,8 +696,7 @@ def migrate(
                 state["status"] = "parity_failed"
                 _atomic_write_json(migration_state_path(data_dir), state)
                 raise MigrationParityError(
-                    "Parity verification failed before cutover; config.json was not modified: "
-                    + "; ".join(mismatches[:5]),
+                    Said(messages.PARITY_FAILED, details=Said.join("; ", mismatches[:5])),
                     code="parity_mismatch",
                 )
 
