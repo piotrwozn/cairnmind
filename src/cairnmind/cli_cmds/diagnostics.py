@@ -137,6 +137,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
         except KeyboardInterrupt:
             typer.echo("Cairnmind: try sandbox interrupted and cleaned up.", err=True)
             raise typer.Exit(130) from None
+        except RuntimeError as exc:  # a step of the sample failed or did not finish (#613)
+            typer.echo(f"Cairnmind: {exc}", err=True)
+            raise typer.Exit(1) from None
         if emit_json:
             _io.output(result)
 

@@ -295,6 +295,26 @@ def test_try_cli_command_json_output(tmp_path: Path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_git_step_of_the_sample_that_does_not_finish_is_said_plainly(tmp_path: Path, monkeypatch):
+    from conftest import own_module
+
+    waits = []
+
+    def never(command, **kwargs):
+        waits.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    own_module(monkeypatch, try_demo, "subprocess", run=never)
+    with pytest.raises(RuntimeError, match=r"git add \. did not finish in 120 s"):
+        try_demo._git(tmp_path, "add", ".")
+    assert waits == [try_demo.GIT_WAIT] and try_demo.GIT_WAIT >= 60  # a loaded machine needed more than 15 s
+    # the command says it as one sentence on standard error, with no traceback
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli.app, ["try", "--json"])
+    assert result.exit_code == 1 and not isinstance(result.exception, RuntimeError | subprocess.TimeoutExpired)
+    assert "did not finish in 120 s" in result.stderr and result.stdout == ""
+
+
 def test_pyproject_optional_extras_and_sample_project_bundling():
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     doc = tomllib.loads(pyproject.read_text(encoding="utf-8"))
