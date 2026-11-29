@@ -14,6 +14,7 @@ from cairnmind.memory.project_folders import MESSAGES as PROJECT_FOLDER_MESSAGES
 from cairnmind.memory.project_forget import MESSAGES as PROJECT_FORGET_MESSAGES
 from cairnmind.memory.project_removal import MESSAGES as PROJECT_REMOVAL_MESSAGES
 from cairnmind.pal.platform_hints import MESSAGES as PLATFORM_HINT_MESSAGES
+from cairnmind.storage.connect_messages import MESSAGES as CONNECT_MESSAGES
 from cairnmind.storage.credential_messages import MESSAGES as CREDENTIAL_MESSAGES
 from cairnmind.storage.engine_docker import MESSAGES as ENGINE_DOCKER_MESSAGES
 from cairnmind.storage.graph_duplicates import MESSAGES as GRAPH_DUPLICATE_MESSAGES
@@ -758,6 +759,7 @@ CATALOG.update(PROJECT_CLONE_MESSAGES)  # cloning a repository from GitHub or Gi
 CATALOG.update(MIGRATION_MESSAGES)  # a storage migration refused, stopped or finished (#579)
 CATALOG.update(SCHEMA_MESSAGES)  # a store of another schema version, or one another installation writes (#579)
 CATALOG.update(CREDENTIAL_MESSAGES)  # the database password, its file and the address it is used with (#593)
+CATALOG.update(CONNECT_MESSAGES)  # an installation that only connects to a database server (#595)
 for _en, _pl in CATALOG.items():
     LEGACY.setdefault(_pl, _en)
 

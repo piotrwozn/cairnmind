@@ -159,7 +159,9 @@ def symbol_body_hash(node: Any, language: str) -> str:
     """Compute a deterministic cross-OS SHA-256 over a symbol's normalised AST body."""
     tokens = normalize_symbol_tokens(node, language)
     payload = f"v{NORM_VERSION}\x1f{language}\x1f" + "\x1f".join(tokens)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    # A literal like "\ud800" evaluates to a lone surrogate, which plain UTF-8 refuses (#576). surrogatepass writes
+    # it as its own three bytes and every other character as UTF-8 does, so no other body changes its hash.
+    return hashlib.sha256(payload.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def enclosing_chain(node: Any) -> list[tuple[str, str]]:
