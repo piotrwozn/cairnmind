@@ -43,6 +43,9 @@ def locate_sample_project() -> Path:
     )
 
 
+GIT_WAIT = 120  # seconds for one git step of the sample: 15 ran out on a loaded Windows machine (#613)
+
+
 def _git(repo: Path, *args: str) -> None:
     env = {
         **os.environ,
@@ -53,14 +56,17 @@ def _git(repo: Path, *args: str) -> None:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
     }
-    res = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=15,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=GIT_WAIT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"git {' '.join(args)} did not finish in {GIT_WAIT} s; the sample was removed, try again.") from None
     if res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {(res.stderr or res.stdout).strip()[:200]}")
 
