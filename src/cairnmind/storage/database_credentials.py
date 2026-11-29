@@ -272,11 +272,11 @@ def tls_context(settings) -> ssl.SSLContext:
     """
     authority = getattr(settings, "arcade_ca_file", "") or ""
     if authority and not os.path.isabs(authority):
-        raise ValueError("arcade_ca_file must be an absolute path.")
+        raise ValueError(Said(said.CA_NOT_ABSOLUTE))
     try:
         context = ssl.create_default_context(cafile=authority or None)
     except (OSError, ssl.SSLError):
-        raise ValueError(f"arcade_ca_file names {authority}, which cannot be loaded as PEM certificates.") from None
+        raise ValueError(Said(said.CA_UNLOADABLE, path=authority)) from None
     context.minimum_version = max(context.minimum_version, ssl.TLSVersion.TLSv1_2)
     return context
 
@@ -360,7 +360,7 @@ def doctor_block(settings, *, timeout: float = 1.5) -> dict[str, Any]:
                 except ArcadeError:
                     pass
     except (ArcadeError, ValueError, AttributeError) as exc:
-        result["error"] = str(exc) if isinstance(exc, ArcadeError) else type(exc).__name__
+        result["error"] = Said.of(exc) if isinstance(exc, ArcadeError) else type(exc).__name__
         if isinstance(exc, ArcadeError) and exc.status_code == 401:
             result["sign_in_refused"] = True  # a server answers and does not accept this sign-in (#313)
     finally:
@@ -411,11 +411,12 @@ def plan_user(settings, admin_secret: str) -> dict[str, Any]:
 
 
 def _without(exc: BaseException, *secrets: str) -> str:
-    """The sentence of ``exc`` with each secret replaced. A ``Said`` is built from names, paths and addresses only
-    (never a secret), so it is kept as it is and stays sayable in Polish."""
+    """The sentence of ``exc`` with each secret replaced. A ``Said`` is kept (and stays sayable in Polish) only
+    when no secret is in it: a server can echo the password in its version, which a ``Said`` carries as a value."""
     text = Said.of(exc)
-    if isinstance(text, Said):
+    if isinstance(text, Said) and not any(secret and secret in text for secret in secrets):
         return text
+    text = str.__str__(text)
     for secret in secrets:
         text = text.replace(secret, "[redacted]")
     return text

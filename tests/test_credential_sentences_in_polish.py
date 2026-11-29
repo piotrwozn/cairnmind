@@ -142,7 +142,7 @@ def test_a_link_names_the_rule_in_both_languages(tmp_path):
 def test_a_mounted_secret_that_others_can_read_is_refused_in_both_languages(tmp_path):
     named = mounted_secret(tmp_path / "secret", mode=0o440)
     english, polish = both(refused_file(tmp_path, named), named, "defaultMode 0400", database_credentials.FILE_LIMIT)
-    assert "group and others cannot read" in english and "grupy i innych" in polish
+    assert "group and others cannot read" in english and "grupy i pozostałych" in polish
     in_polish_only(polish)
 
 
@@ -402,6 +402,58 @@ def test_the_sign_in_advice_of_the_setup_dialog_is_said_in_both_languages(tmp_pa
                        for code in ("en", "pl"))
     assert "did not accept the user cairnmind" in english and "nie przyjęła użytkownika cairnmind" in polish
     assert "did not accept" not in polish
+
+
+def test_the_setup_dialog_says_the_sign_in_advice_in_its_language_when_the_first_request_is_refused(tmp_path, monkeypatch):
+    settings = Settings.load(tmp_path / "data", create=True)
+    request = setup_profiles.Request("remote-db", url="https://db.example.org:2490", user="cairnmind",
+                                     database="cairnmind", password_file=str(private_file(tmp_path / "db-password", SECRET)))
+    candidate = setup_profiles.remote_storage(settings, request)[1]
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, req: httpx.Response(401, text="Unauthorized"))
+    with pytest.raises(setup_profiles.SetupRefused) as refused:
+        setup_profiles._test_storage({"candidate": candidate}, request, False, {"done": [], "tests": []})
+    shown = {code: setup_profiles.render_one((refused.value.template, refused.value.values), code) for code in ("en", "pl")}
+    assert "did not accept the user cairnmind" in shown["en"] and "nie przyjęła użytkownika cairnmind" in shown["pl"]
+    assert "did not accept" not in shown["pl"] and "wait and try again" not in shown["pl"]
+    never_a_secret(*shown.values())
+
+
+def test_a_server_that_echoes_the_admin_password_as_its_version_never_shows_it(tmp_path, monkeypatch):
+    class Echo:
+        def __init__(self, settings, administrator=False):
+            self.password = settings.arcade_password
+
+        def server_info(self):
+            return {"version": self.password}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("cairnmind.storage.arcade.ArcadeClient", Echo)
+    settings = new_user_settings(tmp_path)
+    for call in (database_credentials.plan_user, database_credentials.create_user):
+        with pytest.raises(ArcadeError) as refused:
+            call(settings, ADMIN)
+        assert "runs version [redacted]" in str(refused.value)
+        never_a_secret(str(refused.value), tr_said(Said.of(refused.value), "pl"))
+
+
+def test_the_database_that_does_not_exist_and_the_certificate_file_are_said_in_both_languages(tmp_path):
+    url = "https://db.example.org:2490"
+    settings = remote(tmp_path, arcade_connect_url=url, arcade_url=url, arcade_user="cairnmind")
+    english, polish = both(database_mode.missing_database(settings), "remote_test", url, "cairnmind",
+                           "`cairnmind db create-user --admin-password-file FILE`")
+    assert english.startswith(f"The database remote_test does not exist on ArcadeDB at {url}, or the user cairnmind has no "
+                              "rights on it, and a connect-only installation creates none.")
+    assert "nie ma do niej uprawnień" in polish and "no rights" not in polish
+    in_polish_only(polish)
+    relative = pytest.raises(ValueError, database_credentials.tls_context, replace(settings, arcade_ca_file="ca.pem")).value
+    english, polish = both(relative, "arcade_ca_file")
+    assert english == "arcade_ca_file must be an absolute path." and "bezwzględną" in polish
+    absent = tmp_path / "ca.pem"
+    unloadable = pytest.raises(ValueError, database_credentials.tls_context, replace(settings, arcade_ca_file=str(absent))).value
+    english, polish = both(unloadable, "arcade_ca_file", absent)
+    assert english.endswith("which cannot be loaded as PEM certificates.") and "nie można wczytać" in polish
 
 
 def test_an_exception_that_was_not_raised_with_a_sentence_of_the_catalog_gives_its_text_as_it_was():

@@ -65,11 +65,34 @@ SIGN_IN_REFUSED = (". ArcadeDB at {address} did not accept the user {user}. If t
                    "about 30 seconds after several failed sign-ins, even with the right password: if this worked "
                    "before, wait and try again.")
 
+MISSING_DATABASE = ("The database {database} does not exist on ArcadeDB at {address}{whose}, and a connect-only "
+                    "installation creates none.{derived} Create it once, with its user: `cairnmind db create-user "
+                    "--admin-password-file FILE`.{rights}")
+MISSING_WHOSE = ", or the user {user} has no rights on it"
+MISSING_DERIVED = (" That name was derived from this data directory's path: to use a database another installation "
+                   "created, set arcade_database (CAIRNMIND_ARCADE_DATABASE) to its name.")
+MISSING_RIGHTS = (" If it exists, the user {user} has no rights on it: each database gets its own user, so set "
+                  "arcade_user to the user created with it, or to a new name and its password and run create-user for "
+                  "that one.")
+CA_NOT_ABSOLUTE = "arcade_ca_file must be an absolute path."
+CA_UNLOADABLE = "arcade_ca_file names {path}, which cannot be loaded as PEM certificates."
+
 MESSAGES = {
-    PASSWORD_HELP: ("ustaw zmienną CAIRNMIND_ARCADE_PASSWORD albo wskaż prywatny plik (tryb 0600) w arcade_password_file "
-                    "w config.json"),
-    LINK_RULE: ("dowiązanie jest śledzone tylko tak, jak Kubernetes montuje sekret: NAME -> ..data/NAME oraz "
-                "..data -> folder obok, którego nazwa zaczyna się od ..; żadne inne dowiązanie nie jest śledzone"),
+    MISSING_DATABASE: ("Baza {database} nie istnieje w ArcadeDB pod adresem {address}{whose}, a instalacja, która "
+                       "tylko się łączy, żadnej nie tworzy.{derived} Utwórz ją jednorazowo razem z jej "
+                       "użytkownikiem: `cairnmind db create-user --admin-password-file FILE`.{rights}"),
+    MISSING_WHOSE: ", albo użytkownik {user} nie ma do niej uprawnień",
+    MISSING_DERIVED: (" Ta nazwa została wyprowadzona ze ścieżki tego katalogu danych: aby użyć bazy utworzonej przez "
+                      "inną instalację, ustaw arcade_database (CAIRNMIND_ARCADE_DATABASE) na jej nazwę."),
+    MISSING_RIGHTS: (" Jeśli istnieje, użytkownik {user} nie ma do niej uprawnień: każda baza ma własnego "
+                     "użytkownika, więc ustaw arcade_user na użytkownika utworzonego razem z nią albo na nową nazwę i "
+                     "jej hasło i uruchom create-user dla tego użytkownika."),
+    CA_NOT_ABSOLUTE: "arcade_ca_file musi być ścieżką bezwzględną.",
+    CA_UNLOADABLE: "arcade_ca_file wskazuje {path}, którego nie można wczytać jako certyfikatów PEM.",
+    PASSWORD_HELP: ("ustaw zmienną CAIRNMIND_ARCADE_PASSWORD albo wskaż prywatny plik (tryb 0600) ustawieniem "
+                    "arcade_password_file w config.json"),
+    LINK_RULE: ("za dowiązaniem podąża się tylko tak, jak Kubernetes montuje sekret: NAME -> ..data/NAME oraz "
+                "..data -> folder obok, którego nazwa zaczyna się od ..; za żadnym innym się nie podąża"),
     UNKNOWN_ERROR: "nieznany błąd",
     JOIN_AND: "{p0} i {p1}",
     SETTING_NOT_ABSOLUTE: "{setting} musi być ścieżką bezwzględną.",
@@ -78,7 +101,7 @@ MESSAGES = {
     FILE_MISSING: "{setting} wskazuje {path}, który nie istnieje.",
     FILE_UNOPENABLE: "{setting} wskazuje {path}, którego nie można otworzyć ({reason}).",
     MOUNTED_NOT_PRIVATE: ("{setting} wskazuje {path}, czyli zamontowany sekret, którego plik musi być zwykłym plikiem "
-                          "tego użytkownika, niedostępnym do odczytu dla grupy i innych (defaultMode 0400 w "
+                          "tego użytkownika, niedostępnym do odczytu dla grupy i pozostałych (defaultMode 0400 w "
                           "Kubernetes), o rozmiarze najwyżej {limit} bajtów."),
     FILE_NOT_PRIVATE: ("{setting} wskazuje {path}, który musi być zwykłym plikiem tego użytkownika z trybem 0600 "
                        "(chmod 600), o rozmiarze najwyżej {limit} bajtów."),
@@ -90,16 +113,16 @@ MESSAGES = {
                       "arcade_user, a hasło pochodzi spoza adresu ({help})."),
     CONNECT_NEEDS_PASSWORD: ("ArcadeDB pod adresem {address}, z którą ta instalacja tylko się łączy, wymaga hasła "
                              "ustawionego tam, gdzie działa ten serwer: {help}.{unset}"),
-    PLAIN_HTTP: ("ArcadeDB na {host}, czyli na innym komputerze niż ten, musi być osiągana przez https://; zwykłe "
+    PLAIN_HTTP: ("Z ArcadeDB na {host}, czyli na innym komputerze niż ten, trzeba łączyć się przez https://; zwykłe "
                  "http:// jest dozwolone tylko dla 127.0.0.1, localhost i ::1."),
-    ROOT_REFUSED: ("Użytkownik root ArcadeDB jest odrzucony dla {host}, czyli innego komputera niż ten. Utwórz "
+    ROOT_REFUSED: ("Użytkownik root ArcadeDB jest odrzucany dla {host}, czyli innego komputera niż ten. Utwórz "
                    "użytkownika z uprawnieniami tylko do tej bazy (cairnmind db create-user) i ustaw arcade_user."),
     USER_NAME_INVALID: ("arcade_user musi być nazwą użytkownika złożoną z liter, cyfr, _ i -, zaczynającą się od "
                         "litery."),
     PASSWORD_NOT_FOR_HOST: ("Hasło zapisane w config.json jest używane tylko dla silnika na tym komputerze, a nie dla "
                             "{host}: {help}."),
     PASSWORD_NEEDED: "ArcadeDB na {host} wymaga hasła: {help}.",
-    NOT_SET_EITHER: (" Nie ustawiono też albo zostawiono domyślne: {missing}. Ustaw je w config.json albo jako "
+    NOT_SET_EITHER: (" Nie ustawiono też (albo pozostawiono domyślne): {missing}. Ustaw je w config.json albo jako "
                      "CAIRNMIND_ARCADE_USER i CAIRNMIND_ARCADE_DATABASE, na użytkownika i bazę utworzone dla tej "
                      "instalacji."),
     USER_DEFAULT: "arcade_user ({user}, domyślny, zostałby użyty)",
