@@ -22,7 +22,7 @@ from cairnmind.cli_cmds.cli_arguments import (
     SessionIdArg,
 )
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
-from cairnmind.config import Settings
+from cairnmind.config import MCP_PROBE_MAX_TIMEOUT, MCP_PROBE_TIMEOUT, Settings
 
 _log = logging.getLogger(__name__)
 
@@ -392,8 +392,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         ] = "cairnmind",
         timeout: Annotated[
             float,
-            typer.Option("--timeout", min=0.5, max=30.0, help="Hard timeout in seconds for the JSON-RPC handshake."),
-        ] = 5.0,
+            typer.Option("--timeout", min=0.5, max=MCP_PROBE_MAX_TIMEOUT, help="Hard timeout in seconds for the JSON-RPC handshake."),
+        ] = MCP_PROBE_TIMEOUT,
         as_json: Annotated[
             bool,
             typer.Option("--json", help="Print the full handshake diagnostic as JSON."),
