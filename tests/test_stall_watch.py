@@ -141,8 +141,9 @@ def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path, mon
 
 
 def test_a_request_over_the_limit_is_named_in_the_summary_answered_or_not(tmp_path, monkeypatch):
-    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
-    answers = iter([0.4, 0.0, 0.4])
+    # A whole second between the fast answer and the limit: on a loaded runner a mock round trip took 0.4 s (#603).
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 1.0)
+    answers = iter([1.2, 0.0, 1.2])
 
     def handler(request):
         time.sleep(next(answers))
