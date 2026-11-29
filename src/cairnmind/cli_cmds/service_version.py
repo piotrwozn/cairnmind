@@ -33,8 +33,18 @@ NO_HEALTH = ("The program at {url} did not answer within 5 seconds, so nothing i
              "happening, the program on that port hangs or is not the knowledge service of this data directory: end "
              "it, or give this data directory its own port: `port` in {data_dir}/config.json, or CAIRNMIND_PORT for "
              "one command.")
+# A process holds service.lock, so a service of this data directory runs or starts, but it does not answer: no second
+# one is started beside it. Which process it is cannot be said: the lock records no process number.
+SERVICE_SILENT = ("A process holds {lock}, so the knowledge service of {data_dir} is running or starting, but it did "
+                  "not answer within {seconds} seconds, and no second service was started. Try again in a moment; if "
+                  "this keeps happening, end the process that runs `cairnmind serve` for this data directory, then "
+                  "run the command again.")
 
 MESSAGES = {
+    SERVICE_SILENT: ("Proces trzyma {lock}, więc usługa wiedzy katalogu danych {data_dir} działa albo startuje, ale nie "
+                     "odpowiedziała w ciągu {seconds} sekund i nie uruchomiono drugiej usługi. Spróbuj za chwilę; "
+                     "jeśli to się powtarza, zakończ proces, który uruchamia `cairnmind serve` dla tego katalogu "
+                     "danych, i wykonaj polecenie ponownie."),
     OTHER_VERSION: ("Usługa wiedzy tego katalogu danych działa w wersji Cairnmind {service}, a to jest Cairnmind "
                     "{client}, więc nic nie jest do niej wysyłane: obie wersje mogą się nie zgadzać co do tego, na co "
                     "pozwala baza. Zatrzymaj ją poleceniem `{command}`; następne polecenie, "
@@ -79,6 +89,13 @@ _SEEN: dict = {}  # (url, data directory) -> (when, /health answer) of the answe
 
 def remember(settings, health: dict) -> None:
     _SEEN[settings.url, str(settings.data_dir)] = (time.monotonic(), health)
+
+
+def answered_by(settings) -> str | None:
+    """Who started the service whose answer cli.service_alive just took: the mark of the start that spawned it, "" when
+    it was not started by a command, None when no answer was read."""
+    seen = _SEEN.get((settings.url, str(settings.data_dir)))
+    return str(seen[1].get("started_by") or "") if seen else None
 
 
 def refusal(settings) -> Sentence | None:

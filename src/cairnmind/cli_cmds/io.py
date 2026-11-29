@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -236,6 +237,9 @@ def actor_write(store, settings: Settings, project_id: str, worktree: Path | str
         yield scope
 
 
+_START_WAIT = 60  # seconds a start, and a wait for a service that holds the lock, give the service to answer
+
+
 def service_alive(settings: Settings) -> bool:
     from cairnmind.cli_cmds import (
         service_version,  # not cairnmind.service: that imports the web framework (#405)
@@ -249,7 +253,8 @@ def service_alive(settings: Settings) -> bool:
     except (httpx.HTTPError, ValueError):
         return False
     if alive:
-        service_version.remember(settings, data)  # the version check that follows reads this answer, not a new one
+        # The version check that follows reads this answer, not a new one; so does the question whose start answered.
+        service_version.remember(settings, {**data, "started_by": result.headers.get("X-Cairnmind-Started-By", "")})
     return alive
 
 
@@ -287,19 +292,62 @@ def last_log_line(path: Path) -> str:
     return "".join(char if char.isprintable() else "?" for char in text)[:2000]
 
 
-def _bind_failed(log: Path, since: int) -> bool:
-    """Whether what this start wrote to the log (from byte ``since``, not an earlier start's) says the port is taken."""
+def _log_says(log: Path, since: int, words: bytes) -> bool:
+    """Whether what this start wrote to the log (from byte ``since``, not an earlier start's) has ``words``. Not only
+    the last line: a start that met another's has the other's lines after its own in the same file."""
     try:
         with log.open("rb") as handle:
             handle.seek(since)
-            return b"address already in use" in handle.read(65536).lower()
+            return words in handle.read(65536).lower()
     except OSError:
         return False
 
 
+def _bind_failed(log: Path, since: int) -> bool:
+    """Whether what this start wrote to the log says the port is taken."""
+    return _log_says(log, since, b"address already in use")
+
+
+def service_lock_held(settings: Settings) -> bool:
+    """Whether a process holds this data directory's service.lock: what settles that a service runs, answering or
+    slow. The system gives the lock up when its holder ends, so a dead process never holds it (its stale lock is
+    taken over, as `serve` does) and no process number is compared."""
+    try:
+        with (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
+            try:
+                lock_exclusive(lock, blocking=False)
+            except BlockingIOError:
+                return True
+            with suppress(OSError):
+                unlock(lock)
+    except OSError:
+        return False  # no data directory yet, or a lock file that cannot be opened: nothing is known to hold it
+    return False
+
+
+def _service_silent(settings: Settings) -> ServiceDidNotStart:
+    from cairnmind.cli_cmds import service_version
+    return ServiceDidNotStart(service_version.Sentence(service_version.SERVICE_SILENT, data_dir=settings.data_dir,
+                                                       lock=settings.data_dir / "service.lock", seconds=_START_WAIT))
+
+
+def wait_for_running_service(settings: Settings) -> bool:
+    """For a probe that got no answer: True when the service that holds service.lock answers within the wait (it was
+    only slow or still starting), False when nothing holds the lock, so a start is allowed. Raises when a holder never
+    answers: a second service is never started beside it."""
+    deadline = time.monotonic() + _START_WAIT
+    while service_lock_held(settings):
+        if service_alive(settings):
+            return True
+        if time.monotonic() >= deadline:
+            raise _service_silent(settings)
+        time.sleep(0.2)
+    return False
+
+
 def ensure_service(settings: Settings, *, background_inference: bool = True) -> bool:
-    """True when this call started the service process, False when one already answered."""
-    if service_alive(settings):
+    """True when this call started the service process and it serves, False when another's already answered."""
+    if service_alive(settings) or wait_for_running_service(settings):
         from cairnmind.cli_cmds.service_version import refusal as other_version
         reason = other_version(settings)
         if reason:
@@ -325,6 +373,7 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
         env = dict(os.environ)
         # The service is a shared system worker, not a child actor of one coding session.
         drop_env(env, "SESSION_ID", "PACKET_ID")
+        env["CAIRNMIND_STARTED_BY"] = starter = secrets.token_hex(8)  # /health says it: whose service answers
         command = [sys.executable, "-m", "cairnmind", "--data-dir", str(settings.data_dir), "serve"]
         if not background_inference:
             command.append("--defer-background-inference")
@@ -332,7 +381,7 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
                                    stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
                                    env=env, **detached_popen_kwargs())
     try:
-        return _wait_for_start(settings, process, log, started_at)
+        return _wait_for_start(settings, process, log, started_at, starter)
     except KeyboardInterrupt:
         # An interrupted start does not leave behind the service it spawned: nobody would know it runs (#339).
         with suppress(OSError):
@@ -341,29 +390,33 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
         raise
 
 
-def _wait_for_start(settings: Settings, process, log: Path, started_at: int) -> bool:
-    """ensure_service's wait for the process it spawned: True when the service answers, else it raises."""
-    from cairnmind.cli_cmds import upgrade_mark
+def _wait_for_start(settings: Settings, process, log: Path, started_at: int, starter: str | None = None) -> bool:
+    """ensure_service's wait for the process it spawned: True when the service it started answers, False when the
+    answer is another process's (this one ended on service.lock, or lost it to another start), else it raises."""
+    from cairnmind.cli_cmds import service_version, upgrade_mark
     from cairnmind.terminal import setup_mark
     seen = None  # an installer that began at any moment of this start, even one that has ended by the time it answers
-    for _ in range(300):
+    lost = False  # the process this start spawned ended on service.lock: the service that answers is another's
+    for _ in range(_START_WAIT * 5):
         seen = seen or upgrade_mark.refusal()
         if service_alive(settings):
             if seen:
                 _stop_started(settings)  # raises with the sentence that says the start was ended: never announced
-            return True
+            answered = service_version.answered_by(settings)
+            return not lost and (answered is None or answered == starter)  # None: no answer was read (a stand-in)
         if getattr(process, "poll", lambda: None)() is not None:
             # It stopped instead of starting, for example on an installation that only reads the store (#70).
             # One that met a service starting at the same moment is waited for, as before.
             said = last_log_line(log)
-            if _bind_failed(log, started_at):  # uvicorn's own last line is only "Application shutdown complete" (#267)
+            # uvicorn's own last line is only "Application shutdown complete" (#267)
+            if _bind_failed(log, started_at):
                 raise ServiceDidNotStart(f"The service stopped at start: port {settings.port} is already in use, by "
                                          f"another program or by the service of another data directory. "
                                          f"{_PORT_ADVICE.format(settings.data_dir)}")
-            if "already running" not in said:
+            if not _log_says(log, started_at, b"already running"):
                 # The service's own prefix is not repeated (#244).
                 raise ServiceDidNotStart(f"The service stopped at start: {said.removeprefix('Cairnmind: ')}")
-            process = None
+            process, lost = None, True
         time.sleep(0.2)
     seen = seen or upgrade_mark.refusal()
     if seen:
@@ -376,6 +429,8 @@ def _wait_for_start(settings: Settings, process, log: Path, started_at: int) -> 
     reason = setup_mark.refusal(settings.data_dir)
     if reason:
         raise SetupInProgress(reason)  # a start that met the change's lock ends with the change's sentence
+    if lost and service_lock_held(settings):
+        raise _service_silent(settings)
     raise ServiceDidNotStart(f"The service did not start. Check {log}; port {settings.port} may be in use.")
 
 
