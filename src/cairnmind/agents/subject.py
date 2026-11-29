@@ -338,7 +338,9 @@ def unnamed_subject(store, project_id: str, question: str, sources: list[dict], 
     text. A name that is the project's own (its registered name, the name of its root or of a
     directory that holds current sources) is never missing: every answer is about the project.
     The names come from the question, which a person typed; they are returned as written.
-    Each text is read once, and the store is asked only about names that are missing.
+    Each text is read once, and the store is asked only about names that are missing. A word read as a
+    name for its capitals alone is first asked of the store in one request for all of them (and in none
+    when the question has no such word); the project's sources that hold it clear it (``held_words``).
     """
     terms = subject_terms(question)
     if not terms:
