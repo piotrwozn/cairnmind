@@ -77,6 +77,8 @@ if sys.platform == "win32":
     _FILE_RENAME_FLAG_POSIX_SEMANTICS = 0x00000002
     _RETRYABLE_WINERRORS = frozenset({5, 32, 33})
     _REPLACE_ATTEMPTS = 30
+    _ERROR_FILE_NOT_FOUND = 2
+    _MISSING_ATTEMPTS = 5  # waits 1+2+4+8 ms: a name in the middle of a replace, not a file that is really missing
 
     class _SECURITY_ATTRIBUTES(ctypes.Structure):
         _fields_ = [
@@ -391,21 +393,25 @@ if sys.platform == "win32":
                     info = os.fstat(fd)
                     if (info.st_dev, info.st_ino) != expect:
                         return False
-                owner = ctypes.c_void_p()
-                dacl = ctypes.c_void_p()
-                sd = ctypes.c_void_p()
-                status = _advapi32.GetSecurityInfo(
-                    handle, _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
-                    ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd),
-                )
-                if status != 0:
-                    return False
-                try:
-                    return _dacl_is_private(owner, dacl)
-                finally:
-                    _kernel32.LocalFree(sd)
+                return _handle_is_private(handle)
         except OSError:
             return False
+
+    def _handle_is_private(handle: int) -> bool:
+        """The check of `_check_private_dacl` on a handle that is already open: the file it holds, whatever name it has now."""
+        owner = ctypes.c_void_p()
+        dacl = ctypes.c_void_p()
+        sd = ctypes.c_void_p()
+        status = _advapi32.GetSecurityInfo(
+            handle, _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
+            ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd),
+        )
+        if status != 0:
+            return False
+        try:
+            return _dacl_is_private(owner, dacl)
+        finally:
+            _kernel32.LocalFree(sd)
 
     def _ace_sid_offset(ace_ptr: Any, ace_type: int) -> int | None:
         """Where the SID is in an ACE that grants access; None for a kind that is not understood."""
@@ -467,12 +473,16 @@ if sys.platform == "win32":
         return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
 
     def is_private_stat(info: os.stat_result, path: Path | None = None, *,
-                        directory: bool = False, strict: bool = True) -> bool:
-        """Check whether an open/statted file or directory is owned by this user and private."""
+                        directory: bool = False, strict: bool = True, fd: int | None = None) -> bool:
+        """Check whether an open/statted file or directory is owned by this user and private. With `fd`, the
+        descriptor `info` came from (opened by open_no_follow), it is judged through that handle: a file that is
+        replaced under its name while it is read is still the file that was opened, never another one (#589)."""
         if directory and not stat.S_ISDIR(info.st_mode):
             return False
         if not directory and not stat.S_ISREG(info.st_mode):
             return False
+        if fd is not None:
+            return _handle_is_private(msvcrt.get_osfhandle(fd))
         if path is None or is_reparse_point(path):
             return False
         # Judged through a handle on the file `path` names now, which must be the file `info` describes: a name
@@ -568,11 +578,21 @@ if sys.platform == "win32":
         sd = _build_private_sd(directory=False) if (creating and private_on_create) else None
         try:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd, False)
-            handle = _kernel32.CreateFileW(
-                str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
-            )
+            delay = 0.001
+            attempts = 0
+            while True:
+                handle = _kernel32.CreateFileW(
+                    str(target), desired_access, share_mode, ctypes.byref(sa), disposition, attrs, None
+                )
+                err = 0 if handle != _INVALID_HANDLE_VALUE else ctypes.get_last_error()
+                attempts += 1
+                # A file that is replaced at this moment is for a few milliseconds "not found" under its name (#589):
+                # an open that expects an existing file waits for it, and a file still missing then is an honest error.
+                if err != _ERROR_FILE_NOT_FOUND or disposition != _OPEN_EXISTING or attempts >= _MISSING_ATTEMPTS:
+                    break
+                time.sleep(delay)
+                delay *= 2
             if handle == _INVALID_HANDLE_VALUE:
-                err = ctypes.get_last_error()
                 if err == _ERROR_ACCESS_DENIED and target.is_dir():
                     raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
                 raise ctypes.WinError(err)
@@ -727,8 +747,8 @@ else:
         return Path(path).is_symlink()
 
     def is_private_stat(info: os.stat_result, path: Path | None = None, *,
-                        directory: bool = False, strict: bool = True) -> bool:
-        """Check whether an open/statted file or directory is owned by this user and private."""
+                        directory: bool = False, strict: bool = True, fd: int | None = None) -> bool:
+        """Check whether an open/statted file or directory is owned by this user and private (`fd`: Windows only)."""
         if directory and not stat.S_ISDIR(info.st_mode):
             return False
         if not directory and not stat.S_ISREG(info.st_mode):
