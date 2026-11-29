@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from cairnmind.config import Settings
+from cairnmind.config import MCP_PROBE_MAX_TIMEOUT, MCP_PROBE_TIMEOUT, Settings
 from cairnmind.mcp.mcp_presets import build_server_entry, discover_configured_presets
 from cairnmind.mcp.mcp_probe import probe_mcp_stdio
 from cairnmind.memory.memory_paths import MEMORY_RELATIVE, PUBLISHED_RELATIVE
@@ -209,9 +209,9 @@ def doctor_mcp_handshake(
     settings: Settings,
     project_root: Path | None = None,
     *,
-    timeout: float = 5.0,
+    timeout: float = MCP_PROBE_TIMEOUT,
 ) -> dict[str, Any]:
-    """Run a bounded (default 5s) stdio JSON-RPC handshake probe for `cairnmind doctor --check-mcp`."""
+    """Run a bounded (default 15 s, at most 60 s) stdio JSON-RPC handshake probe for `cairnmind doctor --check-mcp`."""
     target_root = (project_root or Path.cwd()).expanduser().resolve()
     entry, _ = build_server_entry(
         "generic",
@@ -225,7 +225,7 @@ def doctor_mcp_handshake(
         entry["args"],
         env=entry.get("env"),
         cwd=target_root,
-        timeout=min(max(0.5, float(timeout)), 5.0),
+        timeout=min(max(0.5, float(timeout)), MCP_PROBE_MAX_TIMEOUT),
         settings=settings,
         project_root=target_root,
     )

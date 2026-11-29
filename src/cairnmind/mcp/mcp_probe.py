@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import IO, Any, cast
 
 from cairnmind import __version__
-from cairnmind.config import Settings, env_names
+from cairnmind.config import MCP_PROBE_TIMEOUT, Settings, env_names
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.storage.database_mode import describe as describe_storage
 
@@ -114,20 +114,22 @@ def _read_jsonrpc_message(
     out_queue: queue.Queue[bytes | None],
     deadline: float,
     expected_id: int,
+    limit: float,
 ) -> tuple[dict[str, Any] | None, str | None, bool]:
     """Read lines from stdout until message with `expected_id` arrives.
 
     Returns (message, error_text, stdout_clean). Fails immediately if any non-JSON-RPC
     byte/line appears on stdout.
     """
+    timed_out = f"Timed out after {limit:g} s waiting for JSON-RPC response from MCP server."
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return None, "Timed out waiting for JSON-RPC response from MCP server.", True
+            return None, timed_out, True
         try:
             raw = out_queue.get(timeout=remaining)
         except queue.Empty:
-            return None, "Timed out waiting for JSON-RPC response from MCP server.", True
+            return None, timed_out, True
         if raw is None:
             return None, "MCP server closed stdout before completing JSON-RPC handshake.", True
         stripped = raw.strip()
@@ -154,14 +156,15 @@ def probe_mcp_stdio(
     *,
     env: dict[str, str] | None = None,
     cwd: Path | str | None = None,
-    timeout: float = 5.0,
+    timeout: float = MCP_PROBE_TIMEOUT,
     settings: Settings | None = None,
     project_root: Path | None = None,
     strip_launcher: bool = True,
 ) -> dict[str, Any]:
     """Run a live stdio MCP JSON-RPC `initialize` + `tools/list` probe with strict stdout validation."""
     started = time.perf_counter()
-    deadline = time.monotonic() + max(0.5, float(timeout))
+    limit = max(0.5, float(timeout))
+    deadline = time.monotonic() + limit
     storage_info = describe_storage(settings) if settings is not None else {}
     backend = "arcadedb"
     backend_mode = (
@@ -245,7 +248,7 @@ def probe_mcp_stdio(
         proc.stdin.write((json.dumps(init_req, separators=(",", ":")) + "\n").encode("utf-8"))
         proc.stdin.flush()
 
-        init_resp, err, clean = _read_jsonrpc_message(out_queue, deadline, expected_id=1)
+        init_resp, err, clean = _read_jsonrpc_message(out_queue, deadline, expected_id=1, limit=limit)
         result["stdout_clean"] = clean
         if err or init_resp is None:
             result["error"] = err
@@ -265,7 +268,7 @@ def probe_mcp_stdio(
         proc.stdin.write((json.dumps(list_req, separators=(",", ":")) + "\n").encode("utf-8"))
         proc.stdin.flush()
 
-        tools_resp, err, clean = _read_jsonrpc_message(out_queue, deadline, expected_id=2)
+        tools_resp, err, clean = _read_jsonrpc_message(out_queue, deadline, expected_id=2, limit=limit)
         result["stdout_clean"] = result["stdout_clean"] and clean
         if err or tools_resp is None:
             result["error"] = err
