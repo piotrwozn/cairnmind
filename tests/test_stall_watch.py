@@ -1,4 +1,6 @@
 """A request of the test engine that has no answer for a while is recorded while it is still pending (#221)."""
+import contextlib
+import http.server
 import json
 import re
 import socket
@@ -188,52 +190,6 @@ def test_the_controller_prints_the_slow_requests_of_the_run(tmp_path):
     assert quiet.written == []
 
 
-def lost_read_client(tmp_path, monkeypatch, stalls_on):
-    """A stand-in engine that never answers the first request to a path ending in `stalls_on`, then answers."""
-    import conftest
-    monkeypatch.setattr(stall_watch, "STALL_AFTER", 0.2)
-    calls = []
-
-    def handler(request):
-        calls.append(request.url.path)
-        if request.url.path.endswith(stalls_on) and calls.count(request.url.path) == 1:
-            time.sleep(0.4)
-            raise httpx.ReadTimeout("no answer")
-        return httpx.Response(200, json={"result": []})
-
-    settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
-    return calls, client, conftest.explained_when_unavailable(settings, RAW_REQUEST)
-
-
-def test_a_read_the_engine_never_answered_is_sent_once_more_and_the_run_says_so(tmp_path, monkeypatch):
-    calls, client, request = lost_read_client(tmp_path, monkeypatch, "/query/stall_test")
-    sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
-    with pytest.warns(UserWarning, match="ENGINE LOST A READ: no answer for") as seen:
-        assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200
-    assert "SELECT FROM t WHERE a = ?" in str(seen[0].message) and "SECRET-VALUE" not in str(seen[0].message)
-    assert calls.count("/api/v1/query/stall_test") == 2  # sent once more, not twice more
-
-
-def test_a_write_or_a_quick_failure_is_never_sent_again(tmp_path, monkeypatch):
-    calls, client, request = lost_read_client(tmp_path, monkeypatch, "/command/stall_test")
-    with pytest.raises(ArcadeError, match="ReadTimeout"):
-        request(client, "POST", "/api/v1/command/stall_test", json={"language": "sql", "command": "INSERT INTO t"})
-    assert calls.count("/api/v1/command/stall_test") == 1  # the engine may have applied it
-    monkeypatch.setattr(stall_watch, "STALL_AFTER", 5)  # a failure that came at once says nothing about a lost read
-    calls.clear()
-    with pytest.raises(ArcadeError, match="ReadTimeout"):
-        request(client, "GET", "/api/v1/command/stall_test")
-    assert calls.count("/api/v1/command/stall_test") == 1
-
-
-def test_a_read_inside_a_session_is_never_sent_again(tmp_path, monkeypatch):
-    calls, client, request = lost_read_client(tmp_path, monkeypatch, "/query/stall_test")
-    client.session_id = "AS-1"  # the engine drops an idle transaction: a second try would meet a misleading 404
-    with pytest.raises(ArcadeError, match="ReadTimeout"):
-        request(client, "POST", "/api/v1/query/stall_test", json={"language": "sql", "command": "SELECT 1"})
-    assert calls.count("/api/v1/query/stall_test") == 1
-
-
 def test_one_bad_line_or_a_failing_log_changes_neither_the_summary_nor_the_request(tmp_path, monkeypatch):
     log = tmp_path / "slow-requests.jsonl"
     row = {"seconds": 12.0, "request": "GET /x", "pid": 1, "statement": "", "outcome": "answered"}
@@ -246,7 +202,90 @@ def test_one_bad_line_or_a_failing_log_changes_neither_the_summary_nor_the_reque
     assert request(client, "GET", "/api/v1/databases").status_code == 200
 
 
-def test_a_read_that_stalls_again_fails_after_one_more_try(tmp_path, monkeypatch):
+
+@contextlib.contextmanager
+def answering_engine():
+    """A stand-in that answers every request on a new connection at once, as the engine does after a stall (#558)."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def timing_out_request(tmp_path, port, monkeypatch, **options):
+    """A watched request whose stand-in engine takes 0.5 s, the client's limit here, and then reports a read timeout."""
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
+    monkeypatch.setenv(stall_watch.STALL_DIR, str(tmp_path / "captures"))
+
+    def handler(request):
+        time.sleep(0.5)
+        raise httpx.ReadTimeout("no answer")
+
+    settings, client = make_client(tmp_path, port, transport=httpx.MockTransport(handler), **options)
+    return client, stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=tmp_path / "slow.jsonl")
+
+
+SQL = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
+
+
+def test_a_read_timeout_with_a_live_engine_names_the_known_stall_and_saves_what_it_saw(tmp_path, monkeypatch):
+    with answering_engine() as port:
+        client, request = timing_out_request(tmp_path, port, monkeypatch, session_id="AS-1")
+        with pytest.raises(ArcadeError, match="ReadTimeout"):
+            request(client, "POST", "/api/v1/query/stall_test", timeout=0.5, **SQL)
+        text = "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
+    assert "read timeout: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in text
+    assert "the known engine stall of issue 558" in text and "answered in" in text and "inside an HTTP transaction" in text
+    assert "Rerun the job" in text and "for this signature only" in text
+    saved = list((tmp_path / "captures").glob("read-timeout-*.txt"))
+    assert [path.name for path in saved] == ["read-timeout-1.txt"] and "read-timeout-1.txt" in text
+    content = saved[0].read_text(encoding="utf-8")
+    assert "sockets on port" in content and "engine.log: none" in content and "thread dump:" in content
+    assert "a new connection was answered" in content and "SECRET-VALUE" not in content + text
+
+
+def test_a_read_timeout_that_does_not_fit_the_known_stall_says_so_and_does_not_ask_for_a_rerun(tmp_path, monkeypatch):
+    with socket.socket() as closed:  # nothing listens here any more: the engine is not reachable after the timeout
+        closed.bind(("127.0.0.1", 0))
+        dead = closed.getsockname()[1]
+    client, request = timing_out_request(tmp_path, dead, monkeypatch)
+    with pytest.raises(ArcadeError):
+        request(client, "GET", "/api/v1/databases", timeout=0.5)
+    with answering_engine() as port:
+        client, request = timing_out_request(tmp_path, port, monkeypatch)
+        with pytest.raises(ArcadeError):
+            request(client, "POST", "/api/v1/command/stall_test", timeout=0.5, **SQL)  # a write
+        with pytest.raises(ArcadeError):
+            request(client, "GET", "/api/v1/databases", timeout=30)  # gave up long before its limit
+    lines = [line for line in stall_watch.slow_summary(tmp_path / "slow.jsonl") if "NOT the signature of the known engine stall" in line]
+    assert len(lines) == 3 and not any("Rerun" in line for line in lines)
+    assert any("did not answer a new connection either" in line for line in lines)
+    assert any("not a read" in line for line in lines) and any("did not wait the client's 30 s" in line for line in lines)
+
+
+def test_at_most_a_few_captures_are_saved_in_a_run(tmp_path, monkeypatch):
+    with answering_engine() as port:
+        client, request = timing_out_request(tmp_path, port, monkeypatch)
+        for _ in range(stall_watch.MAX_CAPTURES + 2):
+            with pytest.raises(ArcadeError):
+                request(client, "GET", "/api/v1/databases", timeout=0.5)
+    assert len(list((tmp_path / "captures").glob("read-timeout-*.txt"))) == stall_watch.MAX_CAPTURES
+    assert "no capture saved" in "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
+
+
+def test_a_read_nobody_answered_is_raised_and_never_sent_again(tmp_path, monkeypatch):
     import conftest
     monkeypatch.setattr(stall_watch, "STALL_AFTER", 0.2)
     calls = []
@@ -258,6 +297,6 @@ def test_a_read_that_stalls_again_fails_after_one_more_try(tmp_path, monkeypatch
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
     request = conftest.explained_when_unavailable(settings, RAW_REQUEST)
-    with pytest.warns(UserWarning, match="ENGINE LOST A READ"), pytest.raises(ArcadeError, match="ReadTimeout"):
+    with pytest.raises(ArcadeError, match="ReadTimeout"):
         request(client, "GET", "/api/v1/databases")
-    assert calls.count("/api/v1/databases") == 2  # the first try and one more, not a third
+    assert calls == ["/api/v1/databases"]  # the product waits its 30 s and says so; the tests' client does the same
