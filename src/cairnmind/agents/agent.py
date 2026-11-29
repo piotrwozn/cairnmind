@@ -441,7 +441,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                         if not isinstance(function, dict):
                             function = {}
                         name, arguments = function.get("name", ""), function.get("arguments", {})
-                        saved = None if answer_now else _snapshot(evidence)
+                        saved = _snapshot(evidence)
                         result = None
                         if not answer_now:
                             try:
