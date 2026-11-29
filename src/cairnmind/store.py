@@ -596,7 +596,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         except StoreNotReady as exc:
             if not self._for_takeover:
                 # `cairnmind init` does not help a reader: the writer, or a takeover, makes the store ready.
-                raise StoreNotReady(Said.join(" ", [exc.args[0], reason])) from None
+                raise StoreNotReady(Said.joined(" ", [exc.args[0], reason])) from None
             self.not_ready = str(exc)
         self.not_writer = reason
         self._writable = self.client

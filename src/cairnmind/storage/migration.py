@@ -559,7 +559,7 @@ def migrate(
                                          limit=f"{int(DEFAULT_THRESHOLDS['max_edges_count']):,}"))
                 if breaches:
                     raise MigrationRefused(
-                        Said(messages.SQLITE_LIMITS_EXCEEDED, breaches=Said.join(", ", breaches)),
+                        Said(messages.SQLITE_LIMITS_EXCEEDED, breaches=Said.joined(", ", breaches)),
                         code="sqlite_limits_exceeded",
                     )
 
@@ -696,7 +696,7 @@ def migrate(
                 state["status"] = "parity_failed"
                 _atomic_write_json(migration_state_path(data_dir), state)
                 raise MigrationParityError(
-                    Said(messages.PARITY_FAILED, details=Said.join("; ", mismatches[:5])),
+                    Said(messages.PARITY_FAILED, details=Said.joined("; ", mismatches[:5])),
                     code="parity_mismatch",
                 )
 
