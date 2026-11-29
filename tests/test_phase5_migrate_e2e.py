@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from said_both import both
 
 from cairnmind.agents.verdict_cache import VerdictCache
 from cairnmind.config import Settings, resolved_backend, sqlite_db_path
@@ -223,6 +224,8 @@ def test_e2e_reverse_migrate_server_to_sqlite_threshold_gate_and_force(
     with pytest.raises(migration.MigrationRefused) as exc_lim:
         migration.migrate(arcade_settings, to="sqlite")
     assert exc_lim.value.code == "sqlite_limits_exceeded"
+    english, polish = both(exc_lim.value, "--force")  # #579: the breach itself is said in both languages too
+    assert "(files " in english and "> 0)" in english and "(pliki " in polish
     assert resolved_backend(Settings.load(settings.data_dir, create=False)) == "arcade"
 
     # With --force -> succeeds with 100% SHA-256 parity!
@@ -397,6 +400,7 @@ def test_preflight_refuses_non_empty_target_and_accepts_target_namespace(tmp_pat
     with pytest.raises(migration.MigrationRefused) as exc_ne:
         migration.migrate(settings, to="server")
     assert exc_ne.value.code == "target_not_empty"
+    assert "Docelowa baza danych nie jest pusta" in both(exc_ne.value, "--target-namespace", "--overwrite")[1]  # #579
     assert resolved_backend(Settings.load(settings.data_dir, create=False)) == "sqlite"
 
     # With --target-namespace -> succeeds cleanly into the new database!
