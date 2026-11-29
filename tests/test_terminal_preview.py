@@ -259,10 +259,15 @@ async def test_graph_keyboard_stays_live_during_slow_fetch_and_recovers_from_off
             original = [row["id"] for row in app.model.nodes]
             server.app.state.fixture.scenario = "offline"
             app._dirty = True
-            await pilot.pause(.7)
-            assert [row["id"] for row in app.model.nodes] == original
-            text = "\n".join(strip.text for strip in app.screen._compositor.render_strips())
-            # Either the answer of the offline server or the notice of a broken connection, in the UI language.
+            # Either the answer of the offline server or the notice of a broken connection, in the UI language:
+            # waited for, bounded, since a slow run draws it later than any fixed pause; the rows stay all along.
+            text = ""
+            for _ in range(100):
+                await pilot.pause(.1)
+                assert [row["id"] for row in app.model.nodes] == original
+                text = "\n".join(strip.text for strip in app.screen._compositor.render_strips())
+                if "503" in text or "was interrupted" in text or "przerwane" in text:
+                    break
             assert "503" in text or "was interrupted" in text or "przerwane" in text
             server.app.state.fixture.scenario = "normal"
             app._dirty = True
