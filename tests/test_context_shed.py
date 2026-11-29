@@ -77,8 +77,10 @@ async def test_a_model_that_asks_for_a_tool_after_a_result_was_left_out_ends_wit
 async def test_the_call_after_a_left_out_result_stays_under_the_guard(workspace):  # noqa: F811
     store, project, settings = workspace
     retry, _ = shape(store, project)
+    # room for the note on every system (the paths in the prompt differ in length), none for the text or a search
+    settings.num_ctx = 17500
     # three searches in one turn, with model text of 6,000 characters beside them: one note, and the text goes
-    turn = {**calls(*[("search", {"query": "zebra stripes quota"})] * 3), "content": "x" * 6000}
+    turn ={**calls(*[("search", {"query": "zebra stripes quota"})] * 3), "content": "x" * 6000}
     model = FakeOllama([SEARCHES[0], turn, final(retry[0]["id"], RETRY_QUOTE, "Five attempts.")])
     result = await KnowledgeAgent(store, settings, model).ask(project["id"], QUESTION)
     limit = result["diagnostics"]["budget"]["context_limit_chars"]
