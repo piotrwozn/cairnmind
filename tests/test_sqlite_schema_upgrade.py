@@ -153,6 +153,7 @@ def test_a_store_of_an_earlier_version_is_upgraded_with_every_row_kept(tmp_path,
         assert store.backend._conn().execute("PRAGMA user_version").fetchone()[0] == SQLITE_SCHEMA_VERSION
         schema_row = store.backend._conn().execute("SELECT doc FROM devbrain_meta WHERE name='schema_version'").fetchone()
         assert json.loads(schema_row[0])["value"] == SQLITE_SCHEMA_VERSION
+        assert store.backend._conn().execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_nodes_kind'").fetchone()
         after = every_row(db)
         assert_rows_kept(before, after)
         assert store.find("projects")[0]["name"] == "demo"
