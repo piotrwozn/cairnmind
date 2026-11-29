@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 
 from cairnmind.pal import file_locks, process_identity
 from cairnmind.storage.arcade import REQUEST_TIMEOUT, ArcadeError
+from cairnmind.storage.engine import _matches_engine_state
 
 STALL_AFTER = 20.0
 SLOW_AFTER = 10.0  # a request that takes longer is named in the run's summary, answered or not (#558)
@@ -65,7 +66,7 @@ def engine_threads(log: Path, wait: float = 1.5) -> str:
     """
     pid = int(json.loads((log.parent / "process.json").read_text())["pid"])
     cmdline = process_identity.command_line(pid) or []
-    if not any("arcadedb" in part.lower() for part in cmdline):
+    if not _matches_engine_state(cmdline, log.parent, exact_flag=True):
         return f"(none taken: process {pid} is not the engine)"
     if sys.platform == "win32":
         return jdk_threads(pid, cmdline) or "(not captured on Windows: no jcmd or jstack, or it failed)"
@@ -178,7 +179,7 @@ def answers_at_once(settings, wait: float = 2.0) -> float | None:
 def saved_threads(log: Path) -> str:
     pid = int(json.loads((log.parent / "process.json").read_text())["pid"])
     cmdline = process_identity.command_line(pid) or []
-    if not any("arcadedb" in part.lower() for part in cmdline):
+    if not _matches_engine_state(cmdline, log.parent, exact_flag=True):
         return f"(none taken: process {pid} is not the engine)"
     return jdk_threads(pid, cmdline) or "(no jcmd or jstack found, or it failed: not captured)"
 

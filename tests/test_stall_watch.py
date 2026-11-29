@@ -285,9 +285,8 @@ def test_at_most_a_few_captures_are_saved_in_a_run(tmp_path, monkeypatch):
     assert "no capture saved" in "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
 
 
-def test_a_read_nobody_answered_is_raised_and_never_sent_again(tmp_path, monkeypatch):
+def test_a_read_nobody_answered_is_raised_and_never_sent_again(tmp_path):
     import conftest
-    monkeypatch.setattr(stall_watch, "STALL_AFTER", 0.2)
     calls = []
 
     def handler(request):
@@ -300,3 +299,16 @@ def test_a_read_nobody_answered_is_raised_and_never_sent_again(tmp_path, monkeyp
     with pytest.raises(ArcadeError, match="ReadTimeout"):
         request(client, "GET", "/api/v1/databases")
     assert calls == ["/api/v1/databases"]  # the product waits its 30 s and says so; the tests' client does the same
+
+def test_no_thread_dump_of_a_process_that_only_mentions_arcadedb(tmp_path):
+    import subprocess
+    import sys
+
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "arcadedb-lookalike"])
+    try:
+        (tmp_path / "process.json").write_text(json.dumps({"pid": sleeper.pid}))
+        for take in (stall_watch.saved_threads, stall_watch.engine_threads):
+            assert "is not the engine" in take(tmp_path / "engine.log")
+    finally:
+        sleeper.kill()
+        sleeper.wait()

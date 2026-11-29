@@ -779,6 +779,16 @@ jobs:
             uv run python -c "import sys; sys.path.insert(0, 'tests'); from conftest import LEFT_OUT_ON_A_SERVER as t; [print(f'- \`{k}\`: {v}') for k, v in t.items()]"
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - run: uv run pytest -n 4 -q -rs -m arcade --shard ${{ matrix.shard }}/4
+        env:
+          CAIRNMIND_TEST_STALL_DIR: ${{ runner.temp }}/stall-captures
+      # A read timeout here is seen from the client only (the engine is in a container, so no thread dump, #558).
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: server-tests-stall-captures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/stall-captures
+          if-no-files-found: ignore
+          retention-days: 7
       - name: The server's log
         if: ${{ always() }}
         run: docker logs --tail 200 cairnmind-server-tests
