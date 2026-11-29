@@ -19,7 +19,11 @@ MARK = "index-build-in-progress"
 NOTE_RUNNING = ("The store is being prepared for this version: a lookup index is being built (process {pid}). It is "
                 "usually the first start after an upgrade, can take minutes on a large store, and nothing is to be done.")
 BRIDGE_INDEX = "{reason} Call the tool again shortly."  # what the MCP bridge answers during the build (#425)
+REFUSED = ("The store is being prepared for this version: a lookup index is being built (process {pid}). The command "
+           "was not run and no second service was started. Run it again when the build has ended.")  # a command's refusal
 MESSAGES = {
+    REFUSED: ("Baza jest przygotowywana do tej wersji: trwa budowa indeksu wyszukiwania (proces {pid}). Polecenie nie "
+              "zostało wykonane i nie uruchomiono drugiej usługi. Wykonaj je ponownie, gdy budowa się skończy."),
     NOTE_RUNNING: ("Baza jest przygotowywana do tej wersji: trwa budowa indeksu wyszukiwania (proces {pid}). To "
                    "zwykle pierwszy start po aktualizacji, na dużej bazie może potrwać kilka minut i nic nie trzeba robić."),
     BRIDGE_INDEX: "{reason} Wywołaj narzędzie ponownie za chwilę.",
@@ -49,9 +53,10 @@ def state(data_dir) -> tuple[str, int | None]:
                                    lambda program: Path(program).name.lower().startswith("python"))
 
 
-def note(data_dir) -> str | None:
+def note(data_dir, template: str = NOTE_RUNNING) -> str | None:
     """The sentence while a living process builds an index; a stale mark is removed and says nothing, and one that
-    cannot be read is ignored (the command then waits as it always did)."""
+    cannot be read is ignored (the command then waits as it always did). A Sentence, so the workspace says it in its
+    language."""
     try:
         read = mark_path(data_dir).read_bytes()
     except OSError:
@@ -61,4 +66,7 @@ def note(data_dir) -> str | None:
         with suppress(OSError):  # only the mark that was judged: a builder that wrote a new one meanwhile keeps it
             if read is not None and mark_path(data_dir).read_bytes() == read:
                 mark_path(data_dir).unlink()
-    return NOTE_RUNNING.format(pid=pid) if kind == "running" else None
+    if kind != "running":
+        return None
+    from cairnmind.cli_cmds.service_version import Sentence
+    return Sentence(template, pid=pid)

@@ -258,6 +258,8 @@ def start_service(settings: Settings) -> None:
         if ensure_service(settings):
             say_service_started(settings)  # standard error, which the client logs; stdout stays MCP's
     except (ServiceOfOtherVersion, ServiceSilent) as exc:
+        if isinstance(exc, ServiceSilent) and (reason := index_mark.note(settings.data_dir)):  # a build began during the wait
+            raise RuntimeError(BRIDGE_INDEX.format(reason=reason)) from None
         # Its own words, not SERVICE_NOT_STARTED's "not running ... `cairnmind serve`" (#319, #602).
         raise RuntimeError(str(exc)) from None
     except UpgradeInProgress as exc:

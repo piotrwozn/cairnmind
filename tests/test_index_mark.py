@@ -185,6 +185,8 @@ def test_the_sentence_has_polish_with_the_same_placeholders():
     polish = index_mark.MESSAGES[index_mark.NOTE_RUNNING]
     assert names(polish) == names(index_mark.NOTE_RUNNING) == {"pid"}
     assert CATALOG[index_mark.NOTE_RUNNING] == polish and "indeksu" in polish
+    refused = index_mark.MESSAGES[index_mark.REFUSED]
+    assert names(refused) == names(index_mark.REFUSED) == {"pid"} and CATALOG[index_mark.REFUSED] == refused
     bridge = index_mark.MESSAGES[index_mark.BRIDGE_INDEX]  # what the MCP bridge adds to it (#425)
     assert names(bridge) == names(index_mark.BRIDGE_INDEX) == {"reason"} and CATALOG[index_mark.BRIDGE_INDEX] == bridge
 
