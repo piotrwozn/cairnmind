@@ -90,7 +90,7 @@ class CredentialStore:
             raise ValueError("The credential store cannot be read safely.") from None
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
-            if not is_private_stat(info, self.path, directory=False) or info.st_size > 1024 * 1024:
+            if not is_private_stat(info, self.path, directory=False, fd=handle.fileno()) or info.st_size > 1024 * 1024:
                 raise ValueError("The credential file must be a private file of the user.")
             try:
                 value = json.load(handle)

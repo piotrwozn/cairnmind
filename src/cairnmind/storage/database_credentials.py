@@ -156,9 +156,9 @@ def read_private_file(path: str, setting: str) -> str:
     try:
         info = os.fstat(fd)
         if mounted:
-            if not is_private_stat(info, target, directory=False, strict=False) or info.st_size > FILE_LIMIT:
+            if not is_private_stat(info, target, directory=False, strict=False, fd=fd) or info.st_size > FILE_LIMIT:
                 raise ValueError(Said(said.MOUNTED_NOT_PRIVATE, setting=setting, path=path, limit=FILE_LIMIT))
-        elif not is_private_stat(info, target, directory=False, strict=True) or info.st_size > FILE_LIMIT:
+        elif not is_private_stat(info, target, directory=False, strict=True, fd=fd) or info.st_size > FILE_LIMIT:
             raise ValueError(Said(said.FILE_NOT_PRIVATE, setting=setting, path=path, limit=FILE_LIMIT))
         handle = os.fdopen(fd, "rb")
     except BaseException:

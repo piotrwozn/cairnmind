@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from cairnmind.pal.private_files import is_private_stat, is_reparse_point, open_no_follow
+from cairnmind.pal.private_files import is_private_stat, open_no_follow
 from cairnmind.terminal.cockpit_state import _atomic, _private_directory, _private_lock, normalize_path
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
@@ -50,12 +50,13 @@ class WorkspaceState:
                 "requested_slot_ids": [], "command_request": None, "assistant_selections": []}
 
     def read(self):
-        if not self.path.exists() and not is_reparse_point(self.path):
+        try:
+            fd = open_no_follow(self.path, os.O_RDONLY, private_on_create=False)
+        except FileNotFoundError:
             return self.defaults()
-        fd = open_no_follow(self.path, os.O_RDONLY, private_on_create=False)
         with os.fdopen(fd, encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
-            if not is_private_stat(info, self.path, directory=False) or info.st_size > 2 * 1024 * 1024:
+            if not is_private_stat(info, self.path, directory=False, fd=handle.fileno()) or info.st_size > 2 * 1024 * 1024:
                 raise ValueError("The workspace state must be a private file of the user.")
             value = json.load(handle)
         if (not isinstance(value, dict) or value.get("version") != 1
