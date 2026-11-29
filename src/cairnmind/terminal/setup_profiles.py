@@ -39,6 +39,7 @@ from cairnmind.pal.private_files import atomic_replace, is_link, make_private
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import database_credentials, database_mode, engine, engine_docker, store_writer
 from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.said import Said as StoredSaid
 
 PROFILES = ("local", "remote-db", "remote")
 STORAGE_FIELDS = ("arcade_url", "arcade_connect_url", "arcade_user", "arcade_database", "arcade_password_file",
@@ -336,6 +337,9 @@ MESSAGES = {
 # --- Sentences ------------------------------------------------------------------------------------------------------
 
 def _value(key: str, value, language: str) -> str:
+    if isinstance(value, StoredSaid):  # a sentence of the storage layer, in the language asked for
+        from cairnmind.terminal.terminal_i18n import tr_said
+        return safe_text(tr_said(value, language), limit=600)
     if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str) and isinstance(value[1], dict):
         return render_one(value, language)  # a sentence inside a sentence
     if isinstance(value, list):  # sentences that follow: each after a space, none when the list is empty
@@ -538,7 +542,8 @@ def _test_readable(settings, result) -> None:
     try:
         store = Store.open_readonly(settings)
     except (StoreNotReady, ArcadeError, ValueError) as exc:
-        raise SetupRefused(REMOTE_NOT_READABLE, url=url, error=str(exc)) from None
+        shown = exc.args[0] if exc.args and isinstance(exc.args[0], StoredSaid) else str(exc)
+        raise SetupRefused(REMOTE_NOT_READABLE, url=url, error=shown) from None
     store.client.close()
     result["tests"].append((TEST_READABLE, {"url": url}))
 

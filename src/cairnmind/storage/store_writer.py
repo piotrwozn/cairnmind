@@ -70,6 +70,8 @@ from uuid import UUID, uuid4
 
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import atomic_replace, make_private, read_text_shared
+from cairnmind.storage import schema_messages
+from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import (
     db_find,
@@ -268,19 +270,17 @@ def describe(row: dict | None) -> dict | None:
 
 
 def reader_reason(me: Installation, row: dict) -> str:
+    """The sentence a reader says; a ``Said`` (it is text, and the command line says it in Polish too, #579)."""
     writer = row.get("installation_id")
-    copied = (" This data directory is a copy of that installation's, or was moved, so it got an identity of its "
-              "own and does not write as the original." if me.copied_from and me.copied_from == writer else "")
-    return (f"This installation only reads this store: installation {short(writer)} on {label(row.get('host'))} "
-            f"writes it since {label(row.get('since'))}.{copied} To make this installation the writer, run "
-            f"`{TAKEOVER_COMMAND}`; the other one then stops writing at its next write.")
+    copied = Said(schema_messages.READER_COPIED) if me.copied_from and me.copied_from == writer else ""
+    return Said(schema_messages.READER_REASON, writer=short(writer), host=label(row.get("host")),
+                since=label(row.get("since")), copied=copied, command=TAKEOVER_COMMAND)
 
 
 def lost_reason(row: dict | None) -> str:
     row = row or {}
-    return (f"Installation {short(row.get('installation_id'))} on {label(row.get('host'))} took over writing this "
-            f"store at {label(row.get('since'))}; this installation no longer writes it. Run `{TAKEOVER_COMMAND}` "
-            "here to take it back.")
+    return Said(schema_messages.WRITER_LOST, writer=short(row.get("installation_id")), host=label(row.get("host")),
+                since=label(row.get("since")), command=TAKEOVER_COMMAND)
 
 
 def server_now(tx) -> str:

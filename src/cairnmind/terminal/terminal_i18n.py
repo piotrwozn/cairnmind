@@ -16,8 +16,11 @@ from cairnmind.memory.project_removal import MESSAGES as PROJECT_REMOVAL_MESSAGE
 from cairnmind.pal.platform_hints import MESSAGES as PLATFORM_HINT_MESSAGES
 from cairnmind.storage.engine_docker import MESSAGES as ENGINE_DOCKER_MESSAGES
 from cairnmind.storage.graph_duplicates import MESSAGES as GRAPH_DUPLICATE_MESSAGES
+from cairnmind.storage.migration_messages import MESSAGES as MIGRATION_MESSAGES
 from cairnmind.storage.restore_claims import MESSAGES as RESTORE_CLAIM_MESSAGES
 from cairnmind.storage.restore_staged import MESSAGES as RESTORE_STAGED_MESSAGES
+from cairnmind.storage.said import Said
+from cairnmind.storage.schema_messages import MESSAGES as SCHEMA_MESSAGES
 from cairnmind.storage.store_prune import MESSAGES as PRUNE_MESSAGES
 from cairnmind.terminal.setup_change import MESSAGES as SETUP_CHANGE_MESSAGES
 from cairnmind.terminal.setup_mark import MESSAGES as SETUP_MARK_MESSAGES
@@ -751,6 +754,8 @@ CATALOG.update(RECORDER_MESSAGES)  # the recorder subagent install writes for Cl
 CATALOG.update(PROJECT_FOLDER_MESSAGES)  # a project's folder this machine cannot read (#371)
 CATALOG.update(GRAPH_DUPLICATE_MESSAGES)  # a vertex stored twice under one id (#456)
 CATALOG.update(PROJECT_CLONE_MESSAGES)  # cloning a repository from GitHub or Git during project add
+CATALOG.update(MIGRATION_MESSAGES)  # a storage migration refused, stopped or finished (#579)
+CATALOG.update(SCHEMA_MESSAGES)  # a store of another schema version, or one another installation writes (#579)
 for _en, _pl in CATALOG.items():
     LEGACY.setdefault(_pl, _en)
 
@@ -788,6 +793,14 @@ def tr(text, language="en", **values):
 
 # A Polish count of 2-4, 22-24, … (never 12-14) takes this form; 5 and more take the catalog's form.
 FEW = {"{count} items · read only": "{count} wpisy · tylko odczyt"}
+
+
+def tr_said(text, language="en"):
+    """A ``Said`` sentence of the storage layer in ``language``, its values said in it too; any other text as it is."""
+    if not isinstance(text, Said):
+        return str(text)
+    return tr(text.template, language, **{name: tr_said(value, language) if isinstance(value, Said) else value
+                                         for name, value in text.values.items()})
 
 
 def tr_count(one, many, count, language="en"):

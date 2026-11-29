@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from conftest import own_module
+from said_both import both
 from test_phase5_migrate_e2e import _seed_rich_store, _sqlite_settings_with_arcade_env
 
 from cairnmind.config import Settings, resolved_backend
@@ -91,6 +92,7 @@ def test_a_target_that_differs_is_refused_before_the_cutover_and_both_stores_sta
     with pytest.raises(migration.MigrationParityError, match="edges") as refused:
         migration.migrate(settings, to="server")
     assert refused.value.code == "parity_mismatch"
+    assert "Weryfikacja zgodności nie powiodła się" in both(refused.value, "edges")[1]  # #579
     after = Settings.load(settings.data_dir, create=False)
     assert resolved_backend(after) == "sqlite" and (settings.data_dir / "state.db").is_file()
     assert not list(settings.data_dir.glob("state.db.migrated-*"))
@@ -107,8 +109,9 @@ def test_the_rows_kept_beside_the_collections_are_compared_too(tmp_path, arcade_
     settings, store, _ = store_with_one_of_everything(tmp_path, arcade_test_engine, "meta")
     store.close()
     monkeypatch.setattr(migration, "_carry_meta", lambda source, target: None)
-    with pytest.raises(migration.MigrationParityError, match="devbrain_meta"):
+    with pytest.raises(migration.MigrationParityError, match="devbrain_meta") as refused:
         migration.migrate(settings, to="server")
+    assert "wiersze trzymane obok kolekcji różnią się" in both(refused.value, "devbrain_meta")[1]  # #579
     assert resolved_backend(Settings.load(settings.data_dir, create=False)) == "sqlite"
 
 
