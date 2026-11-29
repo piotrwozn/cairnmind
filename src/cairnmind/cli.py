@@ -338,7 +338,7 @@ def entrypoint() -> None:
     except (ValueError, OSError, ArcadeError, httpx.HTTPError, OllamaUnavailable) as exc:
         from cairnmind.storage.store_writer import StoreNotWriter
         if not (isinstance(exc, StoreNotWriter) and str(exc) in _io._NOTICES_SHOWN):
-            raw = _io._os_error_text(exc) if isinstance(exc, OSError) else str(exc)
+            raw = _io._os_error_text(exc) if isinstance(exc, OSError) else _io.said(exc)
             typer.echo(_io._format_cli_stderr("Cairnmind: ", raw), err=True)
         raise SystemExit(1) from None
 

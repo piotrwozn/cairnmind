@@ -22,6 +22,9 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from cairnmind.storage import schema_messages
+from cairnmind.storage.said import Said
+
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 CONNECT_SETTING = "arcade_connect_url"
 DEPLOYMENT_GUIDE = "docs/DEPLOYMENT.md"
@@ -126,11 +129,9 @@ def version_problem(settings, info) -> str | None:
     if actual in supported:
         return None
     if not connect_only(settings):
-        return f"ArcadeDB release does not match the pinned {settings.arcade_version}"
-    return (f"ArcadeDB at {address(settings)} runs version {actual or 'unknown'}, which this release of Cairnmind "
-            f"does not support. Supported: {', '.join(supported)}. Run the server from the image of this release "
-            f"({DEPLOYMENT_GUIDE}, \"When the pinned ArcadeDB version changes\"), or use the Cairnmind release "
-            "that matches the server. Nothing was read or written.")
+        return Said(schema_messages.ARCADE_RELEASE_PINNED, pinned=settings.arcade_version)
+    return Said(schema_messages.ARCADE_RELEASE_UNSUPPORTED, address=address(settings), actual=actual or "unknown",
+                supported=", ".join(supported), guide=DEPLOYMENT_GUIDE)
 
 
 def unavailable(settings, detail: str | None = None) -> str:

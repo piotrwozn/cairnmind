@@ -584,6 +584,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
 
     def _open_as_reader(self, writer: dict[str, Any]) -> None:
         """Go on as a store that reads only: every write is refused with the reason (store_writer)."""
+        from cairnmind.storage.said import Said
         from cairnmind.storage.store_readonly import ReadOnlyClient, StoreNotReady, check_ready
         from cairnmind.storage.store_writer import reader_reason
         inst = self.installation
@@ -595,7 +596,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         except StoreNotReady as exc:
             if not self._for_takeover:
                 # `cairnmind init` does not help a reader: the writer, or a takeover, makes the store ready.
-                raise StoreNotReady(f"{exc} {reason}") from None
+                raise StoreNotReady(Said.joined(" ", [exc.args[0], reason])) from None
             self.not_ready = str(exc)
         self.not_writer = reason
         self._writable = self.client
