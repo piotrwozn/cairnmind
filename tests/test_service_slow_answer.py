@@ -131,6 +131,20 @@ def test_a_live_process_that_never_answers_is_waited_for_then_named_and_no_secon
     assert captured.out == "" and "no second service was started" in captured.err
 
 
+def test_a_service_building_a_lookup_index_is_named_so_not_called_silent_and_no_second_is_started(
+        settings, processes, monkeypatch):
+    from cairnmind.cli_cmds import index_mark
+    standin(processes, settings, "mute")  # holds service.lock and does not listen yet, as a service that builds an index
+    sentence = index_mark.NOTE_RUNNING.format(pid=processes[0].pid)
+    monkeypatch.setattr(index_mark, "note", lambda data_dir: sentence)
+    commands = spawns(monkeypatch, processes)
+    monkeypatch.setattr(cio, "_START_WAIT", 1)
+    with pytest.raises(cio.ServiceSilent) as refused:
+        cio.ensure_service(settings)
+    assert refused.value.args[0] == sentence and "did not answer" not in sentence
+    assert commands == []
+
+
 def test_stop_does_not_call_a_running_but_silent_service_not_running(settings, processes, monkeypatch):
     standin(processes, settings, "mute")
     monkeypatch.setattr(cio, "_START_WAIT", 2)

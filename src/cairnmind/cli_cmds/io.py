@@ -329,7 +329,10 @@ def service_lock_held(settings: Settings) -> bool:
 
 
 def _service_silent(settings: Settings) -> ServiceSilent:
-    from cairnmind.cli_cmds import service_version
+    from cairnmind.cli_cmds import index_mark, service_version
+    building = index_mark.note(settings.data_dir)
+    if building:
+        return ServiceSilent(building)  # the service is building a lookup index before it listens (#422), not silent
     return ServiceSilent(service_version.Sentence(service_version.SERVICE_SILENT, data_dir=settings.data_dir,
                                                        lock=settings.data_dir / "service.lock", seconds=_START_WAIT))
 
