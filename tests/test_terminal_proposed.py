@@ -5,6 +5,7 @@ from copy import deepcopy
 
 import pytest
 from consent_steps import consent_drawn, form_ready
+from conftest import wait_for
 from test_terminal_panels import settle, setup
 from textual.widgets import DataTable, Input, Select, Static, TextArea
 
@@ -172,8 +173,9 @@ async def test_filters_ask_for_the_days_and_refuse_anything_else(tmp_path, monke
         field.value = "-3"
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
-        for _ in range(20):  # not settle: the filter's worker waits for this form until it closes
-            await pilot.pause(.02)
+        # not settle: the filter's worker waits for this form until it closes
+        await wait_for(pilot, lambda: isinstance(app.screen, FormModal)
+                       and str(app.screen.query_one("#form-error", Static).render()) == DAYS_ERROR, "the days error on the form")
         assert isinstance(app.screen, FormModal)
         assert str(app.screen.query_one("#form-error", Static).render()) == DAYS_ERROR
         field.value = "0"

@@ -3,6 +3,7 @@ import asyncio
 from copy import deepcopy
 
 import pytest
+from conftest import wait_for
 from textual.widgets import Button, RichLog, Static, TextArea
 
 from cairnmind.agents.api_worker import AgentApp, incomplete_streams, usage_text
@@ -379,7 +380,8 @@ async def test_resolution_failure_preserves_note_and_never_retries_automatically
         await pilot.press("enter")
         await pilot.pause()
         await pilot.press(*list("Keep this human finding"), "ctrl+s")
-        await pilot.pause(.3)
+        await wait_for(pilot, lambda: "Controlled unavailable" in str(app.screen.query_one("#form-error", Static).render()),
+                       "the error of the unavailable engine")
         assert app.screen.query_one("#field-note", TextArea).text == "Keep this human finding"
         assert "Controlled unavailable" in str(app.screen.query_one("#form-error", Static).render())
         await pilot.pause(.3)

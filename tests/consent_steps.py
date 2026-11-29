@@ -43,7 +43,7 @@ def form_state(screen):
 
 
 async def form_ready(app, pilot, seconds=6.0):
-    """Wait, bounded, until the top screen is a form whose submit button is laid out on the screen and enabled.
+    """Wait, bounded, until the top screen is a form whose submit button is laid out on the screen, enabled and not pressed.
     A click before that lands at (0, 0) and nothing says so (#352); return the form."""
     for _ in range(int(seconds / .02)):
         await pilot.pause(.02)
@@ -53,7 +53,9 @@ async def form_ready(app, pilot, seconds=6.0):
                 button = screen.query_one("#form-submit", Button)
             except NoMatches:
                 continue
-            if button.region.area and not button.disabled and button.region in screen.size.region:
+            # A click while the button still shows its press effect (0.2 s) is dropped by Textual, without a word.
+            if (button.region.area and not button.disabled and not button.has_class("-active")
+                    and button.region in screen.size.region):
                 return screen
     raise AssertionError("no laid-out form; the top screen is " + type(app.screen).__name__ + form_state(app.screen))
 

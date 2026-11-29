@@ -338,6 +338,22 @@ async def scrolled_to_end(pilot, widget) -> None:
     assert widget.scroll_y == widget.max_scroll_y
 
 
+async def wait_for(pilot, predicate, what: str, seconds: float = 10.0):
+    """Wait, bounded, until ``predicate()`` is truthy and return its value; the failure names ``what`` and the screen.
+
+    For a screen, a widget or a state that a test reads after an event: a fixed ``pilot.pause(x)`` is not enough on a
+    slow runner (#603). The assertion stays where it was, after the wait."""
+    deadline = time.monotonic() + seconds
+    while True:
+        value = predicate()
+        if value:
+            return value
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{what} was not reached within {seconds} s; the top screen is "
+                                 f"{type(pilot.app.screen).__name__}")
+        await pilot.pause(0.02)
+
+
 @contextlib.contextmanager
 def person_proven():
     """The test-only door of a person's act (#214): the store counts an open act as the person's while it is set.

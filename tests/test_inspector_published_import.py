@@ -8,7 +8,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from conftest import own_module, scrolled_to_end
+from conftest import own_module, scrolled_to_end, wait_for
 from consent_steps import form_ready, form_state
 from test_terminal_panels import FakeBroker, settle, setup
 from test_trial011_workspace import wait_until
@@ -92,16 +92,13 @@ async def checked(app, pilot):
     raise AssertionError("no consent dialog; the top screen is " + type(app.screen).__name__ + form_state(app.screen))
 
 
-async def refused_form(app, pilot):
-    """Submit and wait until the form has answered (it stays open on a refusal)."""
+async def refused_form(app, pilot, message):
+    """Submit and wait until the form has answered with ``message`` (it stays open on a refusal)."""
     await form_ready(app, pilot)
     await pilot.click("#form-submit")
-    await pilot.pause(.3)
-    for _ in range(300):
-        if not app.screen.saving:
-            return
-        await pilot.pause(.02)
-    raise AssertionError("the form did not answer")
+    await wait_for(pilot, lambda: not app.screen.saving
+                   and message in str(app.screen.query_one("#form-error", Static).render()),
+                   f"the refusal {message!r} on the form")
 
 def body_text(app):
     return str(app.screen.query_one("#message-body", Static).render())
@@ -264,12 +261,12 @@ async def test_typed_input_is_checked_before_anything_is_sent(tmp_path, monkeypa
         await settle(app, pilot)
         await open_choice(app, pilot)
         app.screen.query_one("#field-path", Input).value = "relative/path"
-        await refused_form(app, pilot)
+        await refused_form(app, pilot, published.FULL_PATH)
         assert published.FULL_PATH in str(app.screen.query_one("#form-error", Static).render())
         app.screen.query_one("#field-path", Input).value = "/projects/a/published"
         for value in ("../x", " ".join(ids(1001))):
             app.screen.query_one("#field-take", TextArea).text = value
-            await refused_form(app, pilot)
+            await refused_form(app, pilot, published.TAKE_ENTRY)
             assert published.TAKE_ENTRY in str(app.screen.query_one("#form-error", Static).render())
         assert broker.writes() == []
 
