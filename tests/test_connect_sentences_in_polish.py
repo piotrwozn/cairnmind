@@ -85,7 +85,7 @@ def test_every_action_an_engine_refusal_names_is_in_the_catalog():
 
 def test_what_puts_an_installation_in_connect_only_mode_is_said_in_both_languages(tmp_path):
     english, polish = both(database_mode.why(connect_settings(tmp_path)), "arcade_connect_url")
-    assert english == "arcade_connect_url names that address" and polish == "ten adres wskazuje arcade_connect_url"
+    assert english == "arcade_connect_url names that address" and polish == "wskazuje go arcade_connect_url"
     elsewhere = Settings(data_dir=tmp_path, arcade_url=URL)
     english, polish = both(database_mode.why(elsewhere))
     assert english == "that address is not on this machine" and "nie jest na tym komputerze" in polish
@@ -260,8 +260,8 @@ def test_the_mcp_command_says_the_saved_mode_in_the_chosen_language(tmp_path, mo
     data = config(tmp_path / "data")
     monkeypatch.setattr("cairnmind.mcp.mcp_server.run", lambda settings, **kwargs: None)
     language(chosen)
-    entry(monkeypatch, capsys, "--data-dir", str(data), "mcp")
-    spoken = plain_words(capsys.readouterr().err)
+    _, shown = entry(monkeypatch, capsys, "--data-dir", str(data), "mcp")
+    spoken = plain_words(shown.err)
     assert (f"Saved arcade_connect_url = {url}" in spoken) == (chosen == "en")
     assert (f"Zapisano arcade_connect_url = {url}" in spoken) == (chosen == "pl")
 
@@ -291,7 +291,7 @@ def test_a_command_that_needs_the_engine_on_this_machine_says_why_in_the_chosen_
     else:
         assert spoken.startswith("Error: `cairnmind eval run` tworzy i usuwa tymczasowe bazy. Ta instalacja tylko się łączy")
         assert "nie tworzy ani nie usuwa bazy." in spoken and spoken.endswith(
-            "Uruchom je w instalacji z silnikiem na tym komputerze.")
+            "Uruchom to polecenie w instalacji z silnikiem na tym komputerze.")
         assert "it does not" not in spoken and "creates and drops" not in spoken
         in_polish_only(spoken.replace("`cairnmind eval run`", ""))
 
