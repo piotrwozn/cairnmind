@@ -19,6 +19,7 @@ import httpx
 from cairnmind.config import Settings
 from cairnmind.storage.database_credentials import problem, require_safe_database, tls_context
 from cairnmind.storage.database_mode import connect_only, missing_database, sign_in_refused, unavailable
+from cairnmind.storage.said import Said
 
 REQUEST_TIMEOUT = 30  # seconds the client waits for the answer to one request
 # A commit is the one request whose work grows with what the transaction changed. The transactions of a restore and
@@ -168,10 +169,11 @@ class ArcadeClient:
                 if self.settings.arcade_password:
                     safe_message = safe_message.replace(self.settings.arcade_password, "[redacted]")
                 safe_message = safe_message[:500]
+                advice = None
                 if response.status_code == 401 and not self._administrator:
                     if connect_only(self.settings):
                         # The usual first run of a connect-only installation (#68): the user does not exist yet.
-                        safe_message += sign_in_refused(self.settings)
+                        advice = sign_in_refused(self.settings)
                     else:
                         from cairnmind.cli_cmds.first_start import (  # (#313)
                             FOREIGN_ENGINE,
@@ -182,7 +184,8 @@ class ArcadeClient:
                         sentence = OWN_ENGINE_REFUSED if own_engine_recorded(self.settings) else FOREIGN_ENGINE
                         safe_message = (safe_message.rstrip(".") + ". "
                                         + sentence.format(url=self._base_url, data_dir=self.settings.data_dir))
-                raise ArcadeError(f"ArcadeDB HTTP {response.status_code}: {safe_message}",
+                text = f"ArcadeDB HTTP {response.status_code}: {safe_message}"
+                raise ArcadeError(Said.join("", [text, advice]) if advice else text,
                                   status_code=response.status_code,
                                   exception_name=str(error.get("exception", "")),
                                   exception_args=str(error.get("exceptionArgs", "")))

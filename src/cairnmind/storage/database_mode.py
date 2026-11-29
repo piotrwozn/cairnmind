@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
-from cairnmind.storage import schema_messages
+from cairnmind.storage import credential_messages, schema_messages
 from cairnmind.storage.said import Said
 
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -159,14 +159,10 @@ def missing_database(settings) -> str:
             f"create-user --admin-password-file FILE`.{rights}")
 
 
-def sign_in_refused(settings) -> str:
+def sign_in_refused(settings) -> Said:
     """What to add when the server does not accept the user of a connect-only installation."""
-    return (f". ArcadeDB at {address(settings)} did not accept the user {settings.arcade_user}. If the database "
-            "and this user were not created yet, create them once: `cairnmind db create-user "
-            "--admin-password-file FILE`. Otherwise check arcade_user and the password this installation reads. "
-            # The same answer, measured on 26.11.1 (#242): accepted again 31 s after seven wrong passwords.
-            "ArcadeDB also refuses a user for about 30 seconds after several failed sign-ins, even with the right "
-            "password: if this worked before, wait and try again.")
+    # The 30 seconds were measured on 26.11.1 (#242): accepted again 31 s after seven wrong passwords.
+    return Said(credential_messages.SIGN_IN_REFUSED, address=address(settings), user=settings.arcade_user)
 
 
 ENGINE_MODES = ("native", "docker")
