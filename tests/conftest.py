@@ -166,6 +166,8 @@ LEFT_OUT_ON_A_SERVER = {
         "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
     "test_connect_sentences_in_polish::test_the_command_says_the_saved_mode_and_the_refusal_in_the_chosen_language":
         "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
+    "test_connect_sentences_in_polish::test_the_hook_says_the_saved_mode_in_the_chosen_language":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
     "test_connect_sentences_in_polish::test_the_mcp_command_says_the_saved_mode_in_the_chosen_language":
         "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
     "test_release_to_sqlite":
