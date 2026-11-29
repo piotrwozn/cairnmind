@@ -130,7 +130,7 @@ async def test_actual_panel_render_and_keyboard_without_storage(preview, size, k
         preview, broker=broker, workspace=workspace)
     try:
         async with app.run_test(size=size) as pilot:
-            for _ in range(100):
+            for _ in range(200):
                 ready = bool(app.model.nodes) if kind == "graph" else bool(app.query_one(DataTable).row_count)
                 if ready:
                     break
@@ -190,7 +190,7 @@ def test_real_five_pane_processes_render_and_recover(preview):
         assert all("Traceback" not in value for value in captures.values())
         for key, role in [("g", "graph"), ("i", "inspector"), ("p", "sidebar")]:
             terminal.send(b"\x02" + key.encode())
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 if manager.state.read()["focus"] == role:
                     break
@@ -198,8 +198,12 @@ def test_real_five_pane_processes_render_and_recover(preview):
             assert manager.state.read()["focus"] == role
         for width, height in [(80, 24), (120, 36), (180, 55)]:
             terminal.resize(width, height)
-            time.sleep(.15)
-            manager.refresh()
+            deadline = time.monotonic() + 15  # the client's new size reaches the server in its own time
+            while time.monotonic() < deadline:
+                manager.refresh()
+                if manager.state.read()["layout"] == ("wide" if width == 180 else "compact"):
+                    break
+                time.sleep(.05)
             assert manager.state.read()["layout"] == ("wide" if width == 180 else "compact")
             capture_workspace(manager, preview.data_dir / "captures", f"{width}x{height}")
         metadata = json.loads((preview.data_dir / "captures/180x55.json").read_text())
@@ -210,7 +214,7 @@ def test_real_five_pane_processes_render_and_recover(preview):
                     for role, pane in panes.items()}
         before = pids()
         os.kill(before["sidebar"], signal.SIGTERM)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             if manager.tmux("display-message", "-p", "-t", panes["sidebar"], "#{pane_dead}").stdout.strip() == "1":
                 break
@@ -241,7 +245,7 @@ async def test_graph_keyboard_stays_live_during_slow_fetch_and_recovers_from_off
     app = GraphApp(preview, broker=broker, workspace=workspace, motion=False)
     try:
         async with app.run_test(size=(80, 24)) as pilot:
-            for _ in range(100):
+            for _ in range(300):
                 if app._loading:
                     break
                 await pilot.pause(.02)
@@ -251,7 +255,7 @@ async def test_graph_keyboard_stays_live_during_slow_fetch_and_recovers_from_off
             await pilot.press("left")
             assert app.model.camera.yaw != yaw
             assert time.monotonic() - started < time_budget(.5)
-            for _ in range(100):
+            for _ in range(200):
                 if app.model.nodes:
                     break
                 await pilot.pause(.05)

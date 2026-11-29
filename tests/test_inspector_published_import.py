@@ -8,7 +8,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from conftest import own_module, scrolled_to_end, wait_for
+from conftest import own_module, scrolled_to_end
 from consent_steps import form_ready, form_state
 from test_terminal_panels import FakeBroker, settle, setup
 from test_trial011_workspace import wait_until
@@ -96,9 +96,8 @@ async def refused_form(app, pilot, message):
     """Submit and wait until the form has answered with ``message`` (it stays open on a refusal)."""
     await form_ready(app, pilot)
     await pilot.click("#form-submit")
-    await wait_for(pilot, lambda: not app.screen.saving
-                   and message in str(app.screen.query_one("#form-error", Static).render()),
-                   f"the refusal {message!r} on the form")
+    await wait_until(pilot, lambda: not app.screen.saving
+                     and message in str(app.screen.query_one("#form-error", Static).render()))
 
 def body_text(app):
     return str(app.screen.query_one("#message-body", Static).render())

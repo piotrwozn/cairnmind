@@ -4,8 +4,8 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-from consent_steps import consent_drawn, form_ready
 from conftest import wait_for
+from consent_steps import consent_drawn, form_ready
 from test_terminal_panels import settle, setup
 from textual.widgets import DataTable, Input, Select, Static, TextArea
 

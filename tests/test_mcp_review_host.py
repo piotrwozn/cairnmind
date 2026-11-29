@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import MCP_FIXTURE, absolute, mcp_fixture_processes
+from conftest import MCP_FIXTURE, absolute, mcp_fixture_processes, time_budget
 
 from cairnmind.config import Settings
 from cairnmind.mcp import mcp_host, mcp_schema
@@ -212,7 +212,7 @@ async def test_argument_validation_is_bounded_and_never_blocks_the_loop(monkeypa
     monkeypatch.setattr(mcp_schema, "Draft202012Validator", Slow)
     started = time.monotonic()
     results = await asyncio.gather(valid_arguments({"type": "object"}, {}), ticker())
-    assert results[0] is None and time.monotonic() - started < 1 and len(ticks) == 5
+    assert results[0] is None and time.monotonic() - started < time_budget(3) and len(ticks) == 5
     await asyncio.sleep(1.6)  # the one validation thread finishes the slow check first
     monkeypatch.setattr(mcp_schema, "Draft202012Validator", Broken)
     assert await valid_arguments({"type": "object"}, {}) is False

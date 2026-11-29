@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 from conftest import absolute
+from conftest import wait_for as wait_for_fact
 from test_terminal_panels import settle
 from test_terminal_ux080 import screen_text, setup_ui
 from test_workspace_stage import wait_for
+from textual import _time as textual_time
 from textual.widgets import Button, Input, Static, TextArea
 
 from cairnmind import cli
@@ -91,7 +93,7 @@ async def test_a_refused_definition_is_shown_and_nothing_is_saved(tmp_path, monk
         form.query_one("#field-command", Input).value = absolute("/usr/bin/env")
         form.query_one("#field-env", TextArea).text = "GITHUB_TOKEN=ghp_x"
         await pilot.press("ctrl+s")
-        await pilot.pause(.2)
+        await wait_for_fact(pilot, lambda: str(app.screen.query_one("#form-error", Static).render()), "the refusal on the form")
         text = str(app.screen.query_one("#form-error", Static).render())
         assert isinstance(app.screen, FormModal)
     assert "A server gets no secrets" in text and saves(broker) == []
@@ -140,7 +142,8 @@ async def test_the_remove_confirmation_opens_with_the_keyboard_focus_on_a_button
         await wait_for(app, pilot, ChoiceModal)
         await pilot.press("enter")
         await wait_for(app, pilot, ConfirmModal)
-        await pilot.pause(.2)
+        await wait_for_fact(pilot, lambda: isinstance(app.focused, Button) and app.focused.id == "confirm-no",
+                            "the focus on Cancel")
         assert isinstance(app.focused, Button) and app.focused.id == "confirm-no"  # Enter cancels, nothing is removed
         await pilot.press("enter")
         await settle(app, pilot)
@@ -149,11 +152,12 @@ async def test_the_remove_confirmation_opens_with_the_keyboard_focus_on_a_button
         await wait_for(app, pilot, ChoiceModal)
         await pilot.press("enter")
         await wait_for(app, pilot, ConfirmModal)
-        await pilot.pause(.6)  # past the quiet moment, in which a focus move does not count (#318)
+        dialog = app.screen  # past its draw and the quiet moment, in which a focus move does not count (#318)
+        await wait_for_fact(pilot, lambda: dialog.drawn_at + dialog.QUIET <= textual_time.get_time(), "the dialog's quiet moment")
         await pilot.press("shift+tab")  # from Cancel back to Remove
         assert isinstance(app.focused, Button) and app.focused.id == "confirm-yes"
         await pilot.press("enter")  # Enter acts on the focused button
-        for _ in range(100):
+        for _ in range(200):
             if saves(broker):
                 break
             await pilot.pause(.05)

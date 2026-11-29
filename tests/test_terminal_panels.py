@@ -7,8 +7,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from consent_steps import consent_drawn, form_ready
 from conftest import wait_for
+from consent_steps import consent_drawn, form_ready
 from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
 
 from cairnmind.config import Settings

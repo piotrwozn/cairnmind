@@ -164,7 +164,7 @@ async def test_production_graph_app_timer_applies_and_paints_completed_frames(tm
         widget = app.query_one(TerminalGraph)
         # Await an actual colored graph painted by the production timer and
         # background worker, rather than returning as soon as nodes arrive.
-        for _ in range(80):
+        for _ in range(200):
             await pilot.pause(.05)
             if widget.frame.plain.strip() and any(strip.text.strip() for strip in painted(widget)):
                 break

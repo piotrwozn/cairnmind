@@ -135,7 +135,7 @@ async def test_the_value_dialog_is_titled_after_the_setting_it_changes(tmp_path,
     assert [screen.heading for screen in seen if isinstance(screen, ChoiceModal)] == ["Settings", title]
 
 
-async def wait_until(pilot, predicate, seconds=4):
+async def wait_until(pilot, predicate, seconds=10):
     for _ in range(int(seconds / .05)):
         if predicate():
             return

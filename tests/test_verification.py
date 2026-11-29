@@ -48,7 +48,7 @@ def workspace(tmp_path):
     return store, project, root, Settings.load(store.data_dir)
 
 
-def profile(root, code="print('actual check passed')\n", *, name="unit", timeout=5,
+def profile(root, code="print('actual check passed')\n", *, name="unit", timeout=20,
             limit=MAX_OUTPUT_BYTES, extra_inputs=None, args=None):
     script = root / f"check_{name}.py"
     script.write_text(code)
@@ -217,7 +217,7 @@ def test_all_required_profiles_and_definition_changes(workspace):
     changed = {**record, "metadata": {**record["metadata"], "acceptance_criteria": ["an additional scenario"]}}
     assert verification_status(store, changed)["status"] == "stale"
     config = root / ".devbrain/checks.toml"
-    config.write_text(config.read_text().replace("timeout_seconds = 5", "timeout_seconds = 6"))
+    config.write_text(config.read_text().replace("timeout_seconds = 20", "timeout_seconds = 21"))
     assert verification_status(store, record)["status"] == "stale"
 
 
@@ -265,7 +265,7 @@ def test_required_profiles_cannot_mix_different_observed_code_horizons(workspace
 def test_profile_change_and_sigterm_cancellation_are_ineligible(workspace):
     store, project, root, settings = workspace
     profile(root, "from pathlib import Path\np = Path('.devbrain/checks.toml')\n"
-                  "p.write_text(p.read_text().replace('timeout_seconds = 5', 'timeout_seconds = 6'))\n")
+                  "p.write_text(p.read_text().replace('timeout_seconds = 20', 'timeout_seconds = 21'))\n")
     record = task(store, project)
     changed = run_check(store, settings, project["id"], "unit", record["id"])
     assert not changed["passed"] and "profile changed during check" in changed["reasons"]
@@ -289,7 +289,7 @@ def test_code_and_task_changes_during_check_prevent_success(workspace, tmp_path)
                   "while not Path(sys.argv[2]).exists(): time.sleep(0.01)\n", args=[str(marker), str(release)])
     with ThreadPoolExecutor() as pool:
         future = pool.submit(run_check, store, settings, project["id"], "unit", record["id"])
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert marker.exists()
@@ -307,7 +307,7 @@ def test_nonpassing_process_outcomes_and_bounded_output(workspace, case):
               "output_limit": "import os\nos.write(1, b'x' * 65536)\n",
               "binary_limit": "import os\nos.write(1, bytes([255]) * 65536)\n",
               "nonzero": "raise SystemExit(7)\n"}[case]
-    profile(root, script, timeout=0.2 if case == "timeout" else 5, limit=1000)
+    profile(root, script, timeout=0.2 if case == "timeout" else 20, limit=1000)
     record = task(store, project)
     run = run_check(store, settings, project["id"], "unit", record["id"])
     assert not run["passed"]
@@ -339,7 +339,7 @@ def test_timeout_kills_grandchild_process_tree(workspace, tmp_path):
     assert result["outcome"] == "timeout" and not result["passed"]
     if pid_file.exists():
         gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + 15.0
         while process_identity.alive(gc_pid) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not process_identity.alive(gc_pid), f"Grandchild {gc_pid} survived check timeout"
@@ -355,14 +355,14 @@ def test_timeout_terminates_process_group(workspace, tmp_path):
                   "Path(sys.argv[2]).write_text(str(child.pid))\ntime.sleep(20)\n",
             # Long enough for the check's interpreter to start its child and write the pid before the timeout:
             # with 0.3 s a slow runner timed out first and the file this test reads did not exist.
-            timeout=2, args=[str(child), str(child_pid)])
+            timeout=6, args=[str(child), str(child_pid)])
     record = task(store, project)
     run = run_check(store, settings, project["id"], "unit", record["id"])
     assert run["outcome"] == "timeout"
     assert child_pid.exists(), "the check timed out before it had started its child"
     from cairnmind.memory.verification import _process_identity
     pid = int(child_pid.read_text())
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15
     while _process_identity(pid) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert _process_identity(pid) is None

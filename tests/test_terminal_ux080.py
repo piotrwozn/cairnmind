@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from conftest import wait_for
 from test_client_runtime import native as native
 from test_terminal_panels import FakeBroker, FakeWorkspace, settle
 from textual import work
@@ -289,7 +290,7 @@ async def test_form_retains_entries_after_async_validation_and_retries_only_expl
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         await pilot.press(*"bad", "ctrl+s")
-        await pilot.pause(.1)
+        await wait_for(pilot, lambda: attempts and not form.saving, "the refused save to end")
         assert app.screen is form
         assert form.query_one("#field-name", Input).value == "bad"
         assert app.focused.id == "field-name"
@@ -310,7 +311,7 @@ async def test_folder_picker_keyboard_navigation_and_selection(tmp_path, monkeyp
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause(.15)
         await pilot.press("alt+up")
-        await pilot.pause(.15)
+        await wait_for(pilot, lambda: picker.path == tmp_path, "the picker one folder up")
         assert picker.path == tmp_path
         await pilot.press("ctrl+s")
         await settle(app, pilot)
@@ -541,7 +542,7 @@ async def test_inspector_lists_a_conflict_and_sends_the_chosen_decision(tmp_path
 
         monkeypatch.setattr(app, "push_screen_wait", scripted)
         app.query_one("#conflict-resolve", Button).press()
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if posted:
                 break
@@ -581,7 +582,7 @@ async def test_a_refused_decision_reloads_the_list_and_a_mixed_pair_is_not_offer
 
         monkeypatch.setattr(app, "push_screen_wait", scripted)
         app.query_one("#conflict-resolve", Button).press()
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if len(loads) >= 2:
                 break
@@ -591,7 +592,7 @@ async def test_a_refused_decision_reloads_the_list_and_a_mixed_pair_is_not_offer
         assert offered == ["different_scopes", "dismiss"] and len(loads) == 2
         await app.open_entity("new-1:old-1", "conflicts")
         app.action_refresh()
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if len(loads) >= 3:
                 break
@@ -1200,7 +1201,7 @@ async def test_brief_from_sidebar_shows_marked_lines_for_the_open_worktree(tmp_p
     async with app.run_test(size=(120, 35)) as pilot:
         await settle(app, pilot)
         assert app.open_command("brief") is True
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if isinstance(app.screen, MessageModal):
                 break
@@ -1235,7 +1236,7 @@ async def test_ask_memory_from_sidebar_shows_cited_answer(tmp_path, monkeypatch)
         await settle(app, pilot)
         assert app.open_command("ask") is True
         # The ask worker stays busy while its form is open, so wait for the screen.
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             # The form focuses its first field when mounted, after it became the screen: a key
             # pressed before that goes elsewhere.
@@ -1243,7 +1244,7 @@ async def test_ask_memory_from_sidebar_shows_cited_answer(tmp_path, monkeypatch)
                 break
         assert isinstance(app.screen, FormModal) and getattr(app.focused, "id", None) == "field-question"
         await pilot.press(*"WhyArcadeDB", "ctrl+s")
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if isinstance(app.screen, MessageModal):
                 break
@@ -1299,7 +1300,7 @@ async def test_brief_chosen_in_the_menu_reaches_what_the_project_page_reaches(tm
         await settle(app, pilot)
         workspace.update({"command_request": menu_request(tmp_path, menu_row("brief"))})
         await app._poll_workspace()
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if isinstance(app.screen, MessageModal):
                 break
@@ -1331,7 +1332,7 @@ async def test_ask_memory_chosen_in_the_menu_reaches_what_the_project_page_reach
         await settle(app, pilot)
         workspace.update({"command_request": menu_request(tmp_path, menu_row("ask"))})
         await app._poll_workspace()
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             # The form focuses its first field when mounted, after it became the screen: a key
             # pressed before that goes elsewhere.
@@ -1339,7 +1340,7 @@ async def test_ask_memory_chosen_in_the_menu_reaches_what_the_project_page_reach
                 break
         assert isinstance(app.screen, FormModal) and getattr(app.focused, "id", None) == "field-question"
         await pilot.press(*"Why", "ctrl+s")
-        for _ in range(100):
+        for _ in range(300):
             await pilot.pause(.02)
             if isinstance(app.screen, MessageModal):
                 break

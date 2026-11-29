@@ -103,7 +103,8 @@ async def test_a_view_started_again_by_a_menu_request_runs_it(tmp_path, monkeypa
     app.run_start_request = started_for_it
     async with app.run_test(size=(120, 40)) as pilot:
         await settle(app, pilot)
-        await pilot.pause(.4)  # a few polls: the request runs once, or never for an ordinary start
+        await wait_until(pilot, lambda: app._last_command_id == "before-start")
+        await pilot.pause(.4)  # a few more polls: the request runs once, or never for an ordinary start
         assert (app.focused is not None and app.focused.id == "project-search") is started_for_it
         assert app._last_command_id == "before-start" and not app.run_start_request
 
@@ -128,14 +129,14 @@ async def test_activity_column_stays_and_its_popup_closes(tmp_path, monkeypatch)
     async with app.run_test(size=(60, 30)) as pilot:
         await pilot.pause()
         await pilot.press("ctrl+q", "ctrl+c")
-        await pilot.pause(.2)
+        await wait_until(pilot, lambda: len(app._notifications) >= 2)
         assert app.is_running
         assert [n.message for n in app._notifications] == [app.LEAVE_KEYS, app.LEAVE_HINT]
     popup, *_ = make_activity(tmp_path / "popup", monkeypatch, popup=True)
     async with popup.run_test(size=(60, 30)) as pilot:
         await pilot.pause()
         await pilot.press("ctrl+q")
-        await pilot.pause(.2)
+        await wait_until(pilot, lambda: not popup.is_running)
         assert not popup.is_running
 
 
