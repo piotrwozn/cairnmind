@@ -407,9 +407,10 @@ async def test_timeout_terminates_background_group_and_is_not_replayed(executor)
     executor.command_timeout_seconds = 2.0 if IS_WINDOWS else .15
     started = time.monotonic()
     cmd = _ps_child_sleeper() if IS_WINDOWS else "sleep 30 & echo $! > child.pid; wait"
-    result = await executor.execute("run_command", {"command": cmd, "timeout_seconds": 5})
+    result = await executor.execute("run_command", {"command": cmd, "timeout_seconds": 600})
     assert not result["ok"] and result["error_code"] == "command_timeout"
-    assert time.monotonic() - started < (15 if IS_WINDOWS else 10)  # the command sleeps 30 s
+    # The configured cap wins over the larger request: the command sleeps 30 s, so a request honoured ends later.
+    assert time.monotonic() - started < (15 if IS_WINDOWS else 10)
     if (executor.worktree / "child.pid").exists():
         pid = int((executor.worktree / "child.pid").read_text())
         assert not live(pid)

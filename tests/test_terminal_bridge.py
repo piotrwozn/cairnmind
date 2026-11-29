@@ -571,7 +571,7 @@ def test_full_unread_terminal_cannot_block_final_feedback_or_terminal_restoratio
                     pulse.cancel()
                     await asyncio.gather(pulse, return_exceptions=True)
                 elapsed = time.monotonic() - started
-                assert written is False and elapsed < 5 and len(ticks) >= 2  # gives up after .25 s; a hang would never end
+                assert written is False and elapsed < 2 and len(ticks) >= 2  # gives up after .25 s: eight times that
                 assert terminal_attributes(slave) == original
                 assert status_flags(slave) == flags
                 print(json.dumps({'elapsed': elapsed, 'heartbeat_ticks': len(ticks), 'restored': True}))

@@ -9,7 +9,6 @@ import signal
 import time
 
 import pytest
-from conftest import time_budget
 from fastapi.testclient import TestClient
 from textual.widgets import DataTable
 
@@ -249,12 +248,14 @@ async def test_graph_keyboard_stays_live_during_slow_fetch_and_recovers_from_off
                 if app._loading:
                     break
                 await pilot.pause(.02)
+            assert app._loading, "The slow fetch never started"
             app.query_one(TerminalGraph).focus()
             yaw = app.model.camera.yaw
             started = time.monotonic()
             await pilot.press("left")
             assert app.model.camera.yaw != yaw
-            assert time.monotonic() - started < time_budget(.5)
+            # The fetch takes 1.5 s: a key served in under 1 s while it is still in flight was not waiting for it.
+            assert app._loading and not app.model.nodes and time.monotonic() - started < 1
             for _ in range(200):
                 if app.model.nodes:
                     break

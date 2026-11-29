@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import own_module, own_package, plain_words, time_budget
+from conftest import own_module, own_package, plain_words
 
 from cairnmind.config import Settings
 from cairnmind.mcp.mcp_server import ServiceClient, create_server
@@ -819,7 +819,7 @@ def test_end_hook_survives_unavailable_backend_and_restart(settings, tmp_path, m
     start = time.monotonic()
     integrations.hook(settings, {"hook_event_name": "SessionEnd", "cwd": str(root),
                                  "transcript_path": str(transcript)}, "claude")
-    assert time.monotonic() - start < time_budget(3)
+    assert time.monotonic() - start < 1  # the client's native end-hook limit is 3 s: a fixed bound, not scaled for coverage
 
     class UnavailableBackend:
         def query(self, sql, params=None):  # an unavailable engine refuses every call (#327: the drain reads roots)

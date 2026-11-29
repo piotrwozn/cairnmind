@@ -87,10 +87,20 @@ def test_a_fast_request_records_nothing_and_leaves_no_thread(tmp_path, capsys, r
     assert not recwarn.list
 
 
-def test_a_late_answer_is_marked_as_a_slow_request(tmp_path, capsys):
+def answers_after_the_capture(monkeypatch):
+    """A mock handler that answers only once the stall capture has begun, so the order is forced, not timed (#603)."""
+    taken = threading.Event()
+    real = stall_watch.capture
+    monkeypatch.setattr(stall_watch, "capture", lambda *args: taken.set() or real(*args))
+
     def slow(request):
-        time.sleep(1)
+        assert taken.wait(10), "the stall timer never fired while the request was pending"
         return httpx.Response(200, json={"result": []})
+    return slow
+
+
+def test_a_late_answer_is_marked_as_a_slow_request(tmp_path, capsys, monkeypatch):
+    slow = answers_after_the_capture(monkeypatch)
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(slow))
     request = stall_watch.watch(settings, ArcadeClient._request, after=0.3)
@@ -109,13 +119,11 @@ def test_one_thread_dump_for_requests_that_stall_together(tmp_path, monkeypatch)
     assert len(taken) == 1
 
 
-def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path):
+def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path, monkeypatch):
     import typer
     from typer.testing import CliRunner
 
-    def slow(request):
-        time.sleep(0.35)
-        return httpx.Response(200, json={"result": []})
+    slow = answers_after_the_capture(monkeypatch)
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(slow))
     request = stall_watch.watch(settings, ArcadeClient._request, after=0.1)
