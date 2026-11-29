@@ -162,6 +162,12 @@ LEFT_OUT_ON_A_SERVER = {
         "starts an engine of its own with the default heap, which a run against a server does not own",
     "test_release_contracts::test_upgrade_from_published_release_preserves_every_row_and_records_backup":
         "loads a raw release database of its own name, which a connect-only installation never creates",
+    "test_connect_sentences_in_polish::test_the_note_of_the_saved_mode_is_said_in_both_languages_and_never_written_to_a_file":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
+    "test_connect_sentences_in_polish::test_the_command_says_the_saved_mode_and_the_refusal_in_the_chosen_language":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
+    "test_connect_sentences_in_polish::test_the_mcp_command_says_the_saved_mode_in_the_chosen_language":
+        "saves a connect address of its own to see the note of that first save, which the connect address of server mode already replaced",
     "test_release_to_sqlite":
         "loads a raw release database of its own name, which a connect-only installation never creates",
     "test_release_contracts::test_frozen_cli_json_and_mcp_tool_examples_match_contract":
