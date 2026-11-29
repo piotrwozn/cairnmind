@@ -29,6 +29,10 @@ DARWIN_ASK_TIMEOUT = 120.0
 # Whole-database backups: the suffix written and the envelope format, each with its earlier form.
 BACKUP_SUFFIXES = (".cairnmind.json.gz", ".devbrain.json.gz")
 BACKUP_FORMATS = ("cairnmind-arcadedb-backup", "devbrain-arcadedb-backup")
+# The wait of the MCP handshake probe (doctor --check-mcp, mcp test-connection): a loaded machine needed over 5 s for a
+# healthy server's first answer (#611); the bound stops a hang.
+MCP_PROBE_TIMEOUT = 15.0
+MCP_PROBE_MAX_TIMEOUT = 60.0
 
 
 def tls_verify(url: str) -> bool:

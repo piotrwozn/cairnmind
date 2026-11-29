@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import time
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 
@@ -9,9 +11,10 @@ from typer.testing import CliRunner
 
 from cairnmind import cli
 from cairnmind.cli_cmds import doctor_attention, doctor_preflight
-from cairnmind.config import Settings
+from cairnmind.config import MCP_PROBE_MAX_TIMEOUT, MCP_PROBE_TIMEOUT, Settings
 from cairnmind.mcp import mcp_presets
 from cairnmind.memory import integrations
+from cairnmind.pal import process_identity
 
 runner = CliRunner()
 
@@ -91,7 +94,7 @@ def test_doctor_check_mcp_exits_1_when_handshake_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(
         doctor_preflight,
         "doctor_mcp_handshake",
-        lambda s, project_root=None, timeout=5.0: {
+        lambda s, project_root=None, timeout=15.0: {
             "ok": False, "latency_ms": 5000, "stdout_clean": False, "error": "Dirty stdout: banner"
         },
     )
@@ -139,3 +142,82 @@ def test_doctor_attention_renders_pulse_status_and_marks_broken_as_missing():
     broken = {**base, "pulse": {"status": "broken", "integrity_errors": ["Blocked migration lock present"]}}
     missing = doctor_attention.required_missing(broken)
     assert any("Memory Pulse: BROKEN" in line for line in missing)
+
+
+def _stand_in_mcp(tmp_path, monkeypatch, *, delay):
+    """A stdio server that answers `initialize` after `delay` seconds (never, when delay is None); it writes its pid."""
+    script = tmp_path / "slow_mcp.py"
+    script.write_text(
+        "import json, os, sys, time\n"
+        f"open({str(tmp_path / 'child.pid')!r}, 'w').write(str(os.getpid()))\n"
+        f"delay = {delay!r}\n"
+        "tools = ['ask', 'remember', 'checkpoint', 'save_plan', 'next_task', 'resume_context', 'ack_resume', 'check_status']\n"
+        "for line in sys.stdin:\n"
+        "    msg = json.loads(line)\n"
+        "    if msg.get('id') == 1:\n"
+        "        time.sleep(delay if delay is not None else 3600)\n"
+        "        result = {'protocolVersion': '2024-11-05', 'serverInfo': {'name': 'stand-in'}}\n"
+        "    elif msg.get('id') == 2:\n"
+        "        result = {'tools': [{'name': t} for t in tools]}\n"
+        "    else:\n"
+        "        continue\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}), flush=True)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(doctor_preflight, "build_server_entry",
+                        lambda *a, **k: ({"command": sys.executable, "args": [str(script)], "env": None}, None))
+    return Settings.load(tmp_path / "memory", create=True)
+
+
+def test_doctor_check_mcp_waits_for_a_server_that_answers_after_six_seconds(tmp_path, monkeypatch):
+    settings = _stand_in_mcp(tmp_path, monkeypatch, delay=6)
+    result = doctor_preflight.doctor_mcp_handshake(settings, tmp_path)
+    assert result["ok"] is True, result["error"]
+
+
+def test_doctor_check_mcp_names_the_wait_and_leaves_no_child_when_the_server_never_answers(tmp_path, monkeypatch):
+    settings = _stand_in_mcp(tmp_path, monkeypatch, delay=None)
+    result = doctor_preflight.doctor_mcp_handshake(settings, tmp_path, timeout=1.0)
+    assert result["ok"] is False
+    assert "after 1 s" in result["error"]
+    pid = int((tmp_path / "child.pid").read_text())
+    deadline = time.monotonic() + 10
+    while process_identity.alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not process_identity.alive(pid)
+
+
+def test_doctor_check_mcp_wait_is_bounded_by_the_upper_limit(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(doctor_preflight, "probe_mcp_stdio", lambda *a, **k: seen.update(k) or {})
+    monkeypatch.setattr(doctor_preflight, "build_server_entry",
+                        lambda *a, **k: ({"command": "x", "args": [], "env": None}, None))
+    settings = Settings.load(tmp_path / "memory", create=True)
+    doctor_preflight.doctor_mcp_handshake(settings, tmp_path, timeout=600)
+    assert seen["timeout"] == MCP_PROBE_MAX_TIMEOUT
+    doctor_preflight.doctor_mcp_handshake(settings, tmp_path)
+    assert seen["timeout"] == MCP_PROBE_TIMEOUT
+
+
+def test_doctor_check_mcp_command_gives_the_probe_the_default_wait(tmp_path, monkeypatch):
+    data_dir = tmp_path / "memory"
+    Settings.load(data_dir, create=True)
+    seen = {}
+    monkeypatch.setattr(doctor_preflight, "probe_mcp_stdio",
+                        lambda *a, **k: seen.update(k) or {"ok": True, "latency_ms": 1, "stdout_clean": True})
+    monkeypatch.setattr(doctor_preflight, "build_server_entry",
+                        lambda *a, **k: ({"command": "x", "args": [], "env": None}, None))
+    runner.invoke(cli.app, ["--data-dir", str(data_dir), "doctor", "--check-mcp", "--json"])
+    assert seen["timeout"] == MCP_PROBE_TIMEOUT
+
+
+def test_mcp_test_connection_waits_by_default_and_accepts_up_to_the_upper_limit(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("cairnmind.mcp.mcp_probe.probe_mcp_stdio",
+                        lambda *a, **k: seen.update(k) or {"ok": True, "latency_ms": 1})
+    base = ["--data-dir", str(tmp_path / "memory"), "mcp", "test-connection", "--project", str(tmp_path), "--json"]
+    assert runner.invoke(cli.app, base).exit_code == 0
+    assert seen["timeout"] == MCP_PROBE_TIMEOUT
+    assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT))]).exit_code == 0
+    assert seen["timeout"] == MCP_PROBE_MAX_TIMEOUT
+    assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT) + 1)]).exit_code == 2
