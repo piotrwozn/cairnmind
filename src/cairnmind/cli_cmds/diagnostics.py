@@ -605,10 +605,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
         try:
             alive = _io.service_alive(ctx.obj) or _io.wait_for_slow_service(ctx.obj)  # a slow one is not "not running"
         except _io.ServiceDidNotStart as exc:
-            _io.refuse(str(exc))
+            _io.refuse(_io.said(exc, ctx.obj))
         from cairnmind.cli_cmds.index_mark import REFUSED, note
         if not alive and (building := note(ctx.obj.data_dir, REFUSED)):
-            _io.refuse(str(building))  # a start builds an index before it listens: not "not running", and nothing to stop yet
+            _io.refuse(_io.said(building, ctx.obj))  # a start builds an index before it listens: not "not running", and nothing to stop yet
         if not alive:
             result = {"stopping": False, "reason": "The service is not running"}
             lines = [first_start.STOP_NOT_RUNNING.format(url=ctx.obj.url)]

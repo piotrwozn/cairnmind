@@ -184,6 +184,8 @@ class _ArcadeGraphMixin:
         )
         if not indexes:
             return False, [], None
+        if (eligible_sources is not None and not eligible_sources) or int(limit) <= 0:
+            return True, [], None
         expected = vector_type_name(project_id, namespace, len(query_vector))
         index_name = f"{expected}[vector]"
         try:

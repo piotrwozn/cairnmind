@@ -290,3 +290,28 @@ async def test_the_workspace_says_the_build_in_polish_while_the_broker_starts_an
         release.set()
         await settle(app, pilot)
         assert shown() == ""
+
+
+def test_cli_stop_and_service_refusal_follow_workspace_polish_during_index_build(
+        settings, children, monkeypatch, capsys):
+    import typer
+
+    from cairnmind.terminal.cockpit_state import CockpitState
+
+    builder = children(*BUILDER)
+    CockpitState(settings).update({"language": "pl"})
+    index_mark.mark_path(settings.data_dir).write_text(f"{builder.pid}\n")
+    monkeypatch.setattr(cli_io, "service_alive", lambda _: False)
+    monkeypatch.setattr(cli_io, "wait_for_slow_service", lambda _: False)
+    stopped = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "stop"])
+    assert stopped.exit_code == 2
+    expected = tr(index_mark.REFUSED, "pl", pid=builder.pid)
+    assert expected in " ".join(stopped.stderr.split())
+
+    monkeypatch.setattr(cli_io, "ensure_service", lambda _: (_ for _ in ()).throw(
+        cli_io.ServiceSilent(index_mark.note(settings.data_dir, index_mark.REFUSED))))
+    capsys.readouterr()
+    with pytest.raises(typer.Exit) as exc:
+        cli_io._ensure_service_or_refuse(settings)
+    assert exc.value.exit_code == 2
+    assert expected in " ".join(capsys.readouterr().err.split())

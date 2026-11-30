@@ -209,8 +209,10 @@ def test_vectors_read_without_a_source_filter_are_the_filtered_ones(contract_sto
     _, filtered, _ = store.backend.search_vectors(project["id"], namespace, vector, [source["id"]], 4)
     assert {row["chunk_id"] for row in unfiltered} <= set(ids) and len(filtered) == 4
     assert [round(row["distance"], 6) for row in unfiltered] == [round(row["distance"], 6) for row in filtered]
-    _, none_eligible, _ = store.backend.search_vectors(project["id"], namespace, vector, [], 4)
-    assert none_eligible == []
+    with statements(store) as empty_seen:
+        present_empty, none_eligible, warning_empty = store.backend.search_vectors(project["id"], namespace, vector, [], 4)
+    assert present_empty is True and none_eligible == [] and warning_empty is None
+    assert len(empty_seen) == 1  # vector_indexes check only: no neighbor search sent when eligible_sources is empty
     # In a search the equal distances come in the order of the chunk ids, whatever order the index gave them in.
     found = retriever.search(project["id"], "unrelated words", 4, vector, namespace)
     assert [hit["id"] for hit in found] == ids[:4]

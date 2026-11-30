@@ -536,7 +536,7 @@ def _ensure_service_or_refuse(settings: Settings) -> None:
     try:
         started = ensure_service(settings)
     except ServiceDidNotStart as exc:
-        refuse(str(exc))
+        refuse(said(exc, settings))
     if started:
         say_service_started(settings)
 
@@ -576,16 +576,22 @@ def _refuse_other_version(settings: Settings) -> None:
 def said(value, settings: Settings | None = None) -> str:
     """A refusal (or its sentence) in the language of the workspace's setting: Polish when set, else the English text.
 
-    Only a sentence kept with its catalog key (storage.said.Said) has a Polish form; any other text is as it is."""
+    Only a sentence kept with its catalog key (storage.said.Said or service_version.Sentence) has a Polish form;
+    any other text is as it is."""
+    from cairnmind.cli_cmds.service_version import Sentence
+
     text = value.args[0] if isinstance(value, BaseException) and value.args else value
-    if not isinstance(text, Said):
+    if not isinstance(text, (Said, Sentence)):
         return str(value)
-    from cairnmind.terminal.terminal_i18n import language_for, tr_said
+    from cairnmind.terminal.terminal_i18n import language_for, tr, tr_said
     try:
         settings = settings or Settings.load(_INVOCATION["data_dir"], create=False)
     except (KeyError, OSError, ValueError):
         return str(value)
-    return tr_said(text, language_for(settings))
+    language = language_for(settings)
+    if isinstance(text, Sentence):
+        return tr(text.template, language, **text.values)
+    return tr_said(text, language)
 
 
 def refuse(message: str, code: int = 2) -> NoReturn:

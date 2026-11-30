@@ -83,10 +83,7 @@ embeddings, by `from_id` and `to_id` on edges, by `chunk_id` on embeddings, `sou
 statement waiting up to `LOOKUP_INDEX_WAIT` (600 s) because the engine drops a build whose client gave up; nothing is
 recorded until all exist, and a start that finds the recorded set sends no lookup-index DDL. A build that fails is printed to stderr and tried again at the next start. A reader and a 0.12.0 client build and drop
 none. A read that would use a missing index is the same read, slower.
-On SQLite the same lookup indexes (`_LOOKUP_INDEXES` of `storage/sqlite_schema.py`, `idx_<table>_<field>`) are made by `CREATE INDEX IF NOT EXISTS`
-in `init_schema`, which every writer runs when it opens the store, so a store of the current schema version gets
-`nodes.kind` at its writer's next open and no schema version step is taken (a version that does not know the index works
-with it unchanged); a store opened for reading builds nothing and reads the same rows, slower.
+On SQLite the earlier lookup indexes are made by `CREATE INDEX IF NOT EXISTS` in `init_schema`. Adding `idx_nodes_kind` on `nodes(kind)` (#408) bumped `SQLITE_SCHEMA_VERSION` from 5 to 6 (`storage/sqlite_schema.py`): when a writer opens a store of version 5 or older, it backs the database up to `state.db.pre-vN.bak` and builds the missing index without rebuilding the full-text tables from v5, while a read-only open of an older store refuses until `cairnmind init` upgrades it (and SQLiteBackend opened directly in `read_only=True` at version 5 builds nothing and reads the same rows, slower).
 
 `list_records`,get_source,resolve_project return plain field dictionaries with metadata
 already decoded, source_ids list. Remember task gates/version history and leases use
