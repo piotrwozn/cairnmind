@@ -379,6 +379,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                     message = response["message"]
                     calls = message.get("tool_calls", [])
                     if not calls:
+                        truncated = response.get("done_reason") == "length"
                         candidate = str(message.get("content", ""))
                         validated, repairable = await asyncio.to_thread(
                             self._validate_final, candidate, project_id, evidence, started, worktree, answer_schema,
@@ -388,7 +389,10 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             return await self._support_gate(project_id, question, validated, evidence, started, diagnostics,
                                                             plain=answer_schema is None)
                         repair_fallback = validated
-                        diagnostics["validation_codes"] = [validated["diagnostics"]["code"]]
+                        codes = [validated["diagnostics"]["code"]]
+                        if truncated:
+                            codes.append("output_truncated")
+                        diagnostics["validation_codes"] = codes
                         if _step + 1 >= self.settings.max_steps:
                             diagnostics["repair_outcome"] = "budget_exhausted"
                             return self._repair_fallback(validated, started,
@@ -398,7 +402,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             diagnostics["repair_outcome"] = "missing_evidence"
                             return validated
                         compact = self._compact_repair(question, context, candidate, validated.get("unknowns", []),
-                                                       catalog, answer_schema, context_chars)
+                                                       catalog, answer_schema, context_chars, truncated=truncated)
                         if compact is None:
                             diagnostics["repair_outcome"] = "budget_exhausted"
                             return self._repair_fallback(validated, started,
@@ -406,9 +410,15 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                         repair_messages, schema = compact
                         # Structured generation is tool-free; discovery keeps its native tool protocol.
                         diagnostics["repair_attempted"] = True
-                        repaired = await self.ollama.chat(repair_messages, tools=None, format=schema)
+                        repaired = await self.ollama.chat(
+                            repair_messages, tools=None, format=schema,
+                            options={"num_predict": max(self.settings.answer_tokens,
+                                                          min(2 * self.settings.answer_tokens, 2400))},
+                        )
                         diagnostics["model_calls"] = [*diagnostics["model_calls"][-1:],
                                                       _model_diagnostics(repaired, "repair")]
+                        if repaired.get("done_reason") == "length" and "output_truncated" not in diagnostics["validation_codes"]:
+                            diagnostics["validation_codes"] = [*diagnostics["validation_codes"], "output_truncated"]
                         repaired_message = repaired["message"]
                         if repaired_message.get("tool_calls"):
                             diagnostics["repair_outcome"] = "failed"

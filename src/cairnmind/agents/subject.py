@@ -120,8 +120,11 @@ _VOWELS = "aeiouyąęó"
 _LETTER = r"[^\W\d_]"
 _HUMP = "\x1f"  # stands where an identifier changes case: consulPort is read as consul, HUMP, port
 LOUD_LETTERS = 5  # a word in capitals this long can be a name; a shorter one is an abbreviation (SMTP, HTTP)
-_AFTER = re.compile(r"(?:['’][sS])?[ \t]+(\w+)")  # the word after a name: KAFKA port, KAFKA's port
-_BEFORE = re.compile(r"(?:\w+[ \t]+){1,3}$")  # up to three words before a name, a space between each, no punctuation
+_QUOTES = r"['\"`‘’“”]"
+_AFTER = re.compile(rf"(?:['’][sS])?{_QUOTES}?[ \t]+{_QUOTES}?(\w+)")  # KAFKA port, KAFKA's port, 'KAFKA' port
+_BEFORE = re.compile(rf"(?:\w+{_QUOTES}?[ \t]+{_QUOTES}?){{1,3}}$")  # up to three words before a name, optional quotes
+_HEADLINE_GAP = re.compile(rf"{_QUOTES}?[ \t]+{_QUOTES}?")
+_PREP_BRIDGE = frozenset(["of", "for", "dla"])
 MAX_TERMS = 8
 MAX_TERM_CHARS = 64
 MAX_SPLIT_CHARS = 24  # a longer word is not looked for in two parts: one pattern per place to split
@@ -148,18 +151,27 @@ def _generic(folded: str) -> bool:
     return folded in GENERIC or (folded.endswith("s") and folded[:-1] in GENERIC)
 
 
+def _before_generic_bridge(question: str, match: re.Match) -> tuple[bool, bool]:
+    """Return ``(beside_generic, via_preposition)`` across up to three preceding stop words."""
+    before = _BEFORE.search(question[max(0, match.start() - 60):match.start()])
+    words = re.findall(r"\w+", before.group().casefold()) if before else []
+    via_prep = False
+    for word in reversed(words):
+        if _generic(word):
+            return True, via_prep
+        if word in _PREP_BRIDGE:
+            via_prep = True
+        elif word not in STOP:
+            return False, False
+    return False, False
+
+
 def _beside_generic(question: str, match: re.Match) -> bool:
     """True when a generic word is next to the word ``match`` in ``question``: see the module docstring."""
     after = _AFTER.match(question, match.end())
     if after and _generic(after.group(1).casefold()):
         return True
-    before = _BEFORE.search(question[max(0, match.start() - 60):match.start()])
-    for word in reversed(before.group().casefold().split() if before else []):
-        if _generic(word):
-            return True
-        if word not in STOP and word != "dla":  # only stop words may stand between a generic word and the name
-            return False
-    return False
+    return _before_generic_bridge(question, match)[0]
 
 
 def _starts_sentence(question: str, position: int) -> bool:
@@ -204,6 +216,7 @@ def _read(question: str, own_names: Iterable[str]) -> tuple[dict[str, str], set[
     inner = [match.group() for match in words
              if _letters(match.group()) >= 2 and not _starts_sentence(question, match.start())]
     headline = len(inner) >= 4 and sum(word[0].isupper() for word in inner) * 2 > len(inner)
+    all_caps = headline and all(word.isupper() for word in inner)
     lower = {match.group() for match in words if match.group().islower()}
     found: dict[str, str] = {}
     loud_only: set[str] = set()
@@ -223,11 +236,13 @@ def _read(question: str, own_names: Iterable[str]) -> tuple[dict[str, str], set[
             # and the question does not also write it as an ordinary word.
             named = _letters(word) >= 3 and folded not in OPENERS and folded not in lower
             # In headline case every word is capitalised: only one that qualifies a generic word
-            # ("Zookeeper Port", "Redis Version") is read; "Listen" and "Heap" are ordinary words.
+            # ("Zookeeper Port", "Redis Version") is read; in ALL-CAPS, <generic> of/for/dla <WORD> too.
             if named and headline:
                 after = words[index + 1] if index + 1 < len(words) else None
-                named = bool(after and question[match.end():after.start()].isspace()
+                named = bool(after and _HEADLINE_GAP.fullmatch(question[match.end():after.start()])
                              and _generic(after.group().casefold()))
+                if not named and all_caps and loud:
+                    named = _before_generic_bridge(question, match)[1]
         if _identifier(word) or named or (match.start() in alone and _letters(word) >= 3):
             found.setdefault(_key(word), word)
             # Capitals alone made it a name (an identifier or a name in backticks is one by its shape).
@@ -373,6 +388,31 @@ def unnamed_answer_names(store, project_id: str, question: str, answer: str, sou
     spreads = [_spread(text) for cite in support_citations(sources) for text in (cite["quote"], cite["path"]) if text]
     inflected = inflecting(answer)
     return _not_own(store, project_id, _absent(terms, spreads, set(), inflected), spreads, inflected)
+
+
+def unnamed_loud_answer_names(store, project_id: str, question: str, answer: str, sources: list[dict]) -> list[str]:
+    """Non-generic uppercase words (>= LOUD_LETTERS) repeated from ``question`` in ``answer``
+    that neither a verified quote/path nor indexed project chunks contain (#620)."""
+    asked = _VALUE.sub(lambda match: " " * len(match.group()), str(question)[:MAX_QUESTION_CHARS])
+    candidates: dict[str, str] = {}
+    for match in _WORD.finditer(asked):
+        word = match.group().strip("_")
+        folded = word.casefold()
+        if (not word.isupper() or not word.isalpha() or len(word) < LOUD_LETTERS
+                or word.endswith("LY") or folded in STOP or folded in OPENERS
+                or folded in LOUD_NOT_NAMES or _generic(folded)):
+            continue
+        if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", answer):
+            candidates.setdefault(_key(word), word)
+    if not candidates:
+        return []
+    kept = {_key(word) for word in held_words(store, project_id, list(candidates.values()))}
+    remaining = [word for key, word in candidates.items() if key not in kept]
+    if not remaining:
+        return []
+    spreads = [_spread(text) for cite in support_citations(sources) for text in (cite["quote"], cite["path"]) if text]
+    inflected = inflecting(question)
+    return _not_own(store, project_id, _absent(remaining, spreads, set(), inflected), spreads, inflected)
 
 
 _DOTTED = re.compile(r"(?<=[^\W\d])\.(?=[^\W\d])")  # a dot between letters: Settings.chat_model
