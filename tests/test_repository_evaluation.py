@@ -309,6 +309,17 @@ def test_a_question_about_an_absent_thing_is_right_only_when_it_is_refused(tmp_p
         assert case_result(cases[0], judged, tmp_path, 1, 1.0)["right"] is True
 
 
+def test_case_result_forwards_excerpts_shed_when_present_and_omits_when_absent(tmp_path):
+    case = {"id": "shed-1", "question": "Which timeout?", "file": "a.py", "accepted": ["60"]}
+    shed = {"results": 1, "hits": 3, "chars": 4500}
+    with_shed = case_result(case, {"status": "complete", "answer": "60", "sources": [],
+                                   "diagnostics": {"code": "ok", "excerpts_shed": shed}}, tmp_path, 2, 1.0)
+    without_shed = case_result(case, {"status": "complete", "answer": "60", "sources": [],
+                                      "diagnostics": {"code": "ok"}}, tmp_path, 2, 1.0)
+    assert with_shed["excerpts_shed"] == shed
+    assert "excerpts_shed" not in without_shed
+
+
 def test_the_repository_s_questions_with_words_in_capitals_load_and_are_never_indexed():
     path = REPOSITORY / "docs" / "evaluation" / "capitals-questions.json"
     cases = load_questions(path, REPOSITORY)

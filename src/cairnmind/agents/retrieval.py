@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from cairnmind.agents.context_selection import context_place, select_entries
+from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmation_text
 from cairnmind.memory.confirmation import confirmed_by as _confirmed_by
@@ -794,6 +795,24 @@ class Retriever:
             ),
         }
 
+    async def _embed_chunk_text(self, text: str, depth: int = 0) -> list[float]:
+        """Embed one chunk, splitting and L2-normalising halves on context_length errors (#621)."""
+        try:
+            return validate_vector((await self.ollama.embed([text]))[0])
+        except OllamaUnavailable as exc:
+            if exc.error_code != "context_length" or depth >= 4 or len(text) <= 256:
+                raise
+        mid = len(text) // 2
+        left = await self._embed_chunk_text(text[:mid], depth + 1)
+        right = await self._embed_chunk_text(text[mid:], depth + 1)
+        if len(left) != len(right):
+            raise ValueError("Embedding dimension mismatch")
+        averaged = [(a + b) / 2.0 for a, b in zip(left, right, strict=True)]
+        norm = math.sqrt(sum(v * v for v in averaged))
+        if norm <= 0.0:
+            raise ValueError("Invalid averaged embedding vector")
+        return validate_vector([v / norm for v in averaged])
+
     async def embed_pending(self, job: dict) -> None:
         payload = json_value(job.get("payload"), {})
         if not db_find(self.store, "projects", {"id": job["project_id"]}, columns=("id",), limit=1):
@@ -825,7 +844,7 @@ class Retriever:
         )
         if not canonical and held_back_class(self.settings, "embedding", source):
             return  # left unembedded for a remote server (#181); text search still finds it
-        vector = validate_vector(canonical[0]["vector"] if canonical else (await self.ollama.embed([chunk["text"]]))[0])
+        vector = validate_vector(canonical[0]["vector"]) if canonical else await self._embed_chunk_text(chunk["text"])
         index = await asyncio.to_thread(self._ensure_vector_index, job["project_id"], namespace, len(vector))
         if index is None:
             return
