@@ -247,6 +247,23 @@ def _indexed_spans(lines: list[str], uri: str) -> list[tuple[int, int]]:
     return [(first, end) for first, end in spans if end > first]
 
 
+CHUNK_CHARS = 6000
+DENSE_CHUNK_CHARS = 2000
+
+
+def _chunk_limit(start: int, end: int, content: str) -> int:
+    """Use smaller slices for single-line or dense hex/whitespace-poor text (#621)."""
+    if len(content) <= DENSE_CHUNK_CHARS:
+        return CHUNK_CHARS
+    if end - start == 1:
+        return DENSE_CHUNK_CHARS
+    spaces = sum(1 for ch in content if ch.isspace())
+    hex_chars = sum(1 for ch in content if ch in "0123456789abcdefABCDEF")
+    if spaces * 20 < len(content) or hex_chars * 2 > len(content):
+        return DENSE_CHUNK_CHARS
+    return CHUNK_CHARS
+
+
 def _chunks(text: str, uri: str = ""):
     """The windows of a text as (content, first line, last line), numbered as the file is. ``uri`` names the file: the
     managed block of AGENTS.md and CLAUDE.md is left out of it; the source text itself stays whole."""
@@ -258,17 +275,18 @@ def _chunks(text: str, uri: str = ""):
             size = 0
             while end < stop and end - start < 80:
                 length = len(lines[end]) + 1
-                if end > start and size + length > 6000:
+                if end > start and size + length > CHUNK_CHARS:
                     break
                 size += length
                 end += 1
             if end == start:
                 end += 1
             content = "\n".join(lines[start:end])
-            # A minified line still remains fully archived and searchable in pieces.
-            if len(content) > 6000:
-                for offset in range(0, len(content), 6000):
-                    yield content[offset:offset + 6000], start + 1, end
+            limit = _chunk_limit(start, end, content)
+            # A minified or hex-heavy slice still remains archived and searchable in pieces inside embed bounds.
+            if len(content) > limit:
+                for offset in range(0, len(content), limit):
+                    yield content[offset:offset + limit], start + 1, end
             else:
                 yield content, start + 1, end
             start = max(start + 1, end - 12) if end < stop else end

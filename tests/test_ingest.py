@@ -530,3 +530,22 @@ def test_an_indexed_managed_block_leaves_the_index_on_the_next_index(workspace, 
     assert kept and not any("BEGIN CAIRNMIND" in row["text"] or "resume_context" in row["text"] for row in kept)
     assert any("After the block" in row["text"] for row in kept)
     assert "resume_context" in store.get_source(source["id"])["content"]
+
+
+def test_chunks_slices_single_line_and_hex_dense_text_smaller_while_keeping_normal_code_size():
+    from cairnmind.scip import ingest_walk
+
+    prose = "\n".join(f"Line {i}: normal prose explanation with spaces and words." for i in range(60))
+    prose_chunks = list(ingest_walk._chunks(prose, "/p/notes.md"))
+    assert len(prose_chunks) == 1 and 3000 < len(prose_chunks[0][0]) <= 6000
+
+    minified = '{"hashes":["' + ('abcdef0123456789' * 400) + '"]}'
+    minified_chunks = list(ingest_walk._chunks(minified, "/p/manifest.json"))
+    assert len(minified_chunks) == 4
+    assert all(len(content) <= ingest_walk.DENSE_CHUNK_CHARS for content, _, _ in minified_chunks)
+    assert "".join(content for content, _, _ in minified_chunks) == minified
+
+    dense_multiline = "\n".join("0123456789abcdef" * 8 for _ in range(30))
+    dense_chunks = list(ingest_walk._chunks(dense_multiline, "/p/hashes.txt"))
+    assert len(dense_chunks) >= 2
+    assert all(len(content) <= ingest_walk.DENSE_CHUNK_CHARS for content, _, _ in dense_chunks)

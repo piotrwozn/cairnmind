@@ -771,6 +771,65 @@ async def test_valid_final_still_uses_one_model_call(workspace):
     assert len(model.calls) == 1 and "format" not in model.calls[0]["kwargs"]
 
 
+async def test_truncated_discovery_reply_repairs_with_increased_token_limit_and_recovers(workspace):
+    store, project, settings = workspace
+    source, _ = document(store, project, SUPPORTED_QUOTE, uri="notes://retry")
+    expected = final(source["id"], SUPPORTED_QUOTE, "Five attempts.")["content"]
+
+    class TruncatedDiscoveryOllama(FakeOllama):
+        async def chat(self, messages, tools=None, **kwargs):
+            if messages and messages[0].get("content") not in (NAMES_SYSTEM, SUPPORT_SYSTEM):
+                index = len(self.calls)
+                self.calls.append({"messages": list(messages), "tools": tools, "kwargs": kwargs})
+                if index == 0:
+                    return {"message": {"role": "assistant", "content": '{"answer": "Long draft'}, "done_reason": "length"}
+                return {"message": {"role": "assistant", "content": expected}, "done_reason": "stop"}
+            return await super().chat(messages, tools, **kwargs)
+
+    model = TruncatedDiscoveryOllama()
+    result = await KnowledgeAgent(store, settings, model).ask(project["id"], "What is the retry budget?")
+    assert result["status"] == "complete" and result["answer"] == "Five attempts."
+    assert result["diagnostics"]["repair_attempted"] is True
+    assert result["diagnostics"]["repair_outcome"] == "succeeded"
+    assert result["diagnostics"]["validation_codes"] == ["invalid_json", "output_truncated"]
+    assert model.calls[1]["kwargs"]["options"]["num_predict"] == min(2 * settings.answer_tokens, 2400)
+    assert "cut off at the output token limit" in model.calls[1]["messages"][1]["content"]
+
+
+async def test_truncated_repair_reply_still_ends_as_invalid_json(workspace):
+    store, project, settings = workspace
+    document(store, project, SUPPORTED_QUOTE, uri="notes://retry")
+
+    class AlwaysTruncatedOllama(FakeOllama):
+        async def chat(self, messages, tools=None, **kwargs):
+            if messages and messages[0].get("content") not in (NAMES_SYSTEM, SUPPORT_SYSTEM):
+                self.calls.append({"messages": list(messages), "tools": tools, "kwargs": kwargs})
+                return {"message": {"role": "assistant", "content": '{"answer": "Still cut'}, "done_reason": "length"}
+            return await super().chat(messages, tools, **kwargs)
+
+    model = AlwaysTruncatedOllama()
+    result = await KnowledgeAgent(store, settings, model).ask(project["id"], "What is the retry budget?")
+    assert result["status"] == "partial"
+    assert result["diagnostics"]["code"] == "invalid_json"
+    assert result["diagnostics"]["repair_outcome"] == "failed"
+    assert result["diagnostics"]["validation_codes"] == ["invalid_json", "output_truncated"]
+
+    class RepairOnlyTruncatedOllama(FakeOllama):
+        async def chat(self, messages, tools=None, **kwargs):
+            if messages and messages[0].get("content") not in (NAMES_SYSTEM, SUPPORT_SYSTEM):
+                index = len(self.calls)
+                self.calls.append({"messages": list(messages), "tools": tools, "kwargs": kwargs})
+                if index == 0:
+                    return {"message": {"role": "assistant", "content": "plain non-json draft"}, "done_reason": "stop"}
+                return {"message": {"role": "assistant", "content": '{"answer": "Cut'}, "done_reason": "length"}
+            return await super().chat(messages, tools, **kwargs)
+
+    second_result = await KnowledgeAgent(store, settings, RepairOnlyTruncatedOllama()).ask(
+        project["id"], "What is the retry budget?")
+    assert second_result["status"] == "partial" and second_result["diagnostics"]["code"] == "invalid_json"
+    assert second_result["diagnostics"]["validation_codes"] == ["invalid_json", "output_truncated"]
+
+
 def answer_contract(properties):
     return {"type": "object", "properties": properties,
             "required": list(properties), "additionalProperties": False}
@@ -1358,6 +1417,64 @@ async def test_embedding_cancels_when_project_is_forgotten_during_inference(work
     assert payload["projects"] == [] and payload["vector_indexes"] == []
     backup = store.backup(tmp_path / "cancelled.devbrain.json.gz")
     assert Store._validated_backup(backup)["projects"] == []
+
+
+async def test_embed_pending_splits_and_averages_only_on_context_length(workspace):
+    import math
+    store, project, settings = workspace
+    long_text = "a" * 800 + "b" * 800
+    _, chunk = document(store, project, long_text, "file://dense-hex")
+    seen = []
+
+    class ContextLimitOllama(FakeOllama):
+        async def embed(self, texts):
+            seen.extend(texts)
+            if len(texts[0]) > 900:
+                raise OllamaUnavailable("context length exceeded", status_code=400, error_code="context_length")
+            return [[1.0, 0.0, 0.0] if texts[0].startswith("a") else [0.0, 1.0, 0.0]]
+
+    await Retriever(store, settings, ContextLimitOllama()).embed_pending(
+        {"project_id": project["id"], "payload": {"chunk_id": chunk}},
+    )
+    assert len(seen) == 3 and seen[0] == long_text and len(seen[1]) == 800 and len(seen[2]) == 800
+    stored = store.find("embeddings", {"chunk_id": chunk, "project_id": project["id"]})[0]["vector"]
+    expected = math.sqrt(0.5)
+    assert stored == pytest.approx([expected, expected, 0.0])
+
+    _, failing_chunk = document(store, project, long_text, "file://other-err")
+
+    class MissingModelOllama(FakeOllama):
+        async def embed(self, texts):
+            raise OllamaUnavailable("model missing", status_code=404, error_code="model_not_found")
+
+    with pytest.raises(OllamaUnavailable):
+        await Retriever(store, settings, MissingModelOllama()).embed_pending(
+            {"project_id": project["id"], "payload": {"chunk_id": failing_chunk}},
+        )
+
+    _, short_chunk = document(store, project, "c" * 200, "file://short-err")
+
+    class AlwaysContextLimitOllama(FakeOllama):
+        async def embed(self, texts):
+            raise OllamaUnavailable("too long", status_code=400, error_code="context_length")
+
+    with pytest.raises(OllamaUnavailable):
+        await Retriever(store, settings, AlwaysContextLimitOllama()).embed_pending(
+            {"project_id": project["id"], "payload": {"chunk_id": short_chunk}},
+        )
+
+    _, cancel_vec_chunk = document(store, project, "d" * 800 + "e" * 800, "file://cancel-vec")
+
+    class CancellingAverageOllama(FakeOllama):
+        async def embed(self, texts):
+            if len(texts[0]) > 900:
+                raise OllamaUnavailable("too long", status_code=400, error_code="context_length")
+            return [[1.0, 0.0, 0.0] if texts[0].startswith("d") else [-1.0, 0.0, 0.0]]
+
+    with pytest.raises(ValueError, match="Invalid averaged embedding vector"):
+        await Retriever(store, settings, CancellingAverageOllama()).embed_pending(
+            {"project_id": project["id"], "payload": {"chunk_id": cancel_vec_chunk}},
+        )
 
 
 def test_registry_publication_cancels_when_project_is_forgotten_during_ddl(workspace, tmp_path, monkeypatch):

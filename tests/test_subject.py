@@ -884,3 +884,28 @@ def test_a_word_in_capitals_next_to_a_generic_word_in_an_answer_is_a_name_the_an
     assert missing_answer_names(question, "The INTERNAL port is 8765.", ["port: int = 8765"]) == ["INTERNAL"]
     assert missing_answer_names(question, "The INTERNAL port is 8765.", ["the INTERNAL port: 8765"]) == []
     assert missing_answer_names(question, "The SMTP port is 8765. WARNING: it can change.", ["port: 8765"]) == []
+
+
+def test_quoted_and_all_caps_prepositional_loud_names_are_read():
+    assert subject_terms("What is the 'TIMESCALEDB' server port?") == ["TIMESCALEDB"]
+    assert subject_terms("Does the server 'TIMESCALEDB' listen here?") == ["TIMESCALEDB"]
+    assert subject_terms("WHAT IS THE DEFAULT PORT OF OPENSEARCH?") == ["OPENSEARCH"]
+    assert capitals_terms("WHAT IS THE DEFAULT PORT OF OPENSEARCH?") == ["OPENSEARCH"]
+    assert subject_terms("WHAT IS THE DEFAULT PORT OF OPENSEARCH?", held=["opensearch"]) == []
+    assert subject_terms("ON WHICH PORT DOES THE LOCAL SERVICE LISTEN BY DEFAULT?") == ["LOCAL"]
+
+
+async def test_unnamed_loud_answer_names_rejects_repeated_absent_product_even_when_denied(workspace):  # noqa: F811
+    store, project, settings = workspace
+    uri = str(Path(project["root"]) / "src/example/config.py")
+    source, _ = document(store, project, CONFIG, uri=uri, metadata={"relative_path": "src/example/config.py"})
+    answer = "The project does not talk to COUCHBASE; Settings only exposes port 8765."
+    model = FakeOllama([final(source["id"], "port: int = 8765", answer)])
+    result = await KnowledgeAgent(store, settings, model).ask(
+        project["id"], "Does Settings talk to COUCHBASE?")
+    assert result["status"] == "partial"
+    assert result["diagnostics"]["code"] == "answer_unsupported"
+    assert result["diagnostics"]["support_check"] == "names_missing"
+    assert result["unknowns"][-1] == NAMES_GAP + "COUCHBASE"
+    assert model.names_calls == []
+    assert "does not use" in NAMES_SYSTEM and "not used" in NAMES_SYSTEM
