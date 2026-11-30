@@ -403,6 +403,7 @@ The SQLite schema went to version 5 in this release (it is version 6, see below)
 - The SQLite schema is now version 6: it adds an index on the kind of a node, which the definitions of an answer read (#408). The writer builds it when it next opens a store of version 5 or older, after the same `state.db.pre-vN.bak` copy; from version 5 only that index is built (0.14 s for 100,000 nodes, the copy included) and the full-text tables are not rebuilt. A command that only reads refuses the older store and says to run `cairnmind init`, as for version 5 (#428).
 - The marks that say an index build or a change of setup is running are written with the platform layer's no-follow open and atomic replace (#428).
 - A command that meets a service still building a lookup index says that the index is being built, that the command was not run and that it should be run again, in the language of the workspace, and starts no second service; `cairnmind stop` and the MCP bridge name the build too instead of saying the service was not running (#428).
+- On Windows, mark files (`upgrade-in-progress`, `index-build-in-progress`, `setup-in-progress`) are now read through handles that share delete (`FILE_SHARE_DELETE`), and removing a mark verifies its bytes on the open handle, uses POSIX delete semantics with bounded sharing-violation retries (`End-Upgrade` in `scripts/install-windows.ps1` retries transient sharing violations too), so a concurrent reader never leaves a mark behind after an index build or upgrade (#623).
 
 ### Development and CI
 

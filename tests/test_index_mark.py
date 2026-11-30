@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import string
@@ -315,3 +316,31 @@ def test_cli_stop_and_service_refusal_follow_workspace_polish_during_index_build
         cli_io._ensure_service_or_refuse(settings)
     assert exc.value.exit_code == 2
     assert expected in " ".join(capsys.readouterr().err.split())
+
+
+def test_shared_mark_reads_and_conditional_unlink_cover_missing_matching_replaced_and_invalid_targets(
+        tmp_path):
+    from conftest import make_symlink_or_skip
+
+    from cairnmind.pal import private_files
+
+    target = tmp_path / "mark"
+    assert private_files.unlink_if_bytes(target, b"123\n") is False
+    target.write_bytes(b"123\n567\n")
+    assert private_files.read_bytes_shared(target) == b"123\n567\n"
+    assert private_files.read_bytes_shared(target, 4) == b"123\n"
+    assert private_files.unlink_if_bytes(target, b"999\n") is False
+    assert target.exists()
+    assert private_files.unlink_if_bytes(target, b"123\n") is False  # matching prefix only: longer file stays
+    assert target.exists()
+    assert private_files.unlink_if_bytes(target, b"123\n567\n") is True
+    assert not target.exists()
+    directory = tmp_path / "dir-mark"
+    directory.mkdir()
+    with pytest.raises(IsADirectoryError):
+        private_files.unlink_if_bytes(directory, b"")
+    link = tmp_path / "link-mark"
+    make_symlink_or_skip(link, directory, target_is_directory=True)
+    with pytest.raises(OSError) as link_err:
+        private_files.unlink_if_bytes(link, b"")
+    assert link_err.value.errno == errno.ELOOP

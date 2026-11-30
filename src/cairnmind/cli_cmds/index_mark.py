@@ -13,6 +13,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from cairnmind.cli_cmds import upgrade_mark
+from cairnmind.pal.private_files import read_bytes_shared, unlink_if_bytes
 
 MARK = "index-build-in-progress"
 
@@ -57,15 +58,15 @@ def note(data_dir, template: str = NOTE_RUNNING) -> str | None:
     """The sentence while a living process builds an index; a stale mark is removed and says nothing, and one that
     cannot be read is ignored (the command then waits as it always did). A Sentence, so the workspace says it in its
     language."""
+    path = mark_path(data_dir)
     try:
-        read = mark_path(data_dir).read_bytes()
+        read = read_bytes_shared(path, 64)
     except OSError:
         read = None
     kind, pid = state(data_dir)
-    if kind == "stale":
+    if kind == "stale" and read is not None:
         with suppress(OSError):  # only the mark that was judged: a builder that wrote a new one meanwhile keeps it
-            if read is not None and mark_path(data_dir).read_bytes() == read:
-                mark_path(data_dir).unlink()
+            unlink_if_bytes(path, read)
     if kind != "running":
         return None
     from cairnmind.cli_cmds.service_version import Sentence

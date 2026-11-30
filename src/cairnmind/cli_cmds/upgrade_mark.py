@@ -13,11 +13,11 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from cairnmind.pal import process_identity
-from cairnmind.pal.private_files import atomic_replace, open_no_follow
+from cairnmind.pal.private_files import read_bytes_shared, unlink_if_bytes, write_durable_private
 
 INSTALLER = "install-wsl.sh"
 INSTALLERS = frozenset({"install-wsl.sh", "install-windows.ps1"})
@@ -94,8 +94,7 @@ def mark_state(path: Path, holds: Callable[[list[str]], bool], may_hold: Callabl
     the identity of its holder's start is not held by a living process with that id and another start (the id was
     reused); one without it (an older version's, the installer's) keeps the rule above."""
     try:
-        with open(path, "rb") as handle:
-            raw = handle.read(64)
+        raw = read_bytes_shared(path, 64)
     except FileNotFoundError:
         return "none", None
     except OSError:
@@ -129,22 +128,12 @@ def own_mark(path: Path):
     sees half of it; removed at the end only when it is still this process's own."""
     birth = process_identity.start(os.getpid())
     own = f"{os.getpid()}\n{birth}\n".encode() if birth else f"{os.getpid()}\n".encode()
-    private = path.parent / f".{path.name}.{os.getpid()}"
-    file = open_no_follow(private, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(file, own)
-        os.fsync(file)
-    finally:
-        os.close(file)
-    atomic_replace(private, path)
+    write_durable_private(path, own, prefix=f".{path.name}.")
     try:
         yield
     finally:
-        try:
-            if path.read_bytes() == own:
-                path.unlink()
-        except OSError:
-            pass
+        with suppress(OSError):
+            unlink_if_bytes(path, own)
 
 
 def state() -> tuple[str, int | None]:
