@@ -4,6 +4,11 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 3)
+
+- Hardened multi-line secret masking in UI `file-context`, enforced `read_only` mode on mock simulation routes, and applied session `held_classes` filtering on `/checks` and `check_status` (#649, #650, #651).
+- Rebound `Retriever.backend`, `embedding_key`, and cleared cached vector indexes on `/internal/reload-store`, stamped the local installation ID onto `journal_state.writer` during reader migrations, raised localized `MigrationRefused` errors when a migration target belongs to another installation, and replaced the Windows `threading.Timer` race in `test_a_name_that_is_missing_for_a_moment_is_waited_for` with deterministic `own_time` waits (#652, #653, #654, #655).
+
 ### Release-gate hardening (Round 2)
 
 - Hardened secret masking and Web UI snapshot export against Unicode format-character obfuscation, connection-string passwords, and plans with newly added unconfirmed steps; enforced dropped-session checks in `read_scope`, stripped held-task scope warnings in `next_task`, rebound inspector and Web UI routers on `/internal/reload-store`, and filtered held workflow/task state across retrieval and `check_status` (#636, #637, #638, #639, #640, #641).

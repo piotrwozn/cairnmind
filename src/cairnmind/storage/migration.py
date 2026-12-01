@@ -52,8 +52,10 @@ from cairnmind.storage.restore_claims import BackupClaims
 from cairnmind.storage.restore_staged import MARK
 from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, utc_now
+from cairnmind.storage.sqlite_schema import SchemaTooNew
 from cairnmind.storage.sqlite_telemetry import DEFAULT_THRESHOLDS, evaluate_sqlite_health
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
+from cairnmind.storage.store_readonly import StoreNotReady
 
 MIGRATION_LOCK_FILE = "migration.lock"
 log = logging.getLogger(__name__)
@@ -272,6 +274,24 @@ def _sync_writer_meta(source_store: Any, target_store: Any, target_backend: str,
     if not writer_row:
         return
     target_store.backend.upsert_meta_row(writer_row)
+
+
+def _migration_row_transform(
+    claims: BackupClaims | None,
+    reader_writer_id: str | None,
+) -> Callable[[str, dict[str, Any]], dict[str, Any]] | None:
+    """Return per-row transform for reader migrations (claims downgrade + local writer head stamp)."""
+    if claims is None and reader_writer_id is None:
+        return None
+
+    def _transform(collection: str, row: dict[str, Any]) -> dict[str, Any]:
+        if collection == "journal_state" and reader_writer_id is not None:
+            return {**row, "writer": reader_writer_id}
+        if claims is not None:
+            return claims.turn(collection, row)
+        return row
+
+    return _transform
 
 
 # The rows of devbrain_meta the target makes for itself or that name the source's own state.
@@ -570,17 +590,22 @@ def migrate(
             # Resolve target settings & check connectivity / non-empty target
             effective_ns = target_namespace or settings.arcade_database
             target_db_path_str = ""
-            if target_backend == "arcade":
-                target_probe_settings = replace(settings, storage_backend="arcade", arcade_database=effective_ns)
-                _check_arcade_server(target_probe_settings)
-                target_store, target_settings = _open_store_for_backend(
-                    settings, backend="arcade", database=effective_ns
-                )
-            else:
-                target_db_path_str = str(sqlite_db_path(settings))
-                target_store, target_settings = _open_store_for_backend(
-                    settings, backend="sqlite", db_path=target_db_path_str
-                )
+            try:
+                if target_backend == "arcade":
+                    target_probe_settings = replace(settings, storage_backend="arcade", arcade_database=effective_ns)
+                    _check_arcade_server(target_probe_settings)
+                    target_store, target_settings = _open_store_for_backend(
+                        settings, backend="arcade", database=effective_ns
+                    )
+                else:
+                    target_db_path_str = str(sqlite_db_path(settings))
+                    target_store, target_settings = _open_store_for_backend(
+                        settings, backend="sqlite", db_path=target_db_path_str
+                    )
+            except (StoreNotReady, SchemaTooNew):
+                raise MigrationRefused(Said(messages.TARGET_NOT_WRITER), code="target_not_writer") from None
+            if getattr(target_store, "not_writer", None) or getattr(target_store, "_writer_lost", None):
+                raise MigrationRefused(Said(messages.TARGET_NOT_WRITER), code="target_not_writer")
 
             if not resume:
                 target_counts = target_store.backend.collection_counts(target_store.client)
@@ -637,6 +662,8 @@ def migrate(
             }
             _atomic_write_json(migration_state_path(data_dir), state)
 
+            step_transform = _migration_row_transform(claims, me.id if source_role == "reader" else None)
+
             # --- Step 3: Idempotent batched streaming transfer ---
             for collection in MIGRATION_COLLECTIONS:
                 if collection in completed_collections:
@@ -649,8 +676,8 @@ def migrate(
                     source_store.client, collection, batch_size=batch_size
                 ):
                     transformed = (
-                        [claims.turn(collection, row) for row in batch]
-                        if claims is not None
+                        [step_transform(collection, row) for row in batch]
+                        if step_transform is not None
                         else batch
                     )
                     _write_batch_to_target(target_store, target_backend, collection, transformed)
@@ -677,7 +704,7 @@ def migrate(
                 if source_role == "reader"
                 else None
             )
-            transform_fn = verify_claims.turn if verify_claims is not None else None
+            transform_fn = _migration_row_transform(verify_claims, me.id if source_role == "reader" else None)
             src_counts, src_digests, src_sha = compute_store_parity(
                 source_store, batch_size=batch_size, transform=transform_fn
             )

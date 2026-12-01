@@ -1239,6 +1239,7 @@ class MockCockpitMixin:
             }
 
     def simulate_conflict(self, req: SimulateConflictRequest) -> dict[str, Any]:
+        self._require_writable()
         now = utc_now()
         with self._lock:
             target = next((p for p in self.plans if p["id"] == req.plan_id), None)
@@ -1280,6 +1281,7 @@ class MockCockpitMixin:
         return {"ok": True, "plan_id": req.plan_id, "current_version": ver, "state_rev": rev}
 
     def simulate_file_edit(self, req: SimulateFileEditRequest) -> dict[str, Any]:
+        self._require_writable()
         now = utc_now()
         path = req.file_path.replace("\\", "/").strip()
         with self._lock:

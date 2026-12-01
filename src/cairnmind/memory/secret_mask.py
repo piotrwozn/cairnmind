@@ -153,6 +153,50 @@ class Masker:
         pieces.append(text[position:])
         return "".join(pieces), sorted({kind for _, _, kind in spans})
 
+    def mask_lines(self, lines: list[str], *, start: int = 0, end: int | None = None) -> list[str]:
+        """Mask ``lines[start:end]`` while matching multi-line patterns across the full line sequence."""
+        if not lines:
+            return []
+        stop = len(lines) if end is None else min(len(lines), end)
+        begin = max(0, start)
+        if begin >= stop:
+            return []
+        full = "\n".join(lines)
+        multi_spans = sorted(self.spans(full, fragments=False))
+        starts: list[int] = []
+        offset = 0
+        for line in lines:
+            starts.append(offset)
+            offset += len(line) + 1
+        masked: list[str] = []
+        for idx in range(begin, stop):
+            line = lines[idx]
+            if not line:
+                masked.append(line)
+                continue
+            lstart = starts[idx]
+            lend = lstart + len(line)
+            spans = [
+                (max(0, s - lstart), min(len(line), e - lstart))
+                for s, e, _ in multi_spans
+                if e > lstart and s < lend
+            ]
+            spans.extend((s, e) for s, e, _ in self.spans(line, fragments=True))
+            if not spans:
+                masked.append(line)
+                continue
+            spans.sort()
+            pieces, position = [], 0
+            for s, e in spans:
+                if s >= position:
+                    pieces += [line[position:s], MASK]
+                elif e <= position:
+                    continue
+                position = max(position, e)
+            pieces.append(line[position:])
+            masked.append("".join(pieces))
+        return masked
+
 
 def masked_metadata(metadata: dict, kinds) -> dict:
     """``metadata`` marked as holding a masked view; the same dict object when nothing was replaced."""

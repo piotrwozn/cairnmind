@@ -38,6 +38,9 @@ BREACH_FILES = "files {count} > {limit}"
 BREACH_EDGES = "edges {count} > {limit}"
 TARGET_NOT_EMPTY = (
     "Target database is not empty ({names}). Use --target-namespace NAME or --overwrite to replace it.")
+TARGET_NOT_WRITER = (
+    "Target database belongs to another installation; choose another --target-namespace or run "
+    "`cairnmind store takeover --yes` on the target first.")
 PARITY_FAILED = "Parity verification failed before cutover; config.json was not modified: {details}"
 PARITY_META_DIFFERS = "{collection}: the rows kept beside the collections differ"
 # What `cairnmind migrate` prints.
@@ -87,6 +90,9 @@ MESSAGES = {
     TARGET_NOT_EMPTY: (
         "Docelowa baza danych nie jest pusta ({names}). Użyj --target-namespace NAZWA albo --overwrite, aby ją "
         "zastąpić."),
+    TARGET_NOT_WRITER: (
+        "Docelowa baza danych należy do innej instalacji; wybierz inne --target-namespace albo najpierw uruchom "
+        "`cairnmind store takeover --yes` na docelowym magazynie."),
     PARITY_FAILED: "Weryfikacja zgodności nie powiodła się przed przełączeniem; config.json nie został zmieniony: {details}",
     PARITY_META_DIFFERS: "{collection}: wiersze trzymane obok kolekcji różnią się",
     ABORTED: "Anulowano migrację {migration_id}; magazyn źródłowy i config.json pozostały nietknięte.",

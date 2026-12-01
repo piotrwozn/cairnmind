@@ -346,6 +346,10 @@ def test_adr04_writer_preserves_person_confirmations_reader_downgrades(tmp_path:
     seeded_r = _seed_rich_store(st_r, tmp_path / "repo-reader")
     # Stamp a foreign installation_id into devbrain_meta writer row so this installation is a reader!
     foreign_id = uuid4().hex
+    from cairnmind.storage.storage_query import db_find_one
+
+    j_row = db_find_one(st_r, "journal_state", {"id": "current"})
+    assert j_row is not None
     with st_r.backend.raw_transaction() as tx:
         st_r.backend._upsert_row(
             tx._conn,
@@ -359,6 +363,12 @@ def test_adr04_writer_preserves_person_confirmations_reader_downgrades(tmp_path:
             },
             key_field="name",
         )
+        st_r.backend._upsert_row(
+            tx._conn,
+            "journal_state",
+            {**j_row, "writer": foreign_id},
+            key_field="id",
+        )
     st_r.close()
 
     rep_r = migration.migrate(s_reader, to="server")
@@ -370,6 +380,22 @@ def test_adr04_writer_preserves_person_confirmations_reader_downgrades(tmp_path:
 
     arc_r = Store(s_reader.data_dir, settings=Settings.load(s_reader.data_dir, create=False))
     try:
+        assert arc_r._writer_lost is None and not arc_r.not_writer
+        with arc_r.transaction() as tx:
+            tx.command(
+                "INSERT INTO sources CONTENT :row",
+                {
+                    "row": {
+                        "id": f"post-mig-src-{uuid4().hex[:8]}",
+                        "project_id": seeded_r["project_id"],
+                        "kind": "note",
+                        "uri": "note://post-reader-migration",
+                        "sha256": "4" * 64,
+                        "created_at": "2026-12-01T00:00:00+00:00",
+                        "is_current": True,
+                    }
+                },
+            )
         rec = arc_r.query("SELECT FROM records WHERE id=:id", {"id": seeded_r["record_id"]})[0]
         mark = confirmation.confirmation_of(rec)
         assert mark["by"] == "import"
@@ -410,6 +436,30 @@ def test_preflight_refuses_non_empty_target_and_accepts_target_namespace(tmp_pat
     assert rep["target_namespace"] == fresh_ns
     assert rep["parity_verified"] is True
     assert Settings.load(settings.data_dir, create=False).arcade_database == fresh_ns
+
+    # #654: Target database owned by a foreign installation refuses cleanly even with --overwrite!
+    fw_settings = _sqlite_settings_with_arcade_env(tmp_path, arcade_test_engine, name="foreign-target-src")
+    fw_st = Store(fw_settings.data_dir, settings=fw_settings)
+    _seed_rich_store(fw_st, tmp_path / "repo-fw")
+    fw_st.close()
+
+    foreign_ns = f"{prefix}_foreign_{uuid4().hex[:8]}"
+    other_dir = tmp_path / "other-owner"
+    other_settings = replace(
+        fw_settings,
+        data_dir=other_dir,
+        storage_backend="arcade",
+        arcade_database=foreign_ns,
+        db_path="",
+    )
+    other_settings.save()
+    foreign_store = Store(other_dir, settings=other_settings)
+    foreign_store.close()
+    for overwrite_flag in (False, True):
+        with pytest.raises(migration.MigrationRefused) as exc_fw:
+            migration.migrate(fw_settings, to="server", target_namespace=foreign_ns, overwrite=overwrite_flag)
+        assert exc_fw.value.code == "target_not_writer"
+        assert "innej" in both(exc_fw.value, "--target-namespace", "`cairnmind store takeover --yes`")[1]
 
 
 def _source_table_counts(settings: Settings) -> dict[str, int]:

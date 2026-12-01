@@ -270,6 +270,14 @@ class Retriever:
         self.warnings: list[str] = []
         self._vector_indexes: dict[str, dict] = {}
 
+    def reload(self, store, settings: Settings) -> None:
+        """Rebind store, storage backend, settings, and vector-index cache after store reload."""
+        self.store = store
+        self.backend = getattr(store, "backend", None) or ArcadeBackend(store)
+        self.settings = settings
+        self.embedding_key = settings.embedding_model
+        self._vector_indexes.clear()
+
     def _project(self, project_id: str) -> str:
         return self.store.resolve_project(project_id)["id"]
 
