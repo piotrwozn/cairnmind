@@ -63,12 +63,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.path_spelling import canonical_disk_path, path_identity, same_path
 from cairnmind.pal.private_files import atomic_replace, make_private, read_text_shared
 from cairnmind.storage import schema_messages
 from cairnmind.storage.said import Said
@@ -224,17 +226,43 @@ def _write_identity(path: Path, value: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def installation(data_dir: Path) -> Installation:
+def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
+    candidates = {canon_dir}
+    canon_id = path_identity(canon_dir)
+    if raw_dir != canon_dir and path_identity(raw_dir) == canon_id and same_path(raw_dir, canon_dir):
+        candidates.add(raw_dir)
+    cfg_path = canon_dir / "config.json"
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(read_text_shared(cfg_path))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            cfg = None
+        if isinstance(cfg, dict) and isinstance(cfg.get("data_dir"), str) and cfg["data_dir"]:
+            cfg_dir = Path(cfg["data_dir"]).expanduser().resolve()
+            # Accept config.json data_dir only when it names THIS exact directory inode (never a copied source).
+            if path_identity(cfg_dir) == canon_id and same_path(cfg_dir, canon_dir):
+                candidates.add(cfg_dir)
+    if sys.platform == "darwin":
+        candidates.add(Path(unicodedata.normalize("NFD", str(canon_dir))))
+    return {_fingerprint(candidate) for candidate in candidates}
+
+
+def installation(data_dir: Path | str, *, original_dir: Path | str | None = None) -> Installation:
     """This data directory's installation, created on first use and renewed when the directory was copied."""
-    data_dir = Path(data_dir).expanduser().resolve()
-    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = data_dir / INSTALLATION_FILE
-    with (data_dir / "config.lock").open("a", encoding="utf-8") as lock:
+    raw_dir = Path(original_dir if original_dir is not None else data_dir).expanduser().resolve()
+    canon_dir = canonical_disk_path(raw_dir)
+    canon_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    canon_dir = canonical_disk_path(canon_dir)
+    path = canon_dir / INSTALLATION_FILE
+    with (canon_dir / "config.lock").open("a", encoding="utf-8") as lock:
         lock_exclusive(lock)
-        fingerprint = _fingerprint(data_dir)
+        fingerprint = _fingerprint(canon_dir)
+        legacy = _legacy_fingerprints(canon_dir, raw_dir)
         stored = _read_identity(path)
-        if stored and stored["bound_to"] == fingerprint:
+        if stored and stored["bound_to"] in legacy:
             copied = stored.get("copied_from")
+            if stored["bound_to"] != fingerprint:
+                _write_identity(path, {**stored, "bound_to": fingerprint})
             return Installation(stored["installation_id"], copied if isinstance(copied, str) else None)
         value = {"installation_id": uuid4().hex, "bound_to": fingerprint, "created_at": utc_now()}
         if stored:

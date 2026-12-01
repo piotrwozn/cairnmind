@@ -23,6 +23,7 @@ from cairnmind.memory.memory_published_format import (
     row_definition_hash,
     sha256_text,
 )
+from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import db_find, db_find_one
 
@@ -38,9 +39,10 @@ def act_context(store, project_id, worktree=None) -> dict:
     rows = db_find(store, "projects", {"id": project_id}, columns=("id", "name", "root"))
     root = rows[0].get("root") if rows else None
     if worktree is not None and rows:
-        root = str(Path(worktree).expanduser().resolve())
-        if not db_find(store, "project_roots", {"project_id": project_id, "path": root}, columns=("path",)):
-            raise ValueError(unregistered_root(root, rows[0]))
+        registered = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
+        root = match_registered_root(worktree, [row["path"] for row in registered])
+        if root is None:
+            raise ValueError(unregistered_root(Path(worktree).expanduser().resolve(), rows[0]))
     values: dict[str, str | None] = {"actor_name": None, "branch": None, "commit": None}
     if not root:
         return values

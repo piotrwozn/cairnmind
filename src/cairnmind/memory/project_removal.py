@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from cairnmind.cli_cmds.first_start import UNKNOWN_PROJECT_NEXT
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, insert_document, utc_now
@@ -283,20 +284,21 @@ def find_removed(reader, value: str, path: Path | None = None) -> dict | None:
     best, found = -1, None
     for row in removed_rows(reader):
         for folder in (row.get("removed_root"), *(row.get("removed_roots") or [])):
-            if folder and (path == Path(folder) or Path(folder) in path.parents) and len(folder) > best:
-                best, found = len(folder), row
+            if folder and path_within(path, folder):
+                depth = len(canonical_disk_path(folder).parts)
+                if depth > best:
+                    best, found = depth, row
     return found
 
 
 def restore_in(tx, name: str, path: str, allow: bool = True) -> dict | None:
     """Inside Store.add_project: the removed project that had exactly this name and main folder comes back; a caller
     that asked for a separate identity (allow False) is refused instead of getting the old one."""
-    rows = db_find(
-        tx,
-        "projects",
-        [is_not_null("removed_at"), eq("removed_name", name), eq("removed_root", path)],
-        limit=2,
-    )
+    rows = [
+        row
+        for row in db_find(tx, "projects", [is_not_null("removed_at"), eq("removed_name", name)])
+        if same_path(row.get("removed_root") or "", path)
+    ]
     if not rows:
         return None
     if not allow:
@@ -304,7 +306,7 @@ def restore_in(tx, name: str, path: str, allow: bool = True) -> dict | None:
     if len(rows) > 1:
         raise ValueError(SEVERAL_REMOVED.format(name=_q(name), root=_q(path), ids=", ".join(r["id"] for r in rows)))
     pid = rows[0]["id"]
-    taken = db_find(tx, "project_roots", {"path": path}, columns=("project_id",))
+    taken = [row for row in db_find(tx, "project_roots", columns=("project_id", "path")) if same_path(row["path"], path)]
     if taken:
         other = db_find_one(tx, "projects", {"id": taken[0]["project_id"]}) or {}
         raise ValueError(ROOT_OF_ANOTHER.format(root=_q(path), other=_q(other.get("name") or taken[0]["project_id"])))
@@ -396,16 +398,16 @@ def plan(settings, store, project: dict, root: Path | None = None) -> dict:
     ]
     roots = [main, *[p for p in paths if p != main]]
     if root is not None:
-        folder = str(root)
-        if folder == main:
-            raise Refused(MAIN_ROOT.format(root=safe_text(folder), project=name))
-        if folder not in paths:
-            raise Refused(NOT_A_ROOT.format(root=safe_text(folder), project=name,
+        if same_path(root, main):
+            raise Refused(MAIN_ROOT.format(root=safe_text(str(root)), project=name))
+        matched = match_registered_root(root, paths)
+        if matched is None:
+            raise Refused(NOT_A_ROOT.format(root=safe_text(str(root)), project=name,
                                             roots=", ".join(safe_text(p) for p in roots)))
-        if db_find(store, "memory_settings", {"id": pid, "enabled": True, "worktree": folder}, columns=("id",)):
-            raise Refused(ROOT_SCHEDULED.format(project=name, root=safe_text(folder)))
-        return {"project": head, "root": folder, "applied": False,
-                "bring_back": f"cairnmind project root {name} {_q(folder)}"}
+        if db_find(store, "memory_settings", {"id": pid, "enabled": True, "worktree": matched}, columns=("id",)):
+            raise Refused(ROOT_SCHEDULED.format(project=name, root=safe_text(matched)))
+        return {"project": head, "root": matched, "applied": False,
+                "bring_back": f"cairnmind project root {name} {_q(matched)}"}
     counts = store.status(pid)
     log = answer_log.log_path(settings, pid)
     names = {r["id"]: r["name"] for r in db_find(store, "projects", [is_null("removed_at")], columns=("id", "name"))}
@@ -413,7 +415,7 @@ def plan(settings, store, project: dict, root: Path | None = None) -> dict:
         {"root": own, "project": names.get(other["project_id"], other["project_id"]), "parent": other["path"]}
         for own in roots
         for other in db_find(store, "project_roots", [ne("project_id", pid)], columns=("project_id", "path"))
-        if Path(other["path"]) in Path(own).parents
+        if path_within(own, other["path"]) and not same_path(own, other["path"])
     ]
     kept = {key: counts[key] for key in ("records", "plans", "sources", "sessions", "check_runs", "chunks", "nodes",
                                          "embeddings")}
@@ -440,10 +442,11 @@ def apply(store, result: dict) -> dict:
         _jobs_in_work(tx, row)
         paths = [r["path"] for r in db_find(tx, "project_roots", {"project_id": pid}, columns=("path",))]
         if folder is not None:
-            if folder not in paths:
+            matched = match_registered_root(folder, paths)
+            if matched is None:
                 raise Refused(NOT_A_ROOT.format(root=safe_text(folder), project=_q(row["name"]),
                                                 roots=", ".join(safe_text(p) for p in sorted(paths))))
-            db_delete_where(tx, "project_roots", {"project_id": pid, "path": folder})
+            db_delete_where(tx, "project_roots", {"project_id": pid, "path": matched})
             removed_at = None
         else:
             removed_at = utc_now()

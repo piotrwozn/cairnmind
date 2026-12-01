@@ -22,7 +22,17 @@ from cairnmind.memory.memory_paths import (
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa: F401
 from cairnmind.pal import memory_release
 from cairnmind.pal.file_locks import lock_exclusive, unlock  # noqa: F401
-from cairnmind.pal.path_spelling import has_alias, lies_in, path_identity, relative_on_disk, same_or_below
+from cairnmind.pal.path_spelling import (
+    canonical_disk_path,
+    has_alias,
+    lies_in,
+    path_identity,
+    path_within,
+    relative_on_disk,
+    relative_path_within,
+    same_or_below,
+    same_path,
+)
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip import ingest_batch as _ingest_batch
@@ -446,6 +456,11 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     links: list[tuple[str, str]] = list((listing or {}).get("links", []))
     folders = project_folders.folder_states(store, project)
     registered_roots = [Path(folder["root"]) for folder in folders]
+    available_roots = [canonical_disk_path(folder["root"]) for folder in folders if folder["state"] == "available"]
+    commits_by_root = {
+        avail: (_git(avail, "rev-parse", "HEAD") or None)
+        for avail in available_roots
+    }
     away = {folder["root"] for folder in folders if folder["state"] != "available"}
     walked: list[str] = []  # rows of folders without a machine that this run reads, stamped when it was complete
     started = time.time_ns() if started is None else started
@@ -544,11 +559,22 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 f"`cairnmind project remove {quoted} --root {quote_arg(safe_text(str(root)))} --yes`"))
             continue
         commit = _git(root, "rev-parse", "HEAD") or None
+        fallback_root = canonical_disk_path(root)
         if folder["adopt"]:
             walked.append(folder["row_id"])
         walked_here = (listing or {}).get("files", {}).get(folder["root"])
         for path in walked_here if walked_here is not None else _files(root, *_walk_args(store, root, walk_errors, links)):
             name = str(path)
+            canon_path = canonical_disk_path(path)
+            owners = [candidate for candidate in available_roots if path_within(canon_path, candidate)]
+            owner_root = max(owners, key=lambda candidate: len(candidate.parts)) if owners else fallback_root
+            rel_disk = relative_on_disk(canon_path, owner_root)
+            owner_rel = (
+                rel_disk.as_posix()
+                if rel_disk is not None
+                else relative_path_within(canon_path, owner_root) or canon_path.name
+            )
+            owner_commit = commits_by_root.get(owner_root, commit)
             try:
                 # Before the file is opened: an edit made while it is read then shows as a new identity.
                 status = path.stat()
@@ -561,7 +587,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             # A file touched this recently can change again without its times moving (see RACY_WINDOW_NS).
             settled = max(status.st_mtime_ns, ctime_ns) < started - RACY_WINDOW_NS
             remembered = known.get(name)
-            if remembered and remembered["identity"] == identity and remembered["root"] == root:
+            if remembered and remembered["identity"] == identity and remembered["root"] == owner_root:
                 entry = remembered["entry"]
                 if entry is None:  # not indexable when it was read: too large, binary or not UTF-8
                     files[name] = remembered
@@ -574,7 +600,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     files[name] = remembered
                     counts["files"] += 1
                     counts["unchanged"] += 1
-                    indexed[remembered["resolved"]] = {**entry, "root": root}
+                    indexed[remembered["resolved"]] = {**entry, "root": owner_root}
                     continue
             try:
                 if status.st_size > MAX_FILE_BYTES or not path.is_file():
@@ -590,7 +616,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 continue
             if content is None:
                 if settled:
-                    files[name] = {"identity": identity, "root": root, "entry": None}
+                    files[name] = {"identity": identity, "root": owner_root, "entry": None}
                 continue
             counts["files"] += 1
             digest = hashlib.sha256(content.encode()).hexdigest()
@@ -612,20 +638,23 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     stored_version == parser_identity()
                     or (isinstance(stored_version, str) and stored_version.startswith("scip-v1:"))
                 ) else None
+                updates: dict[str, Any] = {}
                 if not analysis:
                     analysis = analyze_code(path, content)
-                    db_update_where(
-                        store,
-                        "sources",
-                        set_fields={"metadata.analysis": analysis, "metadata.analysis_version": parser_identity()},
-                        where={"id": source["id"]},
-                    )
+                    updates["metadata.analysis"] = analysis
+                    updates["metadata.analysis_version"] = parser_identity()
+                if not same_path(metadata.get("root") or "", owner_root) or metadata.get("relative_path") != owner_rel:
+                    updates["metadata.root"] = str(owner_root)
+                    updates["metadata.relative_path"] = owner_rel
+                    updates["metadata.git_commit"] = owner_commit
+                if updates:
+                    db_update_where(store, "sources", set_fields=updates, where={"id": source["id"]})
                 counts["unchanged"] += 1
             else:
                 analysis = analyze_code(path, content)
                 metadata = {
-                    "path": str(path), "root": str(root), "relative_path": path.relative_to(root).as_posix(),
-                    "git_commit": commit, "content_hash": digest, "analysis": analysis,
+                    "path": str(path), "root": str(owner_root), "relative_path": owner_rel,
+                    "git_commit": owner_commit, "content_hash": digest, "analysis": analysis,
                     "analysis_version": parser_identity(), "language": analysis["language"], "snapshot": "working_tree",
                 }
                 if replaces in scip_sources:
@@ -636,7 +665,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                         "kind": "code" if analysis["language"] != "text" else "document",
                         "chunk_metadata": {"language": analysis["language"]},
                         "extract": path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"},
-                        "place": (path, root, name, identity, settled)}
+                        "place": (path, owner_root, name, identity, settled)}
                 if name in present and replaces is None:
                     write_waiting()
                     one_by_one(item)  # its source vanished since the walk began: the ordinary path decides
@@ -659,7 +688,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     write_waiting()
                 continue
             written = _write_chunks(store, project_id, source["id"], content, {"language": analysis["language"]})
-            finish(path, root, name, identity, settled, source, analysis, written,
+            finish(path, owner_root, name, identity, settled, source, analysis, written,
                    path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"})
         write_waiting()
 
@@ -675,17 +704,17 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             # Do not call a temporarily unavailable root a project-wide deletion.
             # Roots are compared as folder_states resolves them: a path through a symlink spells differently.
             root = Path(row.get("root") or project["root"])
-            if str(root.resolve()) not in away and root.is_dir():
+            if str(canonical_disk_path(root)) not in away and root.is_dir():
                 deleted.append(row["id"])
     _deactivate_sources(store, deleted)
     counts["deleted"] += len(deleted)
     # The graph follows every current file source of the registered folders, not only the files this run read:
     # a folder that is away or a subfolder that could not be listed keeps its files in the graph, from the
     # analysis stored with their source (#371). A file whose read failed is deactivated above, as before.
-    registered = {str(root) for root in registered_roots}
+    registered = {str(canonical_disk_path(root)) for root in registered_roots}
     gone = set(deleted)
     kept = [row for row in rows if row.get("path") and row["path"] not in seen and row["id"] not in gone
-            and str(Path(row.get("root") or project["root"]).resolve()) in registered]
+            and str(canonical_disk_path(row.get("root") or project["root"])) in registered]
     analyses = _stored_analyses(store, [row["id"] for row in kept])
     graph: dict = {}
     if any(analyses[row["id"]] is None for row in kept):
@@ -693,7 +722,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         # analysed again: rebuilding would drop it, so the graph stays as it is and the result says so.
         stuck = [row for row in kept if analyses[row["id"]] is None]
         counts["errors"].append(project_folders.GRAPH_KEPT.format(project=safe_text(project["name"]), count=len(stuck)))
-        if state is not None and all(str(Path(row.get("root") or project["root"]).resolve()) in away for row in stuck):
+        if state is not None and all(str(canonical_disk_path(row.get("root") or project["root"])) in away for row in stuck):
             # Only folders that are away hold them: nothing changes until the signature does (a folder comes
             # back or this machine's parser changes), so the next idle round may skip and repeat the sentence.
             state["graph_kept"] = counts["errors"][-1]

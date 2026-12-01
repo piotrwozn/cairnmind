@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 from cairnmind.cli_cmds.first_start import PROJECT_NAME_TAKEN, PROJECT_ROOT_TAKEN
 from cairnmind.config import is_own_variable
 from cairnmind.memory.memory_paths import PUBLISHED_RELATIVE, snapshot_directory
-from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.path_spelling import canonical_disk_path, lies_in, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_control import quote_arg
 from cairnmind.pal.terminal_safe import safe_text
@@ -314,21 +314,23 @@ def check_store_preflight(store, name: str, destination: Path) -> str:
         path = store.require_safe_project_root(destination)
     else:
         path = str(destination.expanduser().resolve(strict=False))
-    resolved = str(Path(path).resolve(strict=False))
+    resolved = str(canonical_disk_path(path))
     projects_by_id = {}
     for row in store.list_projects():
         projects_by_id[row.get("id")] = row
         row_name = row.get("name")
-        row_root = str(Path(row["root"]).resolve(strict=False)) if row.get("root") else ""
+        row_root = row.get("root") or ""
         if row_name == clean_name:
             raise ValueError(PROJECT_NAME_TAKEN.format(name=safe_text(clean_name), root=safe_text(row["root"])))
-        if row_root == resolved:
+        if row_root and same_path(row_root, resolved):
             raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(row_name or ""), root=safe_text(resolved)))
     if hasattr(store, "find") or getattr(store, "backend", None) is not None or hasattr(store, "query"):
-        for root_row in db_find(store, "project_roots", {"path": path}, columns=("project_id",)):
+        for root_row in db_find(store, "project_roots", columns=("project_id", "path")):
+            if not same_path(root_row["path"], resolved):
+                continue
             owner = projects_by_id.get(root_row.get("project_id"))
             if owner:
-                raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(path)))
+                raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(resolved)))
     return clean_name
 
 

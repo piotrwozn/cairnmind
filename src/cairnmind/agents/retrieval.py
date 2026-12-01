@@ -18,6 +18,7 @@ from cairnmind.memory.conflicts import standing_marks
 from cairnmind.memory.memory_egress import ASK, filter_workflow_for_gate, held_back_class
 from cairnmind.memory.memory_models import from_settings
 from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
 from cairnmind.storage.arcade import ArcadeError  # noqa: F401 - kept for callers importing ArcadeError from retrieval
 from cairnmind.storage.arcade_backend import ArcadeBackend, vector_type_name
 from cairnmind.storage.sql import unregistered_root
@@ -284,32 +285,37 @@ class Retriever:
     def _scope(self, project_id, worktree=None):
         project = self.store.resolve_project(project_id)
         roots = [
-            Path(row["path"]).resolve()
+            canonical_disk_path(row["path"])
             for row in db_find(self.store, "project_roots", {"project_id": project["id"]}, columns=("path",))
         ]
-        root = Path(worktree if worktree is not None else project["root"]).expanduser().resolve()
-        if root not in roots:
-            raise ValueError(unregistered_root(root, project))
-        return project["id"], root, roots
+        requested = worktree if worktree is not None else project["root"]
+        matched = match_registered_root(requested, [str(r) for r in roots])
+        if matched is None:
+            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+        return project["id"], canonical_disk_path(matched), roots
 
     @staticmethod
     def _matches_scope(metadata, root, roots, *, file_path=False):
         metadata = json_value(metadata, {})
         if not isinstance(metadata, dict):
             return False
+        canon_root = canonical_disk_path(root)
         for field in ("root", "worktree"):
             value = metadata.get(field)
             if value is not None and (
-                not isinstance(value, str) or not value or Path(value).expanduser().resolve() != root
+                not isinstance(value, str) or not value or not same_path(value, canon_root)
             ):
                 return False
         path = metadata.get("path")
         if file_path and path is not None:
             if not isinstance(path, str) or not Path(path).is_absolute():
                 return False
-            path = Path(path).resolve()
-            owners = [candidate for candidate in roots if path.is_relative_to(candidate)]
-            if not owners or max(owners, key=lambda candidate: len(candidate.parts)) != root:
+            canon_path = canonical_disk_path(path)
+            owners = [candidate for candidate in roots if path_within(canon_path, candidate)]
+            if not owners or not same_path(
+                max(owners, key=lambda candidate: len(canonical_disk_path(candidate).parts)),
+                canon_root,
+            ):
                 return False
         return True
 

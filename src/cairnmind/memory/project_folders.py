@@ -14,6 +14,7 @@ import os
 import socket
 from pathlib import Path
 
+from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.storage_query import db_find, db_update_where, is_in, is_null
 
@@ -82,9 +83,9 @@ def folder_states(store, project: dict, rows: list[dict] | None = None) -> list[
     from cairnmind.storage.store_writer import label
     if rows is None:
         rows = db_find(store, "project_roots", {"project_id": project["id"]}, columns=("id", "path", "machine", "host"))
-    rows_by_path = {str(Path(row["path"]).resolve()): row for row in rows}
+    rows_by_path = {str(canonical_disk_path(row["path"])): row for row in rows}
     # The order and resolution of ingest._roots, written out here so that module can import this one.
-    roots = list(dict.fromkeys([Path(project["root"]).resolve(), *[Path(path) for path in rows_by_path]]))
+    roots = list(dict.fromkeys([canonical_disk_path(project["root"]), *(Path(path) for path in rows_by_path)]))
     here, found = this_machine(), []
     for root in roots:
         row = rows_by_path.get(str(root)) or {}
@@ -145,7 +146,7 @@ def adopt(store, row_ids: list[str]) -> None:
 def require_here(store, project: dict, root: Path) -> None:
     """Refuse an act that writes into a folder that belongs to another machine."""
     for folder in folder_states(store, project):
-        if folder["state"] == "elsewhere" and Path(folder["root"]) == root.resolve():
+        if folder["state"] == "elsewhere" and same_path(folder["root"], root):
             raise ValueError(message(project, folder))
 
 

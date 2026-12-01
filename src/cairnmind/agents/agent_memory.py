@@ -19,6 +19,7 @@ import httpx
 
 from cairnmind.config import tls_verify
 from cairnmind.memory.memory_egress import ordered
+from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, json_text
@@ -362,7 +363,7 @@ def archive_agent_target(store, settings, session: dict, target: dict, deadline:
                 # publish a source into an unregistered scope.
                 store._require_project(store, session["project_id"])
                 roots = db_find(store, "project_roots", {"project_id": session["project_id"]}, columns=("path",))
-                if owner["worktree"] not in {row["path"] for row in roots}:
+                if match_registered_root(owner["worktree"], [row["path"] for row in roots]) is None:
                     raise ValueError("Own-agent worktree is no longer registered")
                 source = store.snapshot(session["project_id"], uri, content, "agent_transcript", metadata)
             # Match scanner lock ordering: ingestion lock precedes DB writer.

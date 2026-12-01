@@ -6,17 +6,19 @@ import os
 import subprocess
 from pathlib import Path
 
+from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.sql import unregistered_root
 from cairnmind.storage.storage_query import db_find
 
 
 def _root(store, project_id, worktree=None) -> Path:
     project = store.resolve_project(project_id)
-    root = Path(worktree if worktree is not None else project["root"]).expanduser().resolve()
+    requested = worktree if worktree is not None else project["root"]
     registered = db_find(store, "project_roots", {"project_id": project["id"]}, columns=("path",))
-    if str(root) not in {str(Path(row["path"]).resolve()) for row in registered}:
-        raise ValueError(unregistered_root(root, project))
-    return root
+    matched = match_registered_root(requested, [row["path"] for row in registered])
+    if matched is None:
+        raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+    return Path(matched)
 
 
 def _git(root, *args) -> bytes:

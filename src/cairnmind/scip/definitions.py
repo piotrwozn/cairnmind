@@ -47,10 +47,11 @@ are resolved by exact name:
 from __future__ import annotations
 
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from cairnmind.agents.retrieval import json_value, secondary_source, terms
 from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
 from cairnmind.storage.arcade_backend import ArcadeBackend
 
 MAX_DEFINITIONS = 4
@@ -302,18 +303,25 @@ def find_definitions(store, retriever, project_id: str, question: str, texts: li
         rows += [row for row in matched if row["id"] not in known]
         known = {row["id"] for row in rows}
     found = []
+    canon_root = canonical_disk_path(root)
     for row in rows:
         symbol = json_value(row.get("metadata"), {})
         symbol = symbol if isinstance(symbol, dict) else {}
         path = symbol.get("path")
         if not isinstance(path, str) or not isinstance(row.get("source_id"), str):
             continue
-        absolute = Path(path)
-        owners = [candidate for candidate in roots if absolute.is_relative_to(candidate)]
-        if not owners or max(owners, key=lambda candidate: len(candidate.parts)) != root:
+        absolute = canonical_disk_path(path)
+        owners = [candidate for candidate in roots if path_within(absolute, candidate)]
+        if not owners or not same_path(
+            max(owners, key=lambda candidate: len(canonical_disk_path(candidate).parts)),
+            canon_root,
+        ):
+            continue
+        rel = relative_path_within(absolute, canon_root)
+        if rel is None:
             continue
         found.append({"node_id": row["id"], "source_id": row["source_id"], "symbol": symbol,
-                      "path": absolute.relative_to(root).as_posix()})
+                      "path": rel})
     return rank_definitions(question, found)
 
 

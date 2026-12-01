@@ -6,11 +6,13 @@ import json
 import os
 import secrets
 import sys
+import unicodedata
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.private_files import ensure_private_dir, is_link, read_text_shared, write_durable_private
 
 # Environment variables are spelled CAIRNMIND_<NAME>. The earlier spelling DEVBRAIN_<NAME> is
@@ -52,24 +54,35 @@ def env_names(name: str) -> tuple[str, ...]:
     return tuple(prefix + name for prefix in ENV_PREFIXES)
 
 
-def derived_database(root: Path) -> str:
+def derived_database(root: Path, *, raw_root: Path | None = None) -> str:
     """The database name of a data directory that names none: the prefix and a hash of its path.
 
     A new installation takes `cairnmind_`. A directory that already is an installation keeps the earlier
     `devbrain_` (#369): one with a config.json that names no database (written before the name was saved),
     one that names the earlier derived name, or one whose database files already exist. An unreadable
     config.json counts as existing."""
-    digest = hashlib.sha256(str(root).encode()).hexdigest()[:16]
+    canon = canonical_disk_path(root)
+    digest = hashlib.sha256(str(canon).encode()).hexdigest()[:16]
     prefix = env_value("ARCADE_DB_PREFIX")
     if prefix is not None:
         return prefix + "_" + digest
     earlier = "devbrain_" + digest
-    config = root / "config.json"
+    config = canon / "config.json"
     try:
         stored = json.loads(config.read_text(encoding="utf-8")).get("arcade_database") if config.exists() else "new"
     except (OSError, ValueError, AttributeError):
         stored = ""
-    if not stored or stored == earlier or (root / "arcade" / "databases" / earlier).exists():
+    candidates: list[Path] = []
+    for cand in (root, raw_root, Path(unicodedata.normalize("NFD", str(canon))) if sys.platform == "darwin" else None):
+        if cand is not None and str(cand) != str(canon) and cand not in candidates:
+            candidates.append(cand)
+    for cand in candidates:
+        raw_digest = hashlib.sha256(str(cand).encode()).hexdigest()[:16]
+        for legacy_prefix in ("devbrain", "cairnmind"):
+            legacy_name = f"{legacy_prefix}_{raw_digest}"
+            if stored == legacy_name or (canon / "arcade" / "databases" / legacy_name).exists():
+                return legacy_name
+    if not stored or stored == earlier or (canon / "arcade" / "databases" / earlier).exists():
         return earlier
     return "cairnmind_" + digest
 
@@ -280,14 +293,16 @@ class Settings:
     @classmethod
     def load(cls, data_dir: Path | None = None, *, create: bool = False) -> Settings:
         """Read settings without filesystem writes unless initialization is explicit."""
-        root = (data_dir or default_data_dir()).expanduser().resolve()
+        raw_root = (data_dir or default_data_dir()).expanduser().resolve(strict=False)
+        root = canonical_disk_path(raw_root)
         path = root / "config.json"
         if create:
             if not root.exists():
                 ensure_private_dir(root)
+            root = canonical_disk_path(root)
             with (root / "config.lock").open("a", encoding="utf-8") as lock:
                 lock_exclusive(lock)
-                obj = cls.load(root, create=False)
+                obj = cls.load(data_dir, create=False)
                 changed = False
                 if not obj.token:
                     obj.token = secrets.token_urlsafe(32)
@@ -402,7 +417,7 @@ class Settings:
         values["arcade_password"] = password
         # An existing installation keeps its name (derived_database, #369).
         prefix = env_value("ARCADE_DB_PREFIX", "cairnmind")
-        derived = derived_database(root)
+        derived = derived_database(root, raw_root=raw_root)
         if not values.get("arcade_database"):
             if not prefix or not prefix.replace("_", "").isalnum():
                 raise ValueError("Invalid ArcadeDB database prefix")
@@ -414,7 +429,7 @@ class Settings:
         named_user = "configured" if "arcade_user" in kept or values.get("arcade_user", "root") != "root" else "default"
         obj = cls(data_dir=root, **values, _origin={"password": source, "problem": problem, "kept": kept,
                                                     "environment": environment, "database": named_database, "connect_problem": conflict,
-                                                    "user": named_user})
+                                                    "user": named_user, "raw_data_dir": raw_root})
         return obj
 
     def save(self) -> None:

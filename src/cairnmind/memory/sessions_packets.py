@@ -6,7 +6,6 @@ import logging
 import math
 import time
 from collections.abc import Mapping
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
@@ -14,6 +13,7 @@ from cairnmind.memory.confirmation import confirmed_by
 from cairnmind.memory.integrations import DATA_NOT_INSTRUCTIONS
 from cairnmind.memory.memory_egress import HOSTED_PACKET_NOTE, Gate, ordered
 from cairnmind.memory.packet_origin import omitted_by_origin, preview_key, record_origins
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.storage.domain_types import ProjectRecord, ResumePacketRecord, SessionRecord
 from cairnmind.storage.sql import clean_row, json_text, utc_now
 from cairnmind.storage.storage_query import (
@@ -57,7 +57,7 @@ def _scope_contains(root: str, cwd: Any) -> bool:
     if not isinstance(cwd, str) or not cwd:
         return False
     try:
-        return Path(cwd).expanduser().resolve().is_relative_to(Path(root))
+        return path_within(cwd, root)
     except (OSError, ValueError):
         return False
 
@@ -645,10 +645,10 @@ class _SessionPacketMixin:
         project = self.store.resolve_project(cwd, recorded=True)
         # Most-specific registered root, not an inherited project environment hint.
         roots = db_find(self.store, "project_roots", {"project_id": project["id"]}, columns=("path",))
-        matching = [str(Path(row["path"]).resolve()) for row in roots if _scope_contains(str(Path(row["path"]).resolve()), cwd)]
+        matching = [row["path"] for row in roots if _scope_contains(row["path"], cwd)]
         if not matching:
             raise ValueError("Hook working directory is not a registered project scope")
-        root = max(matching, key=len)
+        root = max(matching, key=lambda item: len(canonical_disk_path(item).parts))
         event_id = payload.get("event_id") or _hash(payload)
         with self.store.transaction() as tx:
             self._require_scope(tx, project["id"], root)

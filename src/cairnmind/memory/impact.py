@@ -43,6 +43,7 @@ from cairnmind.memory.impact_core import (
 )
 from cairnmind.memory.impact_docs import documentation_lines, documentation_mentions, written_as_code
 from cairnmind.memory.memory_paths import git_pathspec
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -138,12 +139,13 @@ def _relative(path, root, roots):
     """A stored absolute path as a path relative to ``root``, or None when it belongs to another registered root."""
     if not isinstance(path, str) or not path or not Path(path).is_absolute():
         return None
-    candidate = Path(path)
-    owners = [item for item in roots if candidate.is_relative_to(item)]
+    candidate = canonical_disk_path(path)
+    canon_root = canonical_disk_path(root)
+    owners = [item for item in roots if path_within(candidate, item)]
     # A file under a nested root or in a sibling worktree is that root's file, not this one's.
-    if not owners or max(owners, key=lambda item: len(item.parts)) != root:
+    if not owners or not same_path(max(owners, key=lambda item: len(canonical_disk_path(item).parts)), canon_root):
         return None
-    return candidate.relative_to(root).as_posix()
+    return relative_path_within(candidate, canon_root)
 
 
 def _batches(items, size=500):
@@ -184,8 +186,8 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         raise ValueError(f"Git does not know the commit {_line(since, 80)!r} in {_line(root)}")
     changed = _changes(root, commit, nested_reserved(store, root))
     symbols = _symbol_changes(root, commit, changed)
-    roots = {Path(row["path"]).resolve() for row in db_find(
-        store, "project_roots", {"project_id": project["id"]}, columns=("path",))} | {root}
+    roots = {canonical_disk_path(row["path"]) for row in db_find(
+        store, "project_roots", {"project_id": project["id"]}, columns=("path",))} | {canonical_disk_path(root)}
     bindings = memory_bindings(store, project["id"])
 
     def local_name(path):

@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 from cairnmind.memory.memory_paths import EARLIER_MEMORY_RELATIVE, MEMORY_RELATIVE, snapshot_directory
 from cairnmind.memory.memory_size import WARN_FRACTION, package_size
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.path_spelling import match_registered_root, same_path
 from cairnmind.pal.private_files import (
     atomic_replace,
     fsync_directory,
@@ -807,10 +808,12 @@ class MemoryManager:
         project = db_find_one(reader, "projects", {"id": project_id}, required=True)
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
-        root = Path(worktree if worktree is not None else project["root"]).expanduser().resolve()
-        if not db_find(reader, "project_roots", {"project_id": project_id, "path": str(root)}, columns=("id",)):
-            raise ValueError(unregistered_root(root, project))
-        return project, root
+        requested = worktree if worktree is not None else project["root"]
+        rows = db_find(reader, "project_roots", {"project_id": project_id}, columns=("path",))
+        matched = match_registered_root(requested, [r["path"] for r in rows])
+        if matched is None:
+            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+        return project, Path(matched)
 
     @staticmethod
     def _path(root):
@@ -1205,13 +1208,13 @@ class MemoryManager:
                 raise MemoryConflict(import_refusal(current, self.store.data_dir))  # the way back is named; nothing is imported (#327)
             # A package never carries the code graph (#261): it is built from the project's files by indexing.
             result["code_graph"] = {"state": "not_built" if code_graph_pending(current) else "built_here"}
-            conflicts = db_find(
-                tx,
-                "projects",
-                [any_of(eq("name", chosen_name), eq("root", str(root))), ne("id", project_id)],
-                columns=("id",),
-            )
-            roots = db_find(tx, "project_roots", {"path": str(root)}, columns=("project_id",))
+            conflicts = [
+                row
+                for row in db_find(tx, "projects", [ne("id", project_id)], columns=("id", "name", "root"))
+                if row.get("name") == chosen_name or (row.get("root") and same_path(row["root"], root))
+            ]
+            all_roots = db_find(tx, "project_roots", columns=("project_id", "path"))
+            roots = [r for r in all_roots if same_path(r["path"], root)]
             if conflicts or any(r["project_id"] != project_id for r in roots):
                 raise MemoryConflict("Memory target name or root belongs to another project identity")
             prior = db_find_one(
