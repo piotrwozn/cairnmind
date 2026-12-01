@@ -19,12 +19,14 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "private_key_block",
         re.compile(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
-            r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+            r"|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+            r"(?:(?:\r?\n|\\n)[ \t]*(?:(?:Proc-Type|DEK-Info|Comment): [^\r\n\\]*"
+            r"|[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2})[ \t]*(?=\r?\n|\\n|$))*"
         ),
     ),
     ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
-    ("bearer_secret", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{24,}")),
+    ("bearer_secret", re.compile(r"(?i)\b(?:bearer|authorization:\s*(?:basic|token))\s+[A-Za-z0-9._~+/=-]{24,}")),
 )
 
 
@@ -267,7 +269,18 @@ def scan_and_redact_payload(
         if isinstance(value, list):
             return [scrub(item, f"{path}[{idx}]") for idx, item in enumerate(value)]
         if isinstance(value, dict):
-            return {k: scrub(v, f"{path}.{k}" if path else str(k)) for k, v in value.items()}
+            out: dict[Any, Any] = {}
+            for k, v in value.items():
+                sub = f"{path}.{k}" if path else str(k)
+                clean_k = scrub(k, f"{sub}.$key") if isinstance(k, str) else k
+                clean_v = scrub(v, sub)
+                if isinstance(clean_k, str) and clean_k != k and (clean_k in out or clean_k in value):
+                    idx = 2
+                    while f"{clean_k}_{idx}" in out or f"{clean_k}_{idx}" in value:
+                        idx += 1
+                    clean_k = f"{clean_k}_{idx}"
+                out[clean_k] = clean_v
+            return out
         return value
 
     clean = scrub(deepcopy(payload), "")

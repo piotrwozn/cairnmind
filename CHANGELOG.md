@@ -4,6 +4,15 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 5)
+
+- Scanned dictionary keys and restricted `_STRUCTURAL_SKIP_KEYS` to structural record/plan row envelopes in `snapshot_privacy` (#663).
+- Updated UI snapshot payload redaction in `schemas.py` to scrub unclosed PEM private key bodies, extended bearer tokens, and dictionary keys alongside registered secrets (#664).
+- Normalized on-disk casing for case-insensitive filesystems in `IgnoreMatcher` and `LiveUiAdapter.file_context` (#665).
+- Refreshed or cleared `metadata["symbol_anchor"]` when quote self-healing moves or updates a code quote (#666).
+- Included `file`-kind sources in `ingest.current_source` disk verification and refused unindexed stale snapshots (#667).
+- Preserved `extra_inputs` verification in `pulse` when repositories with over 500 tracked files configure profile `extra_inputs` (#668).
+
 ### Release-gate hardening (Round 4)
 
 - Preserved unpinned `resolved_backend()` inference across incomplete migrations, cleaned newly created targets on preflight failure or abort, and required explicit cutover state before refusing abort or taking `resumed_cleanup` (#657).

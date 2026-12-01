@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -310,7 +311,14 @@ def _single_pass_code_state(
     extra_inputs: Any = None,
 ) -> dict[str, Any]:
     """Compute the exact `verification.capture_code_state` fingerprint in one pass with zero extra Git calls."""
-    from cairnmind.memory.verification import _entry, _hash, _input_patterns, _inside, _names_git
+    from cairnmind.memory.verification import (
+        PARALLEL_HASH_THRESHOLD,
+        _entry,
+        _hash,
+        _input_patterns,
+        _inside,
+        _names_git,
+    )
 
     patterns = _input_patterns(extra_inputs)
     unknowns = list(base_unknowns)
@@ -339,7 +347,24 @@ def _single_pass_code_state(
                 paths.add(Path(match).as_posix())
 
     inside = _inside(root)
-    entries = [_entry(root, p, modes.get(p), unknowns, inside) for p in sorted(paths)]
+    ordered = sorted(paths)
+    if len(ordered) >= PARALLEL_HASH_THRESHOLD:
+        for relative in ordered:
+            inside((root / relative).parent)
+
+        def hash_one(relative: str) -> tuple[Any, list[str]]:
+            local_unknowns: list[str] = []
+            entry = _entry(root, relative, modes.get(relative), local_unknowns, inside)
+            return entry, local_unknowns
+
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+            hashed = list(pool.map(hash_one, ordered))
+        entries = []
+        for entry, local_unknowns in hashed:
+            entries.append(entry)
+            unknowns.extend(local_unknowns)
+    else:
+        entries = [_entry(root, p, modes.get(p), unknowns, inside) for p in ordered]
     below = bool(git.get("toplevel") and root.resolve() != Path(git["toplevel"]).resolve())
     if below and not entries:
         unknowns.append("Git lists no file of the registered root")
@@ -713,7 +738,11 @@ def _check_test_freshness(
                 )
             continue
 
-        if use_exact:
+        candidate_profiles = required_profiles or list(profiles.keys())
+        needs_extra_inputs = staged is not None and any(
+            bool(profiles.get(prof_id, {}).get("extra_inputs")) for prof_id in candidate_profiles
+        )
+        if use_exact or needs_extra_inputs:
             status = _verification_status(store, store, task, root, capture=memo_capture)
             is_fresh = status.get("status") == "fresh"
         else:

@@ -477,6 +477,7 @@ class _StoreRecordsMixin:
         slot: bool = False,
         new_id: str | None = None,
         symbol_anchor: Any = None,
+        clear_symbol_anchor: bool = False,
         comment_anchor: Any = None,
         adr_anchor: Any = None,
         trailer_anchor: Any = None,
@@ -578,7 +579,9 @@ class _StoreRecordsMixin:
             evidence_latest=evidence["latest"],
             evidence_basis=evidence["basis"],
         )
-        if symbol_anchor is not None:
+        if clear_symbol_anchor:
+            metadata.pop("symbol_anchor", None)
+        elif symbol_anchor is not None:
             from cairnmind.memory.symbol_anchor import validate_symbol_anchor
             validated_anchor = validate_symbol_anchor(symbol_anchor)
             if validated_anchor is None:
@@ -806,6 +809,7 @@ class _StoreRecordsMixin:
         extracted_from: str | None = None,
         extractor: Any = None,
         symbol_anchor: Any = None,
+        clear_symbol_anchor: bool = False,
         comment_anchor: Any = None,
         adr_anchor: Any = None,
         trailer_anchor: Any = None,
@@ -822,6 +826,7 @@ class _StoreRecordsMixin:
                     extracted_from=extracted_from,
                     extractor=extractor,
                     symbol_anchor=symbol_anchor,
+                    clear_symbol_anchor=clear_symbol_anchor,
                     comment_anchor=comment_anchor,
                     adr_anchor=adr_anchor,
                     trailer_anchor=trailer_anchor,
