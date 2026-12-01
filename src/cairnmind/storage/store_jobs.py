@@ -4,13 +4,15 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 from cairnmind.storage.domain_types import JobRecord, ResumePacketRecord
-from cairnmind.storage.sql import clean_row, json_text, utc_now
+from cairnmind.storage.sql import clean_row, json_text
 from cairnmind.storage.storage_query import (
     FilterNode,
     all_of,
@@ -33,6 +35,19 @@ from cairnmind.storage.storage_query import (
 _DIAGNOSTIC_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _JOB_UNSET = object()
 JOB_STATES = {"pending", "running", "completed", "failed"}
+_JOB_CLOCK_LOCK = threading.Lock()
+_LAST_JOB_DT: datetime | None = None
+
+
+def _job_now() -> str:
+    """UTC microsecond timestamp that strictly advances across same-tick job writes."""
+    global _LAST_JOB_DT
+    now = datetime.now(UTC)
+    with _JOB_CLOCK_LOCK:
+        if _LAST_JOB_DT is not None and (_LAST_JOB_DT - timedelta(seconds=1)) <= now <= _LAST_JOB_DT:
+            now = _LAST_JOB_DT + timedelta(microseconds=1)
+        _LAST_JOB_DT = now
+    return now.isoformat(timespec="microseconds")
 
 
 class JobNotFoundError(ValueError):
@@ -112,7 +127,7 @@ def enqueue_new(
     _ = store
     if not kind or not isinstance(dedupe_key, str) or not dedupe_key:
         raise ValueError("A job requires a kind and deduplication key")
-    job_id, now = str(uuid4()), utc_now()
+    job_id, now = str(uuid4()), _job_now()
     db_insert_document(
         tx,
         "jobs",
@@ -150,7 +165,7 @@ def enqueue(
         old = db_find_one(tx, "jobs", {"job_key": job_key}, columns=("id",))
         if old:
             return old["id"]
-        job_id, now = str(uuid4()), utc_now()
+        job_id, now = str(uuid4()), _job_now()
         db_insert_document(
             tx,
             "jobs",
@@ -217,7 +232,7 @@ def claim_job(
             worker=worker,
             lease_until=time.time() + lease_seconds,
             attempts=job.get("attempts", 0) + 1,
-            updated_at=utc_now(),
+            updated_at=_job_now(),
         )
         job["diagnostics"] = {}
         db_update_where(tx, "jobs", set_fields=job, where={"id": job["id"]})
@@ -236,7 +251,7 @@ def job_event(
         "event": event,
         "attempts": job.get("attempts", 0),
         "state": state or job["state"],
-        "at": utc_now(),
+        "at": _job_now(),
         "worker": job.get("worker"),
         "error": job.get("error") if error is _JOB_UNSET else error,
         "diagnostics": job_diagnostics(job.get("diagnostics")),
@@ -266,7 +281,7 @@ def set_job_diagnostics(
         if worker is not None and (job["state"] != "running" or job.get("worker") != worker):
             return False
         db_update_where(
-            tx, "jobs", set_fields={"diagnostics": cleaned, "updated_at": utc_now()}, where={"id": job_id}
+            tx, "jobs", set_fields={"diagnostics": cleaned, "updated_at": _job_now()}, where={"id": job_id}
         )
     return True
 
@@ -295,7 +310,7 @@ def finish_job(
             "state": state,
             "error": error,
             "lease_until": None,
-            "updated_at": utc_now(),
+            "updated_at": _job_now(),
             "attempt_history": store._job_event(job, "finished", state=state, error=error),
         }
         if error:
@@ -591,7 +606,7 @@ def all_proposals_rejected(job: JobRecord | Mapping[str, Any]) -> bool:
 
 
 def retry_job_locked(store: Any, tx: Any, job: JobRecord | Mapping[str, Any]) -> None:
-    now = utc_now()
+    now = _job_now()
     updates: dict[str, Any] = {
         "state": "pending",
         "error": None,

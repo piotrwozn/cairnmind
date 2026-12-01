@@ -164,6 +164,8 @@ def mark_confirmed_before_rule(store, *, force=False) -> dict | None:
         done = db_find_one(tx, "devbrain_meta", {"name": META_NAME})
         if done and not force:
             return None
+        if hasattr(tx, "require_fence"):
+            tx.require_fence()
         now, marked, left = utc_now(), 0, 0
         for project in db_find(tx, "projects", columns=("id",)):
             pid = project["id"]

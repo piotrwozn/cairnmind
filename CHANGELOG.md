@@ -4,6 +4,14 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 4)
+
+- Preserved unpinned `resolved_backend()` inference across incomplete migrations, cleaned newly created targets on preflight failure or abort, and required explicit cutover state before refusing abort or taking `resumed_cleanup` (#657).
+- Enforced writer fencing (`tx.require_fence()`) in `mark_confirmed_before_rule()` so zero-mark metadata writes cannot bypass `check_head()` after writer takeover (#658).
+- Recorded SQLite `vec0` synchronization in `_vec0_synced` / `synced_tables` only after enclosing transactions commit (#659).
+- Tracked active `/events` `Journal` streams on the inspector router so `rebind()` updates live SSE connections across store reloads without crashing on closed stores (#660).
+- Ensured monotonically advancing microsecond timestamps for job writes in `store_jobs` so back-to-back job insertions on coarse Windows clock ticks keep deterministic ordering (#661).
+
 ### Release-gate hardening (Round 3)
 
 - Hardened multi-line secret masking in UI `file-context`, enforced `read_only` mode on mock simulation routes, and applied session `held_classes` filtering on `/checks` and `check_status` (#649, #650, #651).
