@@ -52,7 +52,7 @@ from cairnmind.storage.domain_types import (
     ProjectRecord,
     TaskRecord,
 )
-from cairnmind.storage.storage_query import asc, db_find, db_find_one, desc
+from cairnmind.storage.storage_query import asc, db_find, db_find_one, desc, eq, is_in
 from cairnmind.terminal import person_proof
 
 log = logging.getLogger(__name__)
@@ -353,8 +353,10 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         old_store = ctx.store
         ctx.settings = reloaded_settings
         ctx.store = new_store
-        ctx.retriever.store = new_store
-        ctx.retriever.settings = reloaded_settings
+        ctx.retriever.reload(new_store, reloaded_settings)
+        agent_retriever = getattr(ctx.agent, "retriever", None)
+        if agent_retriever is not None and agent_retriever is not ctx.retriever and hasattr(agent_retriever, "reload"):
+            agent_retriever.reload(new_store, reloaded_settings)
         ctx.agent.store = new_store
         ctx.agent.settings = reloaded_settings
         ctx.plans.store = new_store
@@ -1037,6 +1039,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         worktree: str | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]:
+        from cairnmind.memory.memory_egress import Gate
         from cairnmind.memory.verification import recover_interrupted_runs, verification_status
 
         pid = ctx.store.resolve_project(project)["id"]
@@ -1047,14 +1050,6 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             check_where["task_id"] = task_id
         if scope:
             check_where["worktree"] = scope
-        rows: Sequence[CheckRunRecord | Mapping[str, Any]] = await asyncio.to_thread(
-            db_find,
-            ctx.store,
-            "check_runs",
-            check_where,
-            order_by=[desc("ended_at"), asc("id")],
-            limit=100,
-        )
         fields = (
             "id",
             "project_id",
@@ -1073,18 +1068,82 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             "task_definition_hash",
             "origin",
         )
-        result: dict[str, Any] = {"checks": [{key: row.get(key) for key in fields if key in row} for row in rows]}
-        if task_id:
-            task: TaskRecord | dict[str, Any] | None = await asyncio.to_thread(
-                db_find_one,
+
+        def _read_checks() -> dict[str, Any]:
+            held_classes: tuple[str, ...] = ()
+            if session_id:
+                session = ctx.sessions._session(session_id)
+                held_classes = tuple(session.get("held_classes") or ())
+            gate = Gate(ctx.store, frozenset(held_classes)) if held_classes else None
+
+            task: TaskRecord | dict[str, Any] | None = None
+            if task_id:
+                task = db_find_one(
+                    ctx.store,
+                    "records",
+                    {"id": task_id, "project_id": pid, "kind": "task"},
+                )
+                if not task or (gate is not None and gate.record_held(task)):
+                    raise ValueError("Task does not exist in this project")
+
+            rows: Sequence[CheckRunRecord | Mapping[str, Any]] = db_find(
                 ctx.store,
-                "records",
-                {"id": task_id, "project_id": pid, "kind": "task"},
+                "check_runs",
+                check_where,
+                order_by=[desc("ended_at"), asc("id")],
+                limit=100,
             )
-            if not task:
-                raise ValueError("Task does not exist in this project")
-            result["verification"] = await asyncio.to_thread(verification_status, ctx.store, task, scope)
-        return result
+            if gate is not None:
+                allowed_tids: set[str] | None = None
+                if not task_id and rows:
+                    tids = sorted({str(r["task_id"]) for r in rows if isinstance(r.get("task_id"), str) and r.get("task_id")})
+                    task_rows = (
+                        db_find(ctx.store, "records", [eq("project_id", pid), eq("kind", "task"), is_in("id", tids)])
+                        if tids
+                        else []
+                    )
+                    gate.prime(task_rows)
+                    allowed_tids = {str(t["id"]) for t in task_rows if not gate.record_held(t)}
+
+                hidden_run_ids: set[str] = set()
+                filtered: list[CheckRunRecord | Mapping[str, Any]] = []
+                for row in rows:
+                    row_tid = row.get("task_id")
+                    if allowed_tids is not None and row_tid and row_tid not in allowed_tids:
+                        if row.get("id"):
+                            hidden_run_ids.add(str(row["id"]))
+                        continue
+                    raw_sids = row.get("source_ids")
+                    if raw_sids is not None and not isinstance(raw_sids, Mapping):
+                        if row.get("id"):
+                            hidden_run_ids.add(str(row["id"]))
+                        continue
+                    sids = raw_sids.values() if isinstance(raw_sids, Mapping) else ()
+                    if any(not isinstance(sid, str) or gate.source_id_held(sid) for sid in sids):
+                        if row.get("id"):
+                            hidden_run_ids.add(str(row["id"]))
+                        continue
+                    filtered.append(row)
+                rows = filtered
+            else:
+                hidden_run_ids = set()
+
+            result: dict[str, Any] = {"checks": [{key: row.get(key) for key in fields if key in row} for row in rows]}
+            if task is not None:
+                verif = verification_status(ctx.store, task, scope)
+                if hidden_run_ids:
+                    if isinstance(verif.get("run_ids"), list):
+                        verif["run_ids"] = [rid for rid in verif["run_ids"] if rid not in hidden_run_ids]
+                    if verif.get("run_id") in hidden_run_ids:
+                        verif["run_id"] = None
+                    if isinstance(verif.get("criteria"), list):
+                        for crit in verif["criteria"]:
+                            if isinstance(crit, dict) and crit.get("run_id") in hidden_run_ids:
+                                crit["run_id"] = None
+                result["verification"] = verif
+            return result
+
+        return await asyncio.to_thread(_read_checks)
 
     @app.post("/ask", dependencies=auth)
     async def ask(body: AskBody, background: BackgroundTasks) -> dict[str, Any]:
