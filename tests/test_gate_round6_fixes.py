@@ -27,7 +27,7 @@ from cairnmind.memory.snapshot_privacy import (
     merge_snapshots,
     scan_and_optionally_redact_payload,
 )
-from cairnmind.memory.verification import run_check, validate_completion
+from cairnmind.memory.verification import capture_code_state, run_check, validate_completion
 from cairnmind.scip.ignore_rules import IgnoreMatcher
 from cairnmind.scip.ingest import current_source, index_project
 from cairnmind.storage import migration
@@ -533,6 +533,22 @@ def test_apply_snapshot_privacy_handles_file_uris_and_unmapped_file_sources(tmp_
     assert skipped_copy["sources"][0]["evidence_type"] == "working_tree_ref"
     assert res["skipped_uncommitted"] == ["/outside/other/worktree/secret.py"]
 
+    # Synthetic non-file URI documents (e.g. manual://note with no path metadata) remain inline in team profile,
+    # whereas unmapped file:// URIs outside root are blocked as uncommitted.
+    manual_payload = json.loads(json.dumps(unmapped_payload))
+    manual_payload["sources"][0]["kind"] = "document"
+    manual_payload["sources"][0]["uri"] = "manual://note"
+    manual_payload["sources"][0]["metadata"] = {}
+    manual_payload["sources"][0]["content"] = "A note written inline"
+    res_manual = apply_snapshot_privacy(manual_payload, repo, profile="team")
+    assert res_manual["profile"] == "team"
+    assert manual_payload["sources"][0]["content"] == "A note written inline"
+
+    file_uri_outside = json.loads(json.dumps(manual_payload))
+    file_uri_outside["sources"][0]["uri"] = (tmp_path / "outside" / "secret.py").resolve().as_uri()
+    with pytest.raises(SnapshotPrivacyError, match="uncommitted"):
+        apply_snapshot_privacy(file_uri_outside, repo, profile="team")
+
 
 def test_ignore_matcher_preserves_leading_dot_paths(tmp_path: Path) -> None:
     """#676: IgnoreMatcher keeps leading dots on .secrets/... and ./-prefixed paths across callers."""
@@ -674,6 +690,9 @@ def test_pulse_fast_path_matches_validate_completion_on_reverted_dirty_runs_and_
             },
             [src["id"]],
         )
+
+        # Frozen contract shape of capture_code_state() stays clean while check runs attach git_clean.
+        assert "git_clean" not in capture_code_state(store, pid, worktree=repo)
 
         # Lower _SMALL_REPO_FILE_LIMIT to force fast-path evaluation.
         monkeypatch.setattr(pulse, "_SMALL_REPO_FILE_LIMIT", 0)

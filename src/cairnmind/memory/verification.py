@@ -216,6 +216,17 @@ def _porcelain_dirty(root, pathspec) -> bool:
     return False
 
 
+def _with_git_clean(store, root, state: dict) -> dict:
+    """Attach check-run `git_clean` flag without altering `capture_code_state`'s frozen contract shape."""
+    if state.get("status") != "fresh":
+        return state
+    try:
+        nested = nested_reserved(store, root)
+        return {**state, "git_clean": not _porcelain_dirty(root, git_pathspec(nested))}
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return state
+
+
 def require_git_tree(root):
     return _require_git_tree_impl(root, git_fn=_git)
 
@@ -240,10 +251,7 @@ def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> d
             unknowns.append("Git lists no file of the registered root")
         unknowns = sorted(set(unknowns + later_unknowns))
         manifest_hash = _hash(second)
-        pathspec = git_pathspec(nested)
-        git_clean = not _porcelain_dirty(root, pathspec)
         result.update(head=head, branch=branch, manifest_hash=manifest_hash, unknowns=unknowns,
-                      git_clean=git_clean,
                       fingerprint=_hash({"head": head, "manifest": manifest_hash, "extra_inputs": patterns}))
         if not unknowns:
             result["status"] = "fresh"
@@ -633,7 +641,7 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     run_id, started_at = str(uuid4()), utc_now()
     output_dir = output_root / run_id
     output_dir.mkdir(parents=True, mode=0o700)
-    before = capture_code_state(store, project_id, root, profile["extra_inputs"])
+    before = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
     profile_source = store.snapshot(project_id, f"check://{run_id}/profile", json_text(profile), "check_profile", {"run_id": run_id})
     definition_hash = task_definition_hash(task)
     active = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),
@@ -669,7 +677,7 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
     project_id, task_id, run_id = active["project_id"], active["task_id"], active["id"]
     before, definition_hash, started_at = active["code_before"], active["task_definition_hash"], active["started_at"]
     profile_id = active["profile_id"]
-    after = capture_code_state(store, project_id, root, profile["extra_inputs"])
+    after = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
     reasons = []
     if before["status"] != "fresh" or after["status"] != "fresh":
         reasons.append("code state unknown")

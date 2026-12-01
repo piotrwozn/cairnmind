@@ -140,6 +140,21 @@ def _safe_rel_posix(rel_path: str) -> bool:
     return not p.is_absolute() and ".." not in p.parts
 
 
+def _is_file_backed_source(source: dict[str, Any]) -> bool:
+    """True when a FILE_SOURCE_KINDS row refers to an on-disk path or file:// URI rather than a synthetic URI."""
+    meta = source.get("metadata") or {}
+    if isinstance(meta.get("path"), str) and meta["path"].strip():
+        return True
+    if isinstance(meta.get("relative_path"), str) and meta["relative_path"].strip():
+        return True
+    uri = source.get("uri")
+    if not isinstance(uri, str) or not uri.strip():
+        return False
+    if "://" in uri:
+        return urlparse(uri).scheme.lower() == "file"
+    return True
+
+
 def _source_rel_path(source: dict[str, Any], root: Path) -> str | None:
     """Resolve the project-relative POSIX path for a file-backed source, or None."""
     meta = source.get("metadata") or {}
@@ -505,7 +520,7 @@ def apply_snapshot_privacy(
                         source["file_path"] = rel
                         source["content_sha256"] = original_sha
                         skipped_uncommitted.append(rel)
-            elif kind in FILE_SOURCE_KINDS:
+            elif kind in FILE_SOURCE_KINDS and _is_file_backed_source(source):
                 if sid not in referenced:
                     dropped_ids.add(sid)
                     continue
