@@ -16,10 +16,7 @@ import unicodedata
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
-if sys.platform == "darwin":
-    import fcntl
-
-_MACOS_F_GETPATH = 50
+from cairnmind.pal.private_files import is_link
 
 
 def identity(info: os.stat_result) -> tuple[int, int]:
@@ -99,27 +96,29 @@ def path_identity(path: Path | str) -> tuple[int, int] | None:
 
 
 def ignores_case(directory: Path) -> bool:
-    """Whether the file system of `directory` ignores letter case: probes the deepest existing directory's
-    filesystem directly via its entries first (handling mountpoints such as WSL /mnt/c), then swaps its own name."""
+    """Whether the file system of `directory` ignores letter case: probes parent/self on the same
+    filesystem in two stat calls first, falling back to directory entries across mountpoint boundaries."""
     for candidate in (directory, *directory.parents):
-        if candidate.is_dir():
+        name = candidate.name
+        own = path_identity(candidate)
+        parent_id = path_identity(candidate.parent) if name else None
+        same_fs = own is not None and parent_id is not None and own[0] == parent_id[0]
+        if same_fs and name.swapcase() != name:
+            return own == path_identity(candidate.parent / name.swapcase())
+        if not same_fs and candidate.is_dir():
             try:
                 with os.scandir(candidate) as entries:
                     for entry in entries:
                         ename = entry.name
                         if ename.swapcase() == ename:
                             continue
-                        own = entry_identity(ename, candidate)
-                        if own is not None:
-                            return own == entry_identity(ename.swapcase(), candidate)
+                        eown = entry_identity(ename, candidate)
+                        if eown is not None:
+                            return eown == entry_identity(ename.swapcase(), candidate)
             except OSError:
                 pass
-        name = candidate.name
-        if name.swapcase() == name:
-            continue
-        own, swapped = path_identity(candidate), path_identity(candidate.parent / name.swapcase())
-        if own is not None:
-            return own == swapped
+        if own is not None and name.swapcase() != name:
+            return own == path_identity(candidate.parent / name.swapcase())
     return False
 
 
@@ -187,6 +186,31 @@ def _normalize_parts(parts: tuple[str, ...], *, ignore_case: bool, normalize_nfc
     return parts
 
 
+def _darwin_getpath(existing: Path) -> Path | None:
+    """Ask macOS XNU's vnode cache for `existing`'s canonical disk path without scanning ancestor dirs."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    f_getpath = getattr(fcntl, "F_GETPATH", None)
+    if f_getpath is None:
+        return None
+    flags = getattr(os, "O_EVTONLY", os.O_RDONLY)
+    try:
+        buf_size = max(1024, os.pathconf("/", "PC_PATH_MAX"))
+    except (OSError, ValueError, AttributeError):
+        buf_size = 4096
+    try:
+        fd = os.open(existing, flags)
+        try:
+            raw = fcntl.fcntl(fd, f_getpath, bytes(buf_size)).split(b"\x00", 1)[0]
+            return Path(raw.decode("utf-8"))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
 def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
     """Canonicalize an expanded path's on-disk spelling (case and macOS NFC) while preserving missing tails."""
     try:
@@ -204,19 +228,12 @@ def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
         tail.append(existing.name)
         existing = existing.parent
     canon = existing
-    if sys.platform == "darwin" and existing.exists():
-        try:
-            fd = os.open(existing, os.O_RDONLY)
-            try:
-                f_getpath = getattr(fcntl, "F_GETPATH", _MACOS_F_GETPATH)
-                raw = fcntl.fcntl(fd, f_getpath, bytes(1024)).split(b"\x00", 1)[0]
-                canon = Path(raw.decode("utf-8"))
-            finally:
-                os.close(fd)
-        except (OSError, ValueError):
+    if existing.exists():
+        darwin_canon = _darwin_getpath(existing) if sys.platform == "darwin" else None
+        if darwin_canon is not None:
+            canon = darwin_canon
+        elif ignores_case(existing):
             canon = _walk_listed_names(existing)
-    elif existing.exists() and ignores_case(existing):
-        canon = _walk_listed_names(existing)
     if sys.platform == "darwin":
         if canon.parts:
             canon = Path(*(unicodedata.normalize("NFC", part) for part in canon.parts))
@@ -284,3 +301,63 @@ def relative_path_within(path: str | os.PathLike[str], root: str | os.PathLike[s
         return None
     tail = pp.parts[len(pd.parts) :]
     return PurePosixPath(*tail).as_posix() if tail else "."
+
+
+def resolve_under_roots(
+    path: str | os.PathLike[str],
+    roots: Iterable[str | os.PathLike[str]],
+) -> tuple[Path, str] | None:
+    """Resolve `path` lexically against registered `roots` without following symlinks inside a root.
+
+    Returns ``(deepest_matching_canonical_root, posix_relative_path)`` with on-disk spelling for
+    each existing segment below the owning root, or ``None`` if `path` lies outside every root.
+    """
+    if not path:
+        return None
+    canon_roots = sorted({canonical_disk_path(root) for root in roots if root}, key=lambda p: len(p.parts))
+    if not canon_roots:
+        return None
+    try:
+        raw = Path(os.path.abspath(os.path.expanduser(path)))
+    except (OSError, ValueError):
+        return None
+
+    matches: list[tuple[Path, tuple[str, ...]]] = []
+    first = next((c_root for c_root in canon_roots if raw.is_relative_to(c_root)), None)
+    if first is not None:
+        tail = raw.relative_to(first).parts
+        matches.append((first, tail))
+        deeper = [c_root for c_root in canon_roots if len(c_root.parts) > len(first.parts)]
+        if deeper and tail:
+            cur = first
+            for idx, part in enumerate(tail):
+                cur = cur / part
+                if is_link(cur):
+                    break
+                for c_root in deeper:
+                    if cur == c_root or same_path(cur, c_root):
+                        matches.append((c_root, tail[idx + 1 :]))
+    else:
+        for idx in range(1, len(raw.parts) + 1):
+            prefix = Path(*raw.parts[:idx])
+            if matches and is_link(prefix):
+                break
+            for c_root in canon_roots:
+                if same_path(prefix, c_root):
+                    matches.append((c_root, raw.parts[idx:]))
+
+    if not matches:
+        return None
+    winner_root, tail_parts = max(matches, key=lambda item: len(item[0].parts))
+    if not tail_parts:
+        return winner_root, "."
+    spelled_parts: list[str] = []
+    spell_disk = sys.platform == "darwin" or ignores_case(_existing_ancestor(winner_root))
+    folder = winner_root
+    for part in tail_parts:
+        name = _listed_name(folder, part) if spell_disk else part
+        if sys.platform == "darwin":
+            name = unicodedata.normalize("NFC", name)
+        spelled_parts.append(name)
+        folder = folder / name
+    return winner_root, PurePosixPath(*spelled_parts).as_posix()

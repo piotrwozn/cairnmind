@@ -565,15 +565,18 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         walked_here = (listing or {}).get("files", {}).get(folder["root"])
         for path in walked_here if walked_here is not None else _files(root, *_walk_args(store, root, walk_errors, links)):
             name = str(path)
-            canon_path = canonical_disk_path(path)
+            canon_path = fallback_root / path.relative_to(root) if path.is_relative_to(root) else canonical_disk_path(path)
             owners = [candidate for candidate in available_roots if path_within(canon_path, candidate)]
             owner_root = max(owners, key=lambda candidate: len(candidate.parts)) if owners else fallback_root
-            rel_disk = relative_on_disk(canon_path, owner_root)
-            owner_rel = (
-                rel_disk.as_posix()
-                if rel_disk is not None
-                else relative_path_within(canon_path, owner_root) or canon_path.name
-            )
+            if canon_path.is_relative_to(owner_root):
+                owner_rel = canon_path.relative_to(owner_root).as_posix()
+            else:
+                rel_disk = relative_on_disk(canon_path, owner_root)
+                owner_rel = (
+                    rel_disk.as_posix()
+                    if rel_disk is not None
+                    else relative_path_within(canon_path, owner_root) or canon_path.name
+                )
             owner_commit = commits_by_root.get(owner_root, commit)
             try:
                 # Before the file is opened: an edit made while it is read then shows as a new identity.

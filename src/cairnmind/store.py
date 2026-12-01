@@ -233,7 +233,8 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             if settings is not None and isinstance(getattr(settings, "_origin", None), dict)
             else None
         )
-        self.installation = installation(self.data_dir, original_dir=raw_hint or data_dir)
+        effective_original = raw_hint if raw_hint is not None and same_path(raw_hint, self.data_dir) else data_dir
+        self.installation = installation(self.data_dir, original_dir=effective_original)
         chosen = (backend or "").strip().lower() or resolved_backend(self.settings)
         if chosen == "sqlite":
             from cairnmind.storage.sqlite_backend import SQLiteBackend
@@ -696,13 +697,6 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
                     if row["name"] == name or same_path(row["root"], path):
                         existing = row
                         break
-            if not existing:
-                for root_row in db_find(tx, "project_roots", columns=("project_id", "path")):
-                    if same_path(root_row["path"], path):
-                        owner = db_find_one(tx, "projects", [eq("id", root_row["project_id"]), is_null("removed_at")])
-                        if owner:
-                            existing = owner
-                            break
             if existing:
                 if existing["name"] != name or not same_path(existing["root"], path):
                     if existing["name"] == name:
@@ -713,6 +707,11 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             restored = restore_in(tx, name, path, restore)  # the same name and folder as a removed project (#327)
             if restored:
                 return restored
+            for root_row in db_find(tx, "project_roots", columns=("project_id", "path")):
+                if same_path(root_row["path"], path):
+                    owner = db_find_one(tx, "projects", [eq("id", root_row["project_id"]), is_null("removed_at")])
+                    if owner:
+                        raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(path)))
             project: ProjectRecord = {"id": str(uuid4()), "name": name, "root": path, "created_at": utc_now()}
             db_insert_document(tx, "projects", cast(dict[str, Any], project))
             from cairnmind.memory.project_folders import stamp

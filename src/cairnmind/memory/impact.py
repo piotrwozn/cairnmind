@@ -43,7 +43,7 @@ from cairnmind.memory.impact_core import (
 )
 from cairnmind.memory.impact_docs import documentation_lines, documentation_mentions, written_as_code
 from cairnmind.memory.memory_paths import git_pathspec
-from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -139,13 +139,10 @@ def _relative(path, root, roots):
     """A stored absolute path as a path relative to ``root``, or None when it belongs to another registered root."""
     if not isinstance(path, str) or not path or not Path(path).is_absolute():
         return None
-    candidate = canonical_disk_path(path)
-    canon_root = canonical_disk_path(root)
-    owners = [item for item in roots if path_within(candidate, item)]
-    # A file under a nested root or in a sibling worktree is that root's file, not this one's.
-    if not owners or not same_path(max(owners, key=lambda item: len(canonical_disk_path(item).parts)), canon_root):
+    resolved = resolve_under_roots(path, roots)
+    if resolved is None or not same_path(resolved[0], root):
         return None
-    return relative_path_within(candidate, canon_root)
+    return resolved[1]
 
 
 def _batches(items, size=500):

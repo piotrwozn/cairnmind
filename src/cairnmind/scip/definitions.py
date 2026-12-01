@@ -51,7 +51,7 @@ from pathlib import PurePosixPath
 
 from cairnmind.agents.retrieval import json_value, secondary_source, terms
 from cairnmind.memory.memory_paths import memory_bindings
-from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
 from cairnmind.storage.arcade_backend import ArcadeBackend
 
 MAX_DEFINITIONS = 4
@@ -310,16 +310,10 @@ def find_definitions(store, retriever, project_id: str, question: str, texts: li
         path = symbol.get("path")
         if not isinstance(path, str) or not isinstance(row.get("source_id"), str):
             continue
-        absolute = canonical_disk_path(path)
-        owners = [candidate for candidate in roots if path_within(absolute, candidate)]
-        if not owners or not same_path(
-            max(owners, key=lambda candidate: len(canonical_disk_path(candidate).parts)),
-            canon_root,
-        ):
+        resolved = resolve_under_roots(path, roots)
+        if resolved is None or not same_path(resolved[0], canon_root):
             continue
-        rel = relative_path_within(absolute, canon_root)
-        if rel is None:
-            continue
+        rel = resolved[1]
         found.append({"node_id": row["id"], "source_id": row["source_id"], "symbol": symbol,
                       "path": rel})
     return rank_definitions(question, found)

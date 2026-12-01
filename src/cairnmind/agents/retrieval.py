@@ -18,7 +18,12 @@ from cairnmind.memory.conflicts import standing_marks
 from cairnmind.memory.memory_egress import ASK, filter_workflow_for_gate, held_back_class
 from cairnmind.memory.memory_models import from_settings
 from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
-from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
+from cairnmind.pal.path_spelling import (
+    canonical_disk_path,
+    match_registered_root,
+    resolve_under_roots,
+    same_path,
+)
 from cairnmind.storage.arcade import ArcadeError  # noqa: F401 - kept for callers importing ArcadeError from retrieval
 from cairnmind.storage.arcade_backend import ArcadeBackend, vector_type_name
 from cairnmind.storage.sql import unregistered_root
@@ -310,12 +315,8 @@ class Retriever:
         if file_path and path is not None:
             if not isinstance(path, str) or not Path(path).is_absolute():
                 return False
-            canon_path = canonical_disk_path(path)
-            owners = [candidate for candidate in roots if path_within(canon_path, candidate)]
-            if not owners or not same_path(
-                max(owners, key=lambda candidate: len(canonical_disk_path(candidate).parts)),
-                canon_root,
-            ):
+            resolved = resolve_under_roots(path, roots)
+            if resolved is None or not same_path(resolved[0], canon_root):
                 return False
         return True
 

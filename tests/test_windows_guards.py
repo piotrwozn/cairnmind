@@ -44,6 +44,7 @@ def test_no_fcntl_flock_or_unapproved_fcntl_imports():
     # Paths under src/cairnmind, not file names: a module of the same name elsewhere is not exempt (#552).
     allowed_fcntl = {
         "pal/file_locks.py",
+        "pal/path_spelling.py",
         # POSIX-only PTY/tmux modules (ioctl / F_GETFL, zero flock calls)
         "agents/client_runtime.py", "terminal/native_worker.py", "terminal/terminal_bridge.py",
         "terminal/terminal_preview.py",

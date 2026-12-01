@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 from cairnmind.memory.memory_paths import EARLIER_MEMORY_RELATIVE, MEMORY_RELATIVE, snapshot_directory
 from cairnmind.memory.memory_size import WARN_FRACTION, package_size
 from cairnmind.pal.file_locks import lock_exclusive
-from cairnmind.pal.path_spelling import match_registered_root, same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
 from cairnmind.pal.private_files import (
     atomic_replace,
     fsync_directory,
@@ -809,11 +809,14 @@ class MemoryManager:
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
         requested = worktree if worktree is not None else project["root"]
+        canon_req = canonical_disk_path(requested)
+        if db_find(reader, "project_roots", {"project_id": project_id, "path": str(canon_req)}, columns=("id",)):
+            return project, canon_req
         rows = db_find(reader, "project_roots", {"project_id": project_id}, columns=("path",))
-        matched = match_registered_root(requested, [r["path"] for r in rows])
+        matched = match_registered_root(requested, [r["path"] for r in rows if isinstance(r.get("path"), str)])
         if matched is None:
             raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
-        return project, Path(matched)
+        return project, canonical_disk_path(matched)
 
     @staticmethod
     def _path(root):
@@ -1214,7 +1217,7 @@ class MemoryManager:
                 if row.get("name") == chosen_name or (row.get("root") and same_path(row["root"], root))
             ]
             all_roots = db_find(tx, "project_roots", columns=("project_id", "path"))
-            roots = [r for r in all_roots if same_path(r["path"], root)]
+            roots = [r for r in all_roots if isinstance(r.get("path"), str) and same_path(r["path"], root)]
             if conflicts or any(r["project_id"] != project_id for r in roots):
                 raise MemoryConflict("Memory target name or root belongs to another project identity")
             prior = db_find_one(

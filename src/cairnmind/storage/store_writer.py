@@ -249,10 +249,13 @@ def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
 
 def installation(data_dir: Path | str, *, original_dir: Path | str | None = None) -> Installation:
     """This data directory's installation, created on first use and renewed when the directory was copied."""
-    raw_dir = Path(original_dir if original_dir is not None else data_dir).expanduser().resolve()
-    canon_dir = canonical_disk_path(raw_dir)
+    given_dir = Path(data_dir).expanduser().resolve()
+    canon_dir = canonical_disk_path(given_dir)
     canon_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     canon_dir = canonical_disk_path(canon_dir)
+    raw_dir = Path(original_dir).expanduser().resolve() if original_dir is not None else given_dir
+    if not same_path(raw_dir, canon_dir):
+        raw_dir = given_dir
     path = canon_dir / INSTALLATION_FILE
     with (canon_dir / "config.lock").open("a", encoding="utf-8") as lock:
         lock_exclusive(lock)

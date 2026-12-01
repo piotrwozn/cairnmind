@@ -390,45 +390,57 @@ async def test_standalone_workspace_against_real_inspector_router(tmp_path, monk
         monkeypatch.setattr(app, "push_screen_wait", scripted_modal)
 
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
+            async def settle() -> None:
+                await app.workers.wait_for_complete()
+                await pilot.pause(0.05)
+                await app.workers.wait_for_complete()
+
+            await settle()
             await wait_for(pilot, lambda: app.selected_project is not None and bool(app.inspector_rows), "initial records load")
+            await settle()
 
             # 1. Confirm a plain fact
             app.selected_row = next(r for r in app.inspector_rows if r["id"] == r_confirm["id"])
             answers.append({"reason": "Confirmed by review"})
             app.query_one("#btn-confirm", Button).press()
             await wait_for(pilot, lambda: _rec(r_confirm["id"])["status"] == "confirmed", "confirm fact")
+            await settle()
 
             # 2. Dispute a record with required reason (should NOT raise 400)
             app.selected_row = next(r for r in app.inspector_rows if r["id"] == r_dispute["id"])
             answers.append({"reason": "Replaced by dynamic port"})
             app.query_one("#btn-dispute", Button).press()
             await wait_for(pilot, lambda: _rec(r_dispute["id"])["status"] == "disputed", "dispute decision")
+            await settle()
 
             # 3. Replace record via #btn-replace
             app.selected_row = _rec(r_dispute["id"])
             answers.append({"content": "Updated dynamic port rule", "reason": "Keep current config"})
             app.query_one("#btn-replace", Button).press()
             await wait_for(pilot, lambda: _rec(r_dispute["id"])["status"] == "superseded", "replace decision")
+            await settle()
 
             # 4. Plan-linked task confirm in tasks view sends expected_plan_version (should NOT raise 409)
             sel = app.query_one("#inspector-view", Select)
             sel.value = "tasks"
             await wait_for(pilot, lambda: any(r.get("id") == task_id for r in app.inspector_rows), "tasks view")
+            await settle()
             app.selected_row = next(r for r in app.inspector_rows if r["id"] == task_id)
             answers.append({"reason": "Task verified"})
             app.query_one("#btn-confirm", Button).press()
             await wait_for(pilot, lambda: _rec(task_id)["status"] == "confirmed", "confirm plan-linked task")
+            await settle()
 
             # 5. Confirm plan in plans view calls /api/inspector/plans/{id}/confirm (should NOT raise 404)
             # Guard check: pressing Dispute or Release on plans must NOT send any HTTP request.
             sel.value = "plans"
             await wait_for(pilot, lambda: any(r.get("id") == plan_id for r in app.inspector_rows), "plans view")
+            await settle()
             app.selected_row = next(r for r in app.inspector_rows if r["id"] == plan_id)
             calls_before = len(broker.calls)
             app.query_one("#btn-dispute", Button).press()
             app.query_one("#btn-release", Button).press()
-            await pilot.pause(0.15)
+            await settle()
             assert len(broker.calls) == calls_before
 
             answers.append({"reason": "Plan approved"})
@@ -438,19 +450,22 @@ async def test_standalone_workspace_against_real_inspector_router(tmp_path, monk
                 lambda: any(p == f"/api/inspector/plans/{plan_id}/confirm" and st == 200 for _, p, st in broker.calls),
                 "confirm plan route",
             )
+            await settle()
 
             # 6. Sources view guards block review/release/replace HTTP calls
             sel.value = "sources"
             await wait_for(pilot, lambda: any(r.get("id") == src["id"] for r in app.inspector_rows), "sources view")
+            await settle()
             calls_before_src = len(broker.calls)
             for bid in ("#btn-confirm", "#btn-dispute", "#btn-release", "#btn-replace"):
                 app.query_one(bid, Button).press()
-            await pilot.pause(0.15)
+            await settle()
             assert len(broker.calls) == calls_before_src
 
             # 7. Impact view verdict
             sel.value = "impact"
             await wait_for(pilot, lambda: any(r.get("id") == r_confirm["id"] for r in app.inspector_rows), "impact view")
+            await settle()
             app.selected_row = next(r for r in app.inspector_rows if r["id"] == r_confirm["id"])
             answers.extend(["needs_update", {"note": "Update compute_value return"}])
             app.query_one("#btn-confirm", Button).press()
@@ -459,6 +474,7 @@ async def test_standalone_workspace_against_real_inspector_router(tmp_path, monk
                 lambda: any(p == "/api/inspector/impact/verdict" and st == 200 for _, p, st in broker.calls),
                 "impact verdict route",
             )
+            await settle()
             assert Path(repo).exists()
     finally:
         store.close()

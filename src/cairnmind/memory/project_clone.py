@@ -325,12 +325,24 @@ def check_store_preflight(store, name: str, destination: Path) -> str:
         if row_root and same_path(row_root, resolved):
             raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(row_name or ""), root=safe_text(resolved)))
     if hasattr(store, "find") or getattr(store, "backend", None) is not None or hasattr(store, "query"):
-        for root_row in db_find(store, "project_roots", columns=("project_id", "path")):
-            if not same_path(root_row["path"], resolved):
-                continue
-            owner = projects_by_id.get(root_row.get("project_id"))
-            if owner:
-                raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(resolved)))
+        seen_paths = [resolved] if str(path) == resolved else [resolved, str(path)]
+        direct = [
+            row
+            for candidate in seen_paths
+            for row in db_find(store, "project_roots", {"path": candidate}, columns=("project_id",))
+        ]
+        if direct:
+            for root_row in direct:
+                owner = projects_by_id.get(root_row.get("project_id"))
+                if owner:
+                    raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(resolved)))
+        else:
+            for root_row in db_find(store, "project_roots", columns=("project_id", "path")):
+                if not isinstance(root_row.get("path"), str) or not same_path(root_row["path"], resolved):
+                    continue
+                owner = projects_by_id.get(root_row.get("project_id"))
+                if owner:
+                    raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(resolved)))
     return clean_name
 
 

@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import unicodedata
+from dataclasses import replace as dc_replace
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ from cairnmind.pal.path_spelling import (
     match_registered_root,
     path_within,
     relative_path_within,
+    resolve_under_roots,
     same_path,
 )
 from cairnmind.pal.runtime_sockets import workspace_namespace
@@ -133,8 +135,20 @@ def test_canonical_disk_path_and_writer_fingerprint_stability(tmp_path: Path, mo
         finally:
             migrated_store.close()
         updated_payload = json.loads(inst_file.read_text(encoding="utf-8"))
-        assert updated_payload["bound_to"] != raw_fp
+        assert updated_payload["bound_to"] == _raw_fp(canonical_disk_path(raw_legacy_dir))
+        if str(alt_legacy_dir.resolve()) != str(canonical_disk_path(raw_legacy_dir)):
+            assert updated_payload["bound_to"] != raw_fp
         assert settings_legacy.data_dir == canonical_disk_path(raw_legacy_dir)
+
+        # dataclasses.replace(settings, data_dir=other_dir) with stale _origin["raw_data_dir"] opens a separate installation.
+        other_dir = parent / "SeparateTarget"
+        replaced_settings = dc_replace(loaded_alt, data_dir=other_dir, db_path="")
+        other_store = Store(other_dir, settings=replaced_settings, backend="sqlite")
+        try:
+            assert other_store.installation.id != migrated_store.installation.id
+            assert other_store.installation.copied_from is None
+        finally:
+            other_store.close()
 
         # Also verify Store(s.data_dir) without settings= when config.json records the legacy spelling.
         raw_legacy_dir2 = parent / "LegacyCfgDir"
@@ -392,5 +406,18 @@ def test_nested_root_added_before_first_index(tmp_path: Path) -> None:
         retriever = Retriever(store, store.settings)
         assert any(h.get("source_id") == src["id"] for h in retriever.search(pid, "FEATURE_FLAG", worktree=nested))
         assert not any(h.get("source_id") == src["id"] for h in retriever.search(pid, "FEATURE_FLAG", worktree=outer))
+
+        outside = tmp_path / "outside.py"
+        outside.write_text("OUT = 1\n", encoding="utf-8", newline="\n")
+        link_file = outer / "escape.py"
+        try:
+            link_file.symlink_to(outside)
+        except OSError:
+            link_file = None
+        if link_file is not None:
+            resolved_link = resolve_under_roots(link_file, [outer, nested])
+            assert resolved_link is not None
+            assert same_path(resolved_link[0], outer)
+            assert resolved_link[1] == "escape.py"
     finally:
         store.close()
