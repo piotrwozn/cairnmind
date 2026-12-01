@@ -24,6 +24,7 @@ from cairnmind.storage.storage_query import (
     is_in,
     ne,
 )
+from cairnmind.storage.store_validation import degraded_origin
 from cairnmind.ui.event_bus import UiEventBus
 from cairnmind.ui.graph import (
     _build_graph_from_entities,
@@ -470,11 +471,26 @@ class LiveUiAdapter(LiveCockpitMixin):
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
         plans_out = self._project_plans(pid, root_path, tasks_out)
-        # Approved means a person confirmed its steps (confirm_plan); an active plan nobody confirmed is not.
+        # Approved means a person confirmed every current step (confirm_plan); adding a new unconfirmed step
+        # invalidates plan approval until re-confirmed, and step_ids guard against limit=300 truncation.
+        tasks_by_plan_ref: dict[str, list[dict[str, Any]]] = {}
+        confirmed_task_ids: set[str] = set()
+        for t in task_records:
+            pref = (t.get("metadata") or {}).get("plan_ref")
+            if isinstance(pref, str) and pref:
+                tasks_by_plan_ref.setdefault(pref, []).append(t)
+            if (
+                kept_verdict(t)
+                and ((t.get("metadata") or {}).get("confirmation") or {}).get("route") == "confirm_plan"
+                and not degraded_origin(t.get("metadata"))
+            ):
+                confirmed_task_ids.add(t["id"])
         approved = {
-            (t.get("metadata") or {}).get("plan_ref")
-            for t in task_records
-            if kept_verdict(t) and ((t.get("metadata") or {}).get("confirmation") or {}).get("route") == "confirm_plan"
+            pref
+            for pref, ptasks in tasks_by_plan_ref.items()
+            if ptasks
+            and all(t["id"] in confirmed_task_ids for t in ptasks)
+            and set((plans_by_id.get(pref) or {}).get("step_ids") or ()).issubset(confirmed_task_ids)
         }
         for plan in plans_out:
             plan["confirmed"] = plan["id"] in approved

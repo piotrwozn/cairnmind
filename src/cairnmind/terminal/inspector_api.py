@@ -393,8 +393,17 @@ def create_inspector_router(store, settings):
         return StreamingResponse(event_stream(journal, request, initial, pid, once=once), media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    def rebind(new_store, new_settings) -> None:
+        nonlocal store, settings
+        store = new_store
+        settings = new_settings
+        inspector.store = new_store
+
+    router.rebind = rebind  # type: ignore[attr-defined]
     return router
 
 
 def attach_inspector_routes(app, store, settings):
-    app.include_router(create_inspector_router(store, settings))
+    router = create_inspector_router(store, settings)
+    app.include_router(router)
+    app.state.inspector_rebind = router.rebind  # type: ignore[attr-defined]

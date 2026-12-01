@@ -454,6 +454,9 @@ class _KnowledgeQueryMixin:
         if not tasks:
             raise ValueError("Task does not exist in this project")
         task = tasks[0]
+        gate = ASK.get()
+        if gate and gate.record_held(task):
+            raise ValueError("Task does not exist in this project")
         status = verification_status(self.store, task, worktree)
         project = self.store.resolve_project(project_id)
         root = str(Path(worktree if worktree is not None else project["root"]).expanduser().resolve())

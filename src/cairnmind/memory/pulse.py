@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -948,6 +949,11 @@ def _active_plan(store: Store, project_id: str, root: Path) -> dict[str, Any] | 
 
 
 def _backend_info(settings: Settings) -> tuple[str, str]:
+    from cairnmind.config import resolved_backend
+
+    with suppress(ValueError):
+        if resolved_backend(settings) == "sqlite":
+            return "sqlite", "embedded"
     info = describe_storage(settings)
     mode = info.get("mode", "managed")
     if mode == "managed":

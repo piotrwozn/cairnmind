@@ -325,6 +325,14 @@ class _LiveOpsMixin:
         llm_ok = self._llm_configured()
         stale_claims = sum(1 for c in snap["claims"] if c["provenance_status"] != "VERIFIED")
         backend_mode = "server" if getattr(self.settings, "arcade_connect_url", None) else "arcadedb"
+        if getattr(self.settings, "data_dir", None):
+            from contextlib import suppress
+
+            from cairnmind.config import resolved_backend
+
+            with suppress(ValueError):
+                if resolved_backend(self.settings) == "sqlite":
+                    backend_mode = "sqlite"
         warnings: list[str] = []
         if not writable and reason:
             warnings.append(reason)

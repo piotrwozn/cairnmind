@@ -549,12 +549,18 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
         if not root.is_dir():
             continue
         entries = _git_trailer_entries(root)
+        raw_by_commit: dict[str, list[str]] = {}
+        for item in entries:
+            raw_list = raw_by_commit.setdefault(item["commit"], [])
+            if item["raw"] not in raw_list:
+                raw_list.append(item["raw"])
         for item in entries:
             key = trailer_decision_key(item["tag"], item["text_sha256"])
             if _record_exists(store, project_id, item["kind"], key):
                 existing += 1
                 continue
-            commit_text = f"commit {item['commit']}\n{item['subject']}\n\n{item['raw']}\n"
+            joined_raw = "\n".join(raw_by_commit[item["commit"]])
+            commit_text = f"commit {item['commit']}\n{item['subject']}\n\n{joined_raw}\n"
             src = store.snapshot(
                 project_id,
                 f"git://commit/{item['commit']}",
