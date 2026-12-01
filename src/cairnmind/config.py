@@ -445,6 +445,8 @@ def resolved_backend(settings: Settings) -> str:
         raise ValueError(f"Unsupported storage_backend: {chosen!r} (expected 'sqlite' or 'arcade').")
     if getattr(settings, "db_path", ""):
         return "sqlite"
+    from cairnmind.storage.database_mode import connect_only
+
     data_dir = Path(settings.data_dir)
     mig_path = data_dir / "runtime" / "migration-state.json"
     if mig_path.is_file():
@@ -456,6 +458,8 @@ def resolved_backend(settings: Settings) -> str:
                     return "sqlite"
                 if direction == "arcade_to_sqlite":
                     return "arcade"
+    if connect_only(settings):
+        return "arcade"
     arcade_dbs = data_dir / "arcade" / "databases"
     has_arcade_db = False
     with suppress(OSError):

@@ -197,6 +197,25 @@ def _manifest(root, patterns, nested=()):
     return entries, sorted(set(unknowns))
 
 
+def _porcelain_dirty(root, pathspec) -> bool:
+    """True when Git reports any modified, staged, renamed, unmerged, or untracked non-reserved path."""
+    tokens = _git(root, "status", "--porcelain=v2", "-z", "--untracked-files=all", *pathspec).split(b"\0")
+    index = 0
+    while index < len(tokens):
+        entry = tokens[index]
+        index += 1
+        if not entry:
+            continue
+        if entry.startswith(b"# "):
+            continue
+        kind = entry[:1]
+        if kind == b"2" and index < len(tokens):
+            # Skip origPath token on renames/copies.
+            index += 1
+        return True
+    return False
+
+
 def require_git_tree(root):
     return _require_git_tree_impl(root, git_fn=_git)
 
@@ -221,7 +240,10 @@ def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> d
             unknowns.append("Git lists no file of the registered root")
         unknowns = sorted(set(unknowns + later_unknowns))
         manifest_hash = _hash(second)
+        pathspec = git_pathspec(nested)
+        git_clean = not _porcelain_dirty(root, pathspec)
         result.update(head=head, branch=branch, manifest_hash=manifest_hash, unknowns=unknowns,
+                      git_clean=git_clean,
                       fingerprint=_hash({"head": head, "manifest": manifest_hash, "extra_inputs": patterns}))
         if not unknowns:
             result["status"] = "fresh"

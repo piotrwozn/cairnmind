@@ -22,7 +22,7 @@ from cairnmind.memory.memory_paths import (
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa: F401
 from cairnmind.pal import memory_release
 from cairnmind.pal.file_locks import lock_exclusive, unlock  # noqa: F401
-from cairnmind.pal.path_spelling import has_alias, lies_in, path_identity, same_or_below
+from cairnmind.pal.path_spelling import has_alias, lies_in, path_identity, relative_on_disk, same_or_below
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip import ingest_batch as _ingest_batch
@@ -763,17 +763,45 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     if (any(f["state"] != "available" and path.is_relative_to(f["root"]) for f in folders)
             and not any(f["state"] == "available" and path.is_relative_to(f["root"]) for f in folders)):
         return {**source, "freshness_warning": "Project root is unavailable; the current file cannot be checked"}
+    resolved = path.resolve()
     allowed_roots = [root for root in roots if path.is_absolute() and path.is_relative_to(root)
-                     and path.resolve().is_relative_to(root)]
-    in_excluded = any(excluded_directory(part) for root in allowed_roots for part in path.relative_to(root).parts[:-1])
+                     and resolved.is_relative_to(root)]
+
+    def _has_link_below(candidate: Path, root: Path) -> bool:
+        cur = candidate
+        while cur != root and cur.is_relative_to(root):
+            if is_link(cur):
+                return True
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        return False
+
+    def _in_excluded_parts(candidate: Path, root: Path) -> bool:
+        try:
+            parts = candidate.relative_to(root).parts[:-1]
+        except ValueError:
+            return True
+        if any(excluded_directory(part) for part in parts):
+            return True
+        on_disk = relative_on_disk(resolved, root)
+        return on_disk is not None and any(excluded_directory(part) for part in on_disk.parts[:-1])
+
+    in_excluded = any(
+        _in_excluded_parts(path, root) or _in_excluded_parts(resolved, root)
+        for root in allowed_roots
+    )
     # A short 8.3 alias (`SSH~1`) and a data directory spelled with other letter case are not seen by the
     # name checks; they are refused by spelling and by identity (#230).
-    if (is_link(path) or not allowed_roots or _is_secret(path) or in_excluded
-            or any(has_alias(path, root) for root in allowed_roots)
-            or any(is_memory_path(path, root) for root in roots)
-            or any(_NestedMemory(store, root).covers(path) for root in allowed_roots)
-            or path.resolve().is_relative_to(store.data_dir)
-            or same_or_below(path.resolve(), path_identity(store.data_dir))):
+    if (is_link(path) or not allowed_roots
+            or any(_has_link_below(path, root) for root in allowed_roots)
+            or _is_secret(path) or _is_secret(resolved) or in_excluded
+            or any(has_alias(path, root) or has_alias(resolved, root) for root in allowed_roots)
+            or any(is_memory_path(path, root) or is_memory_path(resolved, root) for root in roots)
+            or any(_NestedMemory(store, root).covers(path) or _NestedMemory(store, root).covers(resolved)
+                   for root in allowed_roots)
+            or resolved.is_relative_to(store.data_dir)
+            or same_or_below(resolved, path_identity(store.data_dir))):
         raise ValueError("Source path is outside registered roots or excluded")
     if not path.is_file():
         if not any(root.is_dir() for root in allowed_roots):

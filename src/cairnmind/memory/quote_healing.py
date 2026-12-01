@@ -202,9 +202,11 @@ def plan_snapshot_healing(
     target_commit: str = "HEAD",
 ) -> HealingPlan:
     """Plan Phase 1 + Phase 2 quote healing for a portable memory payload prior to import."""
+    from cairnmind.memory.quote_healing_apply import hold_moves_the_index_lacks
+
     sources_by_id = {row["id"]: row for row in payload.get("sources", []) if isinstance(row, dict) and "id" in row}
     origin_roots = [r for r in [origin_root, *root_aliases, str(Path(root).expanduser().resolve())] if isinstance(r, str)]
-    return _plan_records_healing(
+    plan = _plan_records_healing(
         payload.get("records", []),
         sources_by_id,
         Path(root),
@@ -212,6 +214,8 @@ def plan_snapshot_healing(
         snapshot_id=snapshot_id,
         target_commit=target_commit,
     )
+    hold_moves_the_index_lacks(plan)
+    return plan
 
 
 def heal_project_quotes(
