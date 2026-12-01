@@ -157,7 +157,7 @@ def write_restored(store, batches, source, claims=None):
         edges.flush()
         if not isinstance(name, str) or not name.startswith("vector_"):
             raise ValueError("Invalid vector type in backup")
-        if row is not None:
+        if row is not None and store.backend.backend_kind != "sqlite":
             documents.add(name, row)
     edges.flush()
     documents.flush()

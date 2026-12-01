@@ -142,11 +142,18 @@ def normalize_symbol_tokens(node: Any, language: str) -> list[str]:
             ctype = child.type
             if ctype in _COMMENT_NODE_TYPES or ctype == "line_continuation":
                 continue
-            # Strip trailing commas immediately preceding a closing delimiter.
+            # Strip trailing commas immediately preceding a closing delimiter,
+            # except the sole comma of a 1-element Python tuple `(x,)`.
             if not child.children and _node_text(child).strip() == ",":
                 nxt = _next_significant_child(children, idx)
                 if nxt is not None and not nxt.children and _node_text(nxt).strip() in _CLOSING_DELIMITERS:
-                    continue
+                    is_singleton_tuple = (
+                        language == "python"
+                        and ntype == "tuple"
+                        and sum(1 for c in children if not c.children and _node_text(c).strip() == ",") == 1
+                    )
+                    if not is_singleton_tuple:
+                        continue
             emit(child, ntype)
         if wrap_block:
             tokens.append("\x02B")
@@ -436,7 +443,7 @@ def resolve_symbol_anchor(
     if not candidates:
         return None
 
-    span = None
+    spans: list[tuple[int, int]] = []
     if isinstance(quote, str) and quote.strip():
         norm_src = _lf(source_text)
         norm_quote = _lf(quote)
@@ -444,9 +451,11 @@ def resolve_symbol_anchor(
         if pos < 0:
             norm_quote = norm_quote.strip()
             pos = norm_src.find(norm_quote)
-        if pos >= 0:
+        while pos >= 0:
             line_start = norm_src[:pos].count("\n") + 1
-            span = (line_start, line_start + norm_quote.count("\n"))
+            spans.append((line_start, line_start + norm_quote.count("\n")))
+            pos = norm_src.find(norm_quote, pos + 1)
+    span = spans[0] if spans else None
 
     if isinstance(symbol_name, str) and symbol_name.strip():
         target = symbol_name.strip()
@@ -454,10 +463,10 @@ def resolve_symbol_anchor(
         bare = [sym for sym in candidates if sym.get("name") == target]
         chosen = exact[0] if len(exact) == 1 else bare[0] if len(bare) == 1 else None
         # A symbol is extra evidence only for a quote it contains: a name that does not hold the quote anchors nothing.
-        if chosen is not None and (quote is None or not quote.strip() or (
-                span is not None
-                and chosen.get("decorator_line_start", chosen["line_start"]) <= span[0]
-                and chosen["line_end"] >= span[1])):
+        if chosen is not None and (quote is None or not quote.strip() or any(
+                chosen.get("decorator_line_start", chosen["line_start"]) <= candidate_span[0]
+                and chosen["line_end"] >= candidate_span[1]
+                for candidate_span in spans)):
             return make_symbol_anchor(
                 relative_path,
                 chosen.get("qualified_name") or chosen["name"],
