@@ -10,8 +10,9 @@ a question lasts is not read from by the later steps (the file itself is still r
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import imported_source_ids, memory_bindings
@@ -27,6 +28,7 @@ class CheckScope:
     bindings: tuple
     folders: tuple  # project_folders.folder_states: the state of each registered folder, read once
     imported: frozenset  # ids of the sources an imported archive brought
+    ignore_matchers: dict[Path, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
 def check_scope(store, project_id, worktree=None) -> CheckScope:

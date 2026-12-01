@@ -7,11 +7,15 @@ while rejecting symlinks that escape the project root and detecting binary files
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+import sys
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 import pathspec
+from pathspec.patterns.gitwildmatch import GitWildMatchPattern
 
 from cairnmind.pal.path_spelling import ignores_case, relative_on_disk
 from cairnmind.pal.private_files import is_link
@@ -19,6 +23,11 @@ from cairnmind.pal.private_files import is_link
 CAIRNMINDIGNORE = ".cairnmindignore"
 GITIGNORE = ".gitignore"
 BINARY_PROBE_BYTES = 8192
+
+
+def is_unicode_insensitive(_root: Path) -> bool:
+    """True on platforms (macOS VFS) where NFC and NFD filenames refer to the same file."""
+    return sys.platform == "darwin"
 
 
 def is_binary_bytes(data: bytes) -> bool:
@@ -59,13 +68,22 @@ def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = T
     cleaned = [p for p in rel_paths if isinstance(p, str) and p and "\x00" not in p]
     if not cleaned:
         return set()
-    ignored: set[str] = set()
+    unicode_folds = is_unicode_insensitive(root)
+    if unicode_folds:
+        expanded = list(dict.fromkeys(
+            cand
+            for p in cleaned
+            for cand in (p, unicodedata.normalize("NFC", p), unicodedata.normalize("NFD", p))
+        ))
+    else:
+        expanded = list(dict.fromkeys(cleaned))
+    raw_ignored: set[str] = set()
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
     base_cmd = ["git", "-C", str(root), "check-ignore", "--stdin", "-z"]
     if no_index:
         base_cmd.append("--no-index")
-    for offset in range(0, len(cleaned), 4000):
-        batch = cleaned[offset:offset + 4000]
+    for offset in range(0, len(expanded), 4000):
+        batch = expanded[offset:offset + 4000]
         payload = ("\x00".join(batch) + "\x00").encode("utf-8", "surrogateescape")
         try:
             result = subprocess.run(base_cmd, input=payload, capture_output=True, timeout=30,
@@ -78,11 +96,23 @@ def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = T
             return None  # Exit 128 etc.: not a git repo or unreadable ignore state.
         for item in result.stdout.split(b"\x00"):
             if item:
-                ignored.add(item.decode("utf-8", "surrogateescape"))
-    return ignored
+                raw_ignored.add(item.decode("utf-8", "surrogateescape"))
+    if not unicode_folds:
+        return {p for p in cleaned if p in raw_ignored}
+    return {
+        p for p in cleaned
+        if p in raw_ignored
+        or unicodedata.normalize("NFC", p) in raw_ignored
+        or unicodedata.normalize("NFD", p) in raw_ignored
+    }
 
 
-def load_spec_file(path: Path) -> pathspec.GitIgnoreSpec | None:
+def load_spec_file(
+    path: Path,
+    *,
+    ignore_case: bool = False,
+    normalize_nfc: bool = False,
+) -> pathspec.GitIgnoreSpec | None:
     """Load one ignore file without following symlinks."""
     if is_link(path) or not path.is_file():
         return None
@@ -90,7 +120,65 @@ def load_spec_file(path: Path) -> pathspec.GitIgnoreSpec | None:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
-    return pathspec.GitIgnoreSpec.from_lines(lines)
+    if normalize_nfc:
+        lines = [unicodedata.normalize("NFC", line) for line in lines]
+    if not ignore_case:
+        return pathspec.GitIgnoreSpec.from_lines(lines)
+    patterns: list[GitWildMatchPattern] = []
+    for line in lines:
+        compiled = GitWildMatchPattern(line)
+        if compiled.regex is not None:
+            # Recompile compiled regexes with IGNORECASE after parsing negations, escapes, and ranges.
+            compiled = GitWildMatchPattern(
+                re.compile(compiled.regex.pattern, compiled.regex.flags | re.IGNORECASE),
+                compiled.include,
+            )
+        patterns.append(compiled)
+    return pathspec.GitIgnoreSpec(patterns)
+
+
+def _norm_part_tuple(
+    parts: tuple[str, ...],
+    *,
+    ignore_case: bool,
+    normalize_nfc: bool,
+) -> tuple[str, ...]:
+    if normalize_nfc:
+        parts = tuple(unicodedata.normalize("NFC", part) for part in parts)
+    if ignore_case:
+        parts = tuple(part.casefold() for part in parts)
+    return parts
+
+
+def match_specs(
+    root: Path,
+    specs: dict[Path, pathspec.GitIgnoreSpec],
+    rel_posix: str,
+    *,
+    is_dir: bool = False,
+    ignore_case: bool = False,
+    normalize_nfc: bool = False,
+) -> bool:
+    """Evaluate a sorted mapping of directory specs against a project-relative POSIX path."""
+    if not specs:
+        return False
+    raw_rel_parts = PurePosixPath(rel_posix).parts
+    norm_rel_parts = _norm_part_tuple(raw_rel_parts, ignore_case=ignore_case, normalize_nfc=normalize_nfc)
+    answer = False
+    for base, spec in sorted(specs.items(), key=lambda row: len(row[0].parts)):
+        if not base.is_relative_to(root):
+            continue
+        norm_base_parts = _norm_part_tuple(base.relative_to(root).parts, ignore_case=ignore_case, normalize_nfc=normalize_nfc)
+        depth = len(norm_base_parts)
+        if len(norm_rel_parts) <= depth or norm_rel_parts[:depth] != norm_base_parts:
+            continue
+        relative = "/".join(raw_rel_parts[depth:]) + ("/" if is_dir else "")
+        if normalize_nfc:
+            relative = unicodedata.normalize("NFC", relative)
+        checked = spec.check_file(relative)
+        if checked.include is not None:
+            answer = checked.include
+    return answer
 
 
 def _normalize_rel_posix(rel_path: str) -> str | None:
@@ -118,12 +206,13 @@ class IgnoreMatcher:
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
         self._ignores_case = ignores_case(self.root)
+        self._normalize_nfc = is_unicode_insensitive(self.root)
         self._git_repo = is_git_worktree(self.root)
         self._cairnmind_specs = self._collect_specs(CAIRNMINDIGNORE)
         self._git_specs = {} if self._git_repo else self._collect_specs(GITIGNORE)
 
     def _disk_rel(self, rel_posix: str) -> str:
-        if not self._ignores_case:
+        if not (self._ignores_case or self._normalize_nfc):
             return rel_posix
         on_disk = relative_on_disk(self.root / rel_posix, self.root)
         return on_disk.as_posix() if on_disk is not None else rel_posix
@@ -132,7 +221,7 @@ class IgnoreMatcher:
         specs: dict[Path, pathspec.GitIgnoreSpec] = {}
         root_file = self.root / filename
         if root_file.is_file() and not is_link(root_file):
-            spec = load_spec_file(root_file)
+            spec = load_spec_file(root_file, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc)
             if spec is not None:
                 specs[self.root] = spec
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
@@ -141,25 +230,19 @@ class IgnoreMatcher:
             if folder == self.root:
                 continue
             if filename in names:
-                spec = load_spec_file(folder / filename)
+                spec = load_spec_file(
+                    folder / filename, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc
+                )
                 if spec is not None:
                     specs[folder] = spec
         return specs
 
-    @staticmethod
-    def _matches_specs(root: Path, specs: dict[Path, pathspec.GitIgnoreSpec], rel_posix: str,
+    def _matches_specs(self, root: Path, specs: dict[Path, pathspec.GitIgnoreSpec], rel_posix: str,
                        is_dir: bool = False) -> bool:
-        if not specs:
-            return False
-        target = root / rel_posix
-        answer = False
-        for base, spec in sorted(specs.items(), key=lambda row: len(row[0].parts)):
-            if target.is_relative_to(base):
-                relative = target.relative_to(base).as_posix() + ("/" if is_dir else "")
-                checked = spec.check_file(relative)
-                if checked.include is not None:
-                    answer = checked.include
-        return answer
+        return match_specs(
+            root, specs, rel_posix,
+            is_dir=is_dir, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc,
+        )
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:
         """Return the subset of `rel_paths` (POSIX relative to root) ignored by `.cairnmindignore` or `.gitignore`."""
@@ -177,38 +260,25 @@ class IgnoreMatcher:
         ignored_norms: set[str] = set()
         remaining: list[str] = []
         for rel in normalized:
-            disk_rel = disk_by_rel[rel]
-            if (
-                self._matches_specs(self.root, self._cairnmind_specs, rel)
-                or (disk_rel != rel and self._matches_specs(self.root, self._cairnmind_specs, disk_rel))
-            ):
+            # Evaluate the canonical on-disk spelling so a root rule on a non-canonical
+            # query cannot short-circuit a nested directory negation (e.g. Sub/!keep.log).
+            if self._matches_specs(self.root, self._cairnmind_specs, disk_by_rel[rel]):
                 ignored_norms.add(rel)
             else:
                 remaining.append(rel)
         if remaining:
+            fallback = remaining
             if self._git_repo:
-                query_paths = list(dict.fromkeys([*remaining, *(disk_by_rel[r] for r in remaining if disk_by_rel[r] != r)]))
+                query_paths = list(dict.fromkeys(disk_by_rel[rel] for rel in remaining))
                 git_hits = git_check_ignore(self.root, query_paths, no_index=True)
                 if git_hits is not None:
-                    ignored_norms.update(rel for rel in remaining if rel in git_hits or disk_by_rel[rel] in git_hits)
-                else:
-                    if not self._git_specs:
-                        self._git_specs = self._collect_specs(GITIGNORE)
-                    for rel in remaining:
-                        disk_rel = disk_by_rel[rel]
-                        if (
-                            self._matches_specs(self.root, self._git_specs, rel)
-                            or (disk_rel != rel and self._matches_specs(self.root, self._git_specs, disk_rel))
-                        ):
-                            ignored_norms.add(rel)
-            else:
-                for rel in remaining:
-                    disk_rel = disk_by_rel[rel]
-                    if (
-                        self._matches_specs(self.root, self._git_specs, rel)
-                        or (disk_rel != rel and self._matches_specs(self.root, self._git_specs, disk_rel))
-                    ):
-                        ignored_norms.add(rel)
+                    ignored_norms.update(rel for rel in remaining if disk_by_rel[rel] in git_hits)
+                    fallback = []
+                elif not self._git_specs:
+                    self._git_specs = self._collect_specs(GITIGNORE)
+            for rel in fallback:
+                if self._matches_specs(self.root, self._git_specs, disk_by_rel[rel]):
+                    ignored_norms.add(rel)
         return {raw for raw, norm in pairs if norm in ignored_norms}
 
     def is_ignored(self, rel_path: str) -> bool:

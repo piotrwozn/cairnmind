@@ -747,8 +747,12 @@ class Retriever:
         )
         truncated |= len(edge_rows) > limit * 3
         edges = []
+        gate = ASK.get()
         for row in edge_rows[:limit * 3]:
             source_id = row.get("source_id")
+            if gate and source_id and gate.source_id_held(source_id):
+                truncated = True
+                continue
             if source_id and source_id in eligible_sources:
                 source = self.store.get_source(source_id)
                 allow_history = row.get("kind") in {"supported_by", "depends_on", "supersedes"}

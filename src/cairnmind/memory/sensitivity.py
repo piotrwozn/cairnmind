@@ -28,8 +28,8 @@ _RANK = {name: rank for rank, name in enumerate(CLASSES)}
 PROJECT_KINDS = frozenset({"code", "document", "file", "check_output", "check_profile", "verification",
                            "test_result", "plan"})
 # Named for the reader; any kind that is not a project kind is conversation, a future one included.
-CONVERSATION_KINDS = frozenset({"transcript", "transcript_unknown", "agent_transcript", "manual", "checkpoint",
-                                "findings"})
+CONVERSATION_KINDS = frozenset({"transcript", "transcript_unknown", "agent_transcript", "converted_transcript",
+                                "manual", "checkpoint", "findings"})
 # Only these fields of a source row are read; a caller selecting columns by hand selects these.
 SOURCE_FIELDS = "id,kind,metadata.origin_evidence AS origin_evidence,metadata.origin_history AS origin_history"
 SOURCE_COLUMNS = (

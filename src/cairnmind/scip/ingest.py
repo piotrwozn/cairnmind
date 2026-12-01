@@ -29,6 +29,7 @@ from cairnmind.scip import ingest_batch as _ingest_batch
 from cairnmind.scip import ingest_graph as _ingest_graph
 from cairnmind.scip import ingest_history as _ingest_history
 from cairnmind.scip import ingest_walk as _ingest_walk
+from cairnmind.scip.ignore_rules import IgnoreMatcher
 from cairnmind.scip.ingest_batch import (  # noqa: F401 - re-exported for callers and tests
     _KEPT_EDGE_KINDS,
     _KEPT_NODE_KINDS,
@@ -819,6 +820,31 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         # untouched (a parent directory renamed away and back), it must be indexed again.
         forget_index_signature(store, project["id"])
         return {**source, "is_current": False, "deleted": True}
+    for root in allowed_roots:
+        if scope is not None:
+            matcher = scope.ignore_matchers.get(root)
+            if matcher is None:
+                matcher = IgnoreMatcher(root)
+                scope.ignore_matchers[root] = matcher
+        else:
+            matcher = IgnoreMatcher(root)
+        rel_candidates = [
+            cand.relative_to(root).as_posix()
+            for cand in (path, resolved)
+            if cand.is_relative_to(root)
+        ]
+        if rel_candidates and matcher.ignored_set(rel_candidates):
+            if not getattr(store, "read_only", False):
+                active = db_find(
+                    store,
+                    "sources",
+                    {"project_id": project["id"], "uri": source["uri"], "is_current": True},
+                    columns=("id",),
+                )
+                for active_row in active:
+                    _deactivate_source(store, active_row["id"])
+                forget_index_signature(store, project["id"])
+            return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}
     if path.stat().st_size > MAX_FILE_BYTES:
         return {**source, "freshness_warning": "Current file exceeds indexing size limit"}
     try:
