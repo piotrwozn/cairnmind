@@ -9,6 +9,7 @@ from dataclasses import replace as dc_replace
 from pathlib import Path
 
 import pytest
+from conftest import own_time
 
 from cairnmind.agents.client_runtime import NativeRuntime
 from cairnmind.agents.question_scope import check_scope
@@ -35,6 +36,7 @@ from cairnmind.pal.path_spelling import (
 )
 from cairnmind.pal.runtime_sockets import workspace_namespace
 from cairnmind.scip import definitions, ingest
+from cairnmind.storage import arcade as arcade_module
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.storage_query import db_find
 from cairnmind.storage.store_writer import INSTALLATION_FILE, installation
@@ -434,7 +436,7 @@ def test_server_command_retries_transient_security_config_save_error(
     client = ArcadeClient(settings)
     try:
         sleeps: list[float] = []
-        monkeypatch.setattr("time.sleep", sleeps.append)
+        own_time(monkeypatch, arcade_module, sleep=sleeps.append)
 
         class _FakeResp:
             def json(self) -> dict:

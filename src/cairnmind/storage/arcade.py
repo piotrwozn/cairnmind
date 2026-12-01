@@ -9,6 +9,7 @@ import os
 import re
 import ssl
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import replace
@@ -296,8 +297,6 @@ class ArcadeClient:
         return self._request("GET", "/api/v1/server?mode=basic", timeout=3.5 if sys.platform == "win32" else 2).json()
 
     def server_command(self, command: str) -> dict:
-        import time
-
         verb = command.lstrip().lower()
         retries = 4 if verb.startswith(("create user ", "drop user ")) else 0
         for attempt in range(retries):
