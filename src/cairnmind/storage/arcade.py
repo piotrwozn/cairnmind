@@ -296,6 +296,17 @@ class ArcadeClient:
         return self._request("GET", "/api/v1/server?mode=basic", timeout=3.5 if sys.platform == "win32" else 2).json()
 
     def server_command(self, command: str) -> dict:
+        import time
+
+        verb = command.lstrip().lower()
+        retries = 4 if verb.startswith(("create user ", "drop user ")) else 0
+        for attempt in range(retries):
+            try:
+                return self._request("POST", "/api/v1/server", json={"command": command}).json()
+            except ArcadeError as exc:
+                if exc.status_code != 403 or "Error on saving security configuration" not in str(exc):
+                    raise
+                time.sleep(0.05 * (2**attempt))
         return self._request("POST", "/api/v1/server", json={"command": command}).json()
 
     def database_exists(self) -> bool:

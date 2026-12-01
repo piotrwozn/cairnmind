@@ -35,6 +35,7 @@ from cairnmind.pal.path_spelling import (
 )
 from cairnmind.pal.runtime_sockets import workspace_namespace
 from cairnmind.scip import definitions, ingest
+from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.storage_query import db_find
 from cairnmind.storage.store_writer import INSTALLATION_FILE, installation
 from cairnmind.store import Store
@@ -421,3 +422,76 @@ def test_nested_root_added_before_first_index(tmp_path: Path) -> None:
             assert resolved_link[1] == "escape.py"
     finally:
         store.close()
+
+
+def test_server_command_retries_transient_security_config_save_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#694: Retry transient server-users.jsonl save failures on create/drop user mutations."""
+    settings = Settings.load(tmp_path / "data", create=False)
+    settings.arcade_password = "test-password"
+    client = ArcadeClient(settings)
+    try:
+        sleeps: list[float] = []
+        monkeypatch.setattr("time.sleep", sleeps.append)
+
+        class _FakeResp:
+            def json(self) -> dict:
+                return {"result": "ok"}
+
+        transient = ArcadeError("ArcadeDB HTTP 403: Error on saving security configuration", status_code=403)
+        calls = 0
+
+        def fake_transient(_method: str, _path: str, **_kwargs):
+            nonlocal calls
+            calls += 1
+            if calls <= 2:
+                raise transient
+            return _FakeResp()
+
+        monkeypatch.setattr(client, "_request", fake_transient)
+        assert client.server_command('create user {"name": "cm_x"}') == {"result": "ok"}
+        assert calls == 3
+        assert sleeps == [0.05, 0.1]
+
+        # Exhausting all 4 retries re-raises on the 5th attempt.
+        sleeps.clear()
+        calls = 0
+
+        def fake_always_transient(_method: str, _path: str, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise transient
+
+        monkeypatch.setattr(client, "_request", fake_always_transient)
+        with pytest.raises(ArcadeError, match="Error on saving security configuration"):
+            client.server_command("drop user cm_x")
+        assert calls == 5
+        assert sleeps == [0.05, 0.1, 0.2, 0.4]
+
+        # Non-matching 403 error raises immediately without retrying.
+        sleeps.clear()
+        calls = 0
+
+        def fake_forbidden(_method: str, _path: str, **_kwargs):
+            nonlocal calls
+            calls += 1
+            raise ArcadeError("ArcadeDB HTTP 403: Forbidden", status_code=403)
+
+        monkeypatch.setattr(client, "_request", fake_forbidden)
+        with pytest.raises(ArcadeError, match="Forbidden"):
+            client.server_command('create user {"name": "cm_x"}')
+        assert calls == 1
+        assert sleeps == []
+
+        # Non-user server command is not retried even on saving security config errors.
+        sleeps.clear()
+        calls = 0
+        monkeypatch.setattr(client, "_request", fake_always_transient)
+        with pytest.raises(ArcadeError, match="Error on saving security configuration"):
+            client.server_command("create database demo")
+        assert calls == 1
+        assert sleeps == []
+    finally:
+        client.close()
