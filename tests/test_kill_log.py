@@ -9,15 +9,23 @@ from contextlib import contextmanager
 
 from cairnmind.pal import kill_log, process_control, process_identity
 
-SLEEP = "import time; time.sleep(60)"
+SLEEP = "import sys, time; sys.stdout.buffer.write(b'!'); sys.stdout.flush(); time.sleep(60)"
 
 
 @contextmanager
 def sleeper(*extra: str):
-    process = subprocess.Popen([sys.executable, "-c", SLEEP, *extra], stdin=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        [sys.executable, "-c", SLEEP, *extra],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+    )
     try:
+        assert process.stdout is not None
+        assert process.stdout.read(1) == b"!"
         yield process
     finally:
+        if process.stdout is not None:
+            process.stdout.close()
         if process.poll() is None:
             process.kill()
         process.wait()

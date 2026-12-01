@@ -142,7 +142,13 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
     monkeypatch.setattr(terminal_standalone, "agreed", fake_agreed)
 
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause(0.2)
+        async def settle() -> None:
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.05)
+            await app.workers.wait_for_complete()
+
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "initial rows")
+        await settle()
 
         # Filter inspector rows (matching & non-matching)
         flt = app.query_one("#inspector-filter", Input)
@@ -159,11 +165,14 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         # Change inspector view select (including tasks and impact with required since=HEAD)
         sel = app.query_one("#inspector-view", Select)
         sel.value = "tasks"
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: any(c[1] == "/api/inspector/tasks" for c in broker.calls), "the tasks request")
+        await settle()
         sel.value = "impact"
         await wait_for(pilot, lambda: any(c[1] == "/api/inspector/impact" for c in broker.calls), "the impact request")
+        await settle()
         sel.value = "records"
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "restored rows")
+        await settle()
 
         # Toggle language button + refresh_sidebar + action_refresh_all
         app.query_one("#btn-toggle-lang", Button).press()
@@ -173,8 +182,9 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         await wait_for(pilot, lambda: app.language == "en", "the English language")
         assert app.language == "en"
         app.refresh_sidebar()
+        await settle()
         app.action_refresh_all()
-        await pilot.pause(0.15)
+        await settle()
 
         # Review actions (confirmed, disputed, release with reason, resolve conflict) validated against live schemas
         async def fake_push_review(_modal):
@@ -189,6 +199,7 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
                 lambda count=idx: sum(1 for c in broker.calls if c[0] == "POST" and c[1] == "/api/inspector/records/r1/review") == count,
                 f"review call {idx}",
             )
+            await settle()
 
         async def fake_push_release(_modal):
             return {"reason": "Verified false positive"}
@@ -196,6 +207,16 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_release)
         app.query_one("#btn-release", Button).press()
         await wait_for(pilot, lambda: any(c[1] == "/api/inspector/records/r1/release" for c in broker.calls), "release")
+        await settle()
+
+        sel.value = "conflicts"
+        await wait_for(
+            pilot,
+            lambda: any(c[1] == "/api/inspector/conflicts" for c in broker.calls)
+            and isinstance((app.selected_row or {}).get("candidate"), dict),
+            "the conflicts view",
+        )
+        await settle()
 
         resolve_answers = iter(["keep-first", {"reason": "Candidate is newer"}])
 
@@ -203,7 +224,6 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
             return next(resolve_answers)
 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_resolve)
-        app.selected_row = broker.conflicts[0]
         app.query_one("#btn-resolve", Button).press()
         await wait_for(
             pilot,
@@ -211,6 +231,10 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
                      "/api/inspector/conflicts/resolve"} <= {c[1] for c in broker.calls if c[0] == "POST"},
             "the review requests",
         )
+        await settle()
+        sel.value = "records"
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "the records view")
+        await settle()
         paths = [c[1] for c in broker.calls if c[0] == "POST"]
         assert "/api/inspector/records/r1/review" in paths
         assert "/api/inspector/records/r1/release" in paths
@@ -223,6 +247,7 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_finding)
         app.action_quick_finding()
         await wait_for(pilot, lambda: any(c[1] == "/api/findings" for c in broker.calls), "the finding request")
+        await settle()
         assert any(c[1] == "/api/findings" for c in broker.calls)
 
         async def fake_push_add(_modal):
@@ -231,11 +256,13 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_add)
         app.query_one("#btn-add-project", Button).press()
         await wait_for(pilot, lambda: any(c[1] == "/api/projects" for c in broker.calls), "the project request")
+        await settle()
         assert any(c[1] == "/api/projects" for c in broker.calls)
 
         # Forget project memory
         app.query_one("#btn-forget-project", Button).press()
         await wait_for(pilot, lambda: any(c[1] == "/api/inspector/projects/forget" for c in broker.calls), "the forget request")
+        await settle()
         assert any(c[1] == "/api/inspector/projects/forget" for c in broker.calls)
 
         # Setup change success & error modal
@@ -252,19 +279,21 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", capture_modal)
         app.query_one("#btn-change-setup", Button).press()
         await wait_for(pilot, lambda: shown_modals, "the error dialog of the setup change")
+        await settle()
         assert shown_modals
 
         # Project selection event + empty projects + broker errors handled gracefully
         broker.projects = []
         app.load_all()
         await wait_for(pilot, lambda: app.selected_project is None, "no selected project")
+        await settle()
         assert app.selected_project is None
 
         # Actions without selected project show notices instead of crashing
         app.open_finding_form()
         app.review_selected("confirmed")
         app.forget_project_memory()
-        await pilot.pause(0.1)
+        await settle()
 
         # BrokerError handling across load_all, _load_inspector, _load_activity, _load_graph
         def failing_req(*_a, **_k):
@@ -273,10 +302,11 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(broker, "request", failing_req)
         app.selected_project = {"id": "p1", "name": "demo"}
         app.load_all()
+        await settle()
         await app._load_inspector("p1")
         await app._load_activity("p1")
         await app._load_graph("p1")
-        await pilot.pause(0.1)
+        await settle()
 
         # action_quit_workspace
         app.action_quit_workspace()
