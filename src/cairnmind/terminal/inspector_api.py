@@ -4,9 +4,11 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import sqlite3
 import time
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
+from weakref import WeakSet
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -111,9 +113,17 @@ def _event_id(cursor):
 
 
 async def event_stream(journal, request, after=None, project_id=None, *, once=False):
+    from cairnmind.store import StoreMoved
+
     last_heartbeat = time.monotonic()
     while not await request.is_disconnected():
-        result = await asyncio.to_thread(journal.read, after=after, project_id=project_id, limit=200)
+        used_store = getattr(journal, "store", None)
+        try:
+            result = await asyncio.to_thread(journal.read, after=after, project_id=project_id, limit=200)
+        except (StoreMoved, ArcadeError, sqlite3.Error, OSError, RuntimeError):
+            if getattr(journal, "store", None) is not used_store:
+                continue
+            raise
         if result.get("reset_required"):
             yield "event: reset\nid: " + _event_id(result["cursor"]) + "\ndata: " + json.dumps(result) + "\n\n"
         else:
@@ -130,6 +140,7 @@ async def event_stream(journal, request, after=None, project_id=None, *, once=Fa
 
 def create_inspector_router(store, settings):
     inspector = Inspector(store)
+    active_journals: WeakSet[Any] = WeakSet()
 
     async def authorize(authorization: str | None = Header(default=None)):
         if not authorization or not hmac.compare_digest(authorization, "Bearer " + settings.token):
@@ -381,6 +392,7 @@ def create_inspector_router(store, settings):
         # Validate a supplied cursor before streaming starts so malformed input
         # has an ordinary HTTP response, rather than a broken event stream.
         journal = Journal(store)
+        active_journals.add(journal)
         initial = after
         if last_event_id:
             try:
@@ -398,6 +410,8 @@ def create_inspector_router(store, settings):
         store = new_store
         settings = new_settings
         inspector.store = new_store
+        for active in list(active_journals):
+            active.store = new_store
 
     router.rebind = rebind  # type: ignore[attr-defined]
     return router

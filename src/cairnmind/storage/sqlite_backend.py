@@ -434,6 +434,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             "type_name": type_name,
             "index_name": f"{type_name}[vector]",
         }
+        vec_table_built: str | None = None
         with self.transaction() as tx:
             if hasattr(tx, "require_fence"):
                 tx.require_fence()
@@ -441,8 +442,9 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 return None
             self.upsert_document(tx, "vector_indexes", cast(dict[str, Any], values), key_field="id")
             if self._sqlite_vec_available and not self.read_only:
-                vec_table, _ = _vec.backfill_vec0_table(conn, project_id, namespace, dimension, type_name)
-                self._vec0_synced.add(vec_table)
+                vec_table_built, _ = _vec.backfill_vec0_table(conn, project_id, namespace, dimension, type_name)
+        if vec_table_built is not None and not conn.in_transaction:
+            self._vec0_synced.add(vec_table_built)
         return values
 
     def has_vector_embedding(

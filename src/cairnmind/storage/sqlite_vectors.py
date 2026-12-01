@@ -346,7 +346,8 @@ def search_vectors(
         ready = vec_table in synced_tables and vec0_table_exists(conn, vec_table)
         if not ready:
             if _vec0_is_synchronized(conn, project_id, namespace, dim, vec_table):
-                synced_tables.add(vec_table)
+                if not conn.in_transaction:
+                    synced_tables.add(vec_table)
                 ready = True
             elif not read_only:
                 if raw_tx_factory is not None and not conn.in_transaction:
@@ -356,7 +357,8 @@ def search_vectors(
                         backfill_vec0_table(conn, project_id, namespace, dim, type_name)
                 else:
                     backfill_vec0_table(conn, project_id, namespace, dim, type_name)
-                synced_tables.add(vec_table)
+                if not conn.in_transaction:
+                    synced_tables.add(vec_table)
                 ready = True
 
         if ready:

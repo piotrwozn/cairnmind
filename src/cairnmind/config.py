@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sys
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -445,7 +446,21 @@ def resolved_backend(settings: Settings) -> str:
     if getattr(settings, "db_path", ""):
         return "sqlite"
     data_dir = Path(settings.data_dir)
-    if (data_dir / "state.db").is_file() and not (data_dir / "arcade" / "databases").exists():
+    mig_path = data_dir / "runtime" / "migration-state.json"
+    if mig_path.is_file():
+        with suppress(OSError, ValueError):
+            mig = json.loads(mig_path.read_text(encoding="utf-8"))
+            if isinstance(mig, dict) and mig.get("cutover_done") is not True:
+                direction = mig.get("direction")
+                if direction == "sqlite_to_arcade":
+                    return "sqlite"
+                if direction == "arcade_to_sqlite":
+                    return "arcade"
+    arcade_dbs = data_dir / "arcade" / "databases"
+    has_arcade_db = False
+    with suppress(OSError):
+        has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
+    if (data_dir / "state.db").is_file() and not has_arcade_db:
         return "sqlite"
     return "arcade"
 
