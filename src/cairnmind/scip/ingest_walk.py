@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import subprocess
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -14,7 +13,7 @@ import pathspec
 
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import is_memory_path, is_reserved_below, nested_reserved
-from cairnmind.pal.path_spelling import path_identity
+from cairnmind.pal.path_spelling import ignores_case, path_identity
 from cairnmind.pal.private_files import is_link
 from cairnmind.scip.parsing import parser_identity
 from cairnmind.storage.storage_query import db_find
@@ -149,10 +148,19 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
     (path, what it says) of every symlink in the directories the walk lists and leaves out: resolving an import follows
     them, so a link that is moved, added or removed moves an import (#451).
     """
-    from cairnmind.scip.ignore_rules import CAIRNMINDIGNORE, git_check_ignore, is_git_worktree
+    from cairnmind.scip.ignore_rules import (
+        CAIRNMINDIGNORE,
+        git_check_ignore,
+        is_git_worktree,
+        is_unicode_insensitive,
+        load_spec_file,
+        match_specs,
+    )
 
     git_rules: dict[Path, pathspec.GitIgnoreSpec] = {}
     cm_rules: dict[Path, pathspec.GitIgnoreSpec] = {}
+    icase = ignores_case(root)
+    norm_nfc = is_unicode_insensitive(root)
     # Also by identity: on a file system that ignores case the root may be registered with other letter
     # case than the data directory is spelled with, and no text comparison sees that one lies in the other (#230).
     excluded_ids = {path_identity(base) for base in excluded} - {None}
@@ -177,14 +185,10 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
         return True
 
     def matches(rules_map: dict[Path, pathspec.GitIgnoreSpec], item: Path, is_dir: bool = False) -> bool:
-        answer = False
-        for base, spec in sorted(rules_map.items(), key=lambda row: len(row[0].parts)):
-            if item.is_relative_to(base):
-                relative = item.relative_to(base).as_posix() + ("/" if is_dir else "")
-                checked = spec.check_file(relative)
-                if checked.include is not None:
-                    answer = checked.include
-        return answer
+        return match_specs(
+            root, rules_map, item.relative_to(root).as_posix(),
+            is_dir=is_dir, ignore_case=icase, normalize_nfc=norm_nfc,
+        )
 
     use_git = is_git_worktree(root)
     candidates: list[Path] = []
@@ -195,13 +199,13 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             dirs[:] = []
             continue
         ignore = folder / ".gitignore"
-        if ignore.is_file() and not is_link(ignore):
-            with suppress(OSError):
-                git_rules[folder] = pathspec.GitIgnoreSpec.from_lines(ignore.read_text(encoding="utf-8", errors="replace").splitlines())
+        loaded_git = load_spec_file(ignore, ignore_case=icase, normalize_nfc=norm_nfc)
+        if loaded_git is not None:
+            git_rules[folder] = loaded_git
         cm_ignore = folder / CAIRNMINDIGNORE
-        if cm_ignore.is_file() and not is_link(cm_ignore):
-            with suppress(OSError):
-                cm_rules[folder] = pathspec.GitIgnoreSpec.from_lines(cm_ignore.read_text(encoding="utf-8", errors="replace").splitlines())
+        loaded_cm = load_spec_file(cm_ignore, ignore_case=icase, normalize_nfc=norm_nfc)
+        if loaded_cm is not None:
+            cm_rules[folder] = loaded_cm
 
         dirs[:] = sorted(
             name for name in sorted(dirs)  # sorted before the links are noted: the same order every round

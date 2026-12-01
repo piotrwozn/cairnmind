@@ -9,8 +9,11 @@ from textual.widgets import DataTable, Static, TabbedContent
 
 from cairnmind.cli_cmds import first_start
 from cairnmind.config import Settings
+from cairnmind.memory.findings import finding_error, key_error
 from cairnmind.pal import person_pipe
 from cairnmind.terminal import person_proof, terminal_standalone, workspace
+from cairnmind.terminal.cockpit_handlers import validate_fields
+from cairnmind.terminal.inspector_api import ConflictBody, ReleaseBody, ReviewBody
 
 
 class FakeBroker:
@@ -19,6 +22,11 @@ class FakeBroker:
         self.projects = [{"id": "p1", "name": "demo", "root": "C:\\work\\demo"}]
         self.records = [{"id": "r1", "kind": "fact", "status": "proposed",
                          "content": "Uses Win32 Named Pipes", "version": 1}]
+        self.conflicts = [{
+            "candidate": {"id": "c1", "kind": "fact", "status": "proposed", "content": "Candidate", "version": 1},
+            "existing": {"id": "r1", "kind": "fact", "status": "proposed", "content": "Existing", "version": 1},
+            "can_supersede": True,
+        }]
 
     def request(self, method, path, *, params=None, json=None, timeout=20):
         self.calls.append((method, path, params, json))
@@ -26,6 +34,11 @@ class FakeBroker:
             return {"projects": self.projects}
         if path == "/api/inspector/records":
             return {"items": self.records}
+        if path == "/api/inspector/conflicts":
+            return {"items": self.conflicts}
+        if path == "/api/inspector/impact":
+            assert params is not None and isinstance(params.get("since"), str) and 1 <= len(params["since"]) <= 200
+            return {"records": self.records}
         if path == "/api/inspector/plans":
             return {"items": [{"id": "pl1", "status": "active", "title": "Windows support"}]}
         if path == "/api/inspector/tasks":
@@ -34,7 +47,21 @@ class FakeBroker:
         if path == "/api/inspector/graph":
             return {"nodes": [{"id": "n1", "kind": "fact", "label": "Win32 pipe"}], "edges": []}
         if path == "/api/findings":
+            assert isinstance(json, dict)
+            required = ("project", "content", "kind", "status", "key")
+            validate_fields(json, {*required, "worktree"}, required)
+            err = finding_error(json["content"], json["kind"], json["status"]) or key_error(json["key"])
+            assert err is None, err
             return {"id": "f1", "saved": True}
+        if path.startswith("/api/inspector/records/") and path.endswith("/review"):
+            ReviewBody.model_validate(json)
+            return {"ok": True}
+        if path.startswith("/api/inspector/records/") and path.endswith("/release"):
+            ReleaseBody.model_validate(json)
+            return {"ok": True}
+        if path == "/api/inspector/conflicts/resolve":
+            ConflictBody.model_validate(json)
+            return {"ok": True}
         return {"ok": True}
 
     def reconnect(self):
@@ -129,10 +156,12 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "both rows")
         assert app.query_one("#inspector-table", DataTable).row_count == 2
 
-        # Change inspector view select
+        # Change inspector view select (including tasks and impact with required since=HEAD)
         sel = app.query_one("#inspector-view", Select)
         sel.value = "tasks"
         await pilot.pause(0.15)
+        sel.value = "impact"
+        await wait_for(pilot, lambda: any(c[1] == "/api/inspector/impact" for c in broker.calls), "the impact request")
         sel.value = "records"
         await pilot.pause(0.15)
 
@@ -147,14 +176,33 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         app.action_refresh_all()
         await pilot.pause(0.15)
 
-        # Review actions (confirmed, disputed, release, resolve) via buttons
+        # Review actions (confirmed, disputed, release with reason, resolve conflict) validated against live schemas
         app.selected_row = broker.records[0]
-        for bid in ("#btn-confirm", "#btn-dispute", "#btn-release", "#btn-resolve"):
+        for bid in ("#btn-confirm", "#btn-dispute"):
             app.query_one(bid, Button).press()
             await pilot.pause(0.15)
-        await wait_for(pilot, lambda: {"/api/inspector/records/r1/review", "/api/inspector/records/r1/release",
-                                       "/api/inspector/conflicts/resolve"} <= {c[1] for c in broker.calls if c[0] == "POST"},
-                       "the review requests")
+
+        async def fake_push_release(_modal):
+            return {"reason": "Verified false positive"}
+
+        monkeypatch.setattr(app, "push_screen_wait", fake_push_release)
+        app.query_one("#btn-release", Button).press()
+        await wait_for(pilot, lambda: any(c[1] == "/api/inspector/records/r1/release" for c in broker.calls), "release")
+
+        resolve_answers = iter(["keep-first", {"reason": "Candidate is newer"}])
+
+        async def fake_push_resolve(_modal):
+            return next(resolve_answers)
+
+        monkeypatch.setattr(app, "push_screen_wait", fake_push_resolve)
+        app.selected_row = broker.conflicts[0]
+        app.query_one("#btn-resolve", Button).press()
+        await wait_for(
+            pilot,
+            lambda: {"/api/inspector/records/r1/review", "/api/inspector/records/r1/release",
+                     "/api/inspector/conflicts/resolve"} <= {c[1] for c in broker.calls if c[0] == "POST"},
+            "the review requests",
+        )
         paths = [c[1] for c in broker.calls if c[0] == "POST"]
         assert "/api/inspector/records/r1/review" in paths
         assert "/api/inspector/records/r1/release" in paths
@@ -162,7 +210,7 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
 
         # Quick finding modal & add project modal (stub push_screen_wait)
         async def fake_push_finding(_modal):
-            return {"kind": "decision", "content": "New finding"}
+            return {"kind": "decision", "status": "proposed", "content": "New finding"}
 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_finding)
         app.action_quick_finding()

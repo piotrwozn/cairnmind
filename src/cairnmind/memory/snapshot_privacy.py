@@ -29,7 +29,9 @@ from cairnmind.scip.ignore_rules import IgnoreMatcher, escapes_root, is_git_work
 PROFILE_TEAM = "team"
 PROFILE_FULL = "full"
 PROFILES = (PROFILE_TEAM, PROFILE_FULL)
-TRANSCRIPT_SOURCE_KINDS = frozenset({"transcript", "transcript_unknown", "agent_transcript"})
+TRANSCRIPT_SOURCE_KINDS = frozenset({
+    "transcript", "transcript_unknown", "agent_transcript", "converted_transcript",
+})
 FILE_SOURCE_KINDS = frozenset({"code", "document", "file"})
 REF_EVIDENCE_TYPES = frozenset({"git_ref", "working_tree_ref", "transcript_ref_omitted"})
 _TRANSCRIPT_METADATA_TEXT_KEYS = frozenset({

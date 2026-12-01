@@ -4,6 +4,15 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 7)
+
+- Added `converted_transcript` to `TRANSCRIPT_SOURCE_KINDS` and `CONVERSATION_KINDS` so external transcript imports follow team snapshot redaction, merge classification, and `audit_memory()` checks consistently (#682).
+- Aligned `StandaloneWorkspaceApp` payloads and query parameters with broker `/api/findings` and inspector `review`/`release`/`conflicts/resolve`/`impact` schemas and validated them in tests (#683).
+- Updated `IgnoreMatcher`, `load_spec_file()`, and indexing traversal (`ingest_walk._files`) to match `.cairnmindignore` and `.gitignore` rules case-insensitively on case-insensitive filesystems while preserving pattern escapes and negations (#684).
+- Normalized Unicode NFC/NFD paths across `load_spec_file()`, `match_specs()`, `IgnoreMatcher`, `ingest_walk`, and `git_check_ignore()` on macOS (#685).
+- Enforced `ASK` sensitivity gate filtering (`gate.source_id_held`) on graph edge `source_id` references in `Retriever.graph()` (#686).
+- Enforced `.cairnmindignore` and `.gitignore` checks inside `ingest.current_source()` with per-root `CheckScope` caching so newly ignored files fail closed without content changes (#687).
+
 ### Release-gate hardening (Round 6)
 
 - Preserved recorded SQLite `source_db_path` and `target_db_path` checkpoints across `migrate --resume`, resolved unpinned `--db-path` migrations to SQLite, and wrote initial preflight checkpoints before opening target stores (#670).

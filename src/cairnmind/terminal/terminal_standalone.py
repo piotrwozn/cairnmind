@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import suppress
+from uuid import uuid4
 
 from textual import on, work
 from textual.app import App, ComposeResult, ScreenStackError
@@ -25,13 +26,19 @@ from textual.dom import NoScreen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Select, Static, TabbedContent, TabPane
 
 from cairnmind.cli_cmds import topology
+from cairnmind.memory.findings import FINDING_KINDS, FINDING_STATUSES
+from cairnmind.memory.memory_published_secrets import MAX_RELEASE_REASON
 from cairnmind.pal import person_pipe
 from cairnmind.pal.terminal_safe import plain, safe_text
 from cairnmind.terminal import person_proof, terminal_setup_change, terminal_theme
 from cairnmind.terminal.terminal_client import BrokerClient, BrokerError
 from cairnmind.terminal.terminal_i18n import tr
 from cairnmind.terminal.terminal_i18n_messages import broker_error_text
-from cairnmind.terminal.terminal_person_act import agreed, review_text
+from cairnmind.terminal.terminal_impact import DEFAULT_SINCE, IMPACT_TIMEOUT
+from cairnmind.terminal.terminal_person_act import agreed, resolve_text, review_text
+from cairnmind.terminal.terminal_release import NOTE as RELEASE_NOTE
+from cairnmind.terminal.terminal_release import REASON as RELEASE_REASON
+from cairnmind.terminal.terminal_release import TOO_LONG as RELEASE_TOO_LONG
 from cairnmind.terminal.terminal_ui import ChoiceModal, Field, FormModal, MessageModal
 from cairnmind.terminal.workspace_state import WorkspaceState
 
@@ -221,8 +228,14 @@ class StandaloneWorkspaceApp(App[int]):
 
     async def _load_inspector(self, pid: str) -> None:
         endpoint = f"/api/inspector/{self.inspector_view}"
+        params: dict[str, str | int] = (
+            {"project": pid, "since": DEFAULT_SINCE}
+            if self.inspector_view == "impact"
+            else {"project": pid, "limit": 100}
+        )
+        timeout = IMPACT_TIMEOUT if self.inspector_view == "impact" else 20
         try:
-            data = await self._req("GET", endpoint, params={"project": pid, "limit": 100})
+            data = await self._req("GET", endpoint, params=params, timeout=timeout)
         except (BrokerError, OSError, ValueError) as exc:
             self.notice(broker_error_text(exc, self.t))
             return
@@ -239,18 +252,28 @@ class StandaloneWorkspaceApp(App[int]):
         table = self.query_one("#inspector-table", DataTable)
         table.clear()
         self.selected_row = None
-        shown: list[tuple[int, dict, str]] = []
+        shown: list[tuple[int, dict, str, str, str, str]] = []
         for idx, row in enumerate(self.inspector_rows):
-            summary = str(row.get("content") or row.get("title") or row.get("summary")
-                          or row.get("uri") or row.get("kind") or "")
-            if query and query not in summary.lower() and query not in str(row.get("id", "")).lower():
+            if isinstance(row.get("candidate"), dict) and isinstance(row.get("existing"), dict):
+                first, second = row["candidate"], row["existing"]
+                summary = f"{first.get('content', '')} <-> {second.get('content', '')}"
+                row_id = f"{str(first.get('id', ''))[:8]}/{str(second.get('id', ''))[:8]}"
+                row_kind = "conflict"
+                row_status = str(row.get("reason") or ("supersede" if row.get("can_supersede", True) else "pair"))
+            else:
+                summary = str(row.get("content") or row.get("title") or row.get("summary")
+                              or row.get("uri") or row.get("kind") or "")
+                row_id = str(row.get("id", idx))
+                row_kind = str(row.get("kind", self.inspector_view))
+                row_status = str(row.get("status") or row.get("state") or "")
+            if query and query not in summary.lower() and query not in row_id.lower() and query not in str(row.get("id", "")).lower():
                 continue
-            shown.append((idx, row, summary))
-        for idx, row, summary in shown:
+            shown.append((idx, row, row_id, row_kind, row_status, summary))
+        for idx, _row, row_id, row_kind, row_status, summary in shown:
             table.add_row(
-                plain(safe_text(str(row.get("id", idx)), limit=24)),
-                plain(safe_text(str(row.get("kind", self.inspector_view)), limit=18)),
-                plain(safe_text(str(row.get("status") or row.get("state") or ""), limit=18)),
+                plain(safe_text(row_id, limit=24)),
+                plain(safe_text(row_kind, limit=18)),
+                plain(safe_text(row_status, limit=18)),
                 plain(safe_text(summary.replace("\n", " "), limit=90)),
                 key=str(idx),
             )
@@ -347,20 +370,46 @@ class StandaloneWorkspaceApp(App[int]):
             self.notice(self.t("Select a project first."))
             return
         fields = [
-            Field("kind", self.t("Kind (decision, fact, constraint, note)"), value="fact", required=True),
+            Field(
+                "kind",
+                self.t("Kind (decision, fact, constraint, question, preference)"),
+                value="fact",
+                required=True,
+                validator=lambda v: (
+                    None
+                    if v.strip() in FINDING_KINDS
+                    else self.t("Choose a kind: decision, fact, constraint, question or preference.")
+                ),
+            ),
+            Field(
+                "status",
+                self.t("Status (proposed, confirmed)"),
+                value="proposed",
+                required=True,
+                validator=lambda v: (
+                    None
+                    if v.strip() in FINDING_STATUSES
+                    else self.t("Choose a status: proposed or confirmed.")
+                ),
+            ),
             Field("content", self.t("Finding"), required=True, multiline=True),
         ]
         values = await self.push_screen_wait(FormModal(self.t("Quick finding"), fields, submit=self.t("Save")))
         if not values:
             return
-        prompt = f"[{values['kind'].strip()}] {safe_text(values['content'].strip(), limit=400)}"
+        kind = (values.get("kind") or "fact").strip()
+        status = (values.get("status") or "proposed").strip()
+        content = (values.get("content") or "").strip()
+        prompt = f"[{kind} · {status}] {safe_text(content, limit=400)}"
         if not await agreed(self, self.t("Save finding?"), prompt, self.t("Save")):
             return
         try:
             await self._req("POST", "/api/findings", json={
                 "project": self.selected_project["id"],
-                "kind": values["kind"].strip(),
-                "content": values["content"].strip(),
+                "kind": kind,
+                "status": status,
+                "content": content,
+                "key": str(uuid4()),
             })
             self.notice(self.t("Finding saved."))
             await self._load_inspector(self.selected_project["id"])
@@ -392,39 +441,102 @@ class StandaloneWorkspaceApp(App[int]):
             self.notice(self.t("Select a record first."))
             return
         row = self.selected_row
-        rid = row.get("id")
-        if not rid:
-            return
         try:
-            if decision in {"confirmed", "disputed"}:
-                action = "confirm" if decision == "confirmed" else "dispute"
-                prompt = review_text(row, action, None, "", self.t)
-                title = self.t("Confirm record?") if decision == "confirmed" else self.t("Dispute record?")
-                if not await agreed(self, title, prompt, self.t("Confirm" if decision == "confirmed" else "Dispute")):
+            if decision == "resolve":
+                first = row.get("candidate")
+                second = row.get("existing")
+                if not isinstance(first, dict) or not isinstance(second, dict):
+                    self.notice(self.t("Open a conflict first."))
                     return
-                await self._req("POST", f"/api/inspector/records/{rid}/review", json={
-                    "project": self.selected_project["id"],
-                    "decision": decision,
-                    "expected_version": row.get("version"),
-                })
-            elif decision == "release":
-                if not await agreed(self, self.t("Release confirmation?"),
-                                    safe_text(str(row.get("content", rid)), limit=400),
-                                    self.t("Release")):
+                keep = [
+                    (self.t("Keep A: it replaces B and becomes confirmed"), "keep-first"),
+                    (self.t("Keep B: it replaces A and becomes confirmed"), "keep-second"),
+                ] if row.get("can_supersede", True) else []
+                options = [
+                    *keep,
+                    (self.t("Both are valid in different scopes"), "different_scopes"),
+                    (self.t("False alarm: they do not contradict"), "dismiss"),
+                ]
+                choice = await self.push_screen_wait(ChoiceModal(self.t("Resolve conflict"), options))
+                if choice is None:
                     return
-                await self._req("POST", f"/api/inspector/records/{rid}/release", json={
-                    "project": self.selected_project["id"],
-                    "expected_version": row.get("version"),
-                })
-            elif decision == "resolve":
-                if not await agreed(self, self.t("Resolve conflict?"),
-                                    safe_text(str(row.get("content", rid)), limit=400),
-                                    self.t("Resolve")):
+                action = "supersede" if choice.startswith("keep-") else choice
+                form = await self.push_screen_wait(FormModal(
+                    self.t("Resolve conflict"),
+                    [Field("reason", self.t("Reason"), required=action == "different_scopes", multiline=True)],
+                    submit=self.t("Continue"),
+                ))
+                if form is None:
                     return
-                await self._req("POST", "/api/inspector/conflicts/resolve", json={
+                label = next(text for text, value in options if value == choice)
+                if not await agreed(
+                    self,
+                    self.t("Resolve conflict?"),
+                    resolve_text(row, label, action, form.get("reason", ""), self.t),
+                    self.t("Resolve"),
+                ):
+                    return
+                payload = {
                     "project": self.selected_project["id"],
-                    "conflict_id": rid,
-                })
+                    "record_id": first["id"],
+                    "other_id": second["id"],
+                    "action": action,
+                    "expected_version": first["version"],
+                    "other_expected_version": second["version"],
+                    "reason": form.get("reason", ""),
+                }
+                if action == "supersede":
+                    payload["keep"] = first["id"] if choice == "keep-first" else second["id"]
+                await self._req("POST", "/api/inspector/conflicts/resolve", json=payload)
+            else:
+                rid = row.get("id")
+                if not isinstance(rid, str) or not rid:
+                    self.notice(self.t("Select a record first."))
+                    return
+                if decision in {"confirmed", "disputed"}:
+                    version = row.get("version")
+                    if type(version) is not int or version < 1:
+                        self.notice(self.t("Select a record first."))
+                        return
+                    action = "confirm" if decision == "confirmed" else "dispute"
+                    prompt = review_text(row, action, None, "", self.t)
+                    title = self.t("Confirm record?") if decision == "confirmed" else self.t("Dispute record?")
+                    if not await agreed(self, title, prompt, self.t("Confirm" if decision == "confirmed" else "Dispute")):
+                        return
+                    await self._req("POST", f"/api/inspector/records/{rid}/review", json={
+                        "project": self.selected_project["id"],
+                        "action": action,
+                        "expected_version": version,
+                    })
+                elif decision == "release":
+                    form = await self.push_screen_wait(FormModal(
+                        self.t("Release record"),
+                        [Field(
+                            "reason",
+                            self.t(RELEASE_REASON),
+                            required=True,
+                            multiline=True,
+                            validator=lambda value: RELEASE_TOO_LONG if len(value) > MAX_RELEASE_REASON else None,
+                        )],
+                        note=self.t(RELEASE_NOTE),
+                        submit=self.t("Continue"),
+                    ))
+                    if form is None:
+                        return
+                    reason = (form.get("reason") or "").strip()
+                    if not reason:
+                        return
+                    if not await agreed(
+                        self,
+                        self.t("Release confirmation?"),
+                        safe_text(f"{row.get('content', rid)}\n\n{reason}", limit=400),
+                        self.t("Release"),
+                    ):
+                        return
+                    await self._req("POST", f"/api/inspector/records/{rid}/release", json={
+                        "project": self.selected_project["id"],
+                        "reason": reason,
+                    })
             self.notice(self.t("Saved."))
             await self._load_inspector(self.selected_project["id"])
         except (BrokerError, OSError, ValueError) as exc:
