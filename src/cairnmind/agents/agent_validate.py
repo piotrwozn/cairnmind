@@ -328,8 +328,9 @@ class _KnowledgeValidationMixin:
             try:
                 # A file may have changed while the model was generating its answer.
                 inspected = (evidence[source_id]["id"], evidence[source_id]["sha256"])
+                used_historical = bool(evidence[source_id].get("_historical_requested", False))
                 source = self._source(source_id, project_id, evidence,
-                                      current=not evidence[source_id].get("_historical_requested", False),
+                                      current=not used_historical,
                                       worktree=worktree)
             except (ValueError, OSError):
                 invalid.append("The source could not be confirmed as current.")
@@ -342,6 +343,7 @@ class _KnowledgeValidationMixin:
                 elsewhere = self._quoted_source(quote, source, project_id, evidence, worktree)
                 if elsewhere is not None:
                     source, span = elsewhere
+                    used_historical = bool(source.get("_historical_requested", False))
                     content = source_text(source)
             if span is None:
                 invalid.append("The quoted passage does not occur in the checked version of the source.")
@@ -360,7 +362,8 @@ class _KnowledgeValidationMixin:
             start = content[:span[0]].count("\n") + 1
             sources.append({"id": source["id"], "uri": source["uri"], "sha256": source["sha256"],
                             "kind": source["kind"], "quote": quote, "line_start": start,
-                            "line_end": start + quote.count("\n"), "is_current": bool(source["is_current"]),
+                            "line_end": start + quote.count("\n"),
+                            "is_current": False if used_historical else bool(source["is_current"]),
                             "view": "normalized_text" if content != source["content"] else "content",
                             "created_at": source["created_at"], "metadata": public_source_metadata(source.get("metadata"))})
         dropped = 0

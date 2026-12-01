@@ -176,6 +176,8 @@ LEFT_OUT_ON_A_SERVER = {
         "stops the engine of a managed installation, which a connect-only one refuses earlier with its own sentence",
     "test_release_contracts::test_frozen_cli_json_and_mcp_tool_examples_match_contract":
         "checks the frozen status and doctor shapes of a managed installation, which a connect-only one reports as connect mode",
+    "test_gate_round4_fixes::test_unpinned_sqlite_to_arcade_interrupted_migration_preserves_backend_and_resumes":
+        "expects an unpinned SQLite installation to resolve to sqlite, which the connect address of server mode keeps on arcade",
 }
 
 

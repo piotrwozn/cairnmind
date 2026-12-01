@@ -171,9 +171,14 @@ def compute_store_parity(
     return counts, digests, overall.hexdigest()
 
 
-def _source_size_bytes(settings: Settings, source_backend: str, source_store: Any) -> int:
+def _source_size_bytes(
+    settings: Settings,
+    source_backend: str,
+    source_store: Any,
+    source_db_path: Path | str | None = None,
+) -> int:
     if source_backend == "sqlite":
-        db_path = sqlite_db_path(settings)
+        db_path = source_db_path if source_db_path is not None else sqlite_db_path(settings)
         if str(db_path) != ":memory:" and Path(db_path).is_file():
             total = Path(db_path).stat().st_size
             wal = Path(str(db_path) + "-wal")
@@ -405,8 +410,6 @@ def _configured_backend(settings: Settings) -> str | None:
     chosen = (getattr(settings, "storage_backend", "") or "").strip().lower()
     if chosen in {"sqlite", "arcade"}:
         return chosen
-    if (getattr(settings, "db_path", "") or "").strip():
-        return "sqlite"
     return None
 
 
@@ -498,6 +501,21 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
     }
 
 
+def _persisted_sqlite_configured(data_dir: Path) -> bool:
+    """Return True if stored config.json explicitly pins SQLite or sets db_path."""
+    cfg_path = data_dir / "config.json"
+    if not cfg_path.is_file():
+        return False
+    with suppress(OSError, ValueError):
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return (
+                str(raw.get("storage_backend") or "").strip().lower() == "sqlite"
+                or bool(str(raw.get("db_path") or "").strip())
+            )
+    return False
+
+
 def migrate(
     settings: Settings,
     *,
@@ -521,6 +539,8 @@ def migrate(
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     existing_state = load_migration_state(data_dir)
 
+    resumed_target_db: str | None = None
+    resumed_source_db: str | None = None
     if resume:
         if existing_state is None:
             raise MigrationRefused(Said(messages.NO_CHECKPOINT_TO_RESUME), code="no_migration_state")
@@ -530,6 +550,16 @@ def migrate(
         migration_id = str(existing_state["migration_id"])
         started_at = str(existing_state["started_at"])
         target_namespace = target_namespace or existing_state.get("target_namespace")
+        resumed_target_db = existing_state.get("target_db_path")
+        resumed_source_db = existing_state.get("source_db_path")
+        explicit_db = (getattr(settings, "db_path", "") or "").strip()
+        if explicit_db:
+            expected_sqlite = resumed_source_db if source_backend == "sqlite" else resumed_target_db
+            if expected_sqlite and str(sqlite_db_path(settings)) != str(expected_sqlite):
+                raise MigrationRefused(
+                    Said(messages.RESUME_DB_PATH_MISMATCH, expected=expected_sqlite),
+                    code="resumed_db_path_mismatch",
+                )
         include_cache = bool(include_cache or existing_state.get("include_cache"))
         overwrite = bool(overwrite or existing_state.get("overwrite"))
         completed_collections = set(existing_state.get("completed_collections") or [])
@@ -542,7 +572,16 @@ def migrate(
             )
         if to not in {"server", "sqlite"}:
             raise MigrationRefused(Said(messages.INVALID_TARGET), code="invalid_target")
-        current_backend = resolved_backend(settings)
+        if (
+            to == "sqlite"
+            and not (getattr(settings, "storage_backend", "") or "").strip()
+            and (getattr(settings, "db_path", "") or "").strip()
+            and not _persisted_sqlite_configured(data_dir)
+        ):
+            # `--db-path` names the SQLite destination on an unpinned ArcadeDB installation (#670).
+            current_backend = resolved_backend(replace(settings, db_path=""))
+        else:
+            current_backend = resolved_backend(settings)
         if to == "server":
             if current_backend != "sqlite":
                 raise MigrationRefused(Said(messages.ALREADY_ON_SERVER), code="already_on_target")
@@ -568,6 +607,8 @@ def migrate(
     effective_ns = target_namespace or settings.arcade_database
     created_target_sqlite = False
     created_target_arcade_db = bool(existing_state.get("created_target_database")) if existing_state else False
+    started_fresh_without_checkpoint = not resume
+    entered_transfer = False
     hold = ExitStack()
 
     with lock_path.open("a", encoding="utf-8") as lock:
@@ -597,12 +638,20 @@ def migrate(
                         "archived_sqlite": str(archived) if archived else None,
                         "service_reload": _notify_service_reload(settings)}
             # --- Step 1: Preflight ---
-            source_db_path = sqlite_db_path(settings) if source_backend == "sqlite" else None
-            if source_backend == "sqlite" and (source_db_path is None or not Path(source_db_path).is_file()):
-                raise MigrationRefused(Said(messages.SOURCE_MISSING, path=source_db_path), code="source_missing")
+            if source_backend == "sqlite":
+                raw_src = resumed_source_db if (resume and resumed_source_db) else sqlite_db_path(settings)
+                source_db_path: Path | str | None = raw_src if str(raw_src) == ":memory:" else Path(raw_src)
+                if source_db_path is None or (str(source_db_path) != ":memory:" and not Path(source_db_path).is_file()):
+                    raise MigrationRefused(Said(messages.SOURCE_MISSING, path=source_db_path), code="source_missing")
+            else:
+                source_db_path = None
 
-            source_store, _ = _open_store_for_backend(settings, backend=source_backend)
-            source_bytes = _source_size_bytes(settings, source_backend, source_store)
+            source_store, _ = _open_store_for_backend(
+                settings,
+                backend=source_backend,
+                db_path=str(source_db_path) if source_db_path is not None else None,
+            )
+            source_bytes = _source_size_bytes(settings, source_backend, source_store, source_db_path=source_db_path)
 
             # Free disk space check (>= 2x source size)
             usage = disk_usage_fn(data_dir)
@@ -639,7 +688,11 @@ def migrate(
 
             # Resolve target settings & check connectivity / non-empty target
             effective_ns = target_namespace or settings.arcade_database
-            target_db_path_str = ""
+            target_db_path_str = (
+                (str(resumed_target_db) if (resume and resumed_target_db) else str(sqlite_db_path(settings)))
+                if target_backend == "sqlite"
+                else ""
+            )
             try:
                 if target_backend == "arcade":
                     from cairnmind.storage.database_mode import connect_only
@@ -653,13 +706,35 @@ def migrate(
                         and "_database_exists" in server_info
                     ):
                         created_target_arcade_db = not bool(server_info["_database_exists"])
+                else:
+                    if not resume and target_db_path_str != ":memory:" and not Path(target_db_path_str).exists():
+                        created_target_sqlite = True
+                if started_fresh_without_checkpoint:
+                    _atomic_write_json(
+                        migration_state_path(data_dir),
+                        {
+                            "migration_id": migration_id,
+                            "direction": direction,
+                            "status": "preflight",
+                            "batch_size": batch_size,
+                            "started_at": started_at,
+                            "target_namespace": effective_ns if target_backend == "arcade" else None,
+                            "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
+                            "created_target_database": created_target_arcade_db,
+                            "cutover_done": False,
+                            "include_cache": include_cache,
+                            "overwrite": overwrite,
+                            "source_db_path": str(source_db_path) if source_db_path is not None else None,
+                            "completed_collections": [],
+                            "current_collection": None,
+                            "rows_copied": {},
+                        },
+                    )
+                if target_backend == "arcade":
                     target_store, target_settings = _open_store_for_backend(
                         settings, backend="arcade", database=effective_ns
                     )
                 else:
-                    target_db_path_str = str(sqlite_db_path(settings))
-                    if not resume and target_db_path_str != ":memory:" and not Path(target_db_path_str).exists():
-                        created_target_sqlite = True
                     target_store, target_settings = _open_store_for_backend(
                         settings, backend="sqlite", db_path=target_db_path_str
                     )
@@ -724,6 +799,7 @@ def migrate(
                 "rows_copied": rows_copied,
             }
             _atomic_write_json(migration_state_path(data_dir), state)
+            entered_transfer = True
 
             step_transform = _migration_row_transform(claims, me.id if source_role == "reader" else None)
 
@@ -839,8 +915,10 @@ def migrate(
                 updated.db_path = ""
                 if target_namespace:
                     updated.arcade_database = target_namespace
-            elif target_db_path_str and Path(target_db_path_str) != (data_dir / "state.db"):
+            elif target_db_path_str and Path(target_db_path_str).resolve() != (data_dir.expanduser().resolve() / "state.db"):
                 updated.db_path = target_db_path_str
+            else:
+                updated.db_path = ""
             updated.save()
             state["cutover_done"] = True
             _atomic_write_json(migration_state_path(data_dir), state)
@@ -882,8 +960,8 @@ def migrate(
                 result["sqlite_health"] = evaluate_sqlite_health(updated)
             return result
         except BaseException:
-            # On preflight refusal before any checkpoint existed, clean up marker and newly created target.
-            if not migration_state_path(data_dir).exists():
+            # On preflight refusal before batch transfer started, clean up checkpoint, marker, and newly created target.
+            if (not entered_transfer and started_fresh_without_checkpoint) or not migration_state_path(data_dir).exists():
                 if target_store is not None:
                     with suppress(OSError, RuntimeError, sqlite3.Error):
                         target_store.close()
@@ -896,6 +974,8 @@ def migrate(
                 elif created_target_arcade_db:
                     with suppress(OSError, ValueError, RuntimeError, httpx.HTTPError):
                         _drop_created_arcade_database(settings, effective_ns)
+                if started_fresh_without_checkpoint and not entered_transfer:
+                    migration_state_path(data_dir).unlink(missing_ok=True)
                 marker_path.unlink(missing_ok=True)
             raise
         finally:
