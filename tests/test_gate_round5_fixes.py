@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -279,7 +280,7 @@ def test_current_source_verifies_file_kind_sources_against_disk(tmp_path: Path) 
     try:
         repo = _init_repo(tmp_path / "repo")
         target = repo / "notes.custom"
-        target.write_text("version 1\n", encoding="utf-8")
+        target.write_text("version 1\n", encoding="utf-8", newline="\n")
         _git(repo, "add", "notes.custom")
         _git(repo, "commit", "-qm", "init notes")
 
@@ -294,7 +295,7 @@ def test_current_source_verifies_file_kind_sources_against_disk(tmp_path: Path) 
         )
 
         # Modify on disk: current_source refreshes kind='file' via index_project instead of returning stale content.
-        target.write_text("version 2 changed\n", encoding="utf-8")
+        target.write_text("version 2 changed\n", encoding="utf-8", newline="\n")
         refreshed = current_source(store, src["id"])
         assert refreshed["is_current"] is True
         assert refreshed["content"] == "version 2 changed\n"
@@ -304,8 +305,8 @@ def test_current_source_verifies_file_kind_sources_against_disk(tmp_path: Path) 
         assert got["content"] == "version 2 changed\n"
 
         # Ignore the file and modify again: index_project skips it, so current_source warns stale and _source fails closed.
-        (repo / ".cairnmindignore").write_text("notes.custom\n", encoding="utf-8")
-        target.write_text("version 3 ignored\n", encoding="utf-8")
+        (repo / ".cairnmindignore").write_text("notes.custom\n", encoding="utf-8", newline="\n")
+        target.write_text("version 3 ignored\n", encoding="utf-8", newline="\n")
         stale = current_source(store, refreshed["id"])
         assert stale["is_current"] is False
         assert "no longer indexed" in stale.get("freshness_warning", "").lower()
@@ -332,8 +333,9 @@ def test_pulse_checks_extra_inputs_even_when_tracked_files_exceed_fast_limit(
         (repo / ".gitignore").write_text(".env.test\n", encoding="utf-8")
         (repo / ".cairnmind").mkdir()
         (repo / ".cairnmind" / "checks.toml").write_text(
-            '[checks.unit]\nargv = ["python3", "-c", "print(\'ok\')"]\nextra_inputs = [".env.test"]\n',
+            f'[checks.unit]\nargv = {json.dumps([sys.executable, "-c", "print(\'ok\')"])}\nextra_inputs = [".env.test"]\n',
             encoding="utf-8",
+            newline="\n",
         )
         (repo / ".env.test").write_text("MODE=v1\n", encoding="utf-8")
         for idx in range(510):
