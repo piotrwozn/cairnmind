@@ -736,7 +736,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     as ``store.get_source`` returns it, when the caller has read it already."""
     source = dict(row) if row is not None else store.get_source(source_id)
     metadata = _metadata(source.get("metadata"))
-    if source["kind"] not in {"code", "document"} or not metadata.get("path"):
+    if source["kind"] not in {"code", "document", "file"} or not metadata.get("path"):
         return source
     if scope is not None and scope.project["id"] != source["project_id"]:
         scope = None  # another project's: read its own
@@ -803,4 +803,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     if latest and latest["sha256"] == digest:
         return latest
     index_project(store, project["id"])
-    return _source_before(store, project["id"], source["uri"]) or {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}
+    refreshed = _source_before(store, project["id"], source["uri"])
+    if refreshed and refreshed.get("sha256") == digest:
+        return refreshed
+    return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}

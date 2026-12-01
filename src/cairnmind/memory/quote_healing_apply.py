@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -443,6 +443,59 @@ def _ensure_healed_file_source(
     return source
 
 
+def _reanchor_healed_symbol(
+    old_metadata: Mapping[str, Any] | None,
+    outcome: HealOutcome,
+    new_file_content: str | None,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Recompute or clear `symbol_anchor` when healing relocates an anchored quote."""
+    if outcome.status != "healed" or outcome.new_path is None or new_file_content is None:
+        return False, None
+    from cairnmind.memory.symbol_anchor import posix_path, resolve_symbol_anchor, validate_symbol_anchor
+    from cairnmind.scip.parsing import analyze_code
+
+    meta = old_metadata if isinstance(old_metadata, Mapping) else {}
+    old_anchor = validate_symbol_anchor(meta.get("symbol_anchor"))
+    if old_anchor is None or posix_path(old_anchor["path"]) != posix_path(outcome.old_path):
+        return False, None
+
+    quote_text = ""
+    if (
+        isinstance(outcome.new_line_start, int)
+        and isinstance(outcome.new_line_end, int)
+        and 1 <= outcome.new_line_start <= outcome.new_line_end
+    ):
+        file_lines = new_file_content.splitlines()
+        if outcome.new_line_start <= len(file_lines):
+            quote_text = "\n".join(file_lines[outcome.new_line_start - 1 : outcome.new_line_end])
+    if not quote_text and isinstance(meta.get("evidence"), str):
+        quote_text = meta["evidence"]
+
+    explicit_symbol = meta.get("symbol")
+    preferred_symbol = (
+        explicit_symbol.strip()
+        if isinstance(explicit_symbol, str) and explicit_symbol.strip()
+        else None
+    )
+    analysis = analyze_code(Path(outcome.new_path), new_file_content)
+    resolved = resolve_symbol_anchor(
+        outcome.new_path,
+        new_file_content,
+        analysis,
+        quote=quote_text,
+        symbol_name=preferred_symbol or old_anchor.get("symbol"),
+    )
+    if resolved is None and preferred_symbol is None:
+        resolved = resolve_symbol_anchor(
+            outcome.new_path,
+            new_file_content,
+            analysis,
+            quote=quote_text,
+            symbol_name=None,
+        )
+    return True, resolved
+
+
 def apply_healing_plan(
     store,
     tx,
@@ -540,8 +593,19 @@ def apply_healing_plan(
             if plan_row:
                 update_payload["expected_plan_version"] = plan_row["version"]
 
+        anchor_changed, new_symbol_anchor = _reanchor_healed_symbol(
+            old.get("metadata"), outcome, action.new_file_content
+        )
         try:
-            saved = store._remember(tx, project_id, update_payload, sources, quote_ref=quote_ref)
+            saved = store._remember(
+                tx,
+                project_id,
+                update_payload,
+                sources,
+                quote_ref=quote_ref,
+                symbol_anchor=new_symbol_anchor if anchor_changed and new_symbol_anchor is not None else None,
+                clear_symbol_anchor=bool(anchor_changed and new_symbol_anchor is None),
+            )
         except ValueError as exc:
             if "version conflict" in str(exc).lower():
                 raise QuoteCASConflict(str(exc)) from None
@@ -707,7 +771,16 @@ def heal_snapshot_package_impl(
 
         rec["version"] = new_version
         rec["updated_at"] = now
-        rec["metadata"] = {**(rec.get("metadata") or {}), "quote_ref": quote_ref}
+        anchor_changed, new_symbol_anchor = _reanchor_healed_symbol(
+            rec.get("metadata"), outcome, action.new_file_content
+        )
+        new_meta = {**(rec.get("metadata") or {}), "quote_ref": quote_ref}
+        if anchor_changed:
+            if new_symbol_anchor is not None:
+                new_meta["symbol_anchor"] = new_symbol_anchor
+            else:
+                new_meta.pop("symbol_anchor", None)
+        rec["metadata"] = new_meta
         updated_payload["record_revisions"].append({
             "id": f"{rec['id']}:{new_version}",
             "project_id": project_id,

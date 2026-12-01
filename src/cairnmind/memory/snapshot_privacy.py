@@ -260,6 +260,17 @@ def _is_filesystem_path_field(table: str, field_path: str, value: str, row: dict
     return table == "nodes" and field_path == "label" and row.get("kind") == "source"
 
 
+def _is_structural_row_dict(table: str, field_path: str) -> bool:
+    if field_path == "":
+        return True
+    if table == "record_revisions" and field_path == "snapshot":
+        return True
+    return table == "plan_revisions" and (
+        field_path == "snapshot.plan"
+        or (field_path.startswith("snapshot.tasks[") and field_path.endswith("]") and "." not in field_path[15:])
+    )
+
+
 def scan_and_optionally_redact_payload(
     payload: dict[str, list[dict[str, Any]]],
     rules: Rules,
@@ -303,13 +314,25 @@ def scan_and_optionally_redact_payload(
         if isinstance(value, list):
             return [walk_value(table, row_id, f"{field_path}[{idx}]", item, row) for idx, item in enumerate(value)]
         if isinstance(value, dict):
-            updated = {}
+            structural = _is_structural_row_dict(table, field_path)
+            updated: dict[Any, Any] = {}
             for key, item in value.items():
-                if key in _STRUCTURAL_SKIP_KEYS:
-                    updated[key] = item
+                sub = f"{field_path}.{key}" if field_path else str(key)
+                new_key = (
+                    walk_value(table, row_id, f"{sub}.$key", key, row)
+                    if (not structural and isinstance(key, str))
+                    else key
+                )
+                if structural and key in _STRUCTURAL_SKIP_KEYS:
+                    new_val = item
                 else:
-                    sub = f"{field_path}.{key}" if field_path else key
-                    updated[key] = walk_value(table, row_id, sub, item, row)
+                    new_val = walk_value(table, row_id, sub, item, row)
+                if redact and isinstance(new_key, str) and new_key != key and (new_key in updated or new_key in value):
+                    suffix = 2
+                    while f"{new_key}_{suffix}" in updated or f"{new_key}_{suffix}" in value:
+                        suffix += 1
+                    new_key = f"{new_key}_{suffix}"
+                updated[new_key] = new_val
             return updated
         return value
 

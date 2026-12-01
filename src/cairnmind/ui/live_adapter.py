@@ -11,6 +11,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from cairnmind.memory.confirmation import kept_verdict
+from cairnmind.pal.path_spelling import relative_on_disk
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
@@ -540,11 +541,19 @@ class LiveUiAdapter(LiveCockpitMixin):
         # The gate looks at the file that would be opened: a link in the project may not lead to a private file,
         # so a request whose resolved path differs from its own name (a link in any part of it) is refused too.
         resolved = (root / rel).resolve()
-        rels = [rel, resolved.relative_to(root)] if resolved.is_relative_to(root) else [rel]
+        in_root = resolved.is_relative_to(root)
+        resolved_rel = resolved.relative_to(root) if in_root else None
+        rels = [rel]
+        if resolved_rel is not None and resolved_rel not in rels:
+            rels.append(resolved_rel)
+        if in_root:
+            on_disk = relative_on_disk(resolved, root)
+            if on_disk is not None and on_disk not in rels:
+                rels.append(on_disk)
         ignore = IgnoreMatcher(root)
-        if rels[-1].as_posix() != rel.as_posix() or any(
+        if (resolved_rel is None or resolved_rel.as_posix() != rel.as_posix() or any(
                 _is_secret(r) or any(excluded_directory(part) for part in r.parts[:-1]) or ignore.is_ignored(r.as_posix())
-                for r in rels):
+                for r in rels)):
             raise HTTPException(403, "This file is private to the project (secret file, excluded, ignored or a link) and is not shown.")
         try:
             masker = ingest_masker(self.settings) if self.settings is not None else Masker()
