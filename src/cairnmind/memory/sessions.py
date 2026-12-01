@@ -54,6 +54,7 @@ from cairnmind.memory.sessions_packets import (
 from cairnmind.memory.sessions_packets import (
     format_packet as format_packet,
 )
+from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.pal.private_files import is_link
 from cairnmind.storage.domain_types import (
     MemoryRecord,
@@ -296,9 +297,10 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
 
     def _root(self, project_id: str, worktree: str | None) -> tuple[ProjectRecord, str]:
         project = cast(ProjectRecord, self.store.resolve_project(project_id))
-        root = str(Path(worktree or project["root"]).expanduser().resolve())
+        requested = worktree or project["root"]
         roots = db_find(self.store, "project_roots", {"project_id": project["id"]}, columns=("path",))
-        if root not in {str(Path(row["path"]).resolve()) for row in roots}:
+        root = match_registered_root(requested, [row["path"] for row in roots])
+        if root is None:
             raise ValueError("Resume worktree must be an exact registered project root")
         if not Path(root).is_dir():
             raise ValueError("Resume worktree does not exist")
@@ -308,7 +310,7 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
         """Writer-transaction recheck; prior path resolution may race forgetting."""
         self.store._require_project(tx, project_id)
         roots = db_find(tx, "project_roots", {"project_id": project_id}, columns=("path",))
-        if root not in {str(Path(row["path"]).expanduser().resolve()) for row in roots}:
+        if match_registered_root(root, [row["path"] for row in roots]) is None:
             raise ValueError("Resume worktree is no longer a registered project root")
 
     def _code(self, session: dict) -> dict:

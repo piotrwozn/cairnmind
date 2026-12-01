@@ -42,6 +42,7 @@ from typing import Any, TypeGuard
 
 import pathspec
 
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.private_files import ensure_private_dir, write_durable_private
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import db_find, db_find_one
@@ -90,9 +91,9 @@ def _file(store, project_id: str, worktree: str, task_id: str) -> Path:
 def _roots(store, project_id: str, first: Path | None = None) -> list[Path]:
     """Every registered root of a project, the given one first."""
     rows = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
-    found = [first] if first is not None else []
+    found = [canonical_disk_path(first)] if first is not None else []
     for row in rows:
-        path = Path(row["path"]).resolve()
+        path = canonical_disk_path(row["path"])
         if path not in found:
             found.append(path)
     return found

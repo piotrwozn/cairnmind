@@ -16,6 +16,7 @@ from typing import Any
 
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import imported_source_ids, memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.storage.sql import unregistered_root
 from cairnmind.storage.storage_query import db_find
 
@@ -34,10 +35,12 @@ class CheckScope:
 def check_scope(store, project_id, worktree=None) -> CheckScope:
     project = store.resolve_project(project_id)
     rows = db_find(store, "project_roots", {"project_id": project["id"]}, columns=("id", "path", "machine", "host"))
-    roots = tuple(Path(row["path"]).resolve() for row in rows)
-    root = Path(worktree if worktree is not None else project["root"]).expanduser().resolve()
-    if root not in roots:
-        raise ValueError(unregistered_root(root, project))
+    roots = tuple(canonical_disk_path(row["path"]) for row in rows)
+    requested = worktree if worktree is not None else project["root"]
+    matched = match_registered_root(requested, [row["path"] for row in rows])
+    if matched is None:
+        raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+    root = canonical_disk_path(matched)
     return CheckScope(project, root, roots, tuple(memory_bindings(store, project["id"])),
                       tuple(project_folders.folder_states(store, project, rows)),
                       frozenset(imported_source_ids(store, project["id"])))

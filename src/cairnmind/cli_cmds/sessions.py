@@ -23,6 +23,7 @@ from cairnmind.cli_cmds.cli_arguments import (
 )
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
 from cairnmind.config import MCP_PROBE_MAX_TIMEOUT, MCP_PROBE_TIMEOUT, Settings
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 
 _log = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def session_prepare(ctx: typer.Context, project: ProjectArg, client: SessionClientArg, worktree: Path | None = None):
         result = _io.request(ctx.obj, "POST", "/sessions/prepare", json={"project": project, "client": client,
-                         "worktree": str(worktree.resolve()) if worktree else None})
+                         "worktree": str(canonical_disk_path(worktree)) if worktree else None})
         _io.output(result)
         if result["status"] != "ready":
             raise typer.Exit(2)
@@ -131,11 +132,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
         selected = _io.resolve_project(_io.store_for(ctx.obj), project)
         if worktree:
             store = _io.store_for(ctx.obj)
-            root = str(worktree.expanduser().resolve())
-            from cairnmind.storage.storage_query import db_find_one
-            if not db_find_one(store, "project_roots", {"project_id": selected["id"], "path": root}, columns=["id"]):
+            from cairnmind.storage.storage_query import db_find
+            registered = db_find(store, "project_roots", {"project_id": selected["id"]}, columns=["path"])
+            root = match_registered_root(worktree, [row["path"] for row in registered])
+            if root is None:
                 from cairnmind.storage.sql import unregistered_root
-                _io.refuse(unregistered_root(root, selected))
+                _io.refuse(unregistered_root(Path(worktree).expanduser().resolve(), selected))
             selected = {**selected, "root": root}
         args = list(ctx.args)
         if args[:1] == ["--"]:

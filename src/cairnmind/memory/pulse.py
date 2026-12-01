@@ -34,6 +34,7 @@ from cairnmind.memory.memory_paths import (
     nested_reserved,
     snapshot_directory,
 )
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.arcade import ArcadeError
@@ -422,35 +423,35 @@ def _resolve_project_and_root(
         if scope is None:
             # Prefer the registered worktree containing cwd when a project has multiple worktrees.
             rows = db_find(store, "project_roots", {"project_id": selected["id"]}, columns=("path",))
-            roots = [Path(r["path"]).resolve() for r in rows if isinstance(r.get("path"), str)]
+            roots = [canonical_disk_path(r["path"]) for r in rows if isinstance(r.get("path"), str)]
             if len(roots) > 1:
-                cwd = Path.cwd().resolve()
-                inside = [r for r in roots if cwd == r or cwd.is_relative_to(r)]
+                cwd = canonical_disk_path(Path.cwd())
+                inside = [r for r in roots if path_within(cwd, r)]
                 if not inside:
                     git_top = _git_toplevel(cwd)
                     if git_top is not None:
-                        inside = [r for r in roots if git_top == r or git_top.is_relative_to(r)]
+                        inside = [r for r in roots if path_within(git_top, r)]
                 if inside:
-                    scope = str(max(inside, key=lambda p: len(str(p))))
+                    scope = str(max(inside, key=lambda p: len(p.parts)))
         root = _root(store, selected["id"], scope)
         return selected, root
 
     # Project omitted: infer from --worktree or current working directory / git toplevel.
-    base = Path(worktree).expanduser().resolve() if worktree else Path.cwd().resolve()
+    base = canonical_disk_path(worktree or Path.cwd())
     rows = db_find(store, "project_roots", columns=("project_id", "path"))
     registered = [
-        (row["project_id"], Path(row["path"]).resolve())
+        (row["project_id"], canonical_disk_path(row["path"]))
         for row in rows
         if isinstance(row.get("path"), str) and isinstance(row.get("project_id"), str)
     ]
-    matches = [(len(str(reg)), pid, reg) for pid, reg in registered if base == reg or base.is_relative_to(reg)]
+    matches = [(len(reg.parts), pid, reg) for pid, reg in registered if path_within(base, reg)]
     if not matches:
         git_top = _git_toplevel(base)
         if git_top is not None and git_top != base:
             matches = [
-                (len(str(reg)), pid, reg)
+                (len(reg.parts), pid, reg)
                 for pid, reg in registered
-                if git_top == reg or git_top.is_relative_to(reg)
+                if path_within(git_top, reg)
             ]
     if not matches:
         raise ValueError(

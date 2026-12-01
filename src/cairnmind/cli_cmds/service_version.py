@@ -19,6 +19,7 @@ import httpx
 
 from cairnmind import __version__
 from cairnmind.config import SERVICE_NAMES, tls_verify
+from cairnmind.pal.path_spelling import canonical_disk_path
 
 _VERSION = re.compile(r"[0-9A-Za-z.+-]{1,40}")
 
@@ -61,7 +62,7 @@ MESSAGES = {
 
 def instance_id(settings) -> str:
     """The data directory a service answers for on /health (service.py re-exports it)."""
-    return hashlib.sha256(str(settings.data_dir).encode()).hexdigest()[:16]
+    return hashlib.sha256(str(canonical_disk_path(settings.data_dir)).encode()).hexdigest()[:16]
 
 
 class Sentence(str):

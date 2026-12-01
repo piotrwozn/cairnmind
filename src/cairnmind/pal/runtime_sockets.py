@@ -21,6 +21,8 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
+from cairnmind.pal.path_spelling import canonical_disk_path
+
 KINDS = ("ui", "native")
 SYSTEM_TEMP = "/tmp"  # noqa: S108 - macOS system temp root validated by owner and sticky bit
 # sun_path holds 104 bytes on macOS and 108 on Linux, the closing NUL included.
@@ -35,7 +37,7 @@ def _darwin(platform: str | None) -> bool:
 
 def workspace_namespace(data_dir: Path, workspace_id: str = "default") -> str:
     """The name part of a workspace's socket directory: one per data directory and workspace."""
-    return hashlib.sha256((str(data_dir.resolve()) + ":" + workspace_id).encode()).hexdigest()[:16]
+    return hashlib.sha256((str(canonical_disk_path(data_dir)) + ":" + workspace_id).encode()).hexdigest()[:16]
 
 
 def _uid(uid: int | None) -> int:

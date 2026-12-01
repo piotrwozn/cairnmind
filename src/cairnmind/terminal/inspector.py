@@ -17,6 +17,7 @@ from cairnmind.agents.agent import source_text
 from cairnmind.agents.retrieval import Retriever, public_record, public_source_metadata
 from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
 from cairnmind.memory.sensitivity import record_classes, source_sensitivity
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
 from cairnmind.storage import inspector_graph
 from cairnmind.storage.sql import clean_row, json_text, unregistered_root, utc_now
@@ -84,11 +85,15 @@ class Inspector:
 
     def _scope(self, project, worktree=None):
         project = self._project(project)
-        roots = [Path(row["path"]).resolve() for row in db_find(
+        raw_roots = [row["path"] for row in db_find(
             self.store, "project_roots", {"project_id": project["id"]}, columns=["path"])]
-        root = Path(worktree).expanduser().resolve() if worktree else None
-        if root is not None and root not in roots:
-            raise ValueError(unregistered_root(root, project))
+        roots = [canonical_disk_path(path) for path in raw_roots]
+        root = None
+        if worktree:
+            matched = match_registered_root(worktree, raw_roots)
+            if matched is None:
+                raise ValueError(unregistered_root(Path(worktree).expanduser().resolve(), project))
+            root = canonical_disk_path(matched)
         return project, root, roots, memory_bindings(self.store, project["id"])
 
     def _matches(self, scope, row, *, source=False):

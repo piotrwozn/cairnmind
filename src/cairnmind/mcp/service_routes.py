@@ -46,6 +46,7 @@ from cairnmind.mcp.service_models import (
     SessionPrepareBody,
 )
 from cairnmind.mcp.service_workers import ServiceContext
+from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.domain_types import (
     CheckRunRecord,
     MemoryRecord,
@@ -422,8 +423,8 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
 
         def authorize_enable(scope: str | None) -> None:
             requested = selected_memory_scope(pid, body.worktree, scope) or selected["root"]
-            root = str(Path(requested).expanduser().resolve())
-            if not db_find_one(ctx.store, "project_roots", {"project_id": pid, "path": root}, columns=["path"]):
+            rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+            if match_registered_root(requested, [row["path"] for row in rows]) is None:
                 raise ValueError("Background processing requires a registered project worktree")
 
         await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, authorize_enable)
@@ -1307,8 +1308,9 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             # write_scoped calls this only after an acknowledged session check when a session is named.
             # The worktree only checks that the caller's view is genuine; the finding is project-wide.
             requested = selected_memory_scope(pid, body.worktree, scope) or selected["root"]
-            root = str(Path(requested).expanduser().resolve())
-            if not db_find_one(ctx.store, "project_roots", {"project_id": pid, "path": root}, columns=["path"]):
+            rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+            root = match_registered_root(requested, [row["path"] for row in rows])
+            if root is None:
                 raise ValueError("A finding needs a registered project worktree")
             return save_finding(
                 ctx.store,
