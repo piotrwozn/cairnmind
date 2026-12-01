@@ -277,6 +277,8 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
         if removed:  # every call of a session of a removed project names the removal, the way back included (#327)
             from cairnmind.memory.project_removal import removed_text
             raise ValueError(f"Unknown project: {removed['id']}. " + removed_text(removed, self.store.data_dir))
+        if session.get("status") == "dropped":
+            raise ValueError(f"session_dropped: session {session_id} was dropped; start a new session")
         return session
 
     def _packet(self, session: SessionRecord | Mapping[str, Any]) -> dict[str, Any] | None:
@@ -460,6 +462,8 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
 
     def _write_refusal(self, session: dict, packet_id: str | None) -> str | None:
         """require_ack's refusals that need no code state, from database reads only; None when none applies."""
+        if session.get("status") == "dropped":
+            return "session_dropped: this session was dropped; start a new session"
         packet = self._packet(session)
         if (not packet or packet.get("status") != "ready" or packet["epoch"] != session["epoch"]
                 or (packet_id is not None and packet_id != packet["id"]) or not session.get("ack_id")):

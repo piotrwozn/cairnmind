@@ -63,7 +63,11 @@ DEFAULT_BATCH_SIZE = 1000
 MIN_FREE_DISK_BYTES = 16 * 1024 * 1024
 
 # Dependency-safe order: `nodes` precedes `edges`; `vector_indexes` precedes `embeddings`.
-MIGRATION_COLLECTIONS: tuple[str, ...] = tuple(ALL_COLLECTIONS)
+_ordered_collections = [c for c in ALL_COLLECTIONS if c != "vector_indexes"]
+_embeddings_idx = _ordered_collections.index("embeddings")
+MIGRATION_COLLECTIONS: tuple[str, ...] = tuple(
+    [*_ordered_collections[:_embeddings_idx], "vector_indexes", *_ordered_collections[_embeddings_idx:]]
+)
 
 
 class MigrationError(ValueError):
@@ -692,6 +696,33 @@ def migrate(
                         f"{col}: source=({src_counts[col]}, {src_digests[col][:12]}) "
                         f"!= target=({dst_counts[col]}, {dst_digests[col][:12]})"
                     )
+            if target_backend == "arcade" and dst_counts.get("vector_indexes", 0) > 0:
+                import re
+
+                from cairnmind.storage.storage_query import db_count
+
+                expected_by_key: dict[tuple[Any, Any, Any], int] = {}
+                for ebatch in target_store.backend.iter_collection(
+                    target_store.client, "embeddings", batch_size=batch_size
+                ):
+                    for erow in ebatch:
+                        if erow.get("vector"):
+                            key = (erow.get("project_id"), erow.get("namespace"), erow.get("dimension"))
+                            expected_by_key[key] = expected_by_key.get(key, 0) + 1
+                for batch in target_store.backend.iter_collection(
+                    target_store.client, "vector_indexes", batch_size=batch_size
+                ):
+                    for idx_row in batch:
+                        tname = str(idx_row.get("type_name") or "")
+                        if not re.fullmatch(r"vector_[0-9a-f]{24}", tname):
+                            continue
+                        key = (idx_row.get("project_id"), idx_row.get("namespace"), idx_row.get("dimension"))
+                        expected_vecs = expected_by_key.get(key, 0)
+                        actual_vecs = db_count(target_store.client, tname)
+                        if actual_vecs != expected_vecs:
+                            mismatches.append(
+                                f"{tname}: expected {expected_vecs} vector rows, got {actual_vecs}"
+                            )
             if mismatches or src_sha != dst_sha:
                 state["status"] = "parity_failed"
                 _atomic_write_json(migration_state_path(data_dir), state)

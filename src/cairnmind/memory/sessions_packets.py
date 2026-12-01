@@ -219,6 +219,18 @@ class _SessionPacketMixin:
         max_records = self._max_records()
         plan, task = state["plan"], state["task"]
         evidence = state.get("evidence") or {}
+        gate = None
+        if session.get("held_classes"):
+            # A hosted built-in session (#183): previews and active plan/task of held classes are left out
+            # and counted. The state hash is not changed by it, so the ACK rules are the same as for every
+            # other session.
+            gate = Gate(self.store, frozenset(session["held_classes"]))
+            gate.prime([*state["records"], *([plan] if plan else []), *([task] if task else [])])
+            if plan and gate.record_held(plan):
+                plan = None
+            if task and gate.record_held(task):
+                task = None
+            state = {**state, "records": [row for row in state["records"] if not gate.record_held(row)]}
         plan_view = ({key: plan.get(key) for key in
                       ("id", "version", "title", "goal", "constraints", "source_ids")} if plan else None)
         task_view = ({"id": task["id"], "version": task["version"], "content": task["content"],
@@ -230,20 +242,13 @@ class _SessionPacketMixin:
                       "requires_test": task.get("metadata", {}).get("requires_test", False),
                       "requires_review": task.get("metadata", {}).get("requires_review", False)} if task else None)
         # The mark of an external session's plan or task, only where there is one: native packets are unchanged.
-        if plan_view:
+        if plan_view and plan is not None:
             plan_view.update({key: plan[key] for key in ORIGIN_METADATA if key in plan})
-        if task_view:
+        if task_view and task is not None:
             task_view.update({key: task["metadata"][key] for key in ORIGIN_METADATA if key in task.get("metadata", {})})
         if task_view and task and isinstance(task.get("metadata", {}).get("scope"), list) and task["metadata"]["scope"]:
             # Only for a task that declares one, so every other packet stays byte for byte what it was.
             task_view["scope"] = [str(pattern)[:500] for pattern in task["metadata"]["scope"][:64]]
-        gate = None
-        if session.get("held_classes"):
-            # A hosted built-in session (#183): previews of held classes are left out and counted. The state
-            # hash is not changed by it, so the ACK rules are the same as for every other session.
-            gate = Gate(self.store, frozenset(session["held_classes"]))
-            gate.prime(state["records"])
-            state = {**state, "records": [row for row in state["records"] if not gate.record_held(row)]}
         origins = record_origins(self.store, state["records"])
         previews = sorted(state["records"], key=lambda row: preview_key(row, origins[row["id"]]))[:max_records]
         archived_agent_history = db_find(
@@ -382,6 +387,8 @@ class _SessionPacketMixin:
             self._require_scope(tx, project["id"], root)
             session = db_find_one(tx, "sessions", {"id": session_id}) if session_id else None
             if session:
+                if session.get("status") == "dropped":
+                    raise ValueError(f"session_dropped: session {session['id']} was dropped; start a new session")
                 if (session["project_id"], session["client"], session["worktree"]) != (project["id"], client, root):
                     raise ValueError("A logical session cannot change project, client or worktree")
                 # A refresh changes the state packet, not the captured history
@@ -476,6 +483,8 @@ class _SessionPacketMixin:
             current = db_find_one(tx, "sessions", {"id": session["id"]}, required=True)
             if current is None:
                 raise LookupError(f"Unknown session: {session['id']}")
+            if current.get("status") == "dropped":
+                raise ValueError(f"session_dropped: session {current['id']} was dropped; start a new session")
             if current["epoch"] != session["epoch"]:
                 return {"session_id": current["id"], "epoch": current["epoch"], "status": "partial", "packet": None,
                         "unknowns": ["Session resumed again during packet preparation; retry"]}
@@ -656,6 +665,8 @@ class _SessionPacketMixin:
                 session = clean_row(rows[0]) if rows else None
             if session and (session["project_id"], session["client"], session["worktree"]) != (project["id"], client, root):
                 raise ValueError("Hook session does not match client/project/worktree")
+            if session and session.get("status") == "dropped":
+                raise ValueError(f"session_dropped: session {session['id']} was dropped; start a new session")
             if not session:
                 session = {"id": str(uuid4()), "project_id": project["id"], "client": client, "worktree": root,
                            "native_session_id": native_id, "epoch": 1, "status": "partial", "packet_id": None,

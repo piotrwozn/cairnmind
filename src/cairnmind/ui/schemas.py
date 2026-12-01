@@ -16,8 +16,14 @@ OriginEvidence = Literal["verified", "human", "repo_ci", "degraded"]
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("private_key_block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
-    ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
+    (
+        "private_key_block",
+        re.compile(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+            r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+        ),
+    ),
+    ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
     ("bearer_secret", re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{24,}")),
 )
 
@@ -206,8 +212,15 @@ def compute_snapshot_diff(
     return changes
 
 
-def scan_and_redact_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def scan_and_redact_payload(
+    payload: dict[str, Any],
+    *,
+    masker: Any | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run deterministic secret scanning and redaction gate over an export payload."""
+    from cairnmind.memory.secret_mask import Masker
+
+    active_masker = masker if masker is not None else Masker()
     findings: list[dict[str, Any]] = []
 
     def scrub(value: Any, path: str) -> Any:
@@ -221,6 +234,15 @@ def scan_and_redact_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], di
                         "action": "REDACTED",
                     })
                     redacted = pattern.sub(f"[REDACTED:{rule_name}]", redacted)
+            masked, kinds = active_masker.mask(redacted, fragments=False)
+            if masked != redacted:
+                for kind in kinds or ["secret_mask"]:
+                    findings.append({
+                        "rule": kind,
+                        "location": path,
+                        "action": "REDACTED",
+                    })
+                redacted = masked
             return redacted
         if isinstance(value, list):
             return [scrub(item, f"{path}[{idx}]") for idx, item in enumerate(value)]

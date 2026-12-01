@@ -387,12 +387,19 @@ class _LiveOpsMixin:
             for c in snap["claims"]
             if c["status"] == "confirmed" and (c.get("origin") or {}).get("origin_evidence") != "degraded"
         ]
+        exported_plans = [
+            p
+            for p in snap.get("plans", [])
+            if p["status"] == "active"
+            and p.get("confirmed") is True
+            and (p.get("origin") or {}).get("origin_evidence") != "degraded"
+        ]
         raw_payload = {
             "schema_version": 2,
             "mode": req.mode,
             "project": snap["project"]["name"],
             "exported_at": utc_now(),
-            "plans": [p for p in snap.get("plans", []) if p["status"] == "active"],
+            "plans": exported_plans,
             "records": [
                 {
                     "id": c["id"],
@@ -405,7 +412,10 @@ class _LiveOpsMixin:
                 for c in confirmed
             ],
         }
-        clean_payload, gate = scan_and_redact_payload(raw_payload)
+        from cairnmind.memory.secret_mask import Masker, ingest_masker
+
+        masker = ingest_masker(self.settings) if getattr(self.settings, "data_dir", None) else Masker()
+        clean_payload, gate = scan_and_redact_payload(raw_payload, masker=masker)
         digest = sha256_text(str(clean_payload))
         return {
             "ok": True,

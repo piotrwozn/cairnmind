@@ -134,15 +134,7 @@ def backfill_vec0_table(
     """Ensure ``vec0`` exists and holds every canonical row from ``embeddings``."""
     dim = int(dimension)
     vec_table = ensure_vec0_table(conn, type_name, dim)
-    emb_count = int(
-        conn.execute(
-            "SELECT count(*) FROM embeddings "
-            "WHERE project_id=? AND namespace=? AND dimension=? AND vector_blob IS NOT NULL",
-            (project_id, namespace, dim),
-        ).fetchone()[0]
-    )
-    vec_count = int(conn.execute(f'SELECT count(*) FROM "{vec_table}"').fetchone()[0])
-    if not force and vec_count == emb_count:
+    if not force and _vec0_is_synchronized(conn, project_id, namespace, dim, vec_table):
         return vec_table, 0
 
     conn.execute(f'DELETE FROM "{vec_table}"')
@@ -289,15 +281,32 @@ def _vec0_is_synchronized(
 ) -> bool:
     if not vec0_table_exists(conn, vec_table):
         return False
-    emb_count = int(
-        conn.execute(
-            "SELECT count(*) FROM embeddings "
-            "WHERE project_id=? AND namespace=? AND dimension=? AND vector_blob IS NOT NULL",
-            (project_id, namespace, dim),
-        ).fetchone()[0]
-    )
+    emb_rows = conn.execute(
+        "SELECT id, source_id, chunk_id, vector_blob, doc FROM embeddings "
+        "WHERE project_id=? AND namespace=? AND dimension=?",
+        (project_id, namespace, dim),
+    ).fetchall()
+    expected: dict[str, tuple[str, str, bytes]] = {}
+    for row in emb_rows:
+        blob = _extract_embedding_blob(row[3], row[4], dim)
+        if blob is None:
+            continue
+        expected[str(row[0])] = (str(row[1] or ""), str(row[2] or ""), blob)
     vec_count = int(conn.execute(f'SELECT count(*) FROM "{vec_table}"').fetchone()[0])
-    return vec_count == emb_count
+    if vec_count != len(expected):
+        return False
+    if not expected:
+        return True
+    vec_rows = conn.execute(
+        f'SELECT embedding_id, source_id, chunk_id, vector FROM "{vec_table}"'
+    ).fetchall()
+    if len(vec_rows) != len(expected):
+        return False
+    for row in vec_rows:
+        want = expected.get(str(row[0]))
+        if want is None or want != (str(row[1] or ""), str(row[2] or ""), bytes(row[3])):
+            return False
+    return True
 
 
 def search_vectors(
@@ -341,7 +350,9 @@ def search_vectors(
                 ready = True
             elif not read_only:
                 if raw_tx_factory is not None and not conn.in_transaction:
-                    with raw_tx_factory():
+                    with raw_tx_factory() as tx:
+                        if hasattr(tx, "require_fence"):
+                            tx.require_fence()
                         backfill_vec0_table(conn, project_id, namespace, dim, type_name)
                 else:
                     backfill_vec0_table(conn, project_id, namespace, dim, type_name)
