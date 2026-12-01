@@ -513,10 +513,9 @@ def take_over(store, note: str | None = None) -> dict:
                 tx = JournalTransaction(native, writer=me, check=lambda head, reader: None)
                 released = release_running_jobs(tx, now)
                 tx.flush()
-    except BaseException:
-        if was_read_only and backend is not None and hasattr(backend, "set_read_only"):
+    finally:
+        if was_read_only and getattr(store, "read_only", False) and backend is not None and hasattr(backend, "set_read_only"):
             backend.set_read_only()
-        raise
     store._writer_lost = None
     result = {"taken_over": True, "previous": label(previous) if previous else None, "released_jobs": released,
               "writer": describe({**values, "history": history})}

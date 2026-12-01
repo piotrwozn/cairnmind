@@ -218,18 +218,28 @@ class _SessionPacketMixin:
         max_bytes = self._packet_byte_budget()
         max_records = self._max_records()
         plan, task = state["plan"], state["task"]
+        next_action = state["reason"]
+        blockers = state["blocked"]
         evidence = state.get("evidence") or {}
         gate = None
         if session.get("held_classes"):
-            # A hosted built-in session (#183): previews and active plan/task of held classes are left out
-            # and counted. The state hash is not changed by it, so the ACK rules are the same as for every
-            # other session.
+            # A hosted built-in session (#183): previews, active plan/task, next_action, and blockers of
+            # held classes are left out and counted. The state hash is not changed by it, so the ACK rules
+            # are the same as for every other session.
+            from cairnmind.memory.memory_egress import filter_workflow_for_gate
+
             gate = Gate(self.store, frozenset(session["held_classes"]))
-            gate.prime([*state["records"], *([plan] if plan else []), *([task] if task else [])])
-            if plan and gate.record_held(plan):
-                plan = None
-            if task and gate.record_held(task):
-                task = None
+            known = {row["id"]: row for row in state["records"]}
+            gate.prime(state["records"])
+            plan, task, next_action, blockers = filter_workflow_for_gate(
+                self.store,
+                gate,
+                plan=plan,
+                task=task,
+                reason=next_action,
+                blocked=blockers,
+                known_rows=known,
+            )
             state = {**state, "records": [row for row in state["records"] if not gate.record_held(row)]}
         plan_view = ({key: plan.get(key) for key in
                       ("id", "version", "title", "goal", "constraints", "source_ids")} if plan else None)
@@ -268,7 +278,7 @@ class _SessionPacketMixin:
                   "session_id": session["id"], "epoch": session["epoch"], "client": session["client"],
                   "worktree": session["worktree"], "created_at": created_at or utc_now(),
                   "active_plan": plan_view, "active_task": task_view,
-                  "next_action": state["reason"], "blockers": state["blocked"],
+                  "next_action": next_action, "blockers": blockers,
                   "records": [{"id": row["id"], "version": row["version"], "kind": row["kind"],
                                "status": row["status"], "origin": origins[row["id"]],
                                "content": row["content"][:600],

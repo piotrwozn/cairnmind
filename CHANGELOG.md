@@ -4,6 +4,11 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 2)
+
+- Hardened secret masking and Web UI snapshot export against Unicode format-character obfuscation, connection-string passwords, and plans with newly added unconfirmed steps; enforced dropped-session checks in `read_scope`, stripped held-task scope warnings in `next_task`, rebound inspector and Web UI routers on `/internal/reload-store`, and filtered held workflow/task state across retrieval and `check_status` (#636, #637, #638, #639, #640, #641).
+- Stamped `journal_state` on `require_fence()`, guarded `drop_all_vec0_tables()` in `wipe_all_collections()` on `sqlite-vec` availability, reopened `?mode=ro` SQLite connections in `set_writable()` while restoring read-only mode in `take_over()`, enforced fencing in `ensure_vector_index()`, preserved shared per-commit snapshots for multi-trailer commits, and reported SQLite accurately in `pulse`, `mcp_probe`, and UI `doctor` (#642, #643, #644, #645, #646, #647).
+
 ### Release-gate hardening (Round 1)
 
 - Hardened Web UI session revocation, hosted built-in agent egress filtering for plans and tasks, Web UI snapshot export plan filtering and secret masking, SQLite read-only/writer isolation in vector search, and single-writer fencing for staged restore marks (#625, #626, #627, #628, #629).

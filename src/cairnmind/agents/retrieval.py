@@ -15,7 +15,7 @@ from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmation_text
 from cairnmind.memory.confirmation import confirmed_by as _confirmed_by
 from cairnmind.memory.conflicts import standing_marks
-from cairnmind.memory.memory_egress import ASK, held_back_class
+from cairnmind.memory.memory_egress import ASK, filter_workflow_for_gate, held_back_class
 from cairnmind.memory.memory_models import from_settings
 from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
 from cairnmind.storage.arcade import ArcadeError  # noqa: F401 - kept for callers importing ArcadeError from retrieval
@@ -767,12 +767,19 @@ class Retriever:
         root = str(Path(worktree if worktree is not None else project["root"]).expanduser().resolve())
         current = PlanManager(self.store).next_task(project["id"], plan_id, root)
         plan, task, blocked = current["plan"], current["task"], current["blocked"]
+        workflow_reason = current["reason"]
         gate = ASK.get()
         if gate:  # a held plan or task is left out of an answer's context whole
-            plan = None if plan and gate.record_held(plan) else plan
-            task = None if task and gate.record_held(task) else task
+            plan, task, workflow_reason, blocked = filter_workflow_for_gate(
+                self.store,
+                gate,
+                plan=plan,
+                task=task,
+                reason=workflow_reason,
+                blocked=blocked,
+            )
         projection = {
-            "worktree": root, "plan": None, "next_task": None, "reason": current["reason"],
+            "worktree": root, "plan": None, "next_task": None, "reason": workflow_reason,
             "blocked": [{"task_id": item["task_id"], "reasons": item["reasons"],
                          "dependency_ids": item["dependency_ids"][:5],
                          "dependency_ids_total": len(item["dependency_ids"])} for item in blocked[:5]],

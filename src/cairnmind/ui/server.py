@@ -533,6 +533,7 @@ def attach_ui_routes(
     app.include_router(router)
     event_bus: UiEventBus = router.event_bus  # type: ignore[attr-defined]
     app.state.ui_event_bus = event_bus
+    app.state.ui_live_adapter = router.live_adapter  # type: ignore[attr-defined]
     return event_bus
 
 

@@ -90,24 +90,50 @@ class Masker:
     def spans(self, text: str, fragments: bool = True):
         """(start, end, kind) of everything to replace, possibly overlapping. ``fragments`` also finds a piece
         of a registered value cut off at the end of the text or left at its start."""
-        from cairnmind.memory.memory_published_secrets import well_known_spans
+        from cairnmind.memory.memory_published_secrets import (
+            _PAIR_CONTEXT,
+            _PAIR_PASSWORD,
+            _PLACEHOLDER,
+            _URL_PASSWORD,
+            _visible_with_map,
+            well_known_spans,
+        )
+
+        visible, pos_map = _visible_with_map(text)
+
+        def _orig_span(vstart: int, vend: int) -> tuple[int, int]:
+            if pos_map is None or vend <= vstart:
+                return vstart, vend
+            return pos_map[vstart], pos_map[vend - 1] + 1
+
         found = []
         for secret in self.secrets:
-            start = text.find(secret)
-            while start >= 0:
-                found.append((start, start + len(secret), REGISTERED))
-                start = text.find(secret, start + len(secret))
-            if not fragments:
+            vstart = visible.find(secret)
+            while vstart >= 0:
+                found.append((*_orig_span(vstart, vstart + len(secret)), REGISTERED))
+                vstart = visible.find(secret, vstart + len(secret))
+            if not fragments or not visible:
                 continue
-            for length in range(min(len(secret) - 1, len(text)), MIN_FRAGMENT - 1, -1):
-                if text.endswith(secret[:length]):
-                    found.append((len(text) - length, len(text), REGISTERED))
+            for length in range(min(len(secret) - 1, len(visible)), MIN_FRAGMENT - 1, -1):
+                if visible.endswith(secret[:length]):
+                    found.append((*_orig_span(len(visible) - length, len(visible)), REGISTERED))
                     break
-            for length in range(min(len(secret) - 1, len(text)), MIN_FRAGMENT - 1, -1):
-                if text.startswith(secret[-length:]):
-                    found.append((0, length, REGISTERED))
+            for length in range(min(len(secret) - 1, len(visible)), MIN_FRAGMENT - 1, -1):
+                if visible.startswith(secret[-length:]):
+                    found.append((*_orig_span(0, length), REGISTERED))
                     break
-        found += [(start, end, kind) for kind, start, end in well_known_spans(text, bounded=True) if end > start]
+        found += [
+            (*_orig_span(start, end), kind)
+            for kind, start, end in well_known_spans(visible, bounded=True)
+            if end > start
+        ]
+        for match in _URL_PASSWORD.finditer(visible):
+            if not _PLACEHOLDER.fullmatch(match.group(1)):
+                found.append((*_orig_span(match.start(1), match.end(1)), "connection_password"))
+        if _PAIR_CONTEXT.search(visible):
+            for match in _PAIR_PASSWORD.finditer(visible):
+                if not _PLACEHOLDER.fullmatch(match.group(1)):
+                    found.append((*_orig_span(match.start(1), match.end(1)), "connection_password"))
         return found
 
     def mask(self, text: str, fragments: bool = True) -> tuple[str, list[str]]:
