@@ -213,22 +213,27 @@ def _check_arcade_server(target_settings: Settings) -> dict[str, Any]:
     from cairnmind.storage.database_mode import connect_only
     from cairnmind.storage.engine import ensure_engine, version_problem
 
-    if not connect_only(target_settings):
+    is_connect_only = connect_only(target_settings)
+    if not is_connect_only:
         ensure_engine(target_settings)
     client = ArcadeClient(target_settings)
     try:
-        info = client.server_info()
-    except ArcadeError as exc:
-        raise MigrationRefused(
-            Said(messages.TARGET_UNREACHABLE, url=target_settings.arcade_url, reason=str(exc)),
-            code="target_unreachable",
-        ) from exc
+        try:
+            info = client.server_info()
+        except ArcadeError as exc:
+            raise MigrationRefused(
+                Said(messages.TARGET_UNREACHABLE, url=target_settings.arcade_url, reason=str(exc)),
+                code="target_unreachable",
+            ) from exc
+        problem = version_problem(target_settings, info)
+        if problem:
+            raise MigrationRefused(problem, code="target_version_mismatch")
+        if not is_connect_only:
+            with suppress(ArcadeError):
+                info = {**info, "_database_exists": client.database_exists()}
+        return info
     finally:
         client.close()
-    problem = version_problem(target_settings, info)
-    if problem:
-        raise MigrationRefused(problem, code="target_version_mismatch")
-    return info
 
 
 def _open_store_for_backend(
@@ -637,17 +642,17 @@ def migrate(
             target_db_path_str = ""
             try:
                 if target_backend == "arcade":
-                    from cairnmind.storage.arcade import ArcadeClient
                     from cairnmind.storage.database_mode import connect_only
 
                     target_probe_settings = replace(settings, storage_backend="arcade", arcade_database=effective_ns)
-                    _check_arcade_server(target_probe_settings)
-                    if not resume and not connect_only(target_probe_settings):
-                        probe_client = ArcadeClient(target_probe_settings)
-                        try:
-                            created_target_arcade_db = not probe_client.database_exists()
-                        finally:
-                            probe_client.close()
+                    server_info = _check_arcade_server(target_probe_settings)
+                    if (
+                        not resume
+                        and not connect_only(target_probe_settings)
+                        and isinstance(server_info, dict)
+                        and "_database_exists" in server_info
+                    ):
+                        created_target_arcade_db = not bool(server_info["_database_exists"])
                     target_store, target_settings = _open_store_for_backend(
                         settings, backend="arcade", database=effective_ns
                     )
