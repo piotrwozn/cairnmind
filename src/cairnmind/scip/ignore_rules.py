@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pathspec
 
@@ -93,6 +93,25 @@ def load_spec_file(path: Path) -> pathspec.GitIgnoreSpec | None:
     return pathspec.GitIgnoreSpec.from_lines(lines)
 
 
+def _normalize_rel_posix(rel_path: str) -> str | None:
+    """Normalize a repo-relative POSIX path without stripping leading dots on hidden entries."""
+    if not isinstance(rel_path, str):
+        return None
+    p = rel_path.replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.lstrip("/")
+    while "//" in p:
+        p = p.replace("//", "/")
+    p = p.rstrip("/")
+    if not p or p == "." or "\x00" in p:
+        return None
+    parts = PurePosixPath(p).parts
+    if ".." in parts:
+        return None
+    return PurePosixPath(*parts).as_posix()
+
+
 class IgnoreMatcher:
     """Canonical matcher combining `.gitignore` (via Git when available) and `.cairnmindignore`."""
 
@@ -144,11 +163,18 @@ class IgnoreMatcher:
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:
         """Return the subset of `rel_paths` (POSIX relative to root) ignored by `.cairnmindignore` or `.gitignore`."""
-        normalized = [p.lstrip("./") for p in rel_paths if isinstance(p, str) and p]
+        pairs: list[tuple[str, str]] = []
+        for raw in rel_paths:
+            if not isinstance(raw, str):
+                continue
+            norm = _normalize_rel_posix(raw)
+            if norm is not None:
+                pairs.append((raw, norm))
+        normalized = list(dict.fromkeys(norm for _, norm in pairs))
         if not normalized:
             return set()
         disk_by_rel = {rel: self._disk_rel(rel) for rel in normalized}
-        ignored: set[str] = set()
+        ignored_norms: set[str] = set()
         remaining: list[str] = []
         for rel in normalized:
             disk_rel = disk_by_rel[rel]
@@ -156,29 +182,34 @@ class IgnoreMatcher:
                 self._matches_specs(self.root, self._cairnmind_specs, rel)
                 or (disk_rel != rel and self._matches_specs(self.root, self._cairnmind_specs, disk_rel))
             ):
-                ignored.add(rel)
+                ignored_norms.add(rel)
             else:
                 remaining.append(rel)
-        if not remaining:
-            return ignored
-        if self._git_repo:
-            query_paths = list(dict.fromkeys([*remaining, *(disk_by_rel[r] for r in remaining if disk_by_rel[r] != r)]))
-            git_hits = git_check_ignore(self.root, query_paths, no_index=True)
-            if git_hits is not None:
-                ignored.update(rel for rel in remaining if rel in git_hits or disk_by_rel[rel] in git_hits)
-                return ignored
-            # Fallback if git failed unexpectedly
-            if not self._git_specs:
-                self._git_specs = self._collect_specs(GITIGNORE)
-        for rel in remaining:
-            disk_rel = disk_by_rel[rel]
-            if (
-                self._matches_specs(self.root, self._git_specs, rel)
-                or (disk_rel != rel and self._matches_specs(self.root, self._git_specs, disk_rel))
-            ):
-                ignored.add(rel)
-        return ignored
+        if remaining:
+            if self._git_repo:
+                query_paths = list(dict.fromkeys([*remaining, *(disk_by_rel[r] for r in remaining if disk_by_rel[r] != r)]))
+                git_hits = git_check_ignore(self.root, query_paths, no_index=True)
+                if git_hits is not None:
+                    ignored_norms.update(rel for rel in remaining if rel in git_hits or disk_by_rel[rel] in git_hits)
+                else:
+                    if not self._git_specs:
+                        self._git_specs = self._collect_specs(GITIGNORE)
+                    for rel in remaining:
+                        disk_rel = disk_by_rel[rel]
+                        if (
+                            self._matches_specs(self.root, self._git_specs, rel)
+                            or (disk_rel != rel and self._matches_specs(self.root, self._git_specs, disk_rel))
+                        ):
+                            ignored_norms.add(rel)
+            else:
+                for rel in remaining:
+                    disk_rel = disk_by_rel[rel]
+                    if (
+                        self._matches_specs(self.root, self._git_specs, rel)
+                        or (disk_rel != rel and self._matches_specs(self.root, self._git_specs, disk_rel))
+                    ):
+                        ignored_norms.add(rel)
+        return {raw for raw, norm in pairs if norm in ignored_norms}
 
     def is_ignored(self, rel_path: str) -> bool:
-        rel = rel_path.lstrip("./")
-        return rel in self.ignored_set([rel])
+        return isinstance(rel_path, str) and rel_path in self.ignored_set([rel_path])

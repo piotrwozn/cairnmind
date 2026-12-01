@@ -351,15 +351,34 @@ def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
 
 
 def read_worktree_file(root: Path, relative_path: str) -> str | None:
-    """Read a UTF-8 regular file as it is on disk under `root`, or None (never through a link out of `root`)."""
-    from cairnmind.pal.path_spelling import lies_in
+    """Read a UTF-8 regular file as it is on disk under `root`, or None (never secret/excluded/symlinked)."""
+    from cairnmind.pal.path_spelling import lies_in, relative_on_disk
+    from cairnmind.pal.private_files import is_link
+    from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
+
     if not relative_path or relative_path.startswith("/") or ".." in PurePosixPath(relative_path).parts:
         return None
     if is_reserved_memory(relative_path):
         return None
+    resolved_root = root.resolve()
     path = root / relative_path
     try:
-        if not lies_in(path.resolve(), root.resolve()) or not path.is_file() or path.stat().st_size > MAX_HEAL_FILE_BYTES:
+        resolved = path.resolve()
+        if not lies_in(resolved, resolved_root) or not path.is_file() or path.stat().st_size > MAX_HEAL_FILE_BYTES:
+            return None
+        cur = path
+        while cur != root and cur.is_relative_to(root):
+            if is_link(cur):
+                return None
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        on_disk = relative_on_disk(resolved, resolved_root)
+        if _is_secret(path) or _is_secret(resolved):
+            return None
+        if any(excluded_directory(part) for part in PurePosixPath(relative_path).parts[:-1]):
+            return None
+        if on_disk is not None and any(excluded_directory(part) for part in on_disk.parts[:-1]):
             return None
         raw = path.read_bytes()
         return None if b"\0" in raw else raw.decode("utf-8")

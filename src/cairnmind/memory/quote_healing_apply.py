@@ -651,6 +651,7 @@ def heal_snapshot_package_impl(
 ) -> dict[str, Any]:
     """Heal quote references directly in a portable snapshot package under manifest CAS."""
     from cairnmind.memory import memory as portable
+    from cairnmind.memory.snapshot_privacy import apply_snapshot_privacy, resolve_snapshot_refs
 
     path, previous_raw, manifest, payload = portable._load_snapshot(snapshot_path)
     snapshot_id = manifest["snapshot_id"]
@@ -659,8 +660,10 @@ def heal_snapshot_package_impl(
             f"Snapshot CAS conflict: expected snapshot {expected_snapshot_id}, found {snapshot_id}."
         )
     project_id = manifest["project"]["id"]
+    planning_payload = deepcopy(payload)
+    resolve_snapshot_refs(planning_payload, Path(root))
     plan = plan_snapshot_fn(
-        payload,
+        planning_payload,
         root,
         origin_root=manifest.get("origin_root"),
         root_aliases=manifest.get("root_aliases", ()),
@@ -805,12 +808,26 @@ def heal_snapshot_package_impl(
 
     for table in portable.TABLES:
         updated_payload[table].sort(key=lambda r: r["id"])
+    profile = manifest.get("profile")
+    privacy_meta: dict[str, Any] | None = None
+    if profile in {"team", "full"}:
+        privacy_meta = apply_snapshot_privacy(
+            updated_payload,
+            plan.root,
+            profile=profile,
+            include_transcripts=bool(manifest.get("contains_transcripts")),
+            redact=bool(manifest.get("redacted")),
+        )
+        for table in portable.TABLES:
+            updated_payload[table].sort(key=lambda r: r["id"])
     portable._validate(updated_payload, project_id, manifest.get("active_plan_id"))
 
     objects = portable._descriptors(updated_payload)
     ancestors = list(dict.fromkeys([snapshot_id, *manifest.get("ancestors", [])]))[:4096]
     new_manifest = {
         **manifest,
+        **({"contains_transcripts": privacy_meta["contains_transcripts"], "redacted": privacy_meta["redacted"]}
+           if privacy_meta is not None else {}),
         "parent_id": snapshot_id,
         "ancestors": ancestors,
         "counts": {table: len(updated_payload[table]) for table in portable.TABLES},

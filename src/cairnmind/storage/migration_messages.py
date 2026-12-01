@@ -51,6 +51,8 @@ SOURCE_WAS_READ_ONLY = "Source role was reader: {count} confirmation(s) were dow
 USE_ABORT_ALONE = "Use --abort by itself, without --to or --resume."
 USE_RESUME_WITHOUT_TO = "Use --resume without --to; the direction is read from the saved checkpoint."
 SPECIFY_WHAT_TO_DO = "Specify --to server, --to sqlite, --resume, or --abort."
+RESUME_DB_PATH_MISMATCH = (
+    "Interrupted migration is bound to SQLite database {expected}; omit --db-path or pass that path.")
 
 MESSAGES = {
     TARGET_UNREACHABLE: "Docelowy serwer ArcadeDB pod adresem {url} jest nieosiągalny: {reason}",
@@ -103,4 +105,6 @@ MESSAGES = {
     USE_ABORT_ALONE: "Użyj --abort samodzielnie, bez --to ani --resume.",
     USE_RESUME_WITHOUT_TO: "Użyj --resume bez --to; kierunek jest odczytywany z zapisanego punktu kontrolnego.",
     SPECIFY_WHAT_TO_DO: "Podaj --to server, --to sqlite, --resume albo --abort.",
+    RESUME_DB_PATH_MISMATCH: (
+        "Przerwana migracja jest przypisana do bazy SQLite {expected}; pomiń --db-path albo podaj tę ścieżkę."),
 }

@@ -147,12 +147,13 @@ def _parse_porcelain_v2_with_branch(
     root: Path,
     toplevel: Path | None,
     nested: tuple[Path, ...],
-) -> tuple[str | None, str | None, list[str], list[str]]:
-    """Parse `git status --porcelain=v2 --branch -z -uall` into (head, branch, dirty_files, untracked_files)."""
+) -> tuple[str | None, str | None, list[str], list[str], list[str]]:
+    """Parse `git status --porcelain=v2 --branch -z -uall` into (head, branch, dirty_files, untracked_files, all_dirty)."""
     tokens = raw.split(b"\0")
     head: str | None = None
     branch: str | None = None
     dirty: list[str] = []
+    all_dirty: list[str] = []
     untracked: list[str] = []
     index = 0
     prefix = ""
@@ -201,6 +202,9 @@ def _parse_porcelain_v2_with_branch(
                 norm = normalize(parts[8])
                 if norm:
                     dirty.append(norm)
+                norm_all = normalize(parts[8], include_managed=True)
+                if norm_all:
+                    all_dirty.append(norm_all)
         elif kind == "2":
             # 2 XY sub mH mI mW hH hI Xscore path\0origPath
             parts = text.split(" ", 9)
@@ -208,11 +212,18 @@ def _parse_porcelain_v2_with_branch(
                 norm = normalize(parts[9])
                 if norm:
                     dirty.append(norm)
+                norm_all = normalize(parts[9], include_managed=True)
+                if norm_all:
+                    all_dirty.append(norm_all)
             if index < len(tokens):
-                orig = normalize(os.fsdecode(tokens[index]))
+                raw_orig = os.fsdecode(tokens[index])
+                orig = normalize(raw_orig)
                 index += 1
                 if orig:
                     dirty.append(orig)
+                orig_all = normalize(raw_orig, include_managed=True)
+                if orig_all:
+                    all_dirty.append(orig_all)
         elif kind == "u":
             # u XY sub m1 m2 m3 mW h1 h2 h3 path
             parts = text.split(" ", 10)
@@ -220,6 +231,9 @@ def _parse_porcelain_v2_with_branch(
                 norm = normalize(parts[10])
                 if norm:
                     dirty.append(norm)
+                norm_all = normalize(parts[10], include_managed=True)
+                if norm_all:
+                    all_dirty.append(norm_all)
         elif kind == "?":
             # ? path
             raw_untracked = text[2:]
@@ -229,7 +243,8 @@ def _parse_porcelain_v2_with_branch(
             norm_all = normalize(raw_untracked, include_managed=True)
             if norm_all:
                 untracked.append(norm_all)
-    return head, branch, sorted(set(dirty)), sorted(set(untracked))
+                all_dirty.append(norm_all)
+    return head, branch, sorted(set(dirty)), sorted(set(untracked)), sorted(set(all_dirty))
 
 
 def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
@@ -243,6 +258,7 @@ def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
             "head": None,
             "branch": None,
             "dirty_files": [],
+            "all_dirty_files": [],
             "untracked_files": [],
         }
     proc = _git_run(root, "status", "--porcelain=v2", "--branch", "-z", "-uall", *git_pathspec(nested))
@@ -254,9 +270,12 @@ def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
             "head": None,
             "branch": None,
             "dirty_files": [],
+            "all_dirty_files": [],
             "untracked_files": [],
         }
-    head, branch, dirty_files, untracked_files = _parse_porcelain_v2_with_branch(proc.stdout, root, toplevel, nested)
+    head, branch, dirty_files, untracked_files, all_dirty = _parse_porcelain_v2_with_branch(
+        proc.stdout, root, toplevel, nested
+    )
     if not head:
         # Fresh `git init` without commits -> fallback mode as required.
         return {
@@ -266,6 +285,7 @@ def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
             "head": None,
             "branch": branch,
             "dirty_files": dirty_files,
+            "all_dirty_files": all_dirty,
             "untracked_files": untracked_files,
         }
     return {
@@ -275,6 +295,7 @@ def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
         "head": head,
         "branch": branch or "detached",
         "dirty_files": dirty_files,
+        "all_dirty_files": all_dirty,
         "untracked_files": untracked_files,
     }
 
@@ -742,11 +763,23 @@ def _check_test_freshness(
         needs_extra_inputs = staged is not None and any(
             bool(profiles.get(prof_id, {}).get("extra_inputs")) for prof_id in candidate_profiles
         )
-        if use_exact or needs_extra_inputs:
+        task_runs = runs_by_task.get(task["id"], [])
+        has_dirty_tree_run = staged is not None and any(
+            (r.get("code_before") or {}).get("git_clean") is False
+            or (r.get("code_after") or {}).get("git_clean") is False
+            for r in task_runs
+        )
+        has_staged_unknowns = staged is not None and (
+            bool(staged[1])
+            or (bool(git.get("toplevel") and root.resolve() != Path(git["toplevel"]).resolve()) and not staged[0])
+        )
+        if use_exact or needs_extra_inputs or has_dirty_tree_run:
             status = _verification_status(store, store, task, root, capture=memo_capture)
             is_fresh = status.get("status") == "fresh"
+        elif has_staged_unknowns:
+            is_fresh = False
         else:
-            is_fresh = _fast_task_fresh(task, profiles, runs_by_task.get(task["id"], []), git, dirty_git_files)
+            is_fresh = _fast_task_fresh(task, profiles, task_runs, git, dirty_git_files)
 
         if not is_fresh:
             stale_tasks.append(task["id"])
@@ -776,8 +809,7 @@ def _fast_task_fresh(
     """Fast staleness check for large monorepos (> 500 tracked files) or non-Git folders."""
     from cairnmind.memory.verification import task_definition_hash
 
-    if not git["available"] or dirty_git_files:
-        # Either Git is unavailable (machine verification needs Git) or uncommitted changes exist since HEAD.
+    if not git["available"]:
         return False
     meta = task.get("metadata") or {}
     required = meta.get("required_profiles") or []
@@ -785,6 +817,7 @@ def _fast_task_fresh(
         return False
     definition = task_definition_hash(task)
     target_profiles = required or list(profiles.keys())
+    all_dirty = git.get("all_dirty_files", dirty_git_files)
     found: set[str] = set()
     for profile_id in target_profiles:
         profile = profiles[profile_id]
@@ -801,12 +834,19 @@ def _fast_task_fresh(
         latest = candidates[0]
         before = latest.get("code_before") or {}
         after = latest.get("code_after") or {}
+        if after.get("git_clean") is True:
+            if all_dirty:
+                continue
+        elif dirty_git_files:
+            continue
         if (
             latest.get("passed") is True
             and latest.get("outcome") == "completed"
             and latest.get("returncode") == 0
             and before.get("status") == "fresh"
             and after.get("status") == "fresh"
+            and before.get("git_clean") is not False
+            and after.get("git_clean") is not False
             and before.get("fingerprint") == after.get("fingerprint")
             and after.get("head") == git["head"]
         ):

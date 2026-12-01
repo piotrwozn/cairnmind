@@ -10,6 +10,8 @@ import subprocess
 from copy import copy, deepcopy
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from cairnmind.memory.memory_published_release import CONFIG, config_text, registered_secrets
 from cairnmind.memory.memory_published_secrets import (
@@ -138,14 +140,36 @@ def _safe_rel_posix(rel_path: str) -> bool:
     return not p.is_absolute() and ".." not in p.parts
 
 
+def _is_file_backed_source(source: dict[str, Any]) -> bool:
+    """True when a FILE_SOURCE_KINDS row refers to an on-disk path or file:// URI rather than a synthetic URI."""
+    meta = source.get("metadata") or {}
+    if isinstance(meta.get("path"), str) and meta["path"].strip():
+        return True
+    if isinstance(meta.get("relative_path"), str) and meta["relative_path"].strip():
+        return True
+    uri = source.get("uri")
+    if not isinstance(uri, str) or not uri.strip():
+        return False
+    if "://" in uri:
+        return urlparse(uri).scheme.lower() == "file"
+    return True
+
+
 def _source_rel_path(source: dict[str, Any], root: Path) -> str | None:
     """Resolve the project-relative POSIX path for a file-backed source, or None."""
     meta = source.get("metadata") or {}
     if isinstance(meta.get("relative_path"), str) and _safe_rel_posix(meta["relative_path"]):
         return meta["relative_path"]
     candidate = meta.get("path") if isinstance(meta.get("path"), str) else source.get("uri")
-    if not isinstance(candidate, str) or "://" in candidate:
+    if not isinstance(candidate, str) or not candidate:
         return None
+    if "://" in candidate:
+        parsed = urlparse(candidate)
+        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+            return None
+        candidate = url2pathname(parsed.path)
+        if not candidate:
+            return None
     try:
         path = Path(candidate)
         if not path.is_absolute():
@@ -249,10 +273,10 @@ def _blob_matches_sha(blob: bytes | None, expected_sha: str) -> bytes | None:
 
 def _is_filesystem_path_field(table: str, field_path: str, value: str, row: dict[str, Any]) -> bool:
     """True for structural filesystem path/URI fields where OS temp-dir names must not trigger entropy hits."""
-    if value.startswith("file://"):
-        return True
-    has_sep = "/" in value or "\\" in value
-    if not has_sep:
+    if "\n" in value or "\r" in value or len(value) > 4096:
+        return False
+    has_sep_or_scheme = "/" in value or "\\" in value or value.startswith("file://")
+    if not has_sep_or_scheme:
         return False
     leaf = field_path.rsplit(".", 1)[-1]
     if leaf in _PATH_LEAF_KEYS:
@@ -415,7 +439,11 @@ def apply_snapshot_privacy(
                 if sid not in referenced:
                     dropped_ids.add(sid)
                     continue
-                original_sha = source.get("sha256") or hashlib.sha256(str(source.get("content", "")).encode()).hexdigest()
+                original_sha = (
+                    (source.get("content_sha256") or source.get("sha256"))
+                    if source.get("evidence_type") == "transcript_ref_omitted"
+                    else (source.get("sha256") or hashlib.sha256(str(source.get("content", "")).encode()).hexdigest())
+                )
                 source["content"] = ""
                 source["sha256"] = original_sha
                 source["evidence_type"] = "transcript_ref_omitted"
@@ -440,7 +468,12 @@ def apply_snapshot_privacy(
                 if not in_git:
                     continue  # Non-git directory: keep inline content (still scanned for secrets below)
                 content = source.get("content", "")
-                original_sha = source.get("sha256") or hashlib.sha256(content.encode()).hexdigest()
+                existing_ev = source.get("evidence_type")
+                original_sha = str(
+                    (source.get("content_sha256") or source.get("sha256") or "")
+                    if existing_ev in {"git_ref", "working_tree_ref"} and content == ""
+                    else (source.get("sha256") or hashlib.sha256(str(content).encode()).hexdigest())
+                )
                 matched_commit: str | None = None
                 if rel in head_tree and head_tree[rel][0] != "120000":
                     blob = head_blobs.get(head_tree[rel][1])
@@ -453,7 +486,7 @@ def apply_snapshot_privacy(
                         if _blob_matches_sha(blob, original_sha) is not None:
                             matched_commit = hint_commit
                 if matched_commit is not None:
-                    line_count = max(1, len(content.splitlines())) if content else 1
+                    line_count = max(1, len(content.splitlines())) if content else max(1, int(source.get("line_end") or 1))
                     source["content"] = ""
                     source["sha256"] = original_sha
                     source["evidence_type"] = "git_ref"
@@ -463,6 +496,17 @@ def apply_snapshot_privacy(
                     source["line_end"] = line_count
                     source["content_sha256"] = original_sha
                     git_refs += 1
+                elif (
+                    existing_ev == "git_ref"
+                    and content == ""
+                    and isinstance(source.get("commit_sha"), str)
+                    and _COMMIT_SHA.fullmatch(source["commit_sha"])
+                    and isinstance(source.get("line_start"), int)
+                    and isinstance(source.get("line_end"), int)
+                ):
+                    git_refs += 1
+                elif existing_ev == "working_tree_ref" and content == "":
+                    skipped_uncommitted.append(rel)
                 else:
                     if not skip_uncommitted:
                         uncommitted_paths.append(rel)
@@ -476,6 +520,38 @@ def apply_snapshot_privacy(
                         source["file_path"] = rel
                         source["content_sha256"] = original_sha
                         skipped_uncommitted.append(rel)
+            elif kind in FILE_SOURCE_KINDS and _is_file_backed_source(source):
+                if sid not in referenced:
+                    dropped_ids.add(sid)
+                    continue
+                unmapped_label = str((source.get("metadata") or {}).get("path") or source.get("uri") or sid)
+                content = source.get("content", "")
+                existing_ev = source.get("evidence_type")
+                original_sha = (
+                    (source.get("content_sha256") or source.get("sha256"))
+                    if existing_ev in {"git_ref", "working_tree_ref"} and content == ""
+                    else (source.get("sha256") or hashlib.sha256(str(content).encode()).hexdigest())
+                )
+                if (
+                    existing_ev == "git_ref"
+                    and content == ""
+                    and isinstance(source.get("commit_sha"), str)
+                    and _COMMIT_SHA.fullmatch(source["commit_sha"])
+                    and isinstance(source.get("line_start"), int)
+                    and isinstance(source.get("line_end"), int)
+                ):
+                    git_refs += 1
+                elif existing_ev == "working_tree_ref" and content == "":
+                    skipped_uncommitted.append(unmapped_label)
+                elif not skip_uncommitted:
+                    uncommitted_paths.append(unmapped_label)
+                else:
+                    source["content"] = ""
+                    source["sha256"] = original_sha
+                    source["evidence_type"] = "working_tree_ref"
+                    source["file_path"] = unmapped_label
+                    source["content_sha256"] = original_sha
+                    skipped_uncommitted.append(unmapped_label)
 
         if ignored_referenced:
             listed = ", ".join(sorted(set(ignored_referenced))[:10])
@@ -623,6 +699,8 @@ def merge_snapshots(ours_path: str | Path, theirs_path: str | Path, output_dir: 
     if ours_manifest["project"]["id"] != theirs_manifest["project"]["id"]:
         raise MemoryConflict("Cannot merge snapshots from different projects.")
     project_id = ours_manifest["project"]["id"]
+    both_team = ours_manifest.get("profile") == PROFILE_TEAM and theirs_manifest.get("profile") == PROFILE_TEAM
+    any_full = ours_manifest.get("profile") == PROFILE_FULL or theirs_manifest.get("profile") == PROFILE_FULL
     merged: dict[str, list[dict[str, Any]]] = {table: [] for table in TABLES}
 
     # 1. Immutable collections: union by ID (must match if present in both)
@@ -634,10 +712,30 @@ def merge_snapshots(ours_path: str | Path, theirs_path: str | Path, output_dir: 
             rid = row["id"]
             if rid in combined:
                 if table == "sources":
-                    if combined[rid].get("sha256") != row.get("sha256") or combined[rid].get("uri") != row.get("uri"):
+                    if (
+                        combined[rid].get("project_id") != row.get("project_id")
+                        or combined[rid].get("kind") != row.get("kind")
+                        or combined[rid].get("sha256") != row.get("sha256")
+                        or combined[rid].get("uri") != row.get("uri")
+                    ):
                         raise MemoryConflict(f"Conflicting immutable source {rid} during snapshot merge.")
+                    merged_is_current = bool(combined[rid].get("is_current") and row.get("is_current"))
+                    left_ref = combined[rid].get("evidence_type") in REF_EVIDENCE_TYPES
+                    right_ref = row.get("evidence_type") in REF_EVIDENCE_TYPES
+                    if left_ref != right_ref:
+                        if (not both_team and left_ref and not right_ref) or (
+                            both_team and not left_ref and right_ref
+                        ):
+                            combined[rid] = deepcopy(row)
+                    elif (
+                        left_ref
+                        and right_ref
+                        and combined[rid].get("evidence_type") == "working_tree_ref"
+                        and row.get("evidence_type") == "git_ref"
+                    ):
+                        combined[rid] = deepcopy(row)
                     # Keep whichever is_current is False if one side superseded it
-                    combined[rid]["is_current"] = bool(combined[rid].get("is_current") and row.get("is_current"))
+                    combined[rid]["is_current"] = merged_is_current
                 elif combined[rid] != row:
                     raise MemoryConflict(f"Conflicting immutable {table} row {rid} during snapshot merge.")
             else:
@@ -759,10 +857,23 @@ def merge_snapshots(ours_path: str | Path, theirs_path: str | Path, output_dir: 
         ours_manifest["snapshot_id"], theirs_manifest["snapshot_id"],
         *ours_manifest.get("ancestors", []), *theirs_manifest.get("ancestors", []),
     ]))[:4096]
-    contains_transcripts = bool(
-        ours_manifest.get("contains_transcripts") or theirs_manifest.get("contains_transcripts")
+    has_raw_transcripts = any(
+        src.get("kind") in TRANSCRIPT_SOURCE_KINDS
+        and src.get("evidence_type") != "transcript_ref_omitted"
+        and bool(str(src.get("content", "")).strip())
+        for src in merged["sources"]
     )
-    profile = PROFILE_FULL if contains_transcripts else PROFILE_TEAM
+    contains_transcripts = bool(
+        ours_manifest.get("contains_transcripts")
+        or theirs_manifest.get("contains_transcripts")
+        or has_raw_transcripts
+    )
+    if contains_transcripts or any_full:
+        profile: str | None = PROFILE_FULL
+    elif both_team:
+        profile = PROFILE_TEAM
+    else:
+        profile = None
     redacted = bool(ours_manifest.get("redacted") or theirs_manifest.get("redacted"))
     captured = {
         "project": deepcopy(ours_manifest["project"]),
@@ -771,9 +882,8 @@ def merge_snapshots(ours_path: str | Path, theirs_path: str | Path, output_dir: 
         "active_plan_id": active_plan,
         "counts": {table: len(merged[table]) for table in TABLES},
         "state_hash": _state_hash(merged),
-        "profile": profile,
-        "contains_transcripts": contains_transcripts,
-        "redacted": redacted,
+        **({"profile": profile, "contains_transcripts": contains_transcripts, "redacted": redacted}
+           if profile is not None else {}),
         "processing": deepcopy(ours_manifest.get("processing")),
         "completeness": deepcopy(ours_manifest.get("completeness")),
     }

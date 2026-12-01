@@ -4,6 +4,20 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 6)
+
+- Preserved recorded SQLite `source_db_path` and `target_db_path` checkpoints across `migrate --resume`, resolved unpinned `--db-path` migrations to SQLite, and wrote initial preflight checkpoints before opening target stores (#670).
+- Preserved `arcade` backend resolution in `resolved_backend()` for connect-only installations even when a leftover `state.db` file is present (#671).
+- Encoded unhydrated portable reference stubs safely in `metadata.portable_ref` during `import_snapshot` and restored them via `_logical` so re-exports, subsequent imports, and `backup`/`restore` keep canonical source integrity (#672).
+- Updated `merge_snapshots` to detect raw unomitted transcripts dynamically when assigning `profile`/`contains_transcripts` and preserve full inline content over stubs on mixed-profile merges (#673).
+- Restricted `_is_filesystem_path_field` high-entropy exemptions in `snapshot_privacy` to single-line bounded values on path/URI fields (#674).
+- Extended `_source_rel_path` in `snapshot_privacy` to resolve `file://` URIs and enforced fail-closed handling for unmapped file-backed sources under `--profile team` (#675).
+- Fixed `IgnoreMatcher` relative path normalization so leading dots on hidden files and directories are preserved cleanly (#676).
+- Scoped `_historical_requested` in `KnowledgeAgent` exclusively to explicit historical `read_source(current=False)` calls, enforced strict argument types, and ensured cited historical sources report `is_current=False` (#677).
+- Aligned `pulse._fast_task_fresh` with `verification.validate_completion` by tracking worktree cleanliness (`git_clean`) and managed configuration paths (#678).
+- Enforced secret/excluded/symlink checks in `read_worktree_file` and applied index filtering and snapshot privacy checks in `plan_snapshot_healing` and `heal_snapshot_package_impl` (#679).
+- Extended `ingest.current_source` exclusion, symlink-chain, and on-disk casing guards across all intermediate directories and resolved targets (#680).
+
 ### Release-gate hardening (Round 5)
 
 - Scanned dictionary keys and restricted `_STRUCTURAL_SKIP_KEYS` to structural record/plan row envelopes in `snapshot_privacy` (#663).

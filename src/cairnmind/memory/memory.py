@@ -173,6 +173,42 @@ def _carried_stamp(metadata):
     return metadata.get("origin") == "automatic_extraction"
 
 
+def _is_unhydrated_ref_stub(row: dict, content_sha: str) -> bool:
+    """True when an imported source carries a portable reference stub without verified inline content."""
+    ev_type = row.get("evidence_type")
+    return ev_type in {"git_ref", "working_tree_ref", "transcript_ref_omitted"} and (
+        content_sha != row.get("sha256")
+        or ev_type in {"transcript_ref_omitted", "working_tree_ref"}
+        or (row.get("metadata") or {}).get("evidence_status") == "stale_ref"
+    )
+
+
+def _restore_portable_ref(row: dict, *, copy: bool = True) -> None:
+    """Restore logical portable reference stub attributes encoded in `metadata.portable_ref`."""
+    meta = row.get("metadata")
+    if not isinstance(meta, dict):
+        return
+    pref = meta.get("portable_ref")
+    if not isinstance(pref, dict) or row.get("content") != "":
+        return
+    ev_type = pref.get("evidence_type")
+    orig_sha = pref.get("content_sha256")
+    if ev_type not in {"git_ref", "working_tree_ref", "transcript_ref_omitted"} or not isinstance(orig_sha, str):
+        return
+    meta_out = deepcopy(meta) if copy else dict(meta)
+    meta_out.pop("portable_ref", None)
+    if ev_type == "git_ref":
+        for transient_key in ("evidence_status", "evidence_type", "evidence_ref"):
+            meta_out.pop(transient_key, None)
+    row["metadata"] = meta_out
+    row["evidence_type"] = ev_type
+    row["sha256"] = orig_sha
+    row["content_sha256"] = orig_sha
+    for field in ("file_path", "commit_sha", "line_start", "line_end"):
+        if pref.get(field) is not None:
+            row[field] = pref[field]
+
+
 def _logical(table, original, *, copy=True):
     cleaned = clean_row(original)
     if copy:
@@ -181,6 +217,7 @@ def _logical(table, original, *, copy=True):
         row = {k: v for k, v in cleaned.items() if k not in {"in", "out"}}
     if table == "sources":
         row.pop("current_key", None)
+        _restore_portable_ref(row, copy=copy)
     if table in {"nodes", "edges"}:
         row.pop("is_current", None)
     if table == "records":
@@ -1264,7 +1301,7 @@ class MemoryManager:
             for row in payload["sources"]:
                 old = existing["sources"].get(row["id"])
                 if old:
-                    if row.get("evidence_type") in REF_EVIDENCE_TYPES:
+                    if row.get("evidence_type") in REF_EVIDENCE_TYPES or old.get("evidence_type") in REF_EVIDENCE_TYPES:
                         if any(old.get(k) != row.get(k) for k in ("project_id", "uri", "sha256")):
                             raise MemoryConflict("An immutable memory source conflicts locally")
                     elif any(old.get(k) != row.get(k) for k in ("project_id", "uri", "content", "sha256")):
@@ -1376,8 +1413,38 @@ class MemoryManager:
                     row, old = deepcopy(original), existing[table].get(original["id"])
                     if table == "sources":
                         if old:
-                            if not (row["kind"] in {"code", "document", "file"}
-                                    and isinstance(row["metadata"].get("path"), str)):
+                            incoming_content = str(row.get("content") or "")
+                            incoming_sha = hashlib.sha256(incoming_content.encode()).hexdigest()
+                            incoming_hydrated = (
+                                not _is_unhydrated_ref_stub(row, incoming_sha)
+                                and incoming_sha == row.get("sha256")
+                            )
+                            if old.get("evidence_type") in REF_EVIDENCE_TYPES and incoming_hydrated:
+                                clean_meta = {
+                                    k: v
+                                    for k, v in (row.get("metadata") or {}).items()
+                                    if k != "portable_ref"
+                                }
+                                foreign_file = (
+                                    row["kind"] in {"code", "document", "file"}
+                                    and isinstance(clean_meta.get("path"), str)
+                                )
+                                upgrade_fields = {
+                                    "content": incoming_content,
+                                    "sha256": incoming_sha,
+                                    "metadata": clean_meta,
+                                }
+                                if not foreign_file:
+                                    upgrade_fields["is_current"] = row["is_current"]
+                                    upgrade_fields["current_key"] = (
+                                        json_text([project_id, row["uri"]]) if row["is_current"] else None
+                                    )
+                                db_update_where(tx, "sources", set_fields=upgrade_fields, where={"id": row["id"]})
+                                if not foreign_file and not row["is_current"]:
+                                    self.store.drop_chunks(tx, [row["id"]])
+                                    self.store._delete_old_vectors(tx, [row["id"]])
+                            elif not (row["kind"] in {"code", "document", "file"}
+                                      and isinstance(row["metadata"].get("path"), str)):
                                 db_update_where(
                                     tx,
                                     "sources",
@@ -1395,6 +1462,26 @@ class MemoryManager:
                             continue
                         foreign_file = row["kind"] in {"code", "document", "file"} and isinstance(row["metadata"].get("path"), str)
                         current_source = row["is_current"] and not foreign_file
+                        content_str = str(row.get("content") or "")
+                        content_sha = hashlib.sha256(content_str.encode()).hexdigest()
+                        ev_type = row.get("evidence_type")
+                        is_unhydrated_stub = _is_unhydrated_ref_stub(row, content_sha)
+                        if is_unhydrated_stub:
+                            portable_ref: dict = {
+                                "evidence_type": ev_type,
+                                "content_sha256": row.get("content_sha256") or row.get("sha256"),
+                            }
+                            for ref_k in ("file_path", "commit_sha", "line_start", "line_end"):
+                                if row.get(ref_k) is not None:
+                                    portable_ref[ref_k] = row[ref_k]
+                            meta_dict = dict(row.get("metadata") or {})
+                            meta_dict["portable_ref"] = portable_ref
+                            row["metadata"] = meta_dict
+                            row["sha256"] = content_sha
+                            if ev_type != "transcript_ref_omitted":
+                                current_source = False
+                        else:
+                            row["sha256"] = content_sha
                         for ref_field in ("evidence_type", "file_path", "commit_sha", "line_start", "line_end", "content_sha256"):
                             row.pop(ref_field, None)
                         row.update(is_current=current_source,
