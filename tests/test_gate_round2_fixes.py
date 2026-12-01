@@ -416,7 +416,7 @@ def test_ingest_trailers_preserves_current_sources_for_multi_trailer_commit(tmp_
         store.close()
 
 
-def test_diagnostics_report_sqlite_backend(tmp_path: Path, monkeypatch) -> None:
+def test_diagnostics_report_sqlite_backend(tmp_path: Path) -> None:
     """#647: pulse, mcp_probe, and UI doctor accurately report sqlite backend instead of arcadedb."""
     store = _sqlite_store(tmp_path)
     try:
@@ -428,9 +428,7 @@ def test_diagnostics_report_sqlite_backend(tmp_path: Path, monkeypatch) -> None:
         doc = adapter.doctor(pid)
         assert doc["backend_mode"] == "sqlite"
 
-        # Avoid spawning a subprocess for mcp_probe; verify its settings inspection.
-        monkeypatch.setattr("cairnmind.mcp.mcp_probe.subprocess.Popen", lambda *a, **kw: (_ for _ in ()).throw(OSError("skip")))
-        probe = probe_mcp_stdio("echo", [], settings=store.settings)
+        probe = probe_mcp_stdio("cairnmind-nonexistent-binary-for-probe-test", [], settings=store.settings)
         assert probe["backend"] == "sqlite"
         assert probe["backend_mode"] == "embedded"
     finally:
