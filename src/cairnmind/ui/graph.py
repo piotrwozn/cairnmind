@@ -33,6 +33,8 @@ def safe_read_file_context(
     relative_path: str,
     line_start: int = 1,
     line_end: int = 60,
+    *,
+    masker: Any = None,
 ) -> dict[str, Any]:
     """Read a bounded, path-sanitized line window inside `repo_root` with live disk SHA-256."""
     if not isinstance(relative_path, str) or not relative_path.strip():
@@ -72,7 +74,8 @@ def safe_read_file_context(
     total_lines = len(all_lines)
     start = max(1, min(int(line_start), total_lines))
     end = max(start, min(int(line_end), total_lines, start + MAX_CONTEXT_LINES - 1))
-    lines = [{"number": idx, "text": all_lines[idx - 1]} for idx in range(start, end + 1)]
+    texts = masker.mask_lines(all_lines, start=start - 1, end=end) if masker is not None else all_lines[start - 1 : end]
+    lines = [{"number": start + offset, "text": txt} for offset, txt in enumerate(texts)]
     return {
         "path": target.relative_to(root).as_posix(),
         "line_start": start,

@@ -146,14 +146,22 @@ def test_a_file_that_is_really_missing_is_still_an_honest_error(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows shows a replaced name as missing")  # runs there
-def test_a_name_that_is_missing_for_a_moment_is_waited_for(tmp_path):
+def test_a_name_that_is_missing_for_a_moment_is_waited_for(tmp_path, monkeypatch):
+    from conftest import own_time
+
     path, away = tmp_path / "file", tmp_path / "away"
     write_durable_private(path, "x")
     os.rename(path, away)
-    timer = threading.Timer(0.003, os.rename, (away, path))
-    timer.start()
+    waited = []
+
+    def restore_on_second_wait(delay):
+        waited.append(delay)
+        if len(waited) == 2:
+            os.rename(away, path)
+
+    own_time(monkeypatch, private_files, sleep=restore_on_second_wait)
     os.close(private_files.open_no_follow(path, os.O_RDONLY, private_on_create=False))
-    timer.join()
+    assert waited == [0.001, 0.002]
 
 
 def test_a_copilot_receipt_replaced_while_read_is_judged_through_its_handle(tmp_path):

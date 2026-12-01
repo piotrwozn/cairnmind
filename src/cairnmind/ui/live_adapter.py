@@ -550,8 +550,9 @@ class LiveUiAdapter(LiveCockpitMixin):
             masker = ingest_masker(self.settings) if self.settings is not None else Masker()
         except ValueError:
             raise HTTPException(503, "The saved secrets cannot be read, so no file text is shown.") from None
-        found = safe_read_file_context(proj["root"], path, line_start=line_start, line_end=line_end)
-        found["lines"] = [{**line, "text": masker.mask(line["text"])[0]} for line in found["lines"]]
+        found = safe_read_file_context(
+            proj["root"], path, line_start=line_start, line_end=line_end, masker=masker
+        )
         return found
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
