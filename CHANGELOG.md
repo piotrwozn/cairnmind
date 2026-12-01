@@ -11,6 +11,7 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 - Aligned `StandaloneWorkspaceApp` in `terminal_standalone.py` with inspector HTTP routes and `Inspector` rules: required reason prompt on dispute, plan confirmation via `/api/inspector/plans/{id}/confirm`, `expected_plan_version` forwarding for plan-linked tasks, `#btn-replace` wiring, view guards, table status fields, and real FastAPI router integration tests (#691).
 - Attributed files inside nested registered project roots to their deepest owning root during `ingest._index_project_locked` (updating existing unchanged sources when a nested root is added later) and unified nested-root ownership comparisons across `Retriever._matches_scope` and `definitions.find_definitions()` (#692).
 - Retried transient ArcadeDB Windows security-file save collisions (`HTTP 403: Error on saving security configuration`) in `ArcadeClient.server_command()` for atomic `create user` and `drop user` mutations (#694).
+- Set a 120-second commit timeout (`GRAPH_COMMIT_TIMEOUT`) on `GraphTransactions` matching `restore_staged.Batches` so 20,000-row code-graph commits do not time out at 30 seconds under heavy disk load (#697).
 
 ### Release-gate hardening (Round 7)
 

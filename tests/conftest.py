@@ -687,6 +687,7 @@ def prepare_engine(root: Path, owner_pid: int) -> Settings:
     distribution = env_value("ARCADE_DIST")
     install_engine(settings, Path(distribution) if distribution else None)
     start_test_engine(settings)
+    stall_watch.ENGINES[settings.arcade_url.rstrip("/")] = settings
     return settings
 
 
@@ -1043,7 +1044,8 @@ def explained_when_unavailable(settings: Settings, original, slow_log: Path | No
                         open_databases = len(original(client, "GET", "/api/v1/databases", timeout=2).json().get("result", []))
                     except Exception as probe:
                         open_databases = f"no usable answer to the next request either ({probe!r})"
-                    log = settings.data_dir / "arcade" / "engine.log"
+                    active = stall_watch.target_settings(settings, client)
+                    log = active.data_dir / "arcade" / "engine.log"
                     tail = log.read_text(errors="replace").splitlines()[-15:] if log.exists() else []
                     load_avg = os.getloadavg() if hasattr(os, "getloadavg") else "n/a"
                     print(f"ENGINE UNAVAILABLE after {waited:.1f}s: {method} {path} {statement!r}; "

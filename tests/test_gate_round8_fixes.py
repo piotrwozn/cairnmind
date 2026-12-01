@@ -37,7 +37,8 @@ from cairnmind.pal.path_spelling import (
 from cairnmind.pal.runtime_sockets import workspace_namespace
 from cairnmind.scip import definitions, ingest
 from cairnmind.storage import arcade as arcade_module
-from cairnmind.storage.arcade import ArcadeClient, ArcadeError
+from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT, ArcadeClient, ArcadeError
+from cairnmind.storage.graph_transactions import GRAPH_COMMIT_TIMEOUT, GraphTransactions
 from cairnmind.storage.storage_query import db_find
 from cairnmind.storage.store_writer import INSTALLATION_FILE, installation
 from cairnmind.store import Store
@@ -497,3 +498,32 @@ def test_server_command_retries_transient_security_config_save_error(
         assert sleeps == []
     finally:
         client.close()
+
+
+def test_graph_transactions_uses_extended_commit_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#697: Bounded graph writes pass GRAPH_COMMIT_TIMEOUT (120s) to store.transaction()."""
+    assert GRAPH_COMMIT_TIMEOUT == RESTORE_COMMIT_TIMEOUT == 120
+    assert GraphTransactions.timeout == (GRAPH_COMMIT_TIMEOUT,)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git(repo)
+    store = _sqlite_store(tmp_path)
+    try:
+        project_id = store.add_project("graph-timeout", repo)["id"]
+        seen_timeouts: list[tuple[object, ...]] = []
+        real_transaction = store.transaction
+
+        def spying_transaction(*args, **kwargs):
+            seen_timeouts.append(args)
+            return real_transaction(*args, **kwargs)
+
+        monkeypatch.setattr(store, "transaction", spying_transaction)
+        batches = GraphTransactions(store, project_id)
+        batches.commit()
+        assert seen_timeouts == [(GRAPH_COMMIT_TIMEOUT,)]
+    finally:
+        store.close()

@@ -321,3 +321,45 @@ def test_no_thread_dump_of_a_process_that_only_mentions_arcadedb(tmp_path):
     finally:
         sleeper.kill()
         sleeper.wait()
+
+
+def test_private_engine_registered_by_url_is_captured_instead_of_shared_engine(tmp_path, monkeypatch):
+    """#698: A slow request or timeout against a private engine inspects that engine's port and engine.log."""
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        dead_shared_port = closed.getsockname()[1]
+
+    shared_dir = tmp_path / "shared"
+    shared_arcade = shared_dir / "arcade"
+    shared_arcade.mkdir(parents=True)
+    (shared_arcade / "engine.log").write_text("SHARED_ENGINE_MARKER\n", encoding="utf-8")
+    shared_settings, _ = make_client(shared_dir, dead_shared_port)
+
+    monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
+    monkeypatch.setenv(stall_watch.STALL_DIR, str(tmp_path / "captures"))
+
+    def handler(request):
+        time.sleep(0.5)
+        raise httpx.ReadTimeout("no answer")
+
+    with answering_engine() as private_port:
+        private_dir = tmp_path / "private"
+        private_arcade = private_dir / "arcade"
+        private_arcade.mkdir(parents=True)
+        (private_arcade / "engine.log").write_text("PRIVATE_ENGINE_MARKER\n", encoding="utf-8")
+        private_settings, client = make_client(private_dir, private_port, transport=httpx.MockTransport(handler))
+        monkeypatch.setitem(stall_watch.ENGINES, private_settings.arcade_url.rstrip("/"), private_settings)
+
+        request = stall_watch.watch(shared_settings, RAW_REQUEST, after=60, slow_log=tmp_path / "slow.jsonl")
+        with pytest.raises(ArcadeError, match="ReadTimeout"):
+            request(client, "GET", "/api/v1/databases", timeout=0.5)
+        client.close()
+
+    saved = (tmp_path / "captures" / "read-timeout-1.txt").read_text(encoding="utf-8")
+    assert "a new connection was answered" in saved
+    assert f"sockets on port {private_port}" in saved
+    assert "PRIVATE_ENGINE_MARKER" in saved
+    assert "SHARED_ENGINE_MARKER" not in saved
+    assert f"sockets on port {dead_shared_port}" not in saved
+    summary = "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
+    assert "the known engine stall of issue 558" in summary
