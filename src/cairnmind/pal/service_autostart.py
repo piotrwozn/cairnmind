@@ -15,6 +15,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from cairnmind.config import Settings
+from cairnmind.pal.path_spelling import canonical_disk_path
 
 TASK_PREFIX = "CairnmindService"
 RESTART_INTERVAL = "PT1M"
@@ -23,13 +24,13 @@ RESTART_COUNT = 3
 
 def task_name(settings: Settings) -> str:
     """Stable per-data-dir Windows Task Scheduler task name."""
-    digest = hashlib.sha256(str(settings.data_dir.resolve()).lower().encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256(str(canonical_disk_path(settings.data_dir)).lower().encode("utf-8")).hexdigest()[:12]
     return f"{TASK_PREFIX}-{digest}"
 
 
 def resolve_service_command(settings: Settings, *, executable: str | None = None) -> tuple[str, str]:
     """Return (command, arguments) to run the foreground knowledge service for settings.data_dir."""
-    data_dir = str(settings.data_dir.resolve())
+    data_dir = str(canonical_disk_path(settings.data_dir))
     if executable:
         return executable, f'--data-dir "{data_dir}" serve'
     found = shutil.which("cairnmind")
@@ -48,7 +49,7 @@ def build_task_xml(settings: Settings, *, executable: str | None = None, user_id
         '<?xml version="1.0" encoding="UTF-16"?>\n'
         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
         "  <RegistrationInfo>\n"
-        f"    <Description>Cairnmind local knowledge service for {escape(str(settings.data_dir.resolve()))}</Description>\n"
+        f"    <Description>Cairnmind local knowledge service for {escape(str(canonical_disk_path(settings.data_dir)))}</Description>\n"
         "  </RegistrationInfo>\n"
         "  <Triggers>\n"
         "    <LogonTrigger>\n"

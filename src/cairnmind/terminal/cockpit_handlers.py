@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from cairnmind import __version__
 from cairnmind.config import BROKER_NAMES
-from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.path_spelling import canonical_disk_path, lies_in
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.service_token import refused_token
@@ -42,7 +42,7 @@ def _same(left, right):
 
 
 def instance_id(settings):
-    return hashlib.sha256(str(settings.data_dir.resolve()).encode()).hexdigest()[:24]
+    return hashlib.sha256(str(canonical_disk_path(settings.data_dir)).encode()).hexdigest()[:24]
 
 
 def _birth(pid):

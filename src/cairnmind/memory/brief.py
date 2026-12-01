@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from cairnmind.cli_cmds.first_start import BRIEF_REVIEW, BRIEF_START
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.terminal_safe import _line
 from cairnmind.storage.domain_types import MemoryRecord, ProjectRecord, TaskRecord
 from cairnmind.storage.storage_query import db_find
@@ -257,7 +258,7 @@ def _scoped_records(store: Any, project_id: str, root: Path) -> list[dict[str, A
     """The same worktree rule as `context`: a record bound to another root is not part of this brief."""
     from cairnmind.agents.retrieval import Retriever
     from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
-    roots = [Path(row["path"]).resolve() for row in db_find(
+    roots = [canonical_disk_path(row["path"]) for row in db_find(
         store, "project_roots", {"project_id": project_id}, columns=("path",))]
     bindings = memory_bindings(store, project_id)
     return [record for record in store.list_records(project_id) if Retriever._matches_scope(

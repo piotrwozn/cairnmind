@@ -16,7 +16,7 @@ from cairnmind.config import Settings
 # The sensitivity class of a source and a record (#180): derived on every read, stored nowhere.
 from cairnmind.memory.sensitivity import record_sensitivity, source_sensitivity  # noqa: F401
 from cairnmind.pal.file_locks import lock_exclusive, unlock
-from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.path_spelling import canonical_disk_path, lies_in, path_within, same_path
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import store_graph, store_jobs
 from cairnmind.storage.arcade import REQUEST_TIMEOUT
@@ -33,6 +33,7 @@ from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import (
     any_of,
     asc,
+    db_find,
     db_find_one,
     db_insert_document,
     db_update_where,
@@ -219,14 +220,21 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         from cairnmind.config import resolved_backend, sqlite_db_path
         self._for_takeover = bool(for_takeover)
         self._for_restore = bool(for_restore)
-        self.data_dir = Path(data_dir).expanduser().resolve()
+        self.data_dir = canonical_disk_path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if settings is not None and settings.data_dir.expanduser().resolve() != self.data_dir:
+        self.data_dir = canonical_disk_path(self.data_dir)
+        if settings is not None and not same_path(settings.data_dir, self.data_dir):
             raise ValueError("Provided settings must belong to this data directory")
         self.settings = settings if settings is not None else Settings.load(self.data_dir, create=True)
         self._storage_at_open = _configured_storage(self.data_dir)
         from cairnmind.storage.store_writer import installation
-        self.installation = installation(self.data_dir)
+        raw_hint = (
+            settings._origin.get("raw_data_dir")
+            if settings is not None and isinstance(getattr(settings, "_origin", None), dict)
+            else None
+        )
+        effective_original = raw_hint if raw_hint is not None and same_path(raw_hint, self.data_dir) else data_dir
+        self.installation = installation(self.data_dir, original_dir=effective_original)
         chosen = (backend or "").strip().lower() or resolved_backend(self.settings)
         if chosen == "sqlite":
             from cairnmind.storage.sqlite_backend import SQLiteBackend
@@ -664,7 +672,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         return store_graph.prefetch_graph(self, tx, nodes, edges)
 
     def require_safe_project_root(self, root: Path | str) -> str:
-        path = str(Path(root).expanduser().resolve())
+        path = str(canonical_disk_path(root))
         if lies_in(path, self.data_dir):
             # Indexing always leaves the data directory out, so such a folder would report 0 files (#295).
             raise ValueError(
@@ -683,9 +691,14 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             # The limit of the service's route, for every route (#238).
             raise ValueError("Project name must be at most 256 characters")
         with self.transaction() as tx:
-            existing = db_find_one(tx, "projects", any_of(eq("name", name), eq("root", path)))
+            existing = db_find_one(tx, "projects", [is_null("removed_at"), any_of(eq("name", name), eq("root", path))])
+            if not existing:
+                for row in db_find(tx, "projects", [is_null("removed_at")], columns=("id", "name", "root", "created_at")):
+                    if row["name"] == name or same_path(row["root"], path):
+                        existing = row
+                        break
             if existing:
-                if existing["name"] != name or existing["root"] != path:
+                if existing["name"] != name or not same_path(existing["root"], path):
                     if existing["name"] == name:
                         raise ValueError(PROJECT_NAME_TAKEN.format(name=safe_text(name), root=safe_text(existing["root"])))
                     raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(existing["name"]), root=safe_text(path)))
@@ -694,6 +707,11 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             restored = restore_in(tx, name, path, restore)  # the same name and folder as a removed project (#327)
             if restored:
                 return restored
+            for root_row in db_find(tx, "project_roots", columns=("project_id", "path")):
+                if same_path(root_row["path"], path):
+                    owner = db_find_one(tx, "projects", [eq("id", root_row["project_id"]), is_null("removed_at")])
+                    if owner:
+                        raise ValueError(PROJECT_ROOT_TAKEN.format(name=safe_text(owner["name"]), root=safe_text(path)))
             project: ProjectRecord = {"id": str(uuid4()), "name": name, "root": path, "created_at": utc_now()}
             db_insert_document(tx, "projects", cast(dict[str, Any], project))
             from cairnmind.memory.project_folders import stamp
@@ -709,6 +727,11 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         with self.transaction() as tx:
             self._require_project(tx, project_id)
             existing = db_find_one(tx, "project_roots", {"path": root})
+            if not existing:
+                for candidate in db_find(tx, "project_roots", columns=("id", "project_id", "path", "machine", "host")):
+                    if same_path(candidate["path"], root):
+                        existing = candidate
+                        break
             if existing and existing["project_id"] != project_id:
                 raise ValueError("Directory already belongs to another project")
             if not existing:
@@ -751,15 +774,15 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         written = Path(value).expanduser()
         if not written.is_absolute() and (recorded or not self.relative_paths):
             raise ValueError(f"Unknown project: {value} (a relative path is not accepted here; give an absolute one)")
-        path = written.resolve()
+        path = canonical_disk_path(written)
         if not recorded and not path.exists():
             raise ValueError(f"Unknown project: {value} (no such file or folder)")
         candidates = [
             r for r in self.find("project_roots")
-            if path == Path(r["path"]) or Path(r["path"]) in path.parents
+            if path_within(path, r["path"])
         ]
         if candidates:
-            selected = max(candidates, key=lambda row: len(row["path"]))
+            selected = max(candidates, key=lambda row: len(canonical_disk_path(row["path"]).parts))
             found = db_find_one(self, "projects", {"id": selected["project_id"]}, required=True)
             if found is None:
                 raise ValueError(f"Unknown project: {selected['project_id']}")

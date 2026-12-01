@@ -35,6 +35,7 @@ import httpx
 from cairnmind.config import ENV_PREFIXES, Settings, tls_verify
 from cairnmind.pal import platform_hints
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
@@ -94,7 +95,7 @@ class NativeRuntime:
     def __init__(self, settings: Settings, tmux_binary: str | None = None):
         self.settings = settings
         self.directory = settings.data_dir / "runtime"
-        namespace = hashlib.sha256(str(settings.data_dir.resolve()).encode()).hexdigest()[:16]
+        namespace = hashlib.sha256(str(canonical_disk_path(settings.data_dir)).encode()).hexdigest()[:16]
         self.socket_directory = socket_directory("native", namespace)
         self.socket = self.socket_directory / "tmux.sock"
         self.registry = self.directory / "runs.json"

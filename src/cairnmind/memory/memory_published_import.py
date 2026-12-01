@@ -25,6 +25,7 @@ from cairnmind.memory.memory_published_format import (
     same,
     sha256_text,
 )
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.storage.sql import clean_row, evidence_time, insert_document, json_text, utc_now
 from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_update_where, is_in, ne
 
@@ -62,23 +63,23 @@ def _own_directory(tx, directory, project_id):
     """
     if not isinstance(directory, (str, os.PathLike)):
         return
-    path = Path(directory).resolve()
+    path = canonical_disk_path(directory)
     tail = tuple(part.casefold() for part in path.parts[-len(PUBLISHED_RELATIVE.parts):])
     if tail != tuple(part.casefold() for part in PUBLISHED_RELATIVE.parts):
         return
     holder = path.parents[len(PUBLISHED_RELATIVE.parts) - 1]
-    roots = {
-        Path(row["path"]).resolve()
+    roots = [
+        canonical_disk_path(row["path"])
         for row in db_find(tx, "project_roots", {"project_id": project_id}, columns=("path",))
-    }
-    if holder in roots:
+    ]
+    if any(same_path(holder, own) for own in roots):
         return
-    others = {
-        Path(row["path"]).resolve()
+    others = [
+        canonical_disk_path(row["path"])
         for row in db_find(tx, "project_roots", [ne("project_id", project_id)], columns=("path",))
-    }
-    tops = {top for top in map(_git_top, sorted(roots)) if top is not None}
-    if holder in others or any(holder.is_relative_to(top) for top in tops):
+    ]
+    tops = [top for top in map(_git_top, sorted(roots)) if top is not None]
+    if any(same_path(holder, other) for other in others) or any(path_within(holder, top) for top in tops):
         from cairnmind.memory.memory import MemoryConflict
         raise MemoryConflict(f"{path} is the published memory of {holder}, not of this project's root; "
                              "each project imports only its own directory")

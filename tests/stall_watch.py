@@ -24,6 +24,7 @@ import threading
 import time
 import warnings
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from cairnmind.pal import file_locks, process_identity
@@ -36,6 +37,18 @@ MAX_CAPTURES = 5  # files a run saves after read timeouts
 STALL_DIR = "CAIRNMIND_TEST_STALL_DIR"  # where CI collects them; else <the run's root>/stall-captures
 DUMP_EVERY = 10.0  # at most one thread dump in this many seconds for all workers sharing the engine
 LOG_LINES = 100
+ENGINES: dict[str, Any] = {}
+
+
+def target_settings(default_settings, client):
+    """The engine Settings for `client`: a private engine registered by URL, else `client.settings` on another URL, else `default_settings` (#698)."""
+    base = getattr(client, "_base_url", "").rstrip("/")
+    if base and base in ENGINES:
+        return ENGINES[base]
+    client_settings = getattr(client, "settings", None)
+    if client_settings is not None and base and base != default_settings.arcade_url.rstrip("/"):
+        return client_settings
+    return default_settings
 
 
 def jdk_threads(pid: int, cmdline: list[str]) -> str | None:
@@ -278,11 +291,12 @@ def slow_summary(slow_log: Path) -> list[str]:
 def watch(settings, original, after: float = STALL_AFTER, slow_log: Path | None = None):
     """Wrap ArcadeClient._request: a timer per request, cancelled and joined when it ends, so no thread outlives it."""
     def request(client, method, path, **kwargs):
+        active = target_settings(settings, client)
         record = []
         started = time.monotonic()
 
         def fire():
-            record.append(capture(settings, client, method, path, kwargs, started))
+            record.append(capture(active, client, method, path, kwargs, started))
             print(record[0], file=_report_stream(), flush=True)  # reaches pytest fd/sys stderr, never CliRunner.output
 
         timer = threading.Timer(after, fire)
@@ -300,7 +314,7 @@ def watch(settings, original, after: float = STALL_AFTER, slow_log: Path | None 
             timer.join()
             if slow_log is not None and time.monotonic() - started > SLOW_AFTER:
                 try:  # diagnostics never replace the answer or the error of the request
-                    note_slow(slow_log, settings, client, method, path, kwargs, started, outcome)
+                    note_slow(slow_log, active, client, method, path, kwargs, started, outcome)
                 except Exception as problem:
                     print(f"slow request not recorded: {problem!r}", file=_report_stream(), flush=True)
         if record:  # a passing test shows no stderr: a warning reaches the summary

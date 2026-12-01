@@ -40,7 +40,7 @@ class FakeBroker:
             assert params is not None and isinstance(params.get("since"), str) and 1 <= len(params["since"]) <= 200
             return {"records": self.records}
         if path == "/api/inspector/plans":
-            return {"items": [{"id": "pl1", "status": "active", "title": "Windows support"}]}
+            return {"items": [{"id": "pl1", "status": "active", "title": "Windows support", "version": 1}]}
         if path == "/api/inspector/tasks":
             return {"items": [{"id": "t1", "status": "proposed", "content": "Verify pipe",
                                "metadata": {"state": "in_progress"}}]}
@@ -142,7 +142,13 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
     monkeypatch.setattr(terminal_standalone, "agreed", fake_agreed)
 
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause(0.2)
+        async def settle() -> None:
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.05)
+            await app.workers.wait_for_complete()
+
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "initial rows")
+        await settle()
 
         # Filter inspector rows (matching & non-matching)
         flt = app.query_one("#inspector-filter", Input)
@@ -159,11 +165,14 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         # Change inspector view select (including tasks and impact with required since=HEAD)
         sel = app.query_one("#inspector-view", Select)
         sel.value = "tasks"
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: any(c[1] == "/api/inspector/tasks" for c in broker.calls), "the tasks request")
+        await settle()
         sel.value = "impact"
         await wait_for(pilot, lambda: any(c[1] == "/api/inspector/impact" for c in broker.calls), "the impact request")
+        await settle()
         sel.value = "records"
-        await pilot.pause(0.15)
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "restored rows")
+        await settle()
 
         # Toggle language button + refresh_sidebar + action_refresh_all
         app.query_one("#btn-toggle-lang", Button).press()
@@ -173,14 +182,24 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         await wait_for(pilot, lambda: app.language == "en", "the English language")
         assert app.language == "en"
         app.refresh_sidebar()
+        await settle()
         app.action_refresh_all()
-        await pilot.pause(0.15)
+        await settle()
 
         # Review actions (confirmed, disputed, release with reason, resolve conflict) validated against live schemas
-        app.selected_row = broker.records[0]
-        for bid in ("#btn-confirm", "#btn-dispute"):
+        async def fake_push_review(_modal):
+            return {"reason": "Verified in test"}
+
+        monkeypatch.setattr(app, "push_screen_wait", fake_push_review)
+        for idx, bid in enumerate(("#btn-confirm", "#btn-dispute"), start=1):
+            app.selected_row = broker.records[0]
             app.query_one(bid, Button).press()
-            await pilot.pause(0.15)
+            await wait_for(
+                pilot,
+                lambda count=idx: sum(1 for c in broker.calls if c[0] == "POST" and c[1] == "/api/inspector/records/r1/review") == count,
+                f"review call {idx}",
+            )
+            await settle()
 
         async def fake_push_release(_modal):
             return {"reason": "Verified false positive"}
@@ -188,6 +207,16 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_release)
         app.query_one("#btn-release", Button).press()
         await wait_for(pilot, lambda: any(c[1] == "/api/inspector/records/r1/release" for c in broker.calls), "release")
+        await settle()
+
+        sel.value = "conflicts"
+        await wait_for(
+            pilot,
+            lambda: any(c[1] == "/api/inspector/conflicts" for c in broker.calls)
+            and isinstance((app.selected_row or {}).get("candidate"), dict),
+            "the conflicts view",
+        )
+        await settle()
 
         resolve_answers = iter(["keep-first", {"reason": "Candidate is newer"}])
 
@@ -195,7 +224,6 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
             return next(resolve_answers)
 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_resolve)
-        app.selected_row = broker.conflicts[0]
         app.query_one("#btn-resolve", Button).press()
         await wait_for(
             pilot,
@@ -203,6 +231,10 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
                      "/api/inspector/conflicts/resolve"} <= {c[1] for c in broker.calls if c[0] == "POST"},
             "the review requests",
         )
+        await settle()
+        sel.value = "records"
+        await wait_for(pilot, lambda: app.query_one("#inspector-table", DataTable).row_count == 2, "the records view")
+        await settle()
         paths = [c[1] for c in broker.calls if c[0] == "POST"]
         assert "/api/inspector/records/r1/review" in paths
         assert "/api/inspector/records/r1/release" in paths
@@ -215,6 +247,7 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_finding)
         app.action_quick_finding()
         await wait_for(pilot, lambda: any(c[1] == "/api/findings" for c in broker.calls), "the finding request")
+        await settle()
         assert any(c[1] == "/api/findings" for c in broker.calls)
 
         async def fake_push_add(_modal):
@@ -223,11 +256,13 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", fake_push_add)
         app.query_one("#btn-add-project", Button).press()
         await wait_for(pilot, lambda: any(c[1] == "/api/projects" for c in broker.calls), "the project request")
+        await settle()
         assert any(c[1] == "/api/projects" for c in broker.calls)
 
         # Forget project memory
         app.query_one("#btn-forget-project", Button).press()
         await wait_for(pilot, lambda: any(c[1] == "/api/inspector/projects/forget" for c in broker.calls), "the forget request")
+        await settle()
         assert any(c[1] == "/api/inspector/projects/forget" for c in broker.calls)
 
         # Setup change success & error modal
@@ -244,19 +279,21 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(app, "push_screen_wait", capture_modal)
         app.query_one("#btn-change-setup", Button).press()
         await wait_for(pilot, lambda: shown_modals, "the error dialog of the setup change")
+        await settle()
         assert shown_modals
 
         # Project selection event + empty projects + broker errors handled gracefully
         broker.projects = []
         app.load_all()
         await wait_for(pilot, lambda: app.selected_project is None, "no selected project")
+        await settle()
         assert app.selected_project is None
 
         # Actions without selected project show notices instead of crashing
         app.open_finding_form()
         app.review_selected("confirmed")
         app.forget_project_memory()
-        await pilot.pause(0.1)
+        await settle()
 
         # BrokerError handling across load_all, _load_inspector, _load_activity, _load_graph
         def failing_req(*_a, **_k):
@@ -265,10 +302,11 @@ async def test_standalone_workspace_actions_filters_modals_and_errors(tmp_path, 
         monkeypatch.setattr(broker, "request", failing_req)
         app.selected_project = {"id": "p1", "name": "demo"}
         app.load_all()
+        await settle()
         await app._load_inspector("p1")
         await app._load_activity("p1")
         await app._load_graph("p1")
-        await pilot.pause(0.1)
+        await settle()
 
         # action_quit_workspace
         app.action_quit_workspace()
@@ -289,3 +327,184 @@ def test_run_standalone_non_tty_refused_and_tty_lifecycle(tmp_path, monkeypatch)
         lambda self: 0,
     )
     assert terminal_standalone.run_standalone(settings) == 0
+
+
+@pytest.mark.asyncio
+async def test_standalone_workspace_against_real_inspector_router(tmp_path, monkeypatch):
+    """#691: Exercise StandaloneWorkspaceApp actions end-to-end against real create_inspector_router + SQLite Store."""
+    import os
+    import subprocess
+    from pathlib import Path
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from textual.widgets import Button, Select
+
+    from cairnmind.memory.plans import PlanManager
+    from cairnmind.store import Store
+    from cairnmind.terminal.inspector_api import create_inspector_router
+    from cairnmind.terminal.terminal_client import BrokerError
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_env = {"GIT_AUTHOR_NAME": "Tester", "GIT_AUTHOR_EMAIL": "tester@example.com",
+               "GIT_COMMITTER_NAME": "Tester", "GIT_COMMITTER_EMAIL": "tester@example.com"}
+    for cmd in (["init", "-q", "-b", "main"], ["config", "user.name", "Tester"], ["config", "user.email", "tester@example.com"]):
+        subprocess.run(["git", "-C", str(repo), *cmd], check=True)
+    tracked = repo / "app.py"
+    tracked.write_text("def compute_value():\n    return 1\n", encoding="utf-8", newline="\n")
+    subprocess.run(["git", "-C", str(repo), "add", "app.py"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "init"], check=True, env={**os.environ, **git_env})
+
+    settings = Settings.load(tmp_path / "data", create=True)
+    settings.storage_backend = "sqlite"
+    store = Store(settings.data_dir, settings=settings, backend="sqlite")
+    try:
+        proj = store.add_project("real-standalone", repo)
+        pid = proj["id"]
+        src = store.snapshot(pid, str(tracked), tracked.read_text(encoding="utf-8"), "code", {"path": str(tracked), "root": str(repo)})
+        r_confirm = store.remember(pid, {"kind": "fact", "content": "Uses compute_value function", "metadata": {"path": str(tracked), "root": str(repo)}}, [src["id"]])
+        r_dispute = store.remember(pid, {"kind": "decision", "content": "Old port 9000 rule", "metadata": {"root": str(repo)}}, [src["id"]])
+        plan_res = PlanManager(store).save(
+            pid,
+            {"title": "Rollout plan", "goal": "Ship safely", "constraints": []},
+            [{"key": "step-one", "content": "Verify rollout step", "source_ids": [src["id"]]}],
+            idempotency_key="standalone-router-plan",
+        )
+        plan_id = plan_res["plan"]["id"]
+        task_id = plan_res["tasks"][0]["id"]
+
+        def _rec(rec_id: str) -> dict:
+            return store.find("records", {"id": rec_id})[0]
+
+        # Modify tracked file on disk so impact lists r_confirm.
+        tracked.write_text("def compute_value():\n    return 2\n", encoding="utf-8", newline="\n")
+
+        monkeypatch.setattr(person_proof, "check", lambda _s, _h, _r=None: None)
+        fastapi_app = FastAPI()
+        fastapi_app.include_router(create_inspector_router(store, settings), prefix="/api")
+        http_client = TestClient(fastapi_app)
+        headers = {"Authorization": f"Bearer {settings.token}"}
+
+        class RouterBroker:
+            def __init__(self):
+                self.calls: list[tuple[str, str, int]] = []
+
+            def request(self, method, path, *, params=None, json=None, timeout=20):
+                if path == "/api/state":
+                    return {"projects": [proj]}
+                resp = http_client.request(method, path, params=params, json=json, headers=headers)
+                self.calls.append((method, path, resp.status_code))
+                if resp.status_code >= 400:
+                    raise BrokerError(resp.status_code, resp.text)
+                return resp.json()
+
+            def reconnect(self):
+                pass
+
+            def close(self):
+                pass
+
+        broker = RouterBroker()
+        app = terminal_standalone.StandaloneWorkspaceApp(settings, broker=broker)
+
+        async def auto_agree(_app, _title, _prompt, _btn):
+            return True
+
+        monkeypatch.setattr(terminal_standalone, "agreed", auto_agree)
+        answers: list[object] = []
+
+        async def scripted_modal(_modal):
+            return answers.pop(0)
+
+        monkeypatch.setattr(app, "push_screen_wait", scripted_modal)
+
+        async with app.run_test(size=(120, 40)) as pilot:
+            async def settle() -> None:
+                await app.workers.wait_for_complete()
+                await pilot.pause(0.05)
+                await app.workers.wait_for_complete()
+
+            await settle()
+            await wait_for(pilot, lambda: app.selected_project is not None and bool(app.inspector_rows), "initial records load")
+            await settle()
+
+            # 1. Confirm a plain fact
+            app.selected_row = next(r for r in app.inspector_rows if r["id"] == r_confirm["id"])
+            answers.append({"reason": "Confirmed by review"})
+            app.query_one("#btn-confirm", Button).press()
+            await wait_for(pilot, lambda: _rec(r_confirm["id"])["status"] == "confirmed", "confirm fact")
+            await settle()
+
+            # 2. Dispute a record with required reason (should NOT raise 400)
+            app.selected_row = next(r for r in app.inspector_rows if r["id"] == r_dispute["id"])
+            answers.append({"reason": "Replaced by dynamic port"})
+            app.query_one("#btn-dispute", Button).press()
+            await wait_for(pilot, lambda: _rec(r_dispute["id"])["status"] == "disputed", "dispute decision")
+            await settle()
+
+            # 3. Replace record via #btn-replace
+            app.selected_row = _rec(r_dispute["id"])
+            answers.append({"content": "Updated dynamic port rule", "reason": "Keep current config"})
+            app.query_one("#btn-replace", Button).press()
+            await wait_for(pilot, lambda: _rec(r_dispute["id"])["status"] == "superseded", "replace decision")
+            await settle()
+
+            # 4. Plan-linked task confirm in tasks view sends expected_plan_version (should NOT raise 409)
+            sel = app.query_one("#inspector-view", Select)
+            sel.value = "tasks"
+            await wait_for(pilot, lambda: any(r.get("id") == task_id for r in app.inspector_rows), "tasks view")
+            await settle()
+            app.selected_row = next(r for r in app.inspector_rows if r["id"] == task_id)
+            answers.append({"reason": "Task verified"})
+            app.query_one("#btn-confirm", Button).press()
+            await wait_for(pilot, lambda: _rec(task_id)["status"] == "confirmed", "confirm plan-linked task")
+            await settle()
+
+            # 5. Confirm plan in plans view calls /api/inspector/plans/{id}/confirm (should NOT raise 404)
+            # Guard check: pressing Dispute or Release on plans must NOT send any HTTP request.
+            sel.value = "plans"
+            await wait_for(pilot, lambda: any(r.get("id") == plan_id for r in app.inspector_rows), "plans view")
+            await settle()
+            app.selected_row = next(r for r in app.inspector_rows if r["id"] == plan_id)
+            calls_before = len(broker.calls)
+            app.query_one("#btn-dispute", Button).press()
+            app.query_one("#btn-release", Button).press()
+            await settle()
+            assert len(broker.calls) == calls_before
+
+            answers.append({"reason": "Plan approved"})
+            app.query_one("#btn-confirm", Button).press()
+            await wait_for(
+                pilot,
+                lambda: any(p == f"/api/inspector/plans/{plan_id}/confirm" and st == 200 for _, p, st in broker.calls),
+                "confirm plan route",
+            )
+            await settle()
+
+            # 6. Sources view guards block review/release/replace HTTP calls
+            sel.value = "sources"
+            await wait_for(pilot, lambda: any(r.get("id") == src["id"] for r in app.inspector_rows), "sources view")
+            await settle()
+            calls_before_src = len(broker.calls)
+            for bid in ("#btn-confirm", "#btn-dispute", "#btn-release", "#btn-replace"):
+                app.query_one(bid, Button).press()
+            await settle()
+            assert len(broker.calls) == calls_before_src
+
+            # 7. Impact view verdict
+            sel.value = "impact"
+            await wait_for(pilot, lambda: any(r.get("id") == r_confirm["id"] for r in app.inspector_rows), "impact view")
+            await settle()
+            app.selected_row = next(r for r in app.inspector_rows if r["id"] == r_confirm["id"])
+            answers.extend(["needs_update", {"note": "Update compute_value return"}])
+            app.query_one("#btn-confirm", Button).press()
+            await wait_for(
+                pilot,
+                lambda: any(p == "/api/inspector/impact/verdict" and st == 200 for _, p, st in broker.calls),
+                "impact verdict route",
+            )
+            await settle()
+            assert Path(repo).exists()
+    finally:
+        store.close()

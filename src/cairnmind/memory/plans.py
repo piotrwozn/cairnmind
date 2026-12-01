@@ -21,6 +21,7 @@ from cairnmind.memory.confirmation import (
     kept_step_refusal,
     kept_verdict,
 )
+from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.domain_types import PlanRecord, TaskRecord
 from cairnmind.storage.sql import clean_row, json_text, unregistered_root, utc_now
 from cairnmind.storage.storage_query import (
@@ -184,10 +185,12 @@ class PlanManager:
         project = db_find_one(tx, "projects", {"id": project_id}, required=True)
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
-        root = str(Path(worktree if worktree is not None else project["root"]).expanduser().resolve())
-        if not db_find(tx, "project_roots", {"project_id": project_id, "path": root}, columns=("id",)):
-            raise ValueError(unregistered_root(root, project))
-        return root
+        requested = worktree if worktree is not None else project["root"]
+        rows = db_find(tx, "project_roots", {"project_id": project_id}, columns=("path",))
+        matched = match_registered_root(requested, [row["path"] for row in rows])
+        if matched is None:
+            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+        return matched
 
     def get(self, project_id: str, plan_id: str) -> dict[str, Any]:
         with self.store.transaction() as tx:

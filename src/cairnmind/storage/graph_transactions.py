@@ -24,12 +24,13 @@ import sys
 import time
 from contextlib import ExitStack
 
-from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT, ArcadeError
 from cairnmind.storage.storage_query import db_find, is_in
 
 log = logging.getLogger(__name__)
 
 ROWS_PER_TRANSACTION = 20000
+GRAPH_COMMIT_TIMEOUT = RESTORE_COMMIT_TIMEOUT  # match restore commits for 20,000-row graph writes under heavy disk load (#697)
 VERTEX_WAIT = 60.0  # seconds the engine's index may take to find the vertices that were committed
 DUPLICATE_WAIT = 5.0  # seconds a pass waits after the index refused a vertex of a deleted id, before it writes the graph once more
 
@@ -88,6 +89,7 @@ class BoundedTransactions:
 
 class GraphTransactions(BoundedTransactions):
     """The graph write of one project's indexing: its journal reset is the project's graph, its bound the rows."""
+    timeout = (GRAPH_COMMIT_TIMEOUT,)
 
     def __init__(self, store, project_id):
         self.project_id = project_id
