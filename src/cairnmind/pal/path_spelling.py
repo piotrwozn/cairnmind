@@ -188,22 +188,26 @@ def _normalize_parts(parts: tuple[str, ...], *, ignore_case: bool, normalize_nfc
 
 def _darwin_getpath(existing: Path) -> Path | None:
     """Ask macOS XNU's vnode cache for `existing`'s canonical disk path without scanning ancestor dirs."""
+    if sys.platform != "darwin":
+        return None
     try:
         import fcntl
     except ImportError:
         return None
     f_getpath = getattr(fcntl, "F_GETPATH", None)
-    if f_getpath is None:
+    fcntl_fn = getattr(fcntl, "fcntl", None)
+    if f_getpath is None or fcntl_fn is None:
         return None
     flags = getattr(os, "O_EVTONLY", os.O_RDONLY)
+    pathconf_fn = getattr(os, "pathconf", None)
     try:
-        buf_size = max(1024, os.pathconf("/", "PC_PATH_MAX"))
-    except (OSError, ValueError, AttributeError):
+        buf_size = max(1024, int(pathconf_fn("/", "PC_PATH_MAX"))) if pathconf_fn is not None else 4096
+    except (OSError, ValueError, TypeError):
         buf_size = 4096
     try:
         fd = os.open(existing, flags)
         try:
-            raw = fcntl.fcntl(fd, f_getpath, bytes(buf_size)).split(b"\x00", 1)[0]
+            raw = fcntl_fn(fd, f_getpath, bytes(buf_size)).split(b"\x00", 1)[0]
             return Path(raw.decode("utf-8"))
         finally:
             os.close(fd)
