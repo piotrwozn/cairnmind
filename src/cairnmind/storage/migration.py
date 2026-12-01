@@ -699,6 +699,8 @@ def migrate(
             if target_backend == "arcade" and dst_counts.get("vector_indexes", 0) > 0:
                 import re
 
+                from cairnmind.storage.storage_query import db_count
+
                 expected_by_key: dict[tuple[Any, Any, Any], int] = {}
                 for ebatch in target_store.backend.iter_collection(
                     target_store.client, "embeddings", batch_size=batch_size
@@ -716,8 +718,7 @@ def migrate(
                             continue
                         key = (idx_row.get("project_id"), idx_row.get("namespace"), idx_row.get("dimension"))
                         expected_vecs = expected_by_key.get(key, 0)
-                        actual_rows = target_store.client.query(f"SELECT count(*) AS total FROM `{tname}`")
-                        actual_vecs = int(actual_rows[0]["total"]) if actual_rows else 0
+                        actual_vecs = db_count(target_store.client, tname)
                         if actual_vecs != expected_vecs:
                             mismatches.append(
                                 f"{tname}: expected {expected_vecs} vector rows, got {actual_vecs}"

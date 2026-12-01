@@ -165,6 +165,15 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             with suppress(sqlite3.Error):
                 conn.execute("PRAGMA query_only=ON")
 
+    def set_writable(self) -> None:
+        """Restore write access on this backend and all open connections (e.g. after writer takeover)."""
+        self._read_only = False
+        with self._all_conns_lock:
+            conns = list(self._all_conns)
+        for conn in conns:
+            with suppress(sqlite3.Error):
+                conn.execute("PRAGMA query_only=OFF")
+
     @property
     def sqlite_vec_loaded(self) -> bool:
         return self._sqlite_vec_available
