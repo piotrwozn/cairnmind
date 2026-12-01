@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import IO, Any, cast
 
 from cairnmind import __version__
-from cairnmind.config import MCP_PROBE_TIMEOUT, Settings, env_names
+from cairnmind.config import MCP_PROBE_TIMEOUT, Settings, env_names, resolved_backend
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs
 from cairnmind.storage.database_mode import describe as describe_storage
 
@@ -172,6 +172,11 @@ def probe_mcp_stdio(
         if storage_info.get("mode") == "managed"
         else storage_info.get("mode", "unknown")
     )
+    if settings is not None:
+        with suppress(ValueError):
+            if resolved_backend(settings) == "sqlite":
+                backend = "sqlite"
+                backend_mode = "embedded"
 
     result: dict[str, Any] = {
         "ok": False,

@@ -138,7 +138,8 @@ class _SQLiteMeasureMixin:
                 tx._conn.execute(f'DELETE FROM "{col}"')
             tx._conn.execute("DELETE FROM chunks_fts")
             tx._conn.execute("DELETE FROM records_fts")
-            _vec.drop_all_vec0_tables(tx._conn)
+            if self._sqlite_vec_available:
+                _vec.drop_all_vec0_tables(tx._conn)
         self._vec0_synced.clear()
 
     def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:

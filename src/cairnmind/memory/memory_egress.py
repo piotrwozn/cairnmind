@@ -130,6 +130,7 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
             } | {"held_back": True}
         if not count:
             return result
+        out.pop("warnings", None)
         return {
             **out,
             "held_back": {"classes": ordered(held), "records": count, "message": HOSTED_RECORDS_HELD},
@@ -277,6 +278,57 @@ class Gate:
             return None
         return {"classes": ordered(self.held), "chunks": len(self.chunks), "records": len(self.records),
                 "sources": len(self.sources)}
+
+
+def filter_workflow_for_gate(
+    store: Any,
+    gate: Gate,
+    *,
+    plan: dict[str, Any] | None,
+    task: dict[str, Any] | None,
+    reason: str,
+    blocked: list[dict[str, Any]],
+    known_rows: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str, list[dict[str, Any]]]:
+    """Filter active plan, next task, blocked list, and workflow reason against ``gate``."""
+    rows_by_id = dict(known_rows or {})
+    missing_ids = [
+        ident
+        for item in blocked
+        for ident in (item.get("task_id"), *(item.get("dependency_ids") or []))
+        if isinstance(ident, str) and ident not in rows_by_id
+    ]
+    extra_rows = db_find(store, "records", is_in("id", list(dict.fromkeys(missing_ids)))) if missing_ids else []
+    for row in extra_rows:
+        rows_by_id[row["id"]] = row
+    gate.prime([*([plan] if plan else []), *([task] if task else []), *extra_rows])
+    plan_held = bool(plan and gate.record_held(plan))
+    task_held = bool(task and gate.record_held(task))
+    if plan_held:
+        for item in blocked:
+            if item.get("task_id") in rows_by_id:
+                gate.record_held(rows_by_id[item["task_id"]])
+        return None, None, "no_active_plan", []
+
+    shown_task = None if task_held else task
+    kept_blocked: list[dict[str, Any]] = []
+    for item in blocked:
+        trow = rows_by_id.get(item.get("task_id", ""))
+        if trow is None or gate.record_held(trow):
+            continue
+        kept_deps = [
+            did
+            for did in item.get("dependency_ids", [])
+            if (drow := rows_by_id.get(did)) is not None and not gate.record_held(drow)
+        ]
+        kept_blocked.append({**item, "dependency_ids": kept_deps})
+    if task_held:
+        workflow_reason = "blocked" if kept_blocked else "no_ready_task"
+    elif reason == "blocked" and not kept_blocked:
+        workflow_reason = "no_ready_task"
+    else:
+        workflow_reason = reason
+    return plan, shown_task, workflow_reason, kept_blocked
 
 
 # Set by KnowledgeAgent.ask for the length of one answer; asyncio.to_thread carries it into threads.

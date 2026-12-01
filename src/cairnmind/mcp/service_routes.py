@@ -80,10 +80,12 @@ class _MemoryWriteAuthorizer:
     def __call__(self) -> str | None:
         self._ctx.sessions.require_ack(self._session_id, self._packet_id, self._code)
         session = db_find_one(
-            self._ctx.store, "sessions", {"id": self._session_id}, columns=["project_id", "worktree"]
+            self._ctx.store, "sessions", {"id": self._session_id}, columns=["project_id", "worktree", "status"]
         )
         if not session or session["project_id"] != self._pid:
             raise ValueError("resume_required: memory belongs to another project")
+        if session.get("status") == "dropped":
+            raise ValueError(f"session_dropped: session {self._session_id} was dropped; start a new session")
         return selected_memory_scope(self._pid, self._requested, session["worktree"])
 
     def refresh(self) -> None:
@@ -179,9 +181,13 @@ def read_scope(
 ) -> str | None:
     scope = str(Path(requested).expanduser().resolve()) if requested else None
     if session_id:
-        session = db_find_one(ctx.store, "sessions", {"id": session_id}, columns=["project_id", "worktree"])
+        session = db_find_one(
+            ctx.store, "sessions", {"id": session_id}, columns=["project_id", "worktree", "status"]
+        )
         if not session or session["project_id"] != pid:
             raise ValueError("Session read belongs to another project")
+        if session.get("status") == "dropped":
+            raise ValueError(f"session_dropped: session {session_id} was dropped; start a new session")
         if scope and scope != session["worktree"]:
             raise ValueError("Requested read worktree differs from session scope")
         scope = session["worktree"]
@@ -356,6 +362,13 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         ctx.sessions.settings = reloaded_settings
         ctx.memory.store = new_store
         app.state.store = new_store
+        inspector_rebind = getattr(app.state, "inspector_rebind", None)
+        if callable(inspector_rebind):
+            inspector_rebind(new_store, reloaded_settings)
+        ui_adapter = getattr(app.state, "ui_live_adapter", None)
+        if ui_adapter is not None:
+            ui_adapter.store = new_store
+            ui_adapter.settings = reloaded_settings
         ctx.cache.clear()
         try:
             await asyncio.to_thread(old_store.close)
@@ -910,6 +923,12 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                                         item, sources, earlier.get(item.get("id", ""), ())
                                     ),
                                 }
+                    held_set = frozenset(session["held_classes"])
+                    if any(
+                        isinstance(item := result.get(field), dict) and item.get("sensitivity") in held_set
+                        for field in ("plan", "task")
+                    ):
+                        result.pop("warnings", None)
             return result
 
         return await asyncio.to_thread(read)

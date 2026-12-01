@@ -105,6 +105,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         self._local = threading.local()
         self._all_conns_lock = threading.Lock()
         self._all_conns: list[sqlite3.Connection] = []
+        self._ro_uri_conns: set[int] = set()
         self._memory_conn: sqlite3.Connection | None = None
         self._memory_lock = threading.RLock()
         self._sqlite_vec_available = False
@@ -166,11 +167,21 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 conn.execute("PRAGMA query_only=ON")
 
     def set_writable(self) -> None:
-        """Restore write access on this backend and all open connections (e.g. after writer takeover)."""
+        """Restore write access on this backend and reopen any ``?mode=ro`` connections as writable."""
         self._read_only = False
         with self._all_conns_lock:
-            conns = list(self._all_conns)
-        for conn in conns:
+            ro_conns = [c for c in self._all_conns if id(c) in self._ro_uri_conns]
+            self._all_conns = [c for c in self._all_conns if id(c) not in self._ro_uri_conns]
+            self._ro_uri_conns.clear()
+        local_conn = getattr(self._local, "conn", None)
+        if local_conn is not None and any(local_conn is c for c in ro_conns):
+            self._local.conn = None
+        for conn in ro_conns:
+            with suppress(sqlite3.Error):
+                conn.close()
+        with self._all_conns_lock:
+            rw_conns = list(self._all_conns)
+        for conn in rw_conns:
             with suppress(sqlite3.Error):
                 conn.execute("PRAGMA query_only=OFF")
 
@@ -213,11 +224,13 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         }
 
     def _open_connection(self) -> sqlite3.Connection:
+        opened_ro_uri = False
         if self._is_memory:
             conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         elif self._read_only:
             uri = self.db_path.as_uri() + "?mode=ro"
             conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+            opened_ro_uri = True
         else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
@@ -255,6 +268,8 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             log.debug("Optional sqlite-vec extension unavailable: %s", exc)
         with self._all_conns_lock:
             self._all_conns.append(conn)
+            if opened_ro_uri:
+                self._ro_uri_conns.add(id(conn))
         return conn
 
     def _conn(self) -> sqlite3.Connection:
@@ -264,6 +279,11 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                     self._memory_conn = self._open_connection()
                 return self._memory_conn
         conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            with self._all_conns_lock:
+                if conn not in self._all_conns:
+                    conn = None
+                    self._local.conn = None
         if conn is None:
             conn = self._open_connection()
             self._local.conn = conn
@@ -277,6 +297,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         with self._all_conns_lock:
             conns = list(self._all_conns)
             self._all_conns.clear()
+            self._ro_uri_conns.clear()
         for conn in conns:
             try:
                 conn.close()
@@ -414,6 +435,8 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             "index_name": f"{type_name}[vector]",
         }
         with self.transaction() as tx:
+            if hasattr(tx, "require_fence"):
+                tx.require_fence()
             if not self._find_one_row(conn, "projects", {"id": project_id}, columns=("id",)):
                 return None
             self.upsert_document(tx, "vector_indexes", cast(dict[str, Any], values), key_field="id")

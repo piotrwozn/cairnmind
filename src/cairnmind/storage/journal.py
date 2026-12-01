@@ -663,9 +663,25 @@ class JournalTransaction:
         )
         events = self.pending()
         if not events and self.reset_reason is None:
-            if self._fence_required and self.check is not None:
+            if self._fence_required:
                 state = db_find(self.native, "journal_state", {"id": "current"})
-                self.check(state[0] if state else None, self.native)
+                if self.check is not None:
+                    self.check(state[0] if state else None, self.native)
+                if state:
+                    # Touch journal_state with a fresh nonce so ArcadeDB REPEATABLE_READ MVCC marks the
+                    # row dirty and aborts on a write-write conflict if take_over() commits concurrently.
+                    db_update_where(
+                        self.native,
+                        "journal_state",
+                        set_fields={"writer_change": uuid4().hex},
+                        where={"id": "current"},
+                    )
+                elif self.writer is not None:
+                    db_insert_document(
+                        self.native,
+                        "journal_state",
+                        {"id": "current", "epoch": str(uuid4()), "seq": 0, "first_seq": 1, "writer": self.writer},
+                    )
             return
         state = db_find(self.native, "journal_state", {"id": "current"})
         if self.check is not None:

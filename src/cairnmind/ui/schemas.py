@@ -218,6 +218,7 @@ def scan_and_redact_payload(
     masker: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run deterministic secret scanning and redaction gate over an export payload."""
+    from cairnmind.memory.memory_published_secrets import _visible_with_map
     from cairnmind.memory.secret_mask import Masker
 
     active_masker = masker if masker is not None else Masker()
@@ -227,13 +228,32 @@ def scan_and_redact_payload(
         if isinstance(value, str):
             redacted = value
             for rule_name, pattern in SECRET_PATTERNS:
-                if pattern.search(redacted):
-                    findings.append({
-                        "rule": rule_name,
-                        "location": path,
-                        "action": "REDACTED",
-                    })
-                    redacted = pattern.sub(f"[REDACTED:{rule_name}]", redacted)
+                visible, pos_map = _visible_with_map(redacted)
+                matches = list(pattern.finditer(visible))
+                if matches:
+                    spans = [
+                        (
+                            pos_map[m.start()] if pos_map else m.start(),
+                            (pos_map[m.end() - 1] + 1) if pos_map else m.end(),
+                        )
+                        for m in matches
+                        if m.end() > m.start()
+                    ]
+                    if spans:
+                        findings.append({
+                            "rule": rule_name,
+                            "location": path,
+                            "action": "REDACTED",
+                        })
+                        pieces: list[str] = []
+                        cursor = 0
+                        for start, end in spans:
+                            if start < cursor:
+                                continue
+                            pieces.extend((redacted[cursor:start], f"[REDACTED:{rule_name}]"))
+                            cursor = end
+                        pieces.append(redacted[cursor:])
+                        redacted = "".join(pieces)
             masked, kinds = active_masker.mask(redacted, fragments=False)
             if masked != redacted:
                 for kind in kinds or ["secret_mask"]:
