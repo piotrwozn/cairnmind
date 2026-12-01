@@ -33,7 +33,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -396,6 +396,41 @@ def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
             target_store._local.lock_held = False
 
 
+def _configured_backend(settings: Settings) -> str | None:
+    chosen = (getattr(settings, "storage_backend", "") or "").strip().lower()
+    if chosen in {"sqlite", "arcade"}:
+        return chosen
+    if (getattr(settings, "db_path", "") or "").strip():
+        return "sqlite"
+    return None
+
+
+def _cutover_done(settings: Settings, state: Mapping[str, Any] | None, target_backend: str) -> bool:
+    if state is not None and state.get("cutover_done") is True:
+        return True
+    return _configured_backend(settings) == target_backend
+
+
+def _drop_created_arcade_database(settings: Settings, namespace: str) -> bool:
+    from cairnmind.storage.arcade import ArcadeClient
+    from cairnmind.storage.database_credentials import require_safe_database
+    from cairnmind.storage.database_mode import connect_only
+    from cairnmind.storage.engine import ensure_engine
+
+    target_settings = replace(settings, storage_backend="arcade", arcade_database=namespace)
+    if connect_only(target_settings):
+        return False
+    ensure_engine(target_settings)
+    client = ArcadeClient(target_settings)
+    try:
+        if not client.database_exists():
+            return True
+        client.server_command(f"drop database {require_safe_database(namespace)}")
+        return True
+    finally:
+        client.close()
+
+
 def abort_migration(settings: Settings) -> dict[str, Any]:
     """Abort an interrupted migration, cleaning partial target state while keeping source & config untouched."""
     if session_value("SESSION_ID", strict=False):
@@ -417,7 +452,8 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
 
         if state is not None:
             direction = state.get("direction")
-            if resolved_backend(settings) == ("arcade" if direction == "sqlite_to_arcade" else "sqlite"):
+            target_backend = "arcade" if direction == "sqlite_to_arcade" else "sqlite"
+            if _cutover_done(settings, state, target_backend):
                 # The configuration is saved only after the copy was verified, so a configuration that names the
                 # target means the cutover happened and the process stopped before its cleanup: the target is the
                 # live store, and wiping it as "partial" would leave an empty one (#495). Nothing is removed.
@@ -432,12 +468,15 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
             elif direction == "sqlite_to_arcade":
                 target_ns = state.get("target_namespace") or settings.arcade_database
                 try:
-                    t_store, _ = _open_store_for_backend(settings, backend="arcade", database=target_ns)
-                    try:
-                        _wipe_target_collections(t_store, "arcade")
+                    if state.get("created_target_database") is True and _drop_created_arcade_database(settings, target_ns):
                         cleaned_target = True
-                    finally:
-                        t_store.close()
+                    else:
+                        t_store, _ = _open_store_for_backend(settings, backend="arcade", database=target_ns)
+                        try:
+                            _wipe_target_collections(t_store, "arcade")
+                            cleaned_target = True
+                        finally:
+                            t_store.close()
                 except (OSError, ValueError, RuntimeError, httpx.HTTPError) as exc:
                     log.debug("Failed to wipe target ArcadeDB database during migration abort: %s", exc)
                     cleaned_target = False
@@ -520,6 +559,10 @@ def migrate(
     marker_path = migration_marker_path(data_dir)
     source_store = None
     target_store = None
+    target_db_path_str = ""
+    effective_ns = target_namespace or settings.arcade_database
+    created_target_sqlite = False
+    created_target_arcade_db = bool(existing_state.get("created_target_database")) if existing_state else False
     hold = ExitStack()
 
     with lock_path.open("a", encoding="utf-8") as lock:
@@ -529,7 +572,7 @@ def migrate(
             raise MigrationRefused(Said(messages.MIGRATION_RUNNING), code="lock_held") from exc
 
         try:
-            if resume and existing_state is not None and resolved_backend(settings) == target_backend:  # always set on resume
+            if resume and existing_state is not None and _cutover_done(settings, existing_state, target_backend):
                 # The process stopped after the configuration was saved (verified copy, cutover done) and before the
                 # cleanup: the target is live, so only the cleanup is left (#495).
                 archived = None
@@ -543,7 +586,9 @@ def migrate(
                 return {"migrated": True, "migration_id": migration_id, "direction": direction, "resumed_cleanup": True,
                         "source_backend": source_backend, "target_backend": target_backend,
                         "collections": len(MIGRATION_COLLECTIONS), "total_rows": existing_state.get("total_rows", 0),
-                        "sha256": existing_state.get("sha256", ""), "person_confirmations": "kept",
+                        "sha256": existing_state.get("sha256", ""),
+                        "source_role": existing_state.get("source_role", "writer"),
+                        "person_confirmations": existing_state.get("person_confirmations", "kept"),
                         "archived_sqlite": str(archived) if archived else None,
                         "service_reload": _notify_service_reload(settings)}
             # --- Step 1: Preflight ---
@@ -592,13 +637,24 @@ def migrate(
             target_db_path_str = ""
             try:
                 if target_backend == "arcade":
+                    from cairnmind.storage.arcade import ArcadeClient
+                    from cairnmind.storage.database_mode import connect_only
+
                     target_probe_settings = replace(settings, storage_backend="arcade", arcade_database=effective_ns)
                     _check_arcade_server(target_probe_settings)
+                    if not resume and not connect_only(target_probe_settings):
+                        probe_client = ArcadeClient(target_probe_settings)
+                        try:
+                            created_target_arcade_db = not probe_client.database_exists()
+                        finally:
+                            probe_client.close()
                     target_store, target_settings = _open_store_for_backend(
                         settings, backend="arcade", database=effective_ns
                     )
                 else:
                     target_db_path_str = str(sqlite_db_path(settings))
+                    if not resume and target_db_path_str != ":memory:" and not Path(target_db_path_str).exists():
+                        created_target_sqlite = True
                     target_store, target_settings = _open_store_for_backend(
                         settings, backend="sqlite", db_path=target_db_path_str
                     )
@@ -651,6 +707,8 @@ def migrate(
                 "started_at": started_at,
                 "target_namespace": effective_ns if target_backend == "arcade" else None,
                 "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
+                "created_target_database": created_target_arcade_db,
+                "cutover_done": False,
                 "include_cache": include_cache,
                 "overwrite": overwrite,
                 "source_db_path": str(source_db_path) if source_db_path is not None else None,
@@ -779,6 +837,8 @@ def migrate(
             elif target_db_path_str and Path(target_db_path_str) != (data_dir / "state.db"):
                 updated.db_path = target_db_path_str
             updated.save()
+            state["cutover_done"] = True
+            _atomic_write_json(migration_state_path(data_dir), state)
 
             archived_sqlite: Path | None = None
             if target_backend == "arcade" and source_db_path is not None:
@@ -817,8 +877,20 @@ def migrate(
                 result["sqlite_health"] = evaluate_sqlite_health(updated)
             return result
         except BaseException:
-            # On preflight refusal before any checkpoint existed, clean up marker cleanly.
+            # On preflight refusal before any checkpoint existed, clean up marker and newly created target.
             if not migration_state_path(data_dir).exists():
+                if target_store is not None:
+                    with suppress(OSError, RuntimeError, sqlite3.Error):
+                        target_store.close()
+                    target_store = None
+                if created_target_sqlite and target_db_path_str and target_db_path_str != ":memory:":
+                    p = Path(target_db_path_str)
+                    for candidate in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
+                        with suppress(OSError):
+                            candidate.unlink(missing_ok=True)
+                elif created_target_arcade_db:
+                    with suppress(OSError, ValueError, RuntimeError, httpx.HTTPError):
+                        _drop_created_arcade_database(settings, effective_ns)
                 marker_path.unlink(missing_ok=True)
             raise
         finally:
