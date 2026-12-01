@@ -326,6 +326,8 @@ def _darwin_path(pid: int) -> str | None:
 
 _WIN_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _WIN_STILL_ACTIVE = 259
+_WIN_SYNCHRONIZE = 0x00100000
+_WIN_WAIT_TIMEOUT = 0x102
 _WIN_ERROR_ACCESS_DENIED = 5
 _WIN_ERROR_INVALID_PARAMETER = 87
 _WIN_PROCESS_COMMAND_LINE_INFO = 60  # ProcessCommandLineInformation (Win 8.1+)
@@ -352,6 +354,8 @@ def _win32_libs() -> tuple[Any, Any, Any]:
     kernel32.GetProcessTimes.restype = wintypes.BOOL
     kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.QueryFullProcessImageNameW.argtypes = [
         wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
     ]
@@ -385,11 +389,18 @@ def _win32_alive(pid: int) -> bool:
     from ctypes import wintypes
 
     kernel32, _, _ = _win32_libs()
-    handle = _win32_open(pid)
+    # The exit code is set when TerminateProcess is called, while the process still holds its handles (and so its
+    # file locks) until its last thread is gone; the process object is signalled only then. So wait on the object.
+    handle = kernel32.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION | _WIN_SYNCHRONIZE, False, pid)
+    synchronize = bool(handle)
+    if not handle:
+        handle = _win32_open(pid)  # no right to wait on it (another user's process): the exit code is all there is
     if not handle:
         err = ctypes.get_last_error()
         return err == _WIN_ERROR_ACCESS_DENIED
     try:
+        if synchronize:
+            return kernel32.WaitForSingleObject(handle, 0) == _WIN_WAIT_TIMEOUT
         code = wintypes.DWORD(0)
         if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
             return False

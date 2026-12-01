@@ -90,14 +90,20 @@ function End-Upgrade {
     if (Test-Path -LiteralPath $tmp) {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path -LiteralPath $mark) {
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        if (-not (Test-Path -LiteralPath $mark)) {
+            break
+        }
         try {
             $owner = ([System.IO.File]::ReadAllText($mark)).Trim()
-            if ($owner -eq "$PID") {
-                Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+            if ($owner -ne "$PID") {
+                break
             }
+            Remove-Item -LiteralPath $mark -Force -ErrorAction Stop
+            break
         } catch {
-            # Leave unreadable or foreign mark untouched.
+            # Transient Windows sharing violation from a concurrent reader or scanner: retry briefly.
+            Start-Sleep -Milliseconds 25
         }
     }
 }

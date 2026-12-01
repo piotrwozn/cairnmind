@@ -146,3 +146,51 @@ def test_fsync_directory_flushes_a_directory_and_the_fallback_replace_asks_for_w
     private_files.atomic_replace(tmp_path / "a", tmp_path / "b")
     assert (tmp_path / "b").read_text(encoding="utf-8") == "1"
     assert seen and all(flags & private_files._MOVEFILE_WRITE_THROUGH for flags in seen)
+
+
+@windows_only
+def test_own_mark_waits_out_a_plain_reader_and_shared_reads_never_stall_unlink(tmp_path):
+    from cairnmind.cli_cmds import upgrade_mark
+
+    mark = tmp_path / "index-build-in-progress"
+    code = ("import sys, time\n"
+            "with open(sys.argv[1], 'rb'):\n"
+            "    print('OPENED', flush=True)\n"
+            "    time.sleep(0.3)\n")
+    reader = None
+    try:
+        with upgrade_mark.own_mark(mark):
+            reader = subprocess.Popen(
+                [sys.executable, "-c", code, str(mark)], stdout=subprocess.PIPE, text=True,
+            )
+            assert reader.stdout is not None and reader.stdout.readline().strip() == "OPENED"
+        assert not mark.exists()
+    finally:
+        if reader is not None:
+            if reader.stdout is not None:
+                reader.stdout.close()
+            reader.wait(timeout=15)
+
+    failures, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                private_files.read_bytes_shared(mark, 64)
+            except FileNotFoundError:
+                pass
+            except Exception as error:  # noqa: BLE001
+                failures.append(error)
+                return
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        for _ in range(60):
+            with upgrade_mark.own_mark(mark):
+                assert mark.exists()
+            assert not mark.exists()
+    finally:
+        stop.set()
+        reader.join(timeout=10)
+    assert failures == []

@@ -12,6 +12,7 @@ from uuid import uuid4
 from cairnmind.storage.domain_types import MemoryRecord, SourceRecord
 from cairnmind.storage.sql import clean_row, evidence_time, json_text, parse_utc, utc_now
 from cairnmind.storage.storage_query import (
+    SQLITE_TEMP_TABLE_THRESHOLD,
     asc,
     db_delete_where,
     db_find,
@@ -289,6 +290,14 @@ class _StoreRecordsMixin:
         if row is None:
             raise ValueError(f"Unknown source: {source_id}")
         return row
+
+    def get_sources(self, source_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The sources with these ids as `get_source` returns them, id -> row, in one read for up to
+        SQLITE_TEMP_TABLE_THRESHOLD ids (one statement on either backend); an id that does not exist is not in the
+        result (`get_source` raises for it)."""
+        ids = list(dict.fromkeys(source_ids))
+        return {row["id"]: row for start in range(0, len(ids), SQLITE_TEMP_TABLE_THRESHOLD) for row in db_find(
+            self, "sources", is_in("id", ids[start:start + SQLITE_TEMP_TABLE_THRESHOLD]))}
 
     @staticmethod
     def _validate_sources(tx: Any, project_id: str, sources: Any) -> None:

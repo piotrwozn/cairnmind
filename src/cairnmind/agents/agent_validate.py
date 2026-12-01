@@ -65,13 +65,13 @@ class _KnowledgeValidationMixin:
         @staticmethod
         def _monotonic() -> float: ...
         def _source(self, source_id: str, project_id: str, evidence: dict, current: bool = True,
-                    worktree: Any = None) -> dict: ...
+                    worktree: Any = None, scope: Any = None, row: dict | None = None) -> dict: ...
         def _result(self, status: str, answer: str, evidence: dict, unknowns: list[str], started: float,
                     sources: list[dict] | None = None, *, code: str | None = None) -> dict: ...
 
     def _citation_catalog(self, project_id: str, evidence: dict, candidate: str = "", *,
                           worktree=None, budget: int = REPAIR_CATALOG_CHARS,
-                          excerpt_chars: int | None = None) -> list[dict]:
+                          excerpt_chars: int | None = None, scope=None) -> list[dict]:
         """Use model-visible excerpts, never expand hydrated source pointers into content.
 
         One entry per passage registered with ``_show``, whole by default, so a repair works from
@@ -89,7 +89,7 @@ class _KnowledgeValidationMixin:
                    if source.get("project_id") == project_id
                    and isinstance(source.get("_catalog_excerpt"), str) and source["_catalog_excerpt"].strip()
                    and (source.get("_historical_requested")
-                        or self.retriever.source_in_scope(source, project_id, worktree))}
+                        or self.retriever.source_in_scope(source, project_id, worktree, scope))}
         preferred = []
         try:
             output = parse_object(candidate)

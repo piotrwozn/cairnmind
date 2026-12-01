@@ -273,9 +273,12 @@ class StorageBackend(Protocol):
         self,
         project_id: str,
         words: list[str],
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         limit: int,
-    ) -> list[ChunkRecord]: ...
+    ) -> list[ChunkRecord]:
+        """The best ``limit`` current chunks of the project, equal scores in the engine's record order (stable for a store; the order of storing until ArcadeDB reuses a deleted slot), of ``eligible_sources``; ``None``
+        is no filter on the source (the caller keeps the chunks whose source it accepts, in one read of the sources)."""
+        ...
 
     def search_records_fts(
         self,
@@ -320,11 +323,12 @@ class StorageBackend(Protocol):
         project_id: str,
         namespace: str,
         query_vector: list[float],
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         limit: int,
     ) -> tuple[bool, list[VectorNeighbor], str | None]:
         """Search vector embeddings for ``(project_id, namespace, len(query_vector))``.
 
+        ``eligible_sources=None`` is no filter on the source, as for ``search_chunks_fts``.
         Returns ``(index_present, neighbors, warning_or_none)`` where each neighbor
         has ``chunk_id`` and ``distance`` (cosine distance, smaller is closer).
         """
@@ -401,7 +405,7 @@ class StorageBackend(Protocol):
     def search_definition_nodes(
         self,
         project_id: str,
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         *,
         mode: str,
         pattern: str | None = None,
@@ -409,7 +413,10 @@ class StorageBackend(Protocol):
         owner: str | None = None,
         file_pattern: str | None = None,
         limit: int = 80,
-    ) -> list[GraphNodeRecord]: ...
+    ) -> list[GraphNodeRecord]:
+        """The first ``limit`` symbol nodes of a kind of match by label, path, line and id, of ``eligible_sources``;
+        ``None`` is no filter on the source."""
+        ...
 
     def search_sources_by_uri_substring(
         self,

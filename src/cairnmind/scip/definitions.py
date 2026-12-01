@@ -50,12 +50,15 @@ import re
 from pathlib import Path, PurePosixPath
 
 from cairnmind.agents.retrieval import json_value, secondary_source, terms
+from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.storage.arcade_backend import ArcadeBackend
 
 MAX_DEFINITIONS = 4
 # Definitions whose file is checked for freshness, shown or not: each check costs about twelve queries.
 MAX_DEFINITION_ATTEMPTS = 8
 MAX_NAMES = 64
 MAX_ROWS = 200  # candidate definitions read per question, after the worktree filter
+SCAN_ROWS = 1000  # rows of the read of one kind of match before the worktree filter; a wider read is made in the sources
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _KIND_ORDER = {"constant": 0, "field": 0, "parameter": 1, "function": 2, "method": 2, "class": 3}
 # Words a setting's name carries without naming what it is about (MAX_REPORTED, num_ctx).
@@ -189,7 +192,7 @@ def rank_definitions(question: str, rows: list[dict]) -> list[dict]:
                                          _KIND_ORDER.get(row["symbol"].get("kind"), 3) >= 2,
                                          -row["file_relevance"], row["shared_by"],
                                          _KIND_ORDER.get(row["symbol"].get("kind"), 3),
-                                         row["path"], int(row["symbol"].get("line_start") or 0)))
+                                         row["path"], int(row["symbol"].get("line_start") or 0), str(row.get("node_id", ""))))
 
 
 def pattern_words(question: str) -> list[str]:
@@ -241,16 +244,41 @@ def context_patterns(question: str) -> tuple[str, str, str] | None:
             f".*{real}.*")
 
 
+def _symbol_rows(store, retriever, project_id: str, root, roots, kinds: list[dict]) -> list[list[dict]]:
+    """For each kind of match (the arguments of ``search_definition_nodes``), its first MAX_ROWS symbol rows of the
+    worktree, ordered by label, path, line and id.
+
+    A kind is read without the list of the worktree's sources, in at most SCAN_ROWS rows; their sources are read
+    together and the worktree filter is applied here, before the bound, which gives the rows the list gave. A kind
+    with more rows than that is read again in the worktree's sources, as the list is then the cheaper way.
+    The bound holds on ArcadeDB (a LIMIT); SQLite reads and parses every symbol node of the project either way.
+    """
+    backend = getattr(store, "backend", None) or ArcadeBackend(store)
+    out, sources, bindings, eligible = [], {}, None, None
+    for kind in kinds:
+        rows = backend.search_definition_nodes(project_id, None, limit=SCAN_ROWS, **kind)
+        if len(rows) >= SCAN_ROWS:
+            eligible = sorted(retriever._source_ids(project_id, root, roots)) if eligible is None else eligible
+            out.append(backend.search_definition_nodes(project_id, eligible, limit=MAX_ROWS, **kind))
+            continue
+        sources.update(store.get_sources({row["source_id"] for row in rows if isinstance(row.get("source_id"), str)}
+                                         - sources.keys()))
+        bindings = memory_bindings(store, project_id) if bindings is None else bindings
+        out.append([row for row in rows if row.get("source_id") in sources and retriever._in_scope(
+            sources[row["source_id"]], project_id, root, roots, bindings)][:MAX_ROWS])
+    return out
+
+
 def find_definitions(store, retriever, project_id: str, question: str, texts: list[str], worktree=None) -> list[dict]:
     """Ranked definition rows of this worktree for the names in ``question`` and ``texts``.
 
-    The worktree's current sources are read first (as search reads them), and the node queries
-    keep only symbols of those sources, ordered by label, path and line, each at most MAX_ROWS:
+    The node reads keep only symbols of the worktree's current sources (as search reads them), ordered by label, path
+    and line, each kind of match at most MAX_ROWS rows:
     the matches of code names (any kind), of word names (constants and fields), of names made
     of question words (``name_word_pattern``), and of names with one question word in a file or
     class with one (``context_patterns``). Every bound applies after the worktree filter and
     to one kind of match, so one kind cannot crowd out another, and the same index gives the same
-    rows; four queries at most. A row is
+    rows; one read for each kind (see ``_symbol_rows``). A row is
     ``{"node_id", "source_id", "symbol", "path", "named", "relevance", ...}`` with ``path``
     relative to the worktree root.
     """
@@ -258,34 +286,21 @@ def find_definitions(store, retriever, project_id: str, question: str, texts: li
     if not code and not plain:
         return []
     project_id, root, roots = retriever._scope(project_id, worktree)
-    eligible = sorted(retriever._source_ids(project_id, root, roots))
-    if not eligible:
-        return []
-    from cairnmind.storage.arcade_backend import ArcadeBackend
-    backend = getattr(store, "backend", None) or ArcadeBackend(store)
-    rows = backend.search_definition_nodes(
-        project_id, eligible, mode="code", names=code, limit=MAX_ROWS
-    ) if code else []
-    known = {row["id"] for row in rows}
+    # The kinds of match, in the order their rows are kept. Word names have their own bounded read, so that names
+    # made of question words cannot crowd them out, nor they those.
+    kinds = []
+    if code:
+        kinds.append({"mode": "code", "names": code})
     if plain:
-        # Word names in their own bounded read, so that names made of question words below
-        # cannot be crowded out by them, nor they by those.
-        rows += [row for row in backend.search_definition_nodes(
-            project_id, eligible, mode="plain", names=plain, limit=MAX_ROWS
-        ) if row["id"] not in known]
+        kinds.append({"mode": "plain", "names": plain})
+    if pattern := name_word_pattern(question):
+        kinds.append({"mode": "pattern", "pattern": pattern})
+    if context := context_patterns(question):
+        kinds.append({"mode": "context", "pattern": context[0], "file_pattern": context[1], "owner": context[2]})
+    rows, known = [], set()
+    for matched in _symbol_rows(store, retriever, project_id, root, roots, kinds):
+        rows += [row for row in matched if row["id"] not in known]
         known = {row["id"] for row in rows}
-    pattern = name_word_pattern(question)
-    if pattern:
-        rows += [row for row in backend.search_definition_nodes(
-            project_id, eligible, mode="pattern", pattern=pattern, limit=MAX_ROWS
-        ) if row["id"] not in known]
-        known = {row["id"] for row in rows}
-    context = context_patterns(question)
-    if context:
-        rows += [row for row in backend.search_definition_nodes(
-            project_id, eligible, mode="context", pattern=context[0], file_pattern=context[1],
-            owner=context[2], limit=MAX_ROWS
-        ) if row["id"] not in known]
     found = []
     for row in rows:
         symbol = json_value(row.get("metadata"), {})

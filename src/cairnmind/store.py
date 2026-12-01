@@ -93,8 +93,16 @@ LOOKUP_INDEXES = (
     ("edges", "to_id"), ("embeddings", "source_id"), ("embeddings", "chunk_id"), ("sources", "uri"),
     ("record_revisions", "record_id"), ("check_runs", "task_id"), ("session_events", "session_id"),
     ("resume_packets", "session_id"),
+    ("nodes", "kind"),  # the definitions of an answer read 17 % of the nodes (#408)
 )
-LOOKUP_INDEX_SET = 1
+LOOKUP_INDEX_SET = 2
+# Seconds a statement that builds a lookup index waits: the engine drops the build when the client gives up at the
+# 30 s of an ordinary request, so a store that takes longer would never get its index. 88,000 nodes take about 1 s.
+LOOKUP_INDEX_WAIT = 600
+LOOKUP_INDEX_GAVE_UP = ("A lookup index of the store could not be built ({error}). The store opens without it, some reads "
+                        "are slower, and the next start tries again.")
+MESSAGES = {LOOKUP_INDEX_GAVE_UP: ("Nie udało się zbudować indeksu wyszukiwania w bazie ({error}). Baza otwiera się bez "
+                                   "niego, część odczytów jest wolniejsza, a następny start spróbuje ponownie.")}
 # Graph rows written by one request of Store.write_graph (issue #167).
 GRAPH_ROWS_PER_REQUEST = 250
 _T = TypeVar("_T")

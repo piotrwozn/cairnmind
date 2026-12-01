@@ -13,7 +13,10 @@ from cairnmind.storage.said import Said
 from cairnmind.storage.sql import json_text
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
 
-SQLITE_SCHEMA_VERSION = 5  # 5: the full-text tables hold words cut like ArcadeDB's (fts_text), rebuilt on upgrade (#581)
+# 5: the full-text tables hold words cut like ArcadeDB's (fts_text), rebuilt on upgrade (#581)
+# 6: an index on the kind of a node (#408, #428); an upgrade from 5 builds only that index
+SQLITE_SCHEMA_VERSION = 6
+FTS_SCHEMA_VERSION = 5
 BUSY_TIMEOUT_MS = 5000
 MAX_BUSY_RETRIES = 6
 
@@ -155,6 +158,7 @@ _LOOKUP_INDEXES: tuple[tuple[str, str], ...] = (
     ("check_runs", "task_id"),
     ("session_events", "session_id"),
     ("resume_packets", "session_id"),
+    ("nodes", "kind"),  # the definitions of an answer read 17 % of the nodes (#408)
 )
 
 _RAW_SQL_DISABLED = (
@@ -274,7 +278,7 @@ def init_sqlite_schema(backend: Any, conn: sqlite3.Connection) -> None:
         # FTS5 tables over fts_text(): `_`, and `.` or `:` inside a word, stay in a token; the rest was cut by fts_text.
         # An older store is rebuilt here, in the transaction that stamps the new version: a rebuild that stops
         # leaves the old tables and the old version, and the next opening starts it again.
-        upgrading = 0 < current_version < SQLITE_SCHEMA_VERSION
+        upgrading = 0 < current_version < FTS_SCHEMA_VERSION  # a version-5 store already holds the new tables
         if upgrading:
             conn.execute("DROP TABLE IF EXISTS chunks_fts")
             conn.execute("DROP TABLE IF EXISTS records_fts")

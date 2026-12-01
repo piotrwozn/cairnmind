@@ -16,9 +16,10 @@ from conftest import own_module
 from typer.testing import CliRunner
 
 from cairnmind import cli
+from cairnmind.cli_cmds import index_mark, service_version, upgrade_mark
 from cairnmind.cli_cmds import io as cio
-from cairnmind.cli_cmds import service_version, upgrade_mark
 from cairnmind.config import Settings
+from cairnmind.terminal.terminal_i18n import tr
 
 STANDIN = str(Path(__file__).with_name("service_standin.py"))
 
@@ -130,6 +131,62 @@ def test_a_live_process_that_never_answers_is_waited_for_then_named_and_no_secon
     captured = capsys.readouterr()
     assert captured.out == "" and "no second service was started" in captured.err
 
+
+@pytest.fixture
+def builder(processes, settings):
+    """A living process that is cairnmind by its command line, with the mark of an index build written for it."""
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "cairnmind"])
+    processes.append(process)
+    index_mark.mark_path(settings.data_dir).write_text(f"{process.pid}\n")
+    return process
+
+
+def test_a_service_building_a_lookup_index_is_named_so_not_called_silent_and_no_second_is_started(
+        settings, processes, builder, monkeypatch):
+    standin(processes, settings, "mute")  # holds service.lock and does not listen yet, as a service that builds an index
+    commands = spawns(monkeypatch, processes)
+    monkeypatch.setattr(cio, "_START_WAIT", 1)
+    with pytest.raises(cio.ServiceSilent) as refused:
+        cio.ensure_service(settings)
+    sentence = refused.value.args[0]
+    assert sentence.template == index_mark.REFUSED and sentence.values == {"pid": builder.pid}  # the workspace translates it
+    assert "did not answer" not in sentence and "was not run" in sentence and "Run it again" in sentence
+    assert "indeksu" in tr(sentence.template, "pl", **sentence.values)
+    assert commands == []
+
+
+def test_a_stale_mark_of_a_build_that_is_gone_leaves_the_silent_sentence(settings, processes, builder, monkeypatch):
+    builder.kill()
+    builder.wait(10)
+    standin(processes, settings, "mute")
+    monkeypatch.setattr(cio, "_START_WAIT", 1)
+    with pytest.raises(cio.ServiceSilent) as refused:
+        cio.ensure_service(settings)
+    assert refused.value.args[0].template == service_version.SERVICE_SILENT
+
+
+def test_stop_during_a_lookup_index_build_does_not_say_not_running(settings, processes, builder, monkeypatch):
+    standin(processes, settings, "mute")
+    monkeypatch.setattr(cio, "_START_WAIT", 1)
+    result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "stop"])
+    assert result.exit_code == 2 and "was not running" not in result.output
+    assert f"process {builder.pid}" in result.stderr and "Run it again" in result.stderr
+
+
+def test_the_mcp_bridge_adds_the_retry_advice_to_a_build_that_began_during_the_wait(settings, builder, monkeypatch):
+    from cairnmind.mcp import mcp_server
+
+    mark = index_mark.mark_path(settings.data_dir)
+    mark.unlink()  # the check before the start finds no build; one begins while the start waits
+
+    def silent(_):
+        mark.write_text(f"{builder.pid}\n")
+        raise cio.ServiceSilent(index_mark.note(settings.data_dir, index_mark.REFUSED))
+
+    monkeypatch.setattr(cli, "ensure_service", silent)
+    with pytest.raises(RuntimeError) as refused:
+        mcp_server.start_service(settings)
+    assert str(refused.value) == index_mark.BRIDGE_INDEX.format(reason=index_mark.note(settings.data_dir))
 
 def test_stop_does_not_call_a_running_but_silent_service_not_running(settings, processes, monkeypatch):
     standin(processes, settings, "mute")

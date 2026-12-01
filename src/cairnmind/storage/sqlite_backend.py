@@ -426,9 +426,10 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         project_id: str,
         namespace: str,
         query_vector: list[float],
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         limit: int,
     ) -> tuple[bool, list[VectorNeighbor], str | None]:
+        """As ``search_chunks_fts``: ``None`` for ``eligible_sources`` is the whole project."""
         conn = self._conn()
         present, neighbors, warning, used_vec0 = _vec.search_vectors(
             conn,
@@ -442,7 +443,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             synced_tables=self._vec0_synced,
             raw_tx_factory=self.raw_transaction,
         )
-        if present and eligible_sources and int(limit) > 0:
+        if present and (eligible_sources is None or eligible_sources) and int(limit) > 0:
             if used_vec0:
                 self._vec_ann_queries += 1
             else:

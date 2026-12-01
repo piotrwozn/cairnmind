@@ -88,6 +88,8 @@ if sys.platform == "win32":
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _kernel32.TerminateProcess.restype = wintypes.BOOL
+    _kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _kernel32.CloseHandle.restype = wintypes.BOOL
     _ntdll = ctypes.WinDLL("ntdll")
@@ -160,9 +162,10 @@ def terminate_pid(pid: int, *, force: bool = False, verify: Callable[[], bool] |
         kill_log.record(pid)
         if not _kernel32.TerminateProcess(handle, 1):
             err = ctypes.get_last_error()
-            if err == 5:  # ERROR_ACCESS_DENIED can happen when process already exited
-                from cairnmind.pal import process_identity
-                if not process_identity.alive(pid):
+            if err == 5:  # ERROR_ACCESS_DENIED: also the answer for a process that is already ending
+                code = wintypes.DWORD(0)
+                # The exit code is set as soon as the process is told to end (alive() waits for the end itself).
+                if _kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
                     raise ProcessLookupError(pid)
             raise ctypes.WinError(err)
     finally:

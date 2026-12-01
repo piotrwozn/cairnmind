@@ -293,22 +293,25 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         if not isinstance(question, str) or not question.strip() or len(question) > 16000:
             raise ValueError("Question must contain 1–16000 characters")
         evidence: dict = {}
+        checked: dict = {}  # the sources of the first passes, checked on disk once (see _hits)
         repair_fallback = None
         judged = None  # a validated complete answer whose support check is running
         started = time.monotonic()
         self.retriever.warnings.clear()
         try:
             async with asyncio.timeout(self.settings.ask_timeout if timeout is None else timeout):
+                # What the checks of this question's files share, read once: not kept for another question.
+                scope = await asyncio.to_thread(self._check_scope, project_id, worktree)
                 # Preserve lexical evidence even when a cold/missing embedding model times out.
                 chosen = await asyncio.to_thread(self.retriever.search, project_id, question, INITIAL_HITS,
                                                  worktree=worktree)
                 initial = await asyncio.to_thread(self._hits, chosen, project_id, evidence, worktree, question,
-                                                  False)
+                                                  False, checked=checked, scope=scope)
                 hybrid = await self.retriever.asearch(project_id, question, INITIAL_HITS, worktree=worktree)
                 if hybrid:
                     chosen = hybrid
                     initial = await asyncio.to_thread(self._hits, chosen, project_id, evidence, worktree, question,
-                                                      False)
+                                                      False, checked=checked, scope=scope)
                 # Chunks longer than their excerpt, each stretch of a file once (chunks overlap):
                 # what a second look can still show.
                 in_part, taken = [], []
@@ -332,7 +335,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             - len(json.dumps(context, ensure_ascii=False)) - WHOLE_RESERVE_CHARS)
                     initial = []
                     for item in await asyncio.to_thread(self._hits, in_part, project_id, evidence, worktree,
-                                                        question, False, WHOLE_PASSAGE_CHARS):
+                                                        question, False, WHOLE_PASSAGE_CHARS, scope=scope):
                         room -= len(json.dumps(json.dumps(item, ensure_ascii=False), ensure_ascii=False))
                         if room < 0:
                             break  # in the order of the hits: the best chunks that fit
@@ -346,7 +349,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                     # They are shown first: the line that states a value, before the passages that
                     # use or mention it, and so also first in the short catalog of this call.
                     definitions = await asyncio.to_thread(self._definitions, project_id, question, initial,
-                                                          evidence, worktree)
+                                                          evidence, worktree, checked=checked, scope=scope)
                     if definitions:
                         initial = [*definitions, *initial[:INITIAL_HITS - len(definitions)]]
                 # Only now is it known which hits the model gets: register those, in their order.
@@ -358,10 +361,11 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                           "project_state": context, "initial_evidence": initial,
                           "citation_catalog": self._citation_catalog(
                               project_id, evidence, worktree=worktree,
-                              budget=WHOLE_CATALOG_CHARS if whole else 4000, excerpt_chars=600)}
+                              budget=WHOLE_CATALOG_CHARS if whole else 4000, excerpt_chars=600, scope=scope)}
                 if answer_schema is not None:
                     prompt["answer_schema"] = answer_schema
                 messages: list[dict[str, Any]] = [system, {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}]
+                gone = None  # set when the last refresh of the scope failed: the repair then has no catalog
                 # The only failed ask of the guard (#604): even the first prompt, with no tool result, does not
                 # fit. A later result that does not fit is left out below and the model answers from what it has.
                 if sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) > context_chars:
@@ -397,7 +401,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             diagnostics["repair_outcome"] = "budget_exhausted"
                             return self._repair_fallback(validated, started,
                                 "No steps were left to correct the answer's format or citations.")
-                        catalog = self._citation_catalog(project_id, evidence, candidate, worktree=worktree)
+                        catalog = [] if gone is not None else self._citation_catalog(
+                            project_id, evidence, candidate, worktree=worktree, scope=scope)
                         if not catalog:
                             diagnostics["repair_outcome"] = "missing_evidence"
                             return validated
@@ -447,6 +452,13 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                                             code="insufficient_evidence")
                     assistant = {"role": "assistant", "content": message.get("content", ""), "tool_calls": calls}
                     messages.append(assistant)
+                    # One value for the calls of this step, a new one for each step (about 5 requests): a folder
+                    # removed since the last step is not read from. A root that is gone refuses the step's calls.
+                    gone = None
+                    try:
+                        scope = await asyncio.to_thread(self._check_scope, project_id, worktree)
+                    except ValueError as exc:
+                        gone = exc
                     for call in calls:
                         if answer_now:  # the rest of the round is not run and gets no row: one note is enough
                             break
@@ -460,7 +472,9 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                                 arguments = json.loads(arguments)
                             if not isinstance(arguments, dict):
                                 raise ValueError("Tool arguments must be an object")
-                            result = await self._tool(name, arguments, project_id, evidence, worktree)
+                            if gone is not None:
+                                raise gone
+                            result = await self._tool(name, arguments, project_id, evidence, worktree, scope)
                         except (ValueError, KeyError, TypeError, OSError) as exc:
                             result = {"error": str(exc)[:250]}
                         row = {"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False)}

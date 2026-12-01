@@ -186,6 +186,11 @@ def test_sqlite_vec_ann_execution_parity_and_lifecycle(tmp_path: Path):
         assert [n["chunk_id"] for n in big_neighbors] == ["chk-c"]
         assert backend.metrics_snapshot()["vec_ann_queries"] == 2
 
+        # 3b. No source filter (None, #428): the same neighbours as with the list of every source, and nothing for []
+        _, unfiltered, _ = backend.search_vectors(proj["id"], "test-embed@v1", query, None, limit=5)
+        assert [n["chunk_id"] for n in unfiltered] == [n["chunk_id"] for n in ann_neighbors]
+        assert backend.search_vectors(proj["id"], "test-embed@v1", query, [], limit=5)[1] == []
+
         # 4. Zero-norm query vector falls back safely without NaN
         present_z, z_neighbors, _ = backend.search_vectors(
             proj["id"], "test-embed@v1", [0.0, 0.0, 0.0, 0.0], all_sources, limit=3

@@ -78,7 +78,12 @@ if sys.platform == "win32":
     _RETRYABLE_WINERRORS = frozenset({5, 32, 33})
     _REPLACE_ATTEMPTS = 30
     _ERROR_FILE_NOT_FOUND = 2
+    _ERROR_PATH_NOT_FOUND = 3
     _MISSING_ATTEMPTS = 5  # waits 1+2+4+8 ms: a name in the middle of a replace, not a file that is really missing
+    _FileDispositionInfo = 4
+    _FileDispositionInfoEx = 21
+    _FILE_DISPOSITION_DELETE = 0x00000001
+    _FILE_DISPOSITION_POSIX_SEMANTICS = 0x00000002
 
     class _SECURITY_ATTRIBUTES(ctypes.Structure):
         _fields_ = [
@@ -161,6 +166,10 @@ if sys.platform == "win32":
         wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
     ]
     _kernel32.GetFileInformationByHandleEx.restype = wintypes.BOOL
+    _kernel32.ReadFile.argtypes = [
+        wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+    ]
+    _kernel32.ReadFile.restype = wintypes.BOOL
 
     class _FILE_BASIC_INFO(ctypes.Structure):
         _fields_ = [
@@ -618,22 +627,105 @@ if sys.platform == "win32":
             raise
         return fd
 
-    def read_text_shared(path: Path | str) -> str:
-        """Read a whole UTF-8 file through a handle that shares delete, so that another process can replace the
-        file while it is read (Python's open() does not share delete, and an atomic replace waits for it, #518)."""
-        handle = _kernel32.CreateFileW(
-            str(path), _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE, None,
-            _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
-        )
-        if handle == _INVALID_HANDLE_VALUE:
-            raise ctypes.WinError(ctypes.get_last_error())
+    def read_bytes_shared(path: Path | str, limit: int | None = None) -> bytes:
+        """Read bytes through a handle that shares delete so another process can replace or unlink it (#518, #623)."""
+        target = Path(path)
+        delay, attempts = 0.001, 0
+        while True:
+            handle = _kernel32.CreateFileW(
+                str(target), _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE,
+                None, _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
+            )
+            if handle != _INVALID_HANDLE_VALUE:
+                break
+            err = ctypes.get_last_error()
+            if err == _ERROR_ACCESS_DENIED and target.is_dir():
+                raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
+            attempts += 1
+            if err not in _RETRYABLE_WINERRORS or attempts >= _MISSING_ATTEMPTS:
+                raise ctypes.WinError(err)
+            time.sleep(delay)
+            delay *= 2
         try:
             fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
         except BaseException:
             _kernel32.CloseHandle(handle)
             raise
         with os.fdopen(fd, "rb") as stream:
-            return stream.read().decode("utf-8")
+            return stream.read() if limit is None else stream.read(limit)
+
+    def read_text_shared(path: Path | str) -> str:
+        """Read a whole UTF-8 file through a handle that shares delete, so that another process can replace the
+        file while it is read (Python's open() does not share delete, and an atomic replace waits for it, #518)."""
+        return read_bytes_shared(path).decode("utf-8")
+
+    def _read_prefix_handle(handle: int, limit: int) -> bytes:
+        out = bytearray()
+        while len(out) < limit:
+            chunk = ctypes.create_string_buffer(limit - len(out))
+            got = wintypes.DWORD(0)
+            if not _kernel32.ReadFile(handle, chunk, len(chunk), ctypes.byref(got), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if got.value == 0:
+                break
+            out.extend(chunk.raw[:got.value])
+        return bytes(out)
+
+    def _delete_open_handle(handle: int) -> bool:
+        info_ex = wintypes.DWORD(_FILE_DISPOSITION_DELETE | _FILE_DISPOSITION_POSIX_SEMANTICS)
+        if _kernel32.SetFileInformationByHandle(
+            handle, _FileDispositionInfoEx, ctypes.byref(info_ex), ctypes.sizeof(info_ex)
+        ):
+            return True
+        info = ctypes.c_byte(1)
+        return bool(
+            _kernel32.SetFileInformationByHandle(
+                handle, _FileDispositionInfo, ctypes.byref(info), ctypes.sizeof(info)
+            )
+        )
+
+    def unlink_if_bytes(path: Path | str, expected: bytes) -> bool:
+        """Delete path only when the regular non-link file currently named matches expected bytes (#623)."""
+        target = Path(path)
+        if is_reparse_point(target):
+            raise OSError(errno.ELOOP, "Symbolic link not followed", str(target))
+        delay, attempts = 0.01, 0
+        while True:
+            handle = _kernel32.CreateFileW(
+                str(target), _GENERIC_READ | _DELETE,
+                _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE,
+                None, _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL | _FILE_FLAG_OPEN_REPARSE_POINT, None,
+            )
+            attempts += 1
+            if handle == _INVALID_HANDLE_VALUE:
+                err = ctypes.get_last_error()
+                if err in (_ERROR_FILE_NOT_FOUND, _ERROR_PATH_NOT_FOUND):
+                    return False
+                if err == _ERROR_ACCESS_DENIED and target.is_dir():
+                    raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
+                if attempts >= _REPLACE_ATTEMPTS or err not in _RETRYABLE_WINERRORS:
+                    raise ctypes.WinError(err)
+            else:
+                retry_err = 0
+                try:
+                    info = _BY_HANDLE_FILE_INFORMATION()
+                    if not _kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    if info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+                        raise OSError(errno.ELOOP, "Symbolic link not followed", str(target))
+                    if info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
+                        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
+                    if _read_prefix_handle(handle, len(expected) + 1) != expected:
+                        return False
+                    if _delete_open_handle(handle):
+                        return True
+                    retry_err = ctypes.get_last_error()
+                finally:
+                    _kernel32.CloseHandle(handle)
+                if attempts >= _REPLACE_ATTEMPTS or retry_err not in _RETRYABLE_WINERRORS:
+                    raise ctypes.WinError(retry_err)
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
 
     def _fchmod_if_posix(fd: int, mode: int) -> None:
         return None
@@ -814,9 +906,46 @@ else:
         """Open path without following a symlink/reparse point."""
         return os.open(Path(path), flags | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), mode)
 
+    def read_bytes_shared(path: Path | str, limit: int | None = None) -> bytes:
+        """Read bytes from a file; on POSIX a replace or unlink never waits for a reader."""
+        if limit is None:
+            return Path(path).read_bytes()
+        with open(path, "rb") as stream:
+            return stream.read(limit)
+
     def read_text_shared(path: Path | str) -> str:
         """Read a whole UTF-8 file; on POSIX a replace never waits for a reader."""
         return Path(path).read_text(encoding="utf-8")
+
+    def unlink_if_bytes(path: Path | str, expected: bytes) -> bool:
+        """Delete path only when the regular non-link file currently named matches expected bytes (#623)."""
+        target = Path(path)
+        try:
+            fd = open_no_follow(target, os.O_RDONLY)
+        except FileNotFoundError:
+            return False
+        try:
+            held = os.fstat(fd)
+            if stat.S_ISDIR(held.st_mode):
+                raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(target))
+            limit = len(expected) + 1
+            out = bytearray()
+            while len(out) < limit:
+                chunk = os.read(fd, limit - len(out))
+                if not chunk:
+                    break
+                out.extend(chunk)
+            if bytes(out) != expected:
+                return False
+            named = target.lstat()
+            if (named.st_dev, named.st_ino) != (held.st_dev, held.st_ino):
+                return False
+            os.unlink(target)
+            return True
+        except FileNotFoundError:
+            return False
+        finally:
+            os.close(fd)
 
     def _fchmod_if_posix(fd: int, mode: int) -> None:
         os.fchmod(fd, mode)
