@@ -194,8 +194,12 @@ class LiveUiAdapter(LiveCockpitMixin):
                 continue
             sid = s["id"]
             ack = latest_ack_by_session.get(sid)
-            active_pkt = s.get("active_packet_id")
-            acked_pkt = s.get("acknowledged_packet_id") or (ack.get("packet_id") if ack else None)
+            active_pkt = s.get("packet_id") or s.get("active_packet_id")
+            acked_pkt = (
+                (active_pkt if s.get("ack_id") else None)
+                or s.get("acknowledged_packet_id")
+                or (ack.get("packet_id") if ack else None)
+            )
             synced = bool(active_pkt and acked_pkt and active_pkt == acked_pkt)
             ack_rev = state_rev if synced else max(0, state_rev - 1)
             sessions_out.append({
@@ -472,6 +476,8 @@ class LiveUiAdapter(LiveCockpitMixin):
             for t in task_records
             if kept_verdict(t) and ((t.get("metadata") or {}).get("confirmation") or {}).get("route") == "confirm_plan"
         }
+        for plan in plans_out:
+            plan["confirmed"] = plan["id"] in approved
         active_plan = next((p for p in plans_out if p["status"] == "active" and p["id"] in approved), None)
         drifted_files = {c["source_path"] for c in claims_out if c["provenance_status"] != "VERIFIED" and c["source_path"]}
         stale_tests = sum(1 for t in tasks_out if t["test_gate"]["status"] != "PASS")
@@ -587,7 +593,11 @@ class LiveUiAdapter(LiveCockpitMixin):
             updated = {
                 **{k: v for k, v in row.items() if not k.startswith("@")},
                 "status": "dropped",
+                "packet_id": None,
+                "ack_id": None,
                 "active_packet_id": None,
+                "acknowledged_packet_id": None,
+                "epoch": int(row.get("epoch") or 0) + 1,
                 "updated_at": now,
             }
             db_update_where(tx, "sessions", set_fields=updated, where={"id": session_id})

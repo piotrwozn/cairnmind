@@ -147,7 +147,23 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
 
     @property
     def read_only(self) -> bool:
-        return self._read_only
+        if self._read_only:
+            return True
+        if self._store is not None:
+            return bool(
+                getattr(self._store, "read_only", False)
+                or getattr(self._store, "_writer_lost", None) is not None
+            )
+        return False
+
+    def set_read_only(self) -> None:
+        """Switch this backend and all open connections to read-only mode."""
+        self._read_only = True
+        with self._all_conns_lock:
+            conns = list(self._all_conns)
+        for conn in conns:
+            with suppress(sqlite3.Error):
+                conn.execute("PRAGMA query_only=ON")
 
     @property
     def sqlite_vec_loaded(self) -> bool:
@@ -392,7 +408,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             if not self._find_one_row(conn, "projects", {"id": project_id}, columns=("id",)):
                 return None
             self.upsert_document(tx, "vector_indexes", cast(dict[str, Any], values), key_field="id")
-            if self._sqlite_vec_available and not self._read_only:
+            if self._sqlite_vec_available and not self.read_only:
                 vec_table, _ = _vec.backfill_vec0_table(conn, project_id, namespace, dimension, type_name)
                 self._vec0_synced.add(vec_table)
         return values
@@ -431,6 +447,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
     ) -> tuple[bool, list[VectorNeighbor], str | None]:
         """As ``search_chunks_fts``: ``None`` for ``eligible_sources`` is the whole project."""
         conn = self._conn()
+        tx_factory = self._store.transaction if self._store is not None else self.raw_transaction
         present, neighbors, warning, used_vec0 = _vec.search_vectors(
             conn,
             project_id,
@@ -439,9 +456,9 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             eligible_sources,
             limit,
             sqlite_vec_available=self._sqlite_vec_available,
-            read_only=self._read_only,
+            read_only=self.read_only,
             synced_tables=self._vec0_synced,
-            raw_tx_factory=self.raw_transaction,
+            raw_tx_factory=tx_factory,
         )
         if present and (eligible_sources is None or eligible_sources) and int(limit) > 0:
             if used_vec0:

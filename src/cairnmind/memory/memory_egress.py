@@ -112,6 +112,28 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
                 source.get("kind") == "agent_transcript" and metadata.get("session_id") == session_id):
             return result
         return refused(found if found in CLASSES else "conversation")
+    if name == "next_task":
+        out = dict(result)
+        count = 0
+        for field in ("plan", "task"):
+            item = out.get(field)
+            if item is None:
+                continue
+            item_dict = item if isinstance(item, dict) else {}
+            if item_dict.get("sensitivity") in CLASSES and item_dict["sensitivity"] not in held:
+                continue
+            count += 1
+            out[field] = {
+                key: item_dict[key]
+                for key in ("id", "version", "kind", "status", "sensitivity")
+                if key in item_dict
+            } | {"held_back": True}
+        if not count:
+            return result
+        return {
+            **out,
+            "held_back": {"classes": ordered(held), "records": count, "message": HOSTED_RECORDS_HELD},
+        }
     items = result.get("items")
     if not isinstance(items, list):
         return refused("conversation")
@@ -131,11 +153,22 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
 
 
 def coding_written(result) -> dict:
-    """What a hosted run is given back of a remember or checkpoint result: the record without its content,
-    metadata and key (a key is often text written from a conversation, and coding_read hides it for a held
-    record too). An update that sends no content keeps the old version's, which may be of a held class."""
-    return {key: value for key, value in result.items() if key not in ("content", "metadata", "key", "active_key")} \
-        if isinstance(result, dict) else {}
+    """What a hosted run is given back of a remember, checkpoint or save_plan result: the record without its
+    content, metadata and key (a key is often text written from a conversation, and coding_read hides it for
+    a held record too). An update that sends no content keeps the old version's, which may be of a held class."""
+    if not isinstance(result, dict):
+        return {}
+    out = {key: value for key, value in result.items() if key not in ("content", "metadata", "key", "active_key")}
+    if isinstance(out.get("plan"), dict):
+        plan = out["plan"]
+        out["plan"] = {key: plan[key] for key in ("id", "version", "status", "worktree", "context_hash") if key in plan}
+    if isinstance(out.get("tasks"), list):
+        out["tasks"] = [
+            {key: item[key] for key in ("id", "version", "kind", "status") if key in item}
+            for item in out["tasks"]
+            if isinstance(item, dict)
+        ]
+    return out
 
 
 def held_back_class(settings, role: str, source) -> str | None:

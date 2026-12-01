@@ -883,6 +883,33 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 warning = drift_warning(scope_drift(ctx.store, result["task"], scope))
                 if warning:
                     result["warnings"] = [warning]
+            if body.session_id:
+                session = ctx.sessions._session(body.session_id)
+                if session.get("held_classes"):
+                    from cairnmind.memory.sensitivity import (
+                        earlier_source_ids,
+                        record_sensitivity,
+                        source_rows,
+                    )
+
+                    items = [item for field in ("plan", "task") if isinstance(item := result.get(field), dict)]
+                    if items:
+                        earlier = earlier_source_ids(ctx.store, [item["id"] for item in items if "id" in item])
+                        all_sids = [
+                            sid
+                            for item in items
+                            for sid in [*(item.get("source_ids") or []), *earlier.get(item.get("id", ""), ())]
+                        ]
+                        sources = source_rows(ctx.store, all_sids)
+                        for field in ("plan", "task"):
+                            item = result.get(field)
+                            if isinstance(item, dict):
+                                result[field] = {
+                                    **item,
+                                    "sensitivity": record_sensitivity(
+                                        item, sources, earlier.get(item.get("id", ""), ())
+                                    ),
+                                }
             return result
 
         return await asyncio.to_thread(read)

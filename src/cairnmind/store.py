@@ -610,6 +610,8 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         self._writable = self.client
         self.client = ReadOnlyClient(self.client, self.not_writer)
         self.read_only = True
+        if hasattr(self.backend, "set_read_only"):
+            self.backend.set_read_only()
 
     def writer_state(self) -> dict[str, Any]:
         """Which installation writes this store, and whether this one is the writer, a reader or lost it (#70)."""

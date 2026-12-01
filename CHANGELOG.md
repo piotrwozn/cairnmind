@@ -4,6 +4,11 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 1)
+
+- Hardened Web UI session revocation, hosted built-in agent egress filtering for plans and tasks, Web UI snapshot export plan filtering and secret masking, SQLite read-only/writer isolation in vector search, and single-writer fencing for staged restore marks (#625, #626, #627, #628, #629).
+- Fixed `sqlite` to `server` migration collection ordering so `vector_indexes` are created before `embeddings` and verified in parity checks, skipped ArcadeDB `vector_*` rows when restoring legacy backups into SQLite, verified `vec0` content instead of row counts alone and cleared `vec0` tables cleanly on restore, and fixed `symbol_anchor` singleton-tuple body hashing and duplicate-quote anchor resolution (#630, #631, #632, #633, #634).
+
 ### Security hardening, UI packaging, architecture consolidation and static analysis
 
 - **Standalone `cairnmind ui` security hardening:** every launch now prints a one-time ticket that is exchanged for an `HttpOnly; SameSite=Strict` session cookie and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation and security headers (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`), saves proposals only (a person's acts are done in the workspace, see "The web cockpit saves proposals only" below), mounts `/api/ui/*` strictly read-only inside the main `cairnmind serve` app, and removes duplicate legacy route registrations (`/api/ui/*` is canonical).

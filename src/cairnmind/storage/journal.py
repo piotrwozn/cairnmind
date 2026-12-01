@@ -145,10 +145,15 @@ class JournalTransaction:
         self.explicit: dict[tuple[str | None, str, str | None], str] = {}
         self.graph_resets: set[str | None] = set()
         self.reset_reason: str | None = None
+        self._fence_required = False
         # Facts read earlier in this transaction (Store.prefetch_graph). None means nothing is remembered.
         # Any write to these tables that is not made by the code that keeps them current forgets them all.
         self.known: dict[str, Any] | None = None
         self.keeps_known = False
+
+    def require_fence(self) -> None:
+        """Force the single-writer journal fence check in flush() even if no tracked table was written."""
+        self._fence_required = True
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.native, name)
@@ -658,6 +663,9 @@ class JournalTransaction:
         )
         events = self.pending()
         if not events and self.reset_reason is None:
+            if self._fence_required and self.check is not None:
+                state = db_find(self.native, "journal_state", {"id": "current"})
+                self.check(state[0] if state else None, self.native)
             return
         state = db_find(self.native, "journal_state", {"id": "current"})
         if self.check is not None:

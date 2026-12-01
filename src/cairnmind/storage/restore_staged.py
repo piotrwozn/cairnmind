@@ -215,6 +215,8 @@ def refuse_if_unfinished(reader: Any) -> None:
 def write_mark(store: Any, mark: dict[str, Any]) -> None:
     from cairnmind.storage.storage_query import db_find_one, db_insert_document, db_update_where
     with store.transaction(RESTORE_COMMIT_TIMEOUT) as tx:
+        if hasattr(tx, "require_fence"):
+            tx.require_fence()
         if db_find_one(tx, "devbrain_meta", {"name": MARK}):
             db_update_where(tx, "devbrain_meta", set_fields=mark, where={"name": MARK})
         else:
@@ -224,6 +226,8 @@ def write_mark(store: Any, mark: dict[str, Any]) -> None:
 def clear_mark(store: Any) -> None:
     from cairnmind.storage.storage_query import db_delete_where
     with store.transaction(RESTORE_COMMIT_TIMEOUT) as tx:
+        if hasattr(tx, "require_fence"):
+            tx.require_fence()
         db_delete_where(tx, "devbrain_meta", {"name": MARK})
 
 
@@ -244,7 +248,7 @@ class Batches(BoundedTransactions):
                 or time.monotonic() - self.opened >= TIME_PER_TRANSACTION)
 
 
-def clear(store: Any, types: list[str]) -> None:
+def clear(store: Any, types: list[str], *, on_change: Any = None) -> None:
     """Delete every row of ``types``, in order, at most ``ROWS_PER_TRANSACTION`` rows and ``TIME_PER_TRANSACTION``
     seconds per transaction; a delete that was slow makes the next ones smaller."""
     from cairnmind.storage.journal import Journal
@@ -268,6 +272,8 @@ def clear(store: Any, types: list[str]) -> None:
                     limit = max(MIN_ROWS_PER_DELETE, limit // 2)
                 if now - opened >= TIME_PER_TRANSACTION:
                     break
+        if on_change is not None:
+            on_change()
 
 
 def _file_sha256(path: Path) -> str:
@@ -428,8 +434,23 @@ def replace(store: Any, source: Any, claims: Any) -> int | None:
         row["type_name"] for row in db_find(store, "vector_indexes", columns=("type_name",))
         if str(row.get("type_name", "")).startswith("vector_")]
     # The journal's own rows are rewritten by every commit of a reset (journal.JournalTransaction.flush).
-    store.restore_changed = True  # from here a failure may have deleted rows, so only the safety copy puts it back
-    clear(store, [*vectors, "edges", "nodes", *(name for name in reversed(DOCUMENT_TYPES) if name not in JOURNAL_TYPES)])
+    def _mark_changed() -> None:
+        store.restore_changed = True
+
+    clear(
+        store,
+        [*vectors, "edges", "nodes", *(name for name in reversed(DOCUMENT_TYPES) if name not in JOURNAL_TYPES)],
+        on_change=_mark_changed,
+    )
+    if store.backend.backend_kind == "sqlite":
+        if getattr(store.backend, "sqlite_vec_loaded", False):
+            from cairnmind.storage.sqlite_vectors import drop_all_vec0_tables
+
+            with store.transaction(RESTORE_COMMIT_TIMEOUT) as tx:
+                if hasattr(tx, "require_fence"):
+                    tx.require_fence()
+                drop_all_vec0_tables(store.backend._conn())
+        store.backend._vec0_synced.clear()
     batches = Batches(store)
     try:
         write_restored(store, batches, source, claims)
