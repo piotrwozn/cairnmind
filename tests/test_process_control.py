@@ -5,6 +5,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from cairnmind.pal import process_control, process_identity
 
 
@@ -55,6 +57,19 @@ def test_process_job_terminates_parent_and_grandchild(tmp_path):
     finally:
         job.close()
         if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="TerminateProcess answers ACCESS_DENIED for a process that is ending")
+def test_terminate_pid_twice_in_a_row_says_the_process_is_gone():
+    for _ in range(10):
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            process_control.terminate_pid(proc.pid, force=False)
+            with pytest.raises(ProcessLookupError):
+                process_control.terminate_pid(proc.pid, force=True)
+        finally:
             proc.kill()
             proc.wait(timeout=5)
 

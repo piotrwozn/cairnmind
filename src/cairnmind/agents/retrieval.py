@@ -21,7 +21,7 @@ from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
 from cairnmind.storage.arcade import ArcadeError  # noqa: F401 - kept for callers importing ArcadeError from retrieval
 from cairnmind.storage.arcade_backend import ArcadeBackend, vector_type_name
 from cairnmind.storage.sql import unregistered_root
-from cairnmind.storage.storage_query import any_of, col, db_count, db_find, eq, is_in, is_null, ne
+from cairnmind.storage.storage_query import any_of, asc, col, db_find, eq, is_in, is_null, ne
 
 # The two warnings of a search whose vectors are missing (#187); Polish in terminal_i18n_messages.
 VECTORS_NOT_READY = ("Vectors for the current embedding model are not ready (being built or rebuilt, or models are "
@@ -305,11 +305,16 @@ class Retriever:
                 return False
         return True
 
-    def source_in_scope(self, source, project_id, worktree=None):
-        project_id, root, roots = self._scope(project_id, worktree)
+    def source_in_scope(self, source, project_id, worktree=None, scope=None):
+        """``scope``: a ``CheckScope`` made for this question (it names the project and the worktree), instead of
+        reading them again."""
+        if scope is None:
+            project_id, root, roots = self._scope(project_id, worktree)
+        else:
+            project_id, root, roots = scope.project["id"], scope.root, scope.roots
         metadata = json_value(source.get("metadata"), {})
         return source.get("project_id") == project_id and isinstance(metadata, dict) and self._matches_scope(
-            bound_metadata(self.store, project_id, metadata), root, roots,
+            bound_metadata(self.store, project_id, metadata, bindings=None if scope is None else scope.bindings), root, roots,
             file_path=source.get("kind") in {"code", "document", "file"})
 
     def _source_ids(self, project_id, root, roots, *, include_history=False):
@@ -332,8 +337,34 @@ class Retriever:
                            bindings=bindings), root, roots,
             file_path=row.get("kind") in {"code", "document", "file"})}
 
-    def _record_ids(self, project_id, root, roots):
-        bindings = memory_bindings(self.store, project_id)
+    def _in_scope(self, source, project_id, root, roots, bindings) -> bool:
+        """Whether this source row is a current source of the project within the worktree: what `_source_ids`
+        decides from its list of every current source, decided for the one row (the same rule)."""
+        metadata = json_value(source.get("metadata"), {})
+        return (source.get("project_id") == project_id and bool(source.get("is_current")) and isinstance(metadata, dict)
+                and self._matches_scope(bound_metadata(self.store, project_id, metadata, bindings=bindings), root, roots,
+                                        file_path=source.get("kind") in {"code", "document", "file"}))
+
+    def _current_in_scope(self, fetch, wanted: int, sources: dict, project_id, root, roots, bindings) -> list[dict]:
+        """The first `wanted` rows of a ranking, in its order, whose source is current and in the worktree.
+
+        `fetch(count, eligible)` returns the best `count` rows (of the sources in `eligible` when it is given) and
+        whether the ranking holds more. The sources of the rows are read in one request into `sources`. When too few
+        rows qualify, the ranking is read once more, filtered by the list of eligible sources as before: that is the
+        one read a search with a small worktree needs, and it never widens a read over the whole project.
+        """
+        eligible = None
+        while True:
+            rows, more = fetch(wanted, eligible)
+            sources.update(self.store.get_sources([row["source_id"] for row in rows if row["source_id"] not in sources]))
+            kept = [row for row in rows if row["source_id"] in sources
+                    and self._in_scope(sources[row["source_id"]], project_id, root, roots, bindings)]
+            if len(kept) >= wanted or not more or eligible is not None:
+                return kept[:wanted]
+            eligible = sorted(self._source_ids(project_id, root, roots))
+
+    def _record_ids(self, project_id, root, roots, bindings=None):
+        bindings = memory_bindings(self.store, project_id) if bindings is None else bindings
         rows = db_find(
             self.store,
             "records",
@@ -420,8 +451,7 @@ class Retriever:
             self._vector_indexes[type_name] = values
         return values
 
-    def _chunk_hit(self, chunk: dict) -> dict | None:
-        source = self.store.get_source(chunk["source_id"])
+    def _chunk_hit(self, chunk: dict, source: dict) -> dict | None:
         if source["project_id"] != chunk["project_id"] or not source["is_current"]:
             return None
         gate = ASK.get()
@@ -500,54 +530,66 @@ class Retriever:
         preferences at similar relevance; nothing is filtered out.
         """
         project_id, root, roots = self._scope(project_id, worktree)
-        eligible_sources = sorted(self._source_ids(project_id, root, roots))
-        eligible_records = sorted(self._record_ids(project_id, root, roots))
+        bindings = memory_bindings(self.store, project_id)
+        eligible_records = sorted(self._record_ids(project_id, root, roots, bindings))
         limit = max(1, min(limit, 30))
         words = terms(query)
         ranks: list[list[dict]] = []
+        # The rows of the sources of every hit, read together; a source is current and in the worktree, or its chunk is no hit.
+        sources: dict[str, dict] = {}
+        scope = (project_id, root, roots, bindings)
         if words:
-            rows = self.backend.search_chunks_fts(project_id, words, eligible_sources, limit * 3)
-            lexical = [hit for row in rows if (hit := self._chunk_hit(row)) is not None]
+            def text_ranking(count, eligible):
+                rows = self.backend.search_chunks_fts(project_id, words, eligible, count)
+                return rows, len(rows) >= count
+            lexical = [hit for row in self._current_in_scope(text_ranking, limit * 3, sources, *scope)
+                       if (hit := self._chunk_hit(row, sources[row["source_id"]])) is not None]
             self._demote_secondary(lexical)
             ranks.append(lexical)
         if query_vector is not None:
             vector = validate_vector(query_vector)
             namespace = embedding_key or self.embedding_key
-            index_present, neighbors, warning = self.backend.search_vectors(
-                project_id, namespace, vector, eligible_sources, limit * 3
-            )
-            if index_present:
-                if warning:
-                    self.warnings.append(warning)
-                else:
-                    ids = [row["chunk_id"] for row in neighbors]
-                    chunks = (
-                        db_find(
-                            self.store,
-                            "chunks",
-                            [eq("project_id", project_id), is_in("id", ids), eq("is_current", True)],
-                        )
-                        if ids
-                        else []
+            found: dict[str, Any] = {}  # what the backend said at its last read: index present, warning
+
+            def vector_ranking(count, eligible):
+                found["present"], neighbors, found["warning"] = self.backend.search_vectors(
+                    project_id, namespace, vector, eligible, count)
+                if not found["present"] or found["warning"]:
+                    return [], False
+                ids = [row["chunk_id"] for row in neighbors]
+                chunks = (
+                    db_find(
+                        self.store,
+                        "chunks",
+                        [eq("project_id", project_id), is_in("id", ids), eq("is_current", True)],
                     )
-                    by_id = {row["id"]: row for row in chunks}
-                    semantic = []
-                    for neighbor in neighbors:
-                        chunk = by_id.get(neighbor["chunk_id"])
-                        if chunk is not None and (hit := self._chunk_hit(chunk)) is not None:
-                            hit["distance"] = neighbor.get("distance")
-                            semantic.append(hit)
+                    if ids
+                    else []
+                )
+                by_id = {row["id"]: row for row in chunks}
+                # Equal distances: by chunk id, whatever order the index gave them in.
+                neighbors = sorted(neighbors, key=lambda row: (row.get("distance") is None, row.get("distance") or 0,
+                                                              str(row["chunk_id"])))
+                return [{**by_id[row["chunk_id"]], "_distance": row.get("distance")}
+                        for row in neighbors if row["chunk_id"] in by_id], len(neighbors) >= count
+            semantic = [
+                hit | {"distance": row["_distance"]} for row in self._current_in_scope(
+                    vector_ranking, limit * 3, sources, *scope)
+                if (hit := self._chunk_hit(row, sources[row["source_id"]])) is not None]
+            if found["present"]:
+                if found["warning"]:
+                    self.warnings.append(found["warning"])
+                else:
                     self._demote_secondary(semantic)
                     ranks.append(semantic)
                 # The registry row comes back with the first embedded chunk, long before the rebuild ends (#187).
-                left = db_count(
-                    self.store,
-                    "jobs",
-                    [eq("project_id", project_id), eq("kind", "embed"), is_in("state", ("pending", "running"))],
-                )
-                if left:
+                # One query for both warnings; the failed jobs are read only when some failed and none is left.
+                states = {row["state"]: row["total"] for row in self.backend.group_counts(
+                    "jobs", ("state",),
+                    [eq("project_id", project_id), eq("kind", "embed"), is_in("state", ("pending", "running", "failed"))])}
+                if left := states.get("pending", 0) + states.get("running", 0):
                     self.warnings.append(f"{VECTORS_BUILDING}{left}")
-                elif failed := self._failed_vector_chunks(project_id, namespace):
+                elif states.get("failed") and (failed := self._failed_vector_chunks(project_id, namespace)):
                     self.warnings.append(f"{VECTORS_FAILED}{failed}")
             else:
                 # After a restore, which brings no vectors, this is the state until the rebuild ends (#187).
@@ -568,6 +610,7 @@ class Retriever:
                         is_in("id", eligible_records),
                         is_in("key", words),
                     ],
+                    order_by=[asc("id")],  # keys of one question: by random id, as vectors (#428)
                     limit=limit,
                 )
                 if eligible_records and words
@@ -576,6 +619,9 @@ class Retriever:
             record_hits, seen, gate = [], set(), ASK.get()
             if gate:
                 gate.prime([*records, *keyed])
+            sources.update(self.store.get_sources(
+                [ids[0] for record in [*records, *keyed]
+                 if (ids := json_value(record.get("source_ids"), [])) and ids[0] not in sources]))
             for record in [*records, *keyed]:
                 ids = json_value(record.get("source_ids"), [])
                 if record["id"] in seen or not ids:
@@ -583,7 +629,7 @@ class Retriever:
                 seen.add(record["id"])
                 if gate and gate.record_held(record):
                     continue
-                source = self.store.get_source(ids[0])
+                source = sources.get(ids[0]) or self.store.get_source(ids[0])  # raises for a source that does not exist
                 if source["project_id"] != project_id:
                     continue
                 record_hits.append({
@@ -605,6 +651,8 @@ class Retriever:
             for rank, hit in enumerate(ranking):
                 key = str(hit["id"])
                 fused.setdefault(key, {**hit, "score": 0.0})["score"] += 1.0 / (60 + rank + 1)
+        # Equal scores keep the order the hits came in: full-text chunks, vector chunks, records (the sort is stable),
+        # each ranking being ordered by the order of storing at its own ties (vectors: by id); the cut follows the same rule.
         result = sorted(fused.values(), key=lambda hit: hit["score"], reverse=True)[:limit]
         for hit in result:
             hit.pop("_path", None)

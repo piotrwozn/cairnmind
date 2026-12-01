@@ -242,12 +242,13 @@ def _exact_cosine_scan(
     namespace: str,
     dim: int,
     query_vector: list[float],
-    eligible_sources: list[str],
+    eligible_sources: list[str] | None,
     limit: int,
 ) -> list[VectorNeighbor]:
     from cairnmind.storage.storage_query import sqlite_id_filter_sql
 
-    src_clause, src_params = sqlite_id_filter_sql(conn, "source_id", eligible_sources, slot=0)
+    src_clause, src_params = (
+        ("1=1", []) if eligible_sources is None else sqlite_id_filter_sql(conn, "source_id", eligible_sources, slot=0))
     rows = conn.execute(
         f"SELECT chunk_id, vector_blob, doc FROM embeddings "
         f"WHERE project_id=? AND namespace=? AND dimension=? AND {src_clause}",
@@ -304,7 +305,7 @@ def search_vectors(
     project_id: str,
     namespace: str,
     query_vector: list[float],
-    eligible_sources: list[str],
+    eligible_sources: list[str] | None,
     limit: int,
     *,
     sqlite_vec_available: bool,
@@ -324,7 +325,7 @@ def search_vectors(
     if not idx_row:
         return False, [], None, False
     lim = int(limit)
-    if not eligible_sources or lim <= 0:
+    if (eligible_sources is not None and not eligible_sources) or lim <= 0:
         return True, [], None, False
 
     type_name = str(idx_row[1] or idx_row[0])
@@ -350,7 +351,9 @@ def search_vectors(
         if ready:
             from cairnmind.storage.storage_query import sqlite_id_filter_sql
 
-            src_clause, src_params = sqlite_id_filter_sql(conn, "source_id", eligible_sources, slot=0)
+            src_clause, src_params = (
+                ("1=1", []) if eligible_sources is None
+                else sqlite_id_filter_sql(conn, "source_id", eligible_sources, slot=0))
             q_blob = pack_vector(query_vector)
             rows = conn.execute(
                 f'SELECT chunk_id, distance FROM "{vec_table}" '

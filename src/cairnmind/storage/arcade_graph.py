@@ -46,18 +46,23 @@ class _ArcadeGraphMixin:
         self,
         project_id: str,
         words: list[str],
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        if not words or not eligible_sources:
+        """The best ``limit`` current chunks, a tie decided by the engine's record order (``@rid``, #424), of
+        ``eligible_sources``; ``None`` reads the ranking of the whole project (the caller keeps the chunks whose
+        source it accepts). That order is stable for a store and is the order of storing until a deletion frees a
+        slot in the type's one bucket, which a later insert reuses."""
+        if not words or (eligible_sources is not None and not eligible_sources):
             return []
         expression = " OR ".join(words)
         return self._store.query(
             "SELECT *, $score AS search_score FROM chunks "
             "WHERE SEARCH_INDEX('chunks[text]', :query)=true AND project_id=:project AND is_current=true "
-            "AND source_id IN :eligible_sources "
-            f"ORDER BY $score DESC LIMIT {int(limit)}",
-            {"query": expression, "project": project_id, "eligible_sources": eligible_sources},
+            + ("" if eligible_sources is None else "AND source_id IN :eligible_sources ")
+            + f"ORDER BY $score DESC, @rid LIMIT {int(limit)}",
+            {"query": expression, "project": project_id}
+            | ({} if eligible_sources is None else {"eligible_sources": eligible_sources}),
         )
 
     def search_records_fts(
@@ -73,7 +78,7 @@ class _ArcadeGraphMixin:
             "SELECT *, $score AS search_score FROM records "
             "WHERE SEARCH_INDEX('records[content]', :query)=true AND project_id=:project AND status<>'superseded' "
             "AND id IN :eligible_records "
-            f"ORDER BY $score DESC LIMIT {int(limit)}",
+            f"ORDER BY $score DESC, @rid LIMIT {int(limit)}",  # a tie: the record stored first (#424)
             {"query": " OR ".join(words), "project": project_id, "eligible_records": eligible_records},
         )
 
@@ -169,15 +174,18 @@ class _ArcadeGraphMixin:
         project_id: str,
         namespace: str,
         query_vector: list[float],
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         limit: int,
     ) -> tuple[bool, list[dict[str, Any]], str | None]:
+        """As ``search_chunks_fts``: ``None`` for ``eligible_sources`` is the whole project."""
         indexes = self._store.query(
             "SELECT FROM vector_indexes WHERE project_id=:project AND namespace=:namespace AND dimension=:dimension",
             {"project": project_id, "namespace": namespace, "dimension": len(query_vector)},
         )
         if not indexes:
             return False, [], None
+        if (eligible_sources is not None and not eligible_sources) or int(limit) <= 0:
+            return True, [], None
         expected = vector_type_name(project_id, namespace, len(query_vector))
         index_name = f"{expected}[vector]"
         try:
@@ -185,8 +193,9 @@ class _ArcadeGraphMixin:
                 "SELECT expand(`vector.neighbors`(:index_name, :query_vector, :count, "
                 "{efSearch: :ef_search,where: :scope,filter:(SELECT @rid FROM "
                 + expected
-                + " WHERE project_id=:project AND namespace=:namespace AND is_current=true "
-                "AND source_id IN :eligible_sources)}))",
+                + " WHERE project_id=:project AND namespace=:namespace AND is_current=true"
+                + ("" if eligible_sources is None else " AND source_id IN :eligible_sources")
+                + ")}))",
                 {
                     "index_name": index_name,
                     "query_vector": query_vector,
@@ -199,8 +208,8 @@ class _ArcadeGraphMixin:
                     },
                     "project": project_id,
                     "namespace": namespace,
-                    "eligible_sources": eligible_sources,
-                },
+                }
+                | ({} if eligible_sources is None else {"eligible_sources": eligible_sources}),
             )
             return True, neighbors, None
         except ArcadeError as exc:
@@ -396,7 +405,7 @@ class _ArcadeGraphMixin:
     def search_definition_nodes(
         self,
         project_id: str,
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         *,
         mode: str,
         pattern: str | None = None,
@@ -405,14 +414,17 @@ class _ArcadeGraphMixin:
         file_pattern: str | None = None,
         limit: int = 80,
     ) -> list[dict[str, Any]]:
-        if not eligible_sources:
+        """The first ``limit`` symbol nodes of a kind of match, by label, path, line and id, of ``eligible_sources``;
+        ``None`` reads them of the whole project, for a caller that filters the rows' sources itself (#408)."""
+        if eligible_sources is not None and not eligible_sources:
             return []
         select = (
             "SELECT id,label,source_id,metadata FROM nodes WHERE project_id=:project AND is_current=true "
-            "AND kind='symbol' AND source_id IN :eligible AND "
+            "AND kind='symbol' AND " + ("" if eligible_sources is None else "source_id IN :eligible AND ")
         )
         order = "ORDER BY label, metadata.path, metadata.line_start, id"
-        base_params: dict[str, Any] = {"project": project_id, "eligible": eligible_sources}
+        base_params: dict[str, Any] = {"project": project_id} | (
+            {} if eligible_sources is None else {"eligible": eligible_sources})
         if mode == "code":
             if not names:
                 return []

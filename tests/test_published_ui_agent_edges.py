@@ -139,7 +139,7 @@ async def test_terminal_ui_summary_text_and_form_modal_edges(monkeypatch):
 def test_knowledge_agent_validation_and_source_edge_branches(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path / "data")
     warnings = []
-    fake_retriever = SimpleNamespace(warnings=warnings, source_in_scope=lambda s, p, w: True)
+    fake_retriever = SimpleNamespace(warnings=warnings, source_in_scope=lambda s, p, w, scope=None: True)
     fake_store = SimpleNamespace(
         get_source=lambda sid: {"id": sid, "project_id": "p1", "kind": "file", "uri": "file://a.py", "sha256": "h1", "content": "hello world"},
         query=lambda sql, params=None: [],
@@ -156,14 +156,14 @@ def test_knowledge_agent_validation_and_source_edge_branches(tmp_path, monkeypat
     assert len(merged["citations"]) == 8
 
     # _source: current_source raising OSError appends warning & re-raises; wrong project_id raises
-    monkeypatch.setattr("cairnmind.scip.ingest.current_source", lambda st, sid: (_ for _ in ()).throw(OSError("disk err")))
+    monkeypatch.setattr("cairnmind.scip.ingest.current_source", lambda st, sid, scope=None, row=None: (_ for _ in ()).throw(OSError("disk err")))
     with pytest.raises(OSError):
         ka._source("s1", "p1", {})
     assert any("Cannot verify current source" in w for w in warnings)
 
     monkeypatch.setattr(
         "cairnmind.scip.ingest.current_source",
-        lambda st, sid: {"id": sid, "project_id": "other", "kind": "file", "uri": "file://a.py", "sha256": "h1", "is_current": True},
+        lambda st, sid, scope=None, row=None: {"id": sid, "project_id": "other", "kind": "file", "uri": "file://a.py", "sha256": "h1", "is_current": True},
     )
     with pytest.raises(ValueError, match="outside this project"):
         ka._source("s1", "p1", {})

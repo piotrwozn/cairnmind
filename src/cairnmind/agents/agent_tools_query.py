@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.agents.extraction_input import source_text
+from cairnmind.agents.question_scope import check_scope
 from cairnmind.agents.retrieval import (
     json_value,
     last_warnings,
@@ -272,20 +273,26 @@ class _KnowledgeQueryMixin:
                           texts: list[str], worktree: Any) -> list[dict]:
         return find_definitions(store, retriever, project_id, question, texts, worktree)
 
+    def _check_scope(self, project_id: str, worktree=None):
+        """What the checks of one question share, read once (see ``question_scope``); made when the question starts."""
+        return check_scope(self.store, project_id, worktree)
+
     def _source(self, source_id: str, project_id: str, evidence: dict, current: bool = True,
-                worktree=None) -> dict:
-        source = self.store.get_source(source_id)
+                worktree=None, scope=None, row: dict | None = None) -> dict:
+        """``scope`` (made for this ``project_id`` and ``worktree``) and ``row`` (the source as ``store.get_source``
+        reads it) are what a caller that checks many files of one question has read already."""
+        source = dict(row) if row is not None else self.store.get_source(source_id)
         if source["project_id"] != project_id:
             raise ValueError("Source is outside this project")
         gate = ASK.get()
         if gate and gate.source_held(source):
             raise ValueError(HELD_BACK_SOURCE)
-        if current and not self.retriever.source_in_scope(source, project_id, worktree):
+        if current and not self.retriever.source_in_scope(source, project_id, worktree, scope):
             raise ValueError("Current source is outside the requested worktree; use explicit historical evidence")
         if current and source["kind"] in {"code", "document", "file"}:
             from cairnmind.scip.ingest import current_source
             try:
-                source = current_source(self.store, source_id)
+                source = current_source(self.store, source_id, scope, source)
             except (ValueError, OSError):
                 self.retriever.warnings.append(f"Cannot verify current source: {source['uri']}")
                 raise
@@ -315,18 +322,42 @@ class _KnowledgeQueryMixin:
         evidence[source["id"]] = source
         return source
 
+    def _checked_source(self, source_id: str, project_id: str, evidence: dict, worktree, checked: dict | None,
+                        scope=None, rows: dict | None = None) -> dict:
+        """``_source``, but once per source for one ``checked`` memo: a later call gets what the first found, the
+        source or its error, without reading the file again. Without a memo, every call checks. ``scope`` and
+        ``rows`` (source id -> row, read together for the files of a question) are handed to the check."""
+        row = (rows or {}).get(source_id)
+        if checked is None:
+            return self._source(source_id, project_id, evidence, worktree=worktree, scope=scope, row=row)
+        if source_id not in checked:
+            try:
+                checked[source_id] = self._source(source_id, project_id, evidence, worktree=worktree, scope=scope,
+                                                  row=row)
+            except (ValueError, OSError) as exc:
+                checked[source_id] = exc
+        if isinstance(checked[source_id], Exception):
+            raise checked[source_id]
+        return checked[source_id]
+
     def _hits(self, hits: list[dict], project_id: str, evidence: dict, worktree=None, query: str = "",
-              register: bool = True, size: int = EXCERPT_CHARS) -> list[dict]:
+              register: bool = True, size: int = EXCERPT_CHARS, checked: dict | None = None,
+              scope=None) -> list[dict]:
         """Model-visible hits: each text is the excerpt of its chunk that matches ``query``.
 
         ``line_start`` and ``line_end`` describe the excerpt, not the whole chunk. With
         ``register`` each excerpt is registered as shown now (a search the model asked for); the
         initial evidence is registered by ``ask`` once it is known which hits the model gets.
+        The initial passes share ``checked``, so that a file both searches return is checked on disk once, and
+        ``scope``, what the checks of the question share (``question_scope``): with it the sources of the hits
+        are read together, not one by one.
         """
+        rows = None if scope is None else self.store.get_sources(
+            [hit["source_id"] for hit in hits if checked is None or hit["source_id"] not in checked])
         result = []
         for hit in hits:
             try:
-                source = self._source(hit["source_id"], project_id, evidence, worktree=worktree)
+                source = self._checked_source(hit["source_id"], project_id, evidence, worktree, checked, scope, rows)
             except (ValueError, OSError):
                 self.retriever.warnings.append("An indexed file is missing or cannot be checked on disk")
                 continue
@@ -353,7 +384,7 @@ class _KnowledgeQueryMixin:
         return result
 
     def _definitions(self, project_id: str, question: str, hits: list[dict], evidence: dict,
-                     worktree=None) -> list[dict]:
+                     worktree=None, checked: dict | None = None, scope=None) -> list[dict]:
         """Up to MAX_DEFINITIONS model-visible definitions of names the question or the hits use.
 
         Each is shown and made citable like a hit: kind "definition", the defined name, its path
@@ -384,7 +415,7 @@ class _KnowledgeQueryMixin:
                 continue
             attempts += 1  # each costs a freshness check, accepted or not
             try:
-                source = self._source(row["source_id"], project_id, evidence, worktree=worktree)
+                source = self._checked_source(row["source_id"], project_id, evidence, worktree, checked, scope)
             except (ValueError, OSError):
                 continue
             lines = source_text(source).split("\n")
@@ -470,13 +501,14 @@ class _KnowledgeQueryMixin:
                                                 or task.get("metadata", {}).get("test_source_ids")),
                 "instruction": "Only status=fresh is current machine verification. Run passed is historical; acceptance and review are separate."}
 
-    async def _tool(self, name: str, arguments: dict, project_id: str, evidence: dict, worktree=None) -> Any:
+    async def _tool(self, name: str, arguments: dict, project_id: str, evidence: dict, worktree=None, scope=None) -> Any:
         if name == "search":
             query = arguments.get("query")
             if not isinstance(query, str) or not query.strip():
                 raise ValueError("query must be a nonempty string")
             hits = await self.retriever.asearch(project_id, query[:2000], 6, worktree=worktree)
-            refreshed = await asyncio.to_thread(self._hits, hits, project_id, evidence, worktree, query)
+            refreshed = await asyncio.to_thread(self._hits, hits, project_id, evidence, worktree, query,
+                                              scope=scope)
             return {"hits": refreshed, "warnings": last_warnings(self.retriever.warnings, 3, 10**6)}
         if name == "graph":
             query = arguments.get("query")
@@ -495,7 +527,7 @@ class _KnowledgeQueryMixin:
             source = await asyncio.to_thread(
                 self._source, source_id, project_id, evidence,
                 current=True if name == "current_code" else arguments.get("current", True),
-                worktree=worktree,
+                worktree=worktree, scope=scope,
             )
             if name == "read_source" and arguments.get("current") is False:
                 source["_historical_requested"] = True

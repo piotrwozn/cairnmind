@@ -116,6 +116,8 @@ POLISH_ALLOWED_MODULES = frozenset({
     "storage/engine_docker.py",
     "storage/graph_duplicates.py",
     "cli_cmds/first_start.py",
+    "cli_cmds/index_mark.py",
+    "store.py",
     "mcp/mcp_failure_notice.py",
     "memory/memory_models.py",
     "pal/platform_hints.py",

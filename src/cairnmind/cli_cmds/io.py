@@ -239,6 +239,7 @@ def actor_write(store, settings: Settings, project_id: str, worktree: Path | str
 
 
 _START_WAIT = 60  # seconds a start, and a wait for a service that holds the lock, give the service to answer
+START_POLLS = _START_WAIT * 5  # polls of 0.2 s: the ordinary wait for a started service
 
 
 def service_alive(settings: Settings, timeout: float = 0.7) -> bool:
@@ -328,7 +329,10 @@ def service_lock_held(settings: Settings) -> bool:
 
 
 def _service_silent(settings: Settings) -> ServiceSilent:
-    from cairnmind.cli_cmds import service_version
+    from cairnmind.cli_cmds import index_mark, service_version
+    building = index_mark.note(settings.data_dir, index_mark.REFUSED)
+    if building:
+        return ServiceSilent(building)  # the service is building a lookup index before it listens (#422), not silent
     return ServiceSilent(service_version.Sentence(service_version.SERVICE_SILENT, data_dir=settings.data_dir,
                                                        lock=settings.data_dir / "service.lock", seconds=_START_WAIT))
 
@@ -418,11 +422,25 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
 def _wait_for_start(settings: Settings, process, log: Path, started_at: int, starter: str | None = None) -> bool:
     """ensure_service's wait for the process it spawned: True when the service it started answers, False when the
     answer is another process's (this one ended on service.lock, or lost it to another start), else it raises."""
-    from cairnmind.cli_cmds import service_version, upgrade_mark
+    from cairnmind.cli_cmds import index_mark, service_version, upgrade_mark
     from cairnmind.terminal import setup_mark
     seen = None  # an installer that began at any moment of this start, even one that has ended by the time it answers
     lost = False  # the process this start spawned ended on service.lock: the service that answers is another's
-    for _ in range(_START_WAIT * 5):
+    polls, limit, told = 0, START_POLLS, False
+    while polls < limit:
+        polls += 1
+        if polls >= START_POLLS:
+            # Past the ordinary wait the store may still be prepared (a lookup index is being built, #422): that is not
+            # a service that did not start. Said once, and the wait goes on while the builder lives, bounded by
+            # LOOKUP_INDEX_WAIT per index (13 x 600 s = 130 min; in practice the first statement that hangs ends it and
+            # the mark goes); when its mark is gone the ordinary wait starts anew.
+            building = index_mark.note(settings.data_dir)
+            if building and told is False:
+                from cairnmind.store import LOOKUP_INDEX_WAIT, LOOKUP_INDEXES
+                limit, told = START_POLLS + int(LOOKUP_INDEX_WAIT * len(LOOKUP_INDEXES) / 0.2), True
+                typer.echo(f"Cairnmind: {building}", err=True)
+            elif told and not building:
+                limit, told = min(limit, polls + START_POLLS), None  # None: not said again
         seen = seen or upgrade_mark.refusal()
         if service_alive(settings):
             if seen:
@@ -518,7 +536,7 @@ def _ensure_service_or_refuse(settings: Settings) -> None:
     try:
         started = ensure_service(settings)
     except ServiceDidNotStart as exc:
-        refuse(str(exc))
+        refuse(said(exc, settings))
     if started:
         say_service_started(settings)
 
@@ -558,16 +576,22 @@ def _refuse_other_version(settings: Settings) -> None:
 def said(value, settings: Settings | None = None) -> str:
     """A refusal (or its sentence) in the language of the workspace's setting: Polish when set, else the English text.
 
-    Only a sentence kept with its catalog key (storage.said.Said) has a Polish form; any other text is as it is."""
+    Only a sentence kept with its catalog key (storage.said.Said or service_version.Sentence) has a Polish form;
+    any other text is as it is."""
+    from cairnmind.cli_cmds.service_version import Sentence
+
     text = value.args[0] if isinstance(value, BaseException) and value.args else value
-    if not isinstance(text, Said):
+    if not isinstance(text, (Said, Sentence)):
         return str(value)
-    from cairnmind.terminal.terminal_i18n import language_for, tr_said
+    from cairnmind.terminal.terminal_i18n import language_for, tr, tr_said
     try:
         settings = settings or Settings.load(_INVOCATION["data_dir"], create=False)
     except (KeyError, OSError, ValueError):
         return str(value)
-    return tr_said(text, language_for(settings))
+    language = language_for(settings)
+    if isinstance(text, Sentence):
+        return tr(text.template, language, **text.values)
+    return tr_said(text, language)
 
 
 def refuse(message: str, code: int = 2) -> NoReturn:
@@ -590,7 +614,7 @@ def _service_unavailable(settings: Settings) -> str:
         return (f"{safe_text(role.get('reason') or '')} This command asks the running service, which only the "
                 "writer runs. Here `cairnmind store writer` and `cairnmind doctor` show this installation's role, "
                 "and the commands that only read the store work.").strip()
-    from cairnmind.cli_cmds import upgrade_mark
+    from cairnmind.cli_cmds import index_mark, upgrade_mark
     reason = upgrade_mark.refusal()
     if reason:
         return reason  # stopped for an upgrade: `cairnmind serve` would start the version being replaced (#298)
@@ -598,6 +622,9 @@ def _service_unavailable(settings: Settings) -> str:
     reason = setup_mark.refusal(settings.data_dir)
     if reason:
         return str(reason)  # stopped for a change of setup (#339)
+    reason = index_mark.note(settings.data_dir)
+    if reason:
+        return reason  # the service is starting and is building a lookup index (#422)
     from cairnmind.cli_cmds.first_start import STATUS_NOT_RUNNING
     return STATUS_NOT_RUNNING
 

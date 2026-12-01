@@ -48,10 +48,13 @@ class _SQLiteGraphMixin:
         self,
         project_id: str,
         words: list[str],
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        if not words or not eligible_sources:
+        """The best ``limit`` current chunks, a tie decided by the engine's record order (``rowid``, #424), of
+        ``eligible_sources``; ``None`` reads the ranking of the whole project (the caller keeps the chunks whose
+        source it accepts). The rowid grows with every insert, so here it is the order of storing."""
+        if not words or (eligible_sources is not None and not eligible_sources):
             return []
         fts_query = quote_fts5_query([fts_text(word) for word in words])
         if not fts_query:
@@ -59,13 +62,14 @@ class _SQLiteGraphMixin:
         from cairnmind.storage.storage_query import sqlite_id_filter_sql
         t0 = time.monotonic()
         conn = self._conn()
-        src_clause, src_params = sqlite_id_filter_sql(conn, "c.source_id", eligible_sources, slot=0)
+        src_clause, src_params = (
+            ("1=1", []) if eligible_sources is None else sqlite_id_filter_sql(conn, "c.source_id", eligible_sources, slot=0))
         rows = conn.execute(
             f"SELECT c.doc, -bm25(chunks_fts) AS score "
             f"FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.id "
             f"WHERE chunks_fts MATCH ? AND c.project_id = ? AND c.is_current = 1 "
             f"AND {src_clause} "
-            f"ORDER BY bm25(chunks_fts) ASC LIMIT ?",
+            f"ORDER BY bm25(chunks_fts) ASC, c.rowid ASC LIMIT ?",
             [fts_query, project_id, *src_params, int(limit)],
         ).fetchall()
         self._fts_latencies_ms.append((time.monotonic() - t0) * 1000.0)
@@ -92,7 +96,7 @@ class _SQLiteGraphMixin:
             f"FROM records_fts JOIN records r ON r.id = records_fts.id "
             f"WHERE records_fts MATCH ? AND r.project_id = ? AND r.status <> 'superseded' "
             f"AND {rec_clause} "
-            f"ORDER BY bm25(records_fts) ASC LIMIT ?",
+            f"ORDER BY bm25(records_fts) ASC, r.rowid ASC LIMIT ?",  # a tie: the record stored first (#424)
             [fts_query, project_id, *rec_params, int(limit)],
         ).fetchall()
         self._fts_latencies_ms.append((time.monotonic() - t0) * 1000.0)
@@ -310,7 +314,7 @@ class _SQLiteGraphMixin:
     def search_definition_nodes(
         self,
         project_id: str,
-        eligible_sources: list[str],
+        eligible_sources: list[str] | None,
         *,
         mode: str,
         pattern: str | None = None,
@@ -319,11 +323,14 @@ class _SQLiteGraphMixin:
         file_pattern: str | None = None,
         limit: int = 80,
     ) -> list[dict[str, Any]]:
-        if not eligible_sources:
+        """The first ``limit`` symbol nodes of a kind of match, by label, path, line and id, of ``eligible_sources``;
+        ``None`` reads them of the whole project, for a caller that filters the rows' sources itself (#408)."""
+        if eligible_sources is not None and not eligible_sources:
             return []
         from cairnmind.storage.storage_query import sqlite_id_filter_sql
         conn = self._conn()
-        src_clause, src_params = sqlite_id_filter_sql(conn, "source_id", eligible_sources, slot=0)
+        src_clause, src_params = (
+            ("1=1", []) if eligible_sources is None else sqlite_id_filter_sql(conn, "source_id", eligible_sources, slot=0))
         rows = conn.execute(
             f"SELECT doc FROM nodes WHERE project_id = ? AND is_current = 1 AND kind = 'symbol' "
             f"AND {src_clause} "

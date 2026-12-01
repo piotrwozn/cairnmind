@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from cairnmind.agents.recorder_agent import MESSAGES as RECORDER_MESSAGES
 from cairnmind.cli_cmds.first_start import MESSAGES as FIRST_START_MESSAGES
+from cairnmind.cli_cmds.index_mark import MESSAGES as INDEX_MARK_MESSAGES
 from cairnmind.cli_cmds.service_version import MESSAGES as SERVICE_VERSION_MESSAGES
 from cairnmind.cli_cmds.topology import MESSAGES as TOPOLOGY_MESSAGES
 from cairnmind.cli_cmds.upgrade_mark import MESSAGES as UPGRADE_MARK_MESSAGES
@@ -24,6 +25,7 @@ from cairnmind.storage.restore_staged import MESSAGES as RESTORE_STAGED_MESSAGES
 from cairnmind.storage.said import Said
 from cairnmind.storage.schema_messages import MESSAGES as SCHEMA_MESSAGES
 from cairnmind.storage.store_prune import MESSAGES as PRUNE_MESSAGES
+from cairnmind.store import MESSAGES as STORE_MESSAGES
 from cairnmind.terminal.setup_change import MESSAGES as SETUP_CHANGE_MESSAGES
 from cairnmind.terminal.setup_mark import MESSAGES as SETUP_MARK_MESSAGES
 from cairnmind.terminal.setup_profiles import MESSAGES as SETUP_PROFILE_MESSAGES
@@ -745,6 +747,8 @@ CATALOG.update(UPGRADE_MARK_MESSAGES)  # an upgrade in progress; an MCP server o
 CATALOG.update(RESTORE_CLAIM_MESSAGES)  # a restore without the person's workspace (#214)
 CATALOG.update(RESTORE_STAGED_MESSAGES)  # a restore in bounded transactions, and one that did not finish (#362)
 CATALOG.update(PRUNE_MESSAGES)  # a safety copy that an unfinished restore needs is kept (#362)
+CATALOG.update(STORE_MESSAGES)  # a lookup index that could not be built (#408)
+CATALOG.update(INDEX_MARK_MESSAGES)  # a lookup index is being built (#422)
 CATALOG.update(SERVICE_VERSION_MESSAGES)  # a service of another version is not used (#319)
 CATALOG.update(PROJECT_REMOVAL_MESSAGES)  # removing a project from the registry (#327)
 CATALOG.update(SETUP_MARK_MESSAGES)  # a change of where storage and models run is in progress (#339)

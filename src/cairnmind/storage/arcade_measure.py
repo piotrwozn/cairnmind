@@ -200,17 +200,29 @@ class _ArcadeMeasureMixin:
             self._lookup_indexes(owner, indexed)
 
     def _lookup_indexes(self, store: Any, recorded: Any) -> None:
+        """Create the lookup indexes that are missing. Called with the writer lock held; safe to repeat.
+
+        An index only makes a lookup faster. When one cannot be built now, for example because the engine refused the
+        statement, the database is opened all the same and the next start tries again: nothing is recorded until every
+        index exists. Each statement waits LOOKUP_INDEX_WAIT, not a request's 30 s.
+        """
+        import sys
+
+        from cairnmind.cli_cmds.index_mark import building
+        from cairnmind.pal.terminal_safe import safe_text
         from cairnmind.storage.sql import insert_document, update_document
-        from cairnmind.store import LOOKUP_INDEX_SET, LOOKUP_INDEXES
+        from cairnmind.store import LOOKUP_INDEX_GAVE_UP, LOOKUP_INDEX_SET, LOOKUP_INDEX_WAIT, LOOKUP_INDEXES
 
         client = store.client
         try:
-            for collection, field in LOOKUP_INDEXES:
-                client.command(f"CREATE PROPERTY {collection}.{field} IF NOT EXISTS STRING")
-                client.command(
-                    f"CREATE INDEX IF NOT EXISTS ON {collection}({field}) NOTUNIQUE NULL_STRATEGY SKIP"
-                )
-        except ArcadeError:
+            with building(store.data_dir), client.patient(LOOKUP_INDEX_WAIT):  # the mark tells a waiting command (#422)
+                for collection, field in LOOKUP_INDEXES:
+                    client.command(f"CREATE PROPERTY {collection}.{field} IF NOT EXISTS STRING")
+                    client.command(
+                        f"CREATE INDEX IF NOT EXISTS ON {collection}({field}) NOTUNIQUE NULL_STRATEGY SKIP"
+                    )
+        except ArcadeError as exc:
+            print("cairnmind: " + LOOKUP_INDEX_GAVE_UP.format(error=safe_text(str(exc))), file=sys.stderr)
             return
         with client.transaction() as tx:
             if not tx.query("SELECT name FROM devbrain_meta WHERE name='lookup_indexes'"):
