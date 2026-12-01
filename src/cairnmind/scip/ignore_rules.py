@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pathspec
 
+from cairnmind.pal.path_spelling import ignores_case, relative_on_disk
 from cairnmind.pal.private_files import is_link
 
 CAIRNMINDIGNORE = ".cairnmindignore"
@@ -97,9 +98,16 @@ class IgnoreMatcher:
 
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().resolve()
+        self._ignores_case = ignores_case(self.root)
         self._git_repo = is_git_worktree(self.root)
         self._cairnmind_specs = self._collect_specs(CAIRNMINDIGNORE)
         self._git_specs = {} if self._git_repo else self._collect_specs(GITIGNORE)
+
+    def _disk_rel(self, rel_posix: str) -> str:
+        if not self._ignores_case:
+            return rel_posix
+        on_disk = relative_on_disk(self.root / rel_posix, self.root)
+        return on_disk.as_posix() if on_disk is not None else rel_posix
 
     def _collect_specs(self, filename: str) -> dict[Path, pathspec.GitIgnoreSpec]:
         specs: dict[Path, pathspec.GitIgnoreSpec] = {}
@@ -139,25 +147,35 @@ class IgnoreMatcher:
         normalized = [p.lstrip("./") for p in rel_paths if isinstance(p, str) and p]
         if not normalized:
             return set()
+        disk_by_rel = {rel: self._disk_rel(rel) for rel in normalized}
         ignored: set[str] = set()
         remaining: list[str] = []
         for rel in normalized:
-            if self._matches_specs(self.root, self._cairnmind_specs, rel):
+            disk_rel = disk_by_rel[rel]
+            if (
+                self._matches_specs(self.root, self._cairnmind_specs, rel)
+                or (disk_rel != rel and self._matches_specs(self.root, self._cairnmind_specs, disk_rel))
+            ):
                 ignored.add(rel)
             else:
                 remaining.append(rel)
         if not remaining:
             return ignored
         if self._git_repo:
-            git_hits = git_check_ignore(self.root, remaining, no_index=True)
+            query_paths = list(dict.fromkeys([*remaining, *(disk_by_rel[r] for r in remaining if disk_by_rel[r] != r)]))
+            git_hits = git_check_ignore(self.root, query_paths, no_index=True)
             if git_hits is not None:
-                ignored.update(git_hits)
+                ignored.update(rel for rel in remaining if rel in git_hits or disk_by_rel[rel] in git_hits)
                 return ignored
             # Fallback if git failed unexpectedly
             if not self._git_specs:
                 self._git_specs = self._collect_specs(GITIGNORE)
         for rel in remaining:
-            if self._matches_specs(self.root, self._git_specs, rel):
+            disk_rel = disk_by_rel[rel]
+            if (
+                self._matches_specs(self.root, self._git_specs, rel)
+                or (disk_rel != rel and self._matches_specs(self.root, self._git_specs, disk_rel))
+            ):
                 ignored.add(rel)
         return ignored
 
