@@ -110,7 +110,7 @@ from cairnmind.scip.parsing import analyze_code, parser_identity
 from cairnmind.storage import graph_duplicates
 from cairnmind.storage.graph_transactions import GraphTransactions, await_vertices  # noqa: F401
 from cairnmind.storage.journal import MAX_TRANSACTION_EVENTS
-from cairnmind.storage.storage_query import col, db_find, db_update_where
+from cairnmind.storage.storage_query import col, db_find, db_update_where, eq, is_in
 
 FILES_PER_TRANSACTION = 8
 EVENTS_PER_TRANSACTION = 200  # far below the number at which the journal stops naming single rows
@@ -807,8 +807,12 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     if imported:
         # A saved foreign URI is provenance, never a request to read that host
         # path. Only the actual local index can establish a current file source.
-        latest = _source_before(store, project["id"], str(mapped_path)) if mapped_path != path or any(
-            path.is_relative_to(origin) for origin, _ in bindings) else None
+        latest = None
+        if mapped_path != path or any(path.is_relative_to(origin) for origin, _ in bindings):
+            for candidate_uri in dict.fromkeys((str(canonical_disk_path(mapped_path)), str(mapped_path))):
+                latest = _source_before(store, project["id"], candidate_uri)
+                if latest:
+                    break
         if latest and latest["id"] != source_id:
             return current_source(store, latest["id"], scope)
         return {**source, "is_current": False,
@@ -869,6 +873,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             or resolved.is_relative_to(store.data_dir)
             or same_or_below(resolved, path_identity(store.data_dir))):
         raise ValueError("Source path is outside registered roots or excluded")
+    candidate_uris = list(dict.fromkeys((str(resolved), str(source["uri"]))))
     if not path.is_file():
         if not any(root.is_dir() for root in allowed_roots):
             # As in index_project: an unavailable root is not a deletion of its files.
@@ -876,7 +881,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         active = db_find(
             store,
             "sources",
-            {"project_id": project["id"], "uri": source["uri"], "is_current": True},
+            [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
             columns=("id",),
         )
         for row in active:
@@ -903,7 +908,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
                 active = db_find(
                     store,
                     "sources",
-                    {"project_id": project["id"], "uri": source["uri"], "is_current": True},
+                    [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
                     columns=("id",),
                 )
                 for active_row in active:
@@ -918,11 +923,13 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     except (UnicodeDecodeError, OSError) as exc:
         return {**source, "freshness_warning": str(exc)}
     digest = hashlib.sha256(content.encode()).hexdigest()
-    latest = _source_before(store, project["id"], source["uri"])
-    if latest and latest["sha256"] == digest:
-        return latest
+    for candidate_uri in candidate_uris:
+        latest = _source_before(store, project["id"], candidate_uri)
+        if latest and latest["sha256"] == digest:
+            return latest
     index_project(store, project["id"])
-    refreshed = _source_before(store, project["id"], source["uri"])
-    if refreshed and refreshed.get("sha256") == digest:
-        return refreshed
+    for candidate_uri in candidate_uris:
+        refreshed = _source_before(store, project["id"], candidate_uri)
+        if refreshed and refreshed.get("sha256") == digest:
+            return refreshed
     return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}

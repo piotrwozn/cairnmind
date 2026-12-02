@@ -335,11 +335,11 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             # Read before the capture, which reads them again: a registration in between makes the
             # comparison in the transaction refuse rather than miss it.
             result["roots"] = _registered_roots(self.store)
-            project, _ = self._root(project_id, root)
-            code = capture_code_state(self.store, project_id, worktree=root)
+            project, canon_root = self._root(project_id, root)
+            code = capture_code_state(self.store, project_id, worktree=canon_root)
             result["code"] = code
             if code.get("status") != "fresh":
-                result["empty_scope"] = _empty_scope(root, self.settings, project)
+                result["empty_scope"] = _empty_scope(canon_root, self.settings, project)
         except (OSError, ValueError) as exc:
             result["error"] = exc
         return result
@@ -382,10 +382,16 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             raise code["error"]
         if _registered_roots(self.store) != code["roots"]:
             raise ValueError("resume_required: registered project roots changed while the code state was taken")
-        self._root(project_id, root)
-        following = PlanManager(self.store).next_task(project_id, worktree=root)
+        _, canon_root = self._root(project_id, root)
+        following = PlanManager(self.store).next_task(project_id, worktree=canon_root)
         plan, task = following.get("plan"), following.get("task")
-        state_rows = db_find(self.store, "worktree_states", {"project_id": project_id, "worktree": root})
+        state_rows = db_find(self.store, "worktree_states", {"project_id": project_id, "worktree": canon_root})
+        if not state_rows:
+            state_rows = [
+                row
+                for row in db_find(self.store, "worktree_states", {"project_id": project_id})
+                if isinstance(row.get("worktree"), str) and same_path(row["worktree"], canon_root)
+            ]
         worktree_state = clean_row(state_rows[0]) if state_rows else None
         records = self.store.list_records(project_id)
         bindings = memory_bindings(self.store, project_id)
@@ -397,7 +403,7 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             # Check each distinct root string once: filesystem canonicalization reads disk, and in a transaction
             # time spent between two requests counts towards its expiry (#255).
             if record_root and record_root not in matched_roots:
-                matched_roots[record_root] = isinstance(record_root, str) and same_path(record_root, root)
+                matched_roots[record_root] = isinstance(record_root, str) and same_path(record_root, canon_root)
             if record_root and not matched_roots[record_root]:
                 continue
             if kind in {"decision", "constraint", "preference", "checkpoint"} or kind == "task" and ((plan and metadata.get("plan_ref") == plan["id"])
@@ -428,8 +434,10 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             code["unverified_scope_fingerprint"] = inventory_hash
             sources = db_find(self.store, "sources", {"project_id": project_id}, columns=("uri", "kind"))
             initial_baseline = (empty_scope and not plan and not records and
-                                all(row.get("kind") in {"code", "document"} and row.get("uri") in managed_paths
-                                    for row in sources))
+                                all(row.get("kind") in {"code", "document"} and (
+                                    row.get("uri") in managed_paths
+                                    or any(same_path(str(row.get("uri") or ""), mp) for mp in managed_paths)
+                                ) for row in sources))
         identity = {"project_id": project_id, "worktree": root,
                     "worktree_state": ({key: worktree_state.get(key)
                                        for key in ("id", "version", "active_plan_id")}

@@ -141,7 +141,7 @@ def test_unicode_nfd_and_case_variants_across_session_hook_mcp_agent_and_scip(
     repo = tmp_path / "WorkRepo"
     (repo / "src").mkdir(parents=True)
     app_file = repo / "src" / "app.py"
-    app_file.write_text("VALUE = 1\n", encoding="utf-8")
+    app_file.write_text("VALUE = 1\n", encoding="utf-8", newline="\n")
     proj = store.add_project("work", repo)
     canon_root = canonical_disk_path(repo)
 
@@ -239,9 +239,9 @@ def test_ingest_current_source_and_project_removal_and_live_adapter(tmp_path: Pa
     sub = repo / "pkg"
     sub.mkdir(parents=True)
     code_file = sub / "mod.py"
-    code_file.write_text("X = 1\n", encoding="utf-8")
+    code_file.write_text("X = 1\n", encoding="utf-8", newline="\n")
     outside = tmp_path / "secret.txt"
-    outside.write_text("SECRET\n", encoding="utf-8")
+    outside.write_text("SECRET\n", encoding="utf-8", newline="\n")
 
     proj = store.add_project("mainproj", repo)
     canon_root = canonical_disk_path(repo)
@@ -299,6 +299,33 @@ def test_ingest_current_source_and_project_removal_and_live_adapter(tmp_path: Pa
         snap_view = adapter.snapshot("mainproj")
         claim = next(c for c in snap_view["claims"] if c["id"] == rec["id"])
         assert claim["source_path"] == "pkg/mod.py"
+
+        # Editing the file cited via a non-canonical case variant refreshes to the canonical indexed source
+        code_file.write_text("X = 2\n", encoding="utf-8", newline="\n")
+        refreshed_edit = ingest.current_source(store, src_var["id"])
+        assert refreshed_edit["is_current"] is True
+        assert refreshed_edit["uri"] == str(canon_root / "pkg" / "mod.py")
+        assert refreshed_edit["content"] == "X = 2\n"
+        assert store.get_source(src_var["id"])["is_current"] is False
+
+    # Editing or deleting a file cited via an unnormalized URI refreshes/deactivates on every platform (incl. Linux)
+    unnorm_uri = f"{canon_root}/pkg//mod.py"
+    src_unnorm = store.snapshot(
+        proj["id"],
+        unnorm_uri,
+        "X = 2\n",
+        "code",
+        {"path": unnorm_uri, "root": str(canon_root)},
+    )
+    code_file.write_text("X = 3\n", encoding="utf-8", newline="\n")
+    refreshed_unnorm = ingest.current_source(store, src_unnorm["id"])
+    assert refreshed_unnorm["is_current"] is True
+    assert refreshed_unnorm["content"] == "X = 3\n"
+    code_file.unlink()
+    deleted_unnorm = ingest.current_source(store, refreshed_unnorm["id"])
+    assert deleted_unnorm["is_current"] is False
+    assert deleted_unnorm["deleted"] is True
+    assert store.get_source(refreshed_unnorm["id"])["is_current"] is False
 
     # Project removal & memory_bindings canonicalization
     extra_wt = tmp_path / "ExtraWt"

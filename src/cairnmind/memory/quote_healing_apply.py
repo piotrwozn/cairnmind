@@ -29,7 +29,7 @@ from cairnmind.memory.quote_healing_git import (
     scan_git_changes,
 )
 from cairnmind.memory.quote_healing_locate import locate_and_validate_quote
-from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import json_text, utc_now
 from cairnmind.storage.storage_query import db_find_one, desc
@@ -729,7 +729,10 @@ def heal_snapshot_package_impl(
             # A package carries no chunks (import derives them for each current source), so this source needs none.
             # Deactivate any existing current source with the same URI in the package.
             for existing_src in updated_payload["sources"]:
-                if existing_src.get("uri") == abs_path and existing_src.get("is_current"):
+                if existing_src.get("is_current") and (
+                    existing_src.get("uri") == abs_path
+                    or (existing_src.get("kind") in _FILE_KINDS and same_path(str(existing_src.get("uri") or ""), abs_path))
+                ):
                     existing_src["is_current"] = False
             new_source = {
                 "id": str(uuid4()),
