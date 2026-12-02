@@ -409,6 +409,18 @@ def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
 
 
 def _configured_backend(settings: Settings) -> str | None:
+    cfg_path = Path(settings.data_dir) / "config.json"
+    if cfg_path.is_file():
+        with suppress(OSError, ValueError):
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                chosen = str(raw.get("storage_backend") or "").strip().lower()
+                return chosen if chosen in {"sqlite", "arcade"} else None
+    kept = (getattr(settings, "_origin", None) or {}).get("kept")
+    if isinstance(kept, dict) and "storage_backend" in kept:
+        stored = kept["storage_backend"][0]
+        chosen = str(stored or "").strip().lower()
+        return chosen if chosen in {"sqlite", "arcade"} else None
     chosen = (getattr(settings, "storage_backend", "") or "").strip().lower()
     if chosen in {"sqlite", "arcade"}:
         return chosen
@@ -611,6 +623,7 @@ def migrate(
     created_target_arcade_db = bool(existing_state.get("created_target_database")) if existing_state else False
     started_fresh_without_checkpoint = not resume
     entered_transfer = False
+    cutover_committed = False
     hold = ExitStack()
 
     with lock_path.open("a", encoding="utf-8") as lock:
@@ -623,6 +636,7 @@ def migrate(
             if resume and existing_state is not None and _cutover_done(settings, existing_state, target_backend):
                 # The process stopped after the configuration was saved (verified copy, cutover done) and before the
                 # cleanup: the target is live, so only the cleanup is left (#495).
+                cutover_committed = True
                 archived = None
                 if target_backend == "arcade":
                     # The file the configuration named before the cutover (saved in the state), under the writer lock.
@@ -936,13 +950,13 @@ def migrate(
             updated.storage_backend = target_backend
             if target_backend == "arcade":
                 updated.db_path = ""
-                if target_namespace:
-                    updated.arcade_database = target_namespace
+                updated.arcade_database = effective_ns
             elif target_db_path_str and Path(target_db_path_str).resolve() != (data_dir.expanduser().resolve() / "state.db"):
                 updated.db_path = target_db_path_str
             else:
                 updated.db_path = ""
             updated.save()
+            cutover_committed = True
             state["cutover_done"] = True
             _atomic_write_json(migration_state_path(data_dir), state)
 
@@ -980,11 +994,18 @@ def migrate(
             if cache_report is not None:
                 result["verdict_cache"] = cache_report
             if target_backend == "sqlite":
-                result["sqlite_health"] = evaluate_sqlite_health(updated)
+                try:
+                    result["sqlite_health"] = evaluate_sqlite_health(updated)
+                except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+                    result["sqlite_health"] = {"healthy": False, "error": str(exc)}
             return result
         except BaseException:
             # On preflight refusal before batch transfer started, clean up checkpoint, marker, and newly created target.
-            if (not entered_transfer and started_fresh_without_checkpoint) or not migration_state_path(data_dir).exists():
+            # Never delete or drop the target once cutover has saved configuration (#704).
+            if not cutover_committed and (
+                (not entered_transfer and started_fresh_without_checkpoint)
+                or not migration_state_path(data_dir).exists()
+            ):
                 if target_store is not None:
                     with suppress(OSError, RuntimeError, sqlite3.Error):
                         target_store.close()

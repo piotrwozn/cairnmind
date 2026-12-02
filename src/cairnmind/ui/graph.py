@@ -8,6 +8,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from cairnmind.ui.schemas import inspect_ui_file, safe_read_ui_file
+
 MAX_CONTEXT_FILE_BYTES = 1_048_576
 MAX_CONTEXT_LINES = 400
 
@@ -37,36 +39,30 @@ def safe_read_file_context(
     masker: Any = None,
 ) -> dict[str, Any]:
     """Read a bounded, path-sanitized line window inside `repo_root` with live disk SHA-256."""
-    if not isinstance(relative_path, str) or not relative_path.strip():
-        raise HTTPException(400, "path is required")
-    if "\0" in relative_path:
+    status, rel_posix, raw = inspect_ui_file(
+        repo_root,
+        relative_path,
+        max_bytes=MAX_CONTEXT_FILE_BYTES,
+        allow_in_root_absolute=False,
+    )
+    if status == "bad_request":
+        if not isinstance(relative_path, str) or not relative_path.strip():
+            raise HTTPException(400, "path is required")
         raise HTTPException(400, "Invalid path")
-    normalized = relative_path.replace("\\", "/").strip()
-    candidate_rel = Path(normalized)
-    if candidate_rel.is_absolute() or ".." in candidate_rel.parts or _is_git_segment(candidate_rel.parts):
-        raise HTTPException(403, "Path must stay inside repository root")
-    root = Path(repo_root).expanduser().resolve()
-    if not root.is_dir():
+    if status == "missing_root":
         raise HTTPException(404, "Repository root does not exist")
-    target = (root / candidate_rel).resolve()
-    try:
-        inside = target.is_relative_to(root)
-    except ValueError:
-        inside = False
-    if not inside or _is_git_segment(target.relative_to(root).parts):
-        raise HTTPException(403, "Path escapes repository root")
-    if not target.is_file():
+    if status == "forbidden":
+        raise HTTPException(
+            403,
+            "This file is private to the project (secret file, excluded, ignored, outside root, or a link) and is not shown.",
+        )
+    if status == "not_found":
+        normalized = relative_path.replace("\\", "/").strip()
         raise HTTPException(404, f"File not found: {normalized}")
-    try:
-        size = target.stat().st_size
-    except OSError:
-        raise HTTPException(404, "Cannot inspect file") from None
-    if size > MAX_CONTEXT_FILE_BYTES:
+    if status == "too_large":
         raise HTTPException(413, "File exceeds 1 MiB inspection limit")
-    try:
-        raw = target.read_bytes()
-    except OSError:
-        raise HTTPException(500, "Cannot read file") from None
+    if status != "ok" or rel_posix is None or raw is None:
+        raise HTTPException(500, "Cannot read file")
     if b"\x00" in raw[:8192]:
         raise HTTPException(415, "Binary files cannot be displayed as quote context")
     text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -77,7 +73,7 @@ def safe_read_file_context(
     texts = masker.mask_lines(all_lines, start=start - 1, end=end) if masker is not None else all_lines[start - 1 : end]
     lines = [{"number": start + offset, "text": txt} for offset, txt in enumerate(texts)]
     return {
-        "path": target.relative_to(root).as_posix(),
+        "path": rel_posix,
         "line_start": start,
         "line_end": end,
         "total_lines": total_lines,
@@ -99,21 +95,34 @@ def _classify_reason_code(message: str) -> str:
     return "OCC_STALE_RESUME_PACKET"
 
 
-def _find_quote_lines(file_path: Path, quote: str) -> tuple[int, int]:
-    if not quote or not file_path.is_file():
+def find_quote_lines_in_text(text: str, quote: str) -> tuple[int, int]:
+    """Locate 1-based line bounds of `quote` inside already-validated decoded text."""
+    if not quote:
         return 1, 25
-    try:
-        if file_path.stat().st_size > MAX_CONTEXT_FILE_BYTES:
-            return 1, 25
-        text = file_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-    except OSError:
-        return 1, 25
-    idx = text.find(quote.replace("\r\n", "\n"))
+    norm_text = text.replace("\r\n", "\n")
+    idx = norm_text.find(quote.replace("\r\n", "\n"))
     if idx < 0:
-        return 1, min(30, max(1, text.count("\n") + 1))
-    start = text[:idx].count("\n") + 1
+        return 1, min(30, max(1, norm_text.count("\n") + 1))
+    start = norm_text[:idx].count("\n") + 1
     end = start + quote.replace("\r\n", "\n").count("\n")
     return start, max(start, end)
+
+
+def _find_quote_lines(file_path: Path, quote: str) -> tuple[int, int]:
+    if not quote:
+        return 1, 25
+    target = Path(file_path)
+    loaded = safe_read_ui_file(
+        target.parent,
+        target.name,
+        max_bytes=MAX_CONTEXT_FILE_BYTES,
+        allow_in_root_absolute=False,
+    )
+    if loaded is None:
+        return 1, 25
+    _, raw = loaded
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return find_quote_lines_in_text(text, quote)
 
 
 def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[str, Any]]) -> dict[str, Any]:

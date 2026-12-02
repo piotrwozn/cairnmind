@@ -50,7 +50,14 @@ class _LivePlansMixin:
         def snapshot(self, project_arg: str | None = None) -> dict[str, Any]: ...
         def _require_writable(self) -> None: ...
 
-    def _project_plans(self, pid: str, root_path: Path, tasks_out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _project_plans(
+        self,
+        pid: str,
+        root_path: Path,
+        tasks_out: list[dict[str, Any]],
+        *,
+        ignore_matcher: Any = None,
+    ) -> list[dict[str, Any]]:
         rows = db_find(
             self.store,
             "plans",
@@ -109,7 +116,7 @@ class _LivePlansMixin:
             fps = dict(meta.get("file_fingerprints") or {})
             for path in linked:
                 if path not in fps:
-                    ok, sha = safe_file_fingerprint(root_path, path)
+                    ok, sha = safe_file_fingerprint(root_path, path, ignore_matcher=ignore_matcher)
                     if ok and sha:
                         fps[path] = sha
             out.append({

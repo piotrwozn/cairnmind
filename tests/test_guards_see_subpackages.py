@@ -16,6 +16,7 @@ import test_import_graph as graph_guard
 import test_no_process_wide_time_patch as time_guard
 import test_person_acts_consent as consent_guard
 import test_storage_dal_guard as dal_guard
+import test_ui_file_gate_guard as ui_file_guard
 import test_windows_guards as windows_guard
 import test_workspace_cli as language_guard
 import test_workspace_setup_screen as setup_guard
@@ -220,4 +221,34 @@ def test_the_worktree_canonical_guard_reads_a_subpackage(tmp_path, monkeypatch):
         'from pathlib import Path\n\n\ndef ok(root, git):\n    return root.resolve() != Path(git["toplevel"]).resolve()\n',
         clean="def ok(root):\n    return root.resolve() != root\n",
         match="same_path",
+    )
+
+
+def test_the_ui_file_gate_guard_reads_a_subpackage(tmp_path, monkeypatch):
+    fails_only_with_the_plant(
+        tmp_path,
+        monkeypatch,
+        (source_walk, "SRC"),
+        ui_file_guard.test_ui_modules_route_file_reads_through_safe_gates,
+        "ui/deeper/leak.py",
+        'from pathlib import Path\n\n\ndef read_it(p: Path) -> bytes:\n    return p.read_bytes()\n',
+        match="safe_read_ui_file",
+    )
+    fails_only_with_the_plant(
+        tmp_path / "open_leak",
+        monkeypatch,
+        (source_walk, "SRC"),
+        ui_file_guard.test_ui_modules_route_file_reads_through_safe_gates,
+        "ui/deeper/open_leak.py",
+        'def read_it(p):\n    with open(p, "rb") as f:\n        return f.read()\n',
+        match="safe_read_ui_file",
+    )
+    fails_only_with_the_plant(
+        tmp_path / "path_open_leak",
+        monkeypatch,
+        (source_walk, "SRC"),
+        ui_file_guard.test_ui_modules_route_file_reads_through_safe_gates,
+        "ui/deeper/path_open_leak.py",
+        'from pathlib import Path\n\n\ndef read_it(p: Path) -> bytes:\n    with p.open("rb") as f:\n        return f.read()\n',
+        match="safe_read_ui_file",
     )

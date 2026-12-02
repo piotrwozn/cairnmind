@@ -36,10 +36,28 @@ from cairnmind.storage.storage_query import db_find_one, desc
 MAX_HEALED_FILE_CHUNKS = 90  # chunks and their jobs stay far below the events one transaction may carry
 
 
+def _matches_origin_root(candidate_root: Any, origin_roots: list[str]) -> bool:
+    """True when `candidate_root` canonically matches one of `origin_roots`."""
+    if not isinstance(candidate_root, str) or not candidate_root.strip():
+        return False
+    for orig in origin_roots:
+        if not isinstance(orig, str) or not orig.strip():
+            continue
+        if origin_relative_parts(candidate_root, orig) == ():
+            return True
+        cand_p, orig_p = Path(candidate_root), Path(orig)
+        if cand_p.is_absolute() and orig_p.is_absolute() and same_path(cand_p, orig_p):
+            return True
+    return False
+
+
 def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> str | None:
     """Resolve a file source's project-relative POSIX path without touching foreign host symlinks."""
     raw_meta = source.get("metadata")
     metadata = raw_meta if isinstance(raw_meta, dict) else {}
+    src_root = metadata.get("root")
+    if isinstance(src_root, str) and src_root.strip() and not _matches_origin_root(src_root, origin_roots):
+        return None
     rel = metadata.get("relative_path")
     if isinstance(rel, str) and rel.strip():
         candidate = PurePosixPath(rel.replace("\\", "/"))
@@ -48,8 +66,7 @@ def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> st
     raw_path = metadata.get("path") or source.get("uri")
     if not isinstance(raw_path, str) or not raw_path.strip() or "://" in raw_path:
         return None
-    candidates = [metadata.get("root"), *origin_roots]
-    for base in candidates:
+    for base in origin_roots:
         if not isinstance(base, str) or not base.strip():
             continue
         rel_parts = origin_relative_parts(raw_path, base)
@@ -94,12 +111,9 @@ def _select_quote_source(
                 if src_rel is None:
                     return None
                 ref_path = existing_ref.get("path")
-                if isinstance(ref_path, str) and ref_path:
-                    if rel_in_scope is not None and not rel_in_scope(ref_path):
-                        return None
-                    rel = ref_path
-                else:
-                    rel = src_rel
+                rel = ref_path if isinstance(ref_path, str) and ref_path == src_rel else src_rel
+                if rel_in_scope is not None and not rel_in_scope(rel):
+                    return None
                 if isinstance(rel, str) and rel:
                     raw_s_meta = source.get("metadata")
                     s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
@@ -125,7 +139,7 @@ def _select_quote_source(
         if not isinstance(source, dict) or source.get("kind") not in _FILE_KINDS:
             continue
         rel = resolve_rel(source)
-        if not rel:
+        if not rel or (rel_in_scope is not None and not rel_in_scope(rel)):
             continue
         body = normalize_newlines(str(source.get("content") or ""))
         if norm_quote not in body:
@@ -209,6 +223,36 @@ def _plan_records_healing(
             if entry is not None:
                 new_path = entry.get("new_path")
                 if new_path is not None:
+                    if rel_in_scope is not None and not rel_in_scope(new_path):
+                        actions.append(PlannedHealAction(
+                            record_id=record["id"],
+                            expected_version=record["version"],
+                            old_source_id=source["id"],
+                            new_file_content=None,
+                            new_file_kind=source.get("kind") or "code",
+                            outcome=HealOutcome(
+                                status="stale_ref",
+                                ref_status="stale_ref",
+                                stale_ref=True,
+                                validation_status="needs_person",
+                                requires_intervention=True,
+                                old_path=old_path,
+                                new_path=None,
+                                old_commit_sha=old_commit,
+                                new_commit_sha=target_sha,
+                                old_line_start=old_start,
+                                old_line_end=old_end,
+                                new_line_start=None,
+                                new_line_end=None,
+                                quote_sha256=hashlib.sha256(quote_text.encode("utf-8")).hexdigest(),
+                                strategy="moved_outside_worktree_scope",
+                                reason=(
+                                    "Cited file moved outside this worktree root scope "
+                                    "(into another registered root or excluded path); review manually."
+                                ),
+                            ),
+                        ))
+                        continue
                     # Use Git unified diff hunks when the archived source matches old_commit's blob.
                     committed_old = read_blob(old_commit, old_path)
                     if committed_old is not None and normalize_newlines(committed_old) == old_norm:
@@ -378,6 +422,11 @@ def _file_source(db, project_id: str, root: Path, action: PlannedHealAction, wal
     path = canonical_disk_path(root / action.outcome.new_path)
     existing = db_find_one(db, "sources", {"current_key": json_text([project_id, str(path)]), "is_current": True})
     if existing:
+        raw_emeta = existing.get("metadata")
+        emeta = raw_emeta if isinstance(raw_emeta, dict) else {}
+        meta_root = emeta.get("root")
+        if isinstance(meta_root, str) and meta_root and not same_path(meta_root, root):
+            return None, False
         return existing, existing.get("sha256") == hashlib.sha256(action.new_file_content.encode("utf-8")).hexdigest()
     return None, _indexed(root, path, walked)
 

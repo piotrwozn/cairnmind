@@ -31,6 +31,7 @@ The state is only as fresh as the last indexing of the project's files.
 from __future__ import annotations
 
 from cairnmind.memory.memory_paths import bound_metadata, imported_source_ids, memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.storage.storage_query import db_find, eq, is_in
 from cairnmind.store import degraded_origin
 
@@ -171,9 +172,11 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         columns=("id", "uri", "kind", "sha256", "created_at", "metadata"),
     ) if wanted_paths else []
 
+    bindings = memory_bindings(store, project_id)
     by_rel_root: dict[tuple[str, str], dict] = {}
     by_rel: dict[str, dict] = {}
     by_id: dict[str, dict] = {}
+    roots_for_rel: dict[str, set[str]] = {}
 
     def register_current(row):
         by_id[row["id"]] = row
@@ -184,7 +187,10 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             by_rel.setdefault(norm, row)
             root = meta.get("root")
             if isinstance(root, str) and root:
+                canon_r = str(canonical_disk_path(root)) if Path(root).is_absolute() else root
                 by_rel_root[(norm, root)] = row
+                by_rel_root[(norm, canon_r)] = row
+                roots_for_rel.setdefault(norm, set()).add(canon_r)
 
     for row in current_rows:
         register_current(row)
@@ -223,30 +229,65 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
     def current_for(record, target_path: str):
         own = _metadata(record)
         preferred_roots: list[str] = []
-        if isinstance(own.get("root"), str) and own["root"]:
-            preferred_roots.append(own["root"])
+        seen_pref: set[str] = set()
+
+        def _add_pref(candidate: object) -> None:
+            if not isinstance(candidate, str) or not candidate:
+                return
+            canon = str(canonical_disk_path(candidate)) if Path(candidate).is_absolute() else candidate
+            for item in (candidate, canon):
+                if item not in seen_pref:
+                    seen_pref.add(item)
+                    preferred_roots.append(item)
+
+        bound_own = bound_metadata(store, project_id, own, bindings=bindings)
+        for field in ("root", "worktree", "worktree_root"):
+            _add_pref(bound_own.get(field))
+            _add_pref(own.get(field))
         for source_id in record.get("source_ids") or []:
             src = cited_sources.get(source_id)
             if src is not None:
-                r = _metadata(src).get("root")
-                if isinstance(r, str) and r and r not in preferred_roots:
-                    preferred_roots.append(r)
+                s_meta = _metadata(src)
+                bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=bindings)
+                _add_pref(bound_src.get("root"))
+                _add_pref(s_meta.get("root"))
+
         for root in preferred_roots:
             hit = by_rel_root.get((target_path, root))
             if hit is not None:
                 return hit
+
+        def _matches_preferred(row: dict) -> bool:
+            if not preferred_roots:
+                return True
+            r_meta = _metadata(row)
+            r_bound = bound_metadata(store, project_id, {"root": r_meta.get("root")}, bindings=bindings)
+            cands = [v for v in (r_bound.get("root"), r_meta.get("root")) if isinstance(v, str) and v]
+            if not cands:
+                return True
+            expanded = {
+                item
+                for c in cands
+                for item in (c, str(canonical_disk_path(c)) if Path(c).is_absolute() else c)
+            }
+            return bool(expanded & seen_pref)
+
         # Fall back to the replacement source ID if the cited file was updated in place.
         for source_id in record.get("source_ids") or []:
             if source_id in verdicts:
                 _, repl = verdicts[source_id]
-                if isinstance(repl, str) and repl in by_id:
+                if isinstance(repl, str) and repl in by_id and _matches_preferred(by_id[repl]):
                     return by_id[repl]
             src = cited_sources.get(source_id)
             if src is not None and src.get("is_current") and src.get("kind") in _FILE_KINDS:
                 meta = _metadata(src)
-                if posix_path(meta.get("relative_path") or "") == target_path:
+                if posix_path(meta.get("relative_path") or "") == target_path and _matches_preferred(src):
                     return src
-        return by_rel.get(target_path)
+        if preferred_roots:
+            return None
+        if len(roots_for_rel.get(target_path, ())) <= 1:
+            return by_rel.get(target_path)
+        return None
 
     def cited_commit_for(record) -> str | None:
         for source_id in record.get("source_ids") or []:

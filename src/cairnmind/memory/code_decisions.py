@@ -26,7 +26,7 @@ from cairnmind.memory.symbol_anchor import (
     make_symbol_anchor,
     posix_path,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.storage.sql import utc_now
 from cairnmind.storage.storage_query import db_find, db_find_one, db_insert_document, db_update_where
 
@@ -136,10 +136,11 @@ def comment_decision_key(relative_path: str | Path, symbol: str | None, tag: str
     return f"comment:{tag.lower()}:{digest}"
 
 
-def adr_decision_key(relative_path: str | Path, text_sha256: str) -> str:
+def adr_decision_key(relative_path: str | Path, text_sha256: str, *, worktree_root: str | None = None) -> str:
     """Deterministic key for an ADR decision so re-reading the same text creates one record."""
     rel = posix_path(relative_path)
-    digest = hashlib.sha256(f"{rel}\0{text_sha256}".encode()).hexdigest()[:24]
+    payload = f"{worktree_root}\0{rel}\0{text_sha256}" if worktree_root else f"{rel}\0{text_sha256}"
+    digest = hashlib.sha256(payload.encode()).hexdigest()[:24]
     return f"adr:{digest}"
 
 
@@ -477,20 +478,25 @@ def _ingest_comments(store, project_id: str, indexed: dict[Path, dict[str, Any]]
 
 def _ingest_adrs(store, project_id: str, indexed: dict[Path, dict[str, Any]]) -> dict[str, Any]:
     created = existing = skipped = 0
-    by_rel: dict[str, dict[str, Any]] = {}
+    proj = db_find_one(store, "projects", {"id": project_id}, columns=("root",))
+    primary_root = canonical_disk_path(proj["root"]) if proj and isinstance(proj.get("root"), str) and proj["root"] else None
+    by_root_rel: dict[tuple[str, str], dict[str, Any]] = {}
     entries = sorted(
         indexed.items(),
-        key=lambda pair: _relative_posix(pair[0], Path(pair[1]["root"])),
+        key=lambda pair: (str(canonical_disk_path(pair[1]["root"])), _relative_posix(pair[0], Path(pair[1]["root"]))),
     )
     for path, entry in entries:
+        canon_entry_root = str(canonical_disk_path(entry["root"]))
         rel = _relative_posix(path, Path(entry["root"]))
-        by_rel[rel] = entry
+        by_root_rel[(canon_entry_root, rel)] = entry
 
     for path, entry in entries:
         source_id = (entry.get("source") or {}).get("id")
         if not source_id:
             continue
         root = Path(entry["root"])
+        canon_root = canonical_disk_path(root)
+        canon_root_str = str(canon_root)
         rel = _relative_posix(path, root)
         if not is_adr_path(rel):
             continue
@@ -499,14 +505,18 @@ def _ingest_adrs(store, project_id: str, indexed: dict[Path, dict[str, Any]]) ->
         if parsed is None:
             skipped += 1
             continue
-        key = adr_decision_key(rel, parsed["text_sha256"])
+        key = adr_decision_key(
+            rel,
+            parsed["text_sha256"],
+            worktree_root=canon_root_str if (primary_root is not None and not same_path(canon_root, primary_root)) else None,
+        )
         if _record_exists(store, project_id, parsed["kind"], key):
             existing += 1
             continue
         # Optionally resolve a symbol anchor if the ADR front matter explicitly names a code file and symbol.
         anchor = None
         for ref_path, ref_symbol in parsed["symbol_refs"]:
-            target = by_rel.get(ref_path)
+            target = by_root_rel.get((canon_root_str, ref_path))
             if not target:
                 continue
             sym = find_symbol_in_analysis(target.get("analysis"), ref_symbol)

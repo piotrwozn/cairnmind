@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage.arcade import ArcadeError
@@ -471,8 +472,16 @@ class _ArcadeGraphMixin:
         substring: str,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
+        nfc = unicodedata.normalize("NFC", substring).casefold()
+        nfd = unicodedata.normalize("NFD", substring).casefold()
+        if nfc == nfd:
+            return self._store.query(
+                "SELECT uri FROM sources WHERE project_id=:project AND is_current=true "
+                f"AND uri.toLowerCase() LIKE :part LIMIT {int(limit)}",
+                {"project": project_id, "part": f"%{nfc}%"},
+            )
         return self._store.query(
             "SELECT uri FROM sources WHERE project_id=:project AND is_current=true "
-            f"AND uri.toLowerCase() LIKE :part LIMIT {int(limit)}",
-            {"project": project_id, "part": f"%{substring.casefold()}%"},
+            f"AND (uri.toLowerCase() LIKE :part_nfc OR uri.toLowerCase() LIKE :part_nfd) LIMIT {int(limit)}",
+            {"project": project_id, "part_nfc": f"%{nfc}%", "part_nfd": f"%{nfd}%"},
         )

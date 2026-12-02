@@ -286,6 +286,22 @@ class Settings:
     scip_docker_fallback: bool = True
     scip_languages: list = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_initialized", True)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        object.__setattr__(self, name, value)
+        if self.__dict__.get("_initialized") and not name.startswith("_"):
+            origin = self.__dict__.get("_origin")
+            if isinstance(origin, dict):
+                kept = origin.get("kept")
+                if isinstance(kept, dict) and name in kept:
+                    new_origin = {**origin, "kept": {k: v for k, v in kept.items() if k != name}}
+                    env_map = origin.get("environment")
+                    if isinstance(env_map, dict) and name in env_map:
+                        new_origin["environment"] = {k: v for k, v in env_map.items() if k != name}
+                    object.__setattr__(self, "_origin", new_origin)
+
     @property
     def url(self) -> str:
         return f"http://{self.host}:{self.port}"
