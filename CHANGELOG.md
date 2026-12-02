@@ -4,6 +4,15 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 10)
+
+- Preserved migrated target databases in `storage/migration.py` once backend cutover commits (including resumed-cleanup paths), checked persisted `config.json` / pre-override backend state in `_cutover_done`, contained post-cutover SQLite health check failures cleanly, and persisted effective ArcadeDB namespace overrides unconditionally (#704).
+- Cleared stale `_origin` kept and environment tracking on explicit `Settings` attribute assignments via copy-on-write `__setattr__` in `config.py` so intentional backend and namespace writes survive active environment overrides (#705).
+- Routed all UI snapshot, file-context, quote-line, and file-hashing reads in `ui/schemas.py`, `ui/graph.py`, `ui/live_adapter.py`, and `ui/live_cockpit_plans.py` through a single fail-closed reader (`inspect_ui_file` / `safe_read_ui_file`) enforcing canonical root, Unicode NFC normalization, symlink/alias, secret, reserved `.memory`, excluded, `.cairnmindignore`/`.gitignore`, and 1 MiB bounds, backed by a static AST guard (`test_ui_file_gate_guard.py`) (#706).
+- Isolated `plan_snapshot_healing` and `quote_healing_apply` against cross-root file moves and multi-root snapshot contamination by verifying source and record root ownership, keeping out-of-scope Git moves flagged for manual review, and isolating nested subproject roots across case-insensitive and NFC/NFD origins in `memory_paths.py` (#707).
+- Keyed ADR symbol anchoring (`code_decisions.py`) and symbol/comment evidence resolution (`evidence.py`) strictly by canonical owning worktree root (with `memory_bindings` normalization) instead of falling back across sibling worktrees (#708).
+- Extended subject own-name, tokenization, and directory checks in `agents/subject.py`, `memory_paths.py`, `sqlite_graph.py`, and `arcade_graph.py` across all registered `project_roots` with end-to-end Unicode NFC/NFD normalization, case-folding, and segment-boundary relative extraction (#709).
+
 ### Release-gate hardening (Round 9)
 
 - Canonicalized remaining worktree, project-root, and source-root path comparisons across HTTP service routes (`service_routes.py`), CLI scope resolution (`cli_cmds/io.py`, `cli_cmds/sessions.py`), session/hook/cockpit checks (`sessions.py`, `integrations.py`, `agent_memory.py`, `cockpit_handlers.py`, `mcp_presets.py`), MCP root matching (`mcp_server.py`), agent runtimes/evaluations/queries (`api_runtime.py`, `client_runtime.py`, `agent_tools_query.py`, `retrieval.py`, `recorder_agent.py`, `repository_evaluation.py`), SCIP ingestion (`ingest.py`, `ingest_walk.py`, `scip_ingest.py`), project removal/import (`project_removal.py`, `memory.py`, `memory_paths.py`), decisions/pulse/live adapter (`code_decisions.py`, `scan.py`, `pulse.py`, `ui/live_adapter.py`, `ui/live_cockpit_ops.py`, `ui/live_cockpit_plans.py`), and added a subpackage-aware static AST guard (`test_worktree_canonical_guard.py`) forbidding raw `.resolve()` comparisons against worktree/root scopes (#699).

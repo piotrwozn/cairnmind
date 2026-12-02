@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from contextlib import suppress
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from cairnmind.memory.confirmation import kept_verdict
-from cairnmind.pal.path_spelling import canonical_disk_path, relative_on_disk, relative_path_within
+from cairnmind.memory.memory_paths import bound_metadata, is_reserved_memory, memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
+from cairnmind.pal.private_files import is_link
+from cairnmind.scip.ignore_rules import IgnoreMatcher
+from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
@@ -30,9 +33,9 @@ from cairnmind.ui.event_bus import UiEventBus
 from cairnmind.ui.graph import (
     _build_graph_from_entities,
     _classify_reason_code,
-    _find_quote_lines,
     _sha256_bytes,
     _utc_now,
+    find_quote_lines_in_text,
     safe_read_file_context,
 )
 from cairnmind.ui.live_cockpit_ops import _LiveOpsMixin
@@ -40,6 +43,7 @@ from cairnmind.ui.live_cockpit_plans import _LivePlansMixin
 from cairnmind.ui.schemas import (
     classify_audit_origin,
     classify_record_origin,
+    safe_read_ui_file,
 )
 
 log = logging.getLogger(__name__)
@@ -151,6 +155,8 @@ class LiveUiAdapter(LiveCockpitMixin):
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
         root_path = canonical_disk_path(proj["root"])
+        ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
+        bindings = memory_bindings(self.store, pid)
         state_rev = self._state_rev(pid)
         now = _utc_now()
 
@@ -290,18 +296,65 @@ class LiveUiAdapter(LiveCockpitMixin):
             if file_src:
                 raw_smeta = file_src.get("metadata")
                 smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
-                raw_path = smeta.get("path") or file_src.get("uri") or ""
-                try:
-                    p = Path(raw_path)
-                    rel_path = (relative_path_within(p, root_path) or str(raw_path)) if p.is_absolute() else Path(raw_path).as_posix()
-                except (OSError, ValueError):
-                    rel_path = str(raw_path)
+                bound_src = bound_metadata(
+                    self.store,
+                    pid,
+                    {"path": smeta.get("path") or file_src.get("uri") or "", "root": smeta.get("root")},
+                    bindings=bindings,
+                )
                 recorded_sha = str(file_src.get("sha256") or "")
-                disk_file = root_path / rel_path
-                if disk_file.is_file():
-                    with suppress(OSError):
-                        disk_sha = _sha256_bytes(disk_file.read_bytes())
-                    line_start, line_end = _find_quote_lines(disk_file, quote)
+                safe_loaded = safe_read_ui_file(
+                    root_path,
+                    bound_src.get("path") or "",
+                    ignore_matcher=ignore_matcher,
+                )
+                if safe_loaded is not None:
+                    rel_path, raw_bytes = safe_loaded
+                    disk_sha = _sha256_bytes(raw_bytes)
+                    line_start, line_end = find_quote_lines_in_text(
+                        raw_bytes.decode("utf-8", errors="replace"),
+                        quote,
+                    )
+                else:
+                    for cand_disp in (smeta.get("relative_path"), bound_src.get("path")):
+                        if not isinstance(cand_disp, str) or "\0" in cand_disp or not cand_disp.strip():
+                            continue
+                        raw_disp = cand_disp.strip()
+                        native_disp = Path(raw_disp)
+                        if native_disp.is_absolute():
+                            rel_cand = relative_path_within(native_disp, root_path) if root_path.is_dir() else None
+                            if not rel_cand or rel_cand == ".":
+                                continue
+                            disp_rel = PurePosixPath(rel_cand)
+                        else:
+                            win_disp = PureWindowsPath(raw_disp)
+                            if PurePosixPath(raw_disp).is_absolute() or win_disp.is_absolute() or win_disp.drive:
+                                continue
+                            disp_rel = PurePosixPath(raw_disp.replace("\\", "/"))
+                            if disp_rel.is_absolute() or not disp_rel.parts or disp_rel.as_posix() == ".":
+                                continue
+                        if (
+                            ".." in disp_rel.parts
+                            or any(part.casefold() == ".git" for part in disp_rel.parts)
+                            or _is_secret(Path(disp_rel.as_posix()))
+                            or is_reserved_memory(disp_rel.as_posix())
+                            or any(excluded_directory(part) for part in disp_rel.parts[:-1])
+                            or (ignore_matcher is not None and ignore_matcher.is_ignored(disp_rel.as_posix()))
+                        ):
+                            continue
+                        cur_disp = root_path
+                        linked = False
+                        for part in disp_rel.parts:
+                            cur_disp = cur_disp / part
+                            if is_link(cur_disp):
+                                linked = True
+                                break
+                        if linked or has_alias(root_path / Path(disp_rel.as_posix()), root_path):
+                            continue
+                        if root_path.is_dir() and (root_path / Path(disp_rel.as_posix())).exists():
+                            continue
+                        rel_path = disp_rel.as_posix()
+                        break
 
             quote_survives = st.get("quote_survives")
             if ev_state == "anchored" and (not disk_sha or not recorded_sha or disk_sha == recorded_sha):
@@ -471,7 +524,7 @@ class LiveUiAdapter(LiveCockpitMixin):
             entry.setdefault("origin", classify_audit_origin(entry))
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
-        plans_out = self._project_plans(pid, root_path, tasks_out)
+        plans_out = self._project_plans(pid, root_path, tasks_out, ignore_matcher=ignore_matcher)
         # Approved means a person confirmed every current step (confirm_plan); adding a new unconfirmed step
         # invalidates plan approval until re-confirmed, and step_ids guard against limit=300 truncation.
         tasks_by_plan_ref: dict[str, list[dict[str, Any]]] = {}
@@ -530,39 +583,15 @@ class LiveUiAdapter(LiveCockpitMixin):
 
     def file_context(self, path: str, line_start: int, line_end: int, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.memory.secret_mask import Masker, ingest_masker
-        from cairnmind.scip.ignore_rules import IgnoreMatcher
-        from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
 
         proj = self._resolve_project(project_arg)
-        # The product's own gates of what it reads from a project: secret files, excluded directories and
-        # ignore rules are never shown, and a known secret or a key shape inside a line is replaced.
-        root = canonical_disk_path(proj["root"])
-        rel = Path(path.replace("\\", "/").strip())
-        # The gate looks at the file that would be opened: a link in the project may not lead to a private file,
-        # so a request whose resolved path differs from its own name (a link in any part of it) is refused too.
-        resolved = (root / rel).resolve()
-        in_root = resolved.is_relative_to(root)
-        resolved_rel = resolved.relative_to(root) if in_root else None
-        rels = [rel]
-        if resolved_rel is not None and resolved_rel not in rels:
-            rels.append(resolved_rel)
-        if in_root:
-            on_disk = relative_on_disk(resolved, root)
-            if on_disk is not None and on_disk not in rels:
-                rels.append(on_disk)
-        ignore = IgnoreMatcher(root)
-        if (resolved_rel is None or resolved_rel.as_posix() != rel.as_posix() or any(
-                _is_secret(r) or any(excluded_directory(part) for part in r.parts[:-1]) or ignore.is_ignored(r.as_posix())
-                for r in rels)):
-            raise HTTPException(403, "This file is private to the project (secret file, excluded, ignored or a link) and is not shown.")
         try:
             masker = ingest_masker(self.settings) if self.settings is not None else Masker()
         except ValueError:
             raise HTTPException(503, "The saved secrets cannot be read, so no file text is shown.") from None
-        found = safe_read_file_context(
+        return safe_read_file_context(
             proj["root"], path, line_start=line_start, line_end=line_end, masker=masker
         )
-        return found
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.scip.ingest import index_project_if_changed
