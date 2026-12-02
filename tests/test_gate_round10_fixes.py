@@ -702,8 +702,8 @@ def test_subject_not_own_covers_secondary_roots_segment_boundaries_and_nfc(tmp_p
     cafe_nfc = unicodedata.normalize("NFC", cafe_nfd)
 
     (app_root / "main").mkdir(parents=True)
-    (apple_dir / "consul").mkdir(parents=True)
-    (wt2 / "zookeeper").mkdir(parents=True)
+    (apple_dir / "billingcore").mkdir(parents=True)
+    (wt2 / "telemetryhub").mkdir(parents=True)
     (wt2 / cafe_nfc).mkdir(parents=True)
 
     store = _sqlite_store(tmp_path)
@@ -711,13 +711,13 @@ def test_subject_not_own_covers_secondary_roots_segment_boundaries_and_nfc(tmp_p
         pid = store.add_project("alpha", str(app_root))["id"]
         store.add_project_root(pid, str(wt2))
 
-        # Sibling `/apple/consul/mod.py` must NOT satisfy `/app` via raw string prefix!
-        store.snapshot(pid, str(apple_dir / "consul" / "mod.py"), "x=1", "code", {"root": str(apple_dir)})
-        assert _not_own(store, pid, ["Consul"], ["main logic"], False) == ["Consul"]
+        # Sibling `/apple/billingcore/mod.py` must NOT satisfy `/app` via raw string prefix!
+        store.snapshot(pid, str(apple_dir / "billingcore" / "mod.py"), "x=1", "code", {"root": str(apple_dir)})
+        assert _not_own(store, pid, ["BillingCore"], ["main logic"], False) == ["BillingCore"]
 
         # Directory in registered secondary worktree wt2 MUST count as own!
-        store.snapshot(pid, str(wt2 / "zookeeper" / "cli.py"), "x=1", "code", {"root": str(canonical_disk_path(wt2))})
-        assert _not_own(store, pid, ["Zookeeper", "wt2"], ["main logic"], False) == []
+        store.snapshot(pid, str(wt2 / "telemetryhub" / "cli.py"), "x=1", "code", {"root": str(canonical_disk_path(wt2))})
+        assert _not_own(store, pid, ["TelemetryHub", "wt2"], ["main logic"], False) == []
 
         # NFD / NFC spelling differences in directory / term match cleanly across mentions, missing_subject, & SQLite!
         assert mentions(unicodedata.normalize("NFD", "Café"), "Café") is True

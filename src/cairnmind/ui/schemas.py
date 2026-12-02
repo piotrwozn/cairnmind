@@ -365,6 +365,21 @@ def _resolve_ui_candidate(
     if has_alias(root / rel, root):
         return "forbidden", None, None
 
+    nfc_rel_str = unicodedata.normalize("NFC", rel_str)
+    if nfc_rel_str != rel_str and not (root / rel).exists():
+        nfc_rel = Path(nfc_rel_str)
+        if any(part.casefold() == ".git" for part in nfc_rel.parts):
+            return "forbidden", None, None
+        cur_nfc = root
+        for part in nfc_rel.parts:
+            cur_nfc = cur_nfc / part
+            if is_link(cur_nfc):
+                return "forbidden", None, None
+        if has_alias(root / nfc_rel, root):
+            return "forbidden", None, None
+        if (root / nfc_rel).exists():
+            rel = nfc_rel
+
     raw_resolved = (root / rel).resolve()
     resolved = canonical_disk_path(raw_resolved)
     try:
