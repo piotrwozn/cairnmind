@@ -18,6 +18,7 @@ from cairnmind.memory.memory_paths import (
     bound_metadata,
     imported_source_ids,
     is_memory_path,
+    is_under_origin,
     memory_bindings,
 )
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa: F401
@@ -808,7 +809,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         # A saved foreign URI is provenance, never a request to read that host
         # path. Only the actual local index can establish a current file source.
         latest = None
-        if mapped_path != path or any(path.is_relative_to(origin) for origin, _ in bindings):
+        if mapped_path != path or any(is_under_origin(metadata["path"], origin) for origin, _ in bindings):
             for candidate_uri in dict.fromkeys((str(canonical_disk_path(mapped_path)), str(mapped_path))):
                 latest = _source_before(store, project["id"], candidate_uri)
                 if latest:

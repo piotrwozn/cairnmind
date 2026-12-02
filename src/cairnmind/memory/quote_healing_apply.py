@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
@@ -10,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
-from cairnmind.memory.memory_paths import is_reserved_memory
+from cairnmind.memory.memory_paths import is_reserved_memory, origin_relative_parts
 from cairnmind.memory.quote_healing_git import (
     _FILE_KINDS,
     HEAL_AUDIT_ORIGIN,
@@ -49,15 +48,13 @@ def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> st
     raw_path = metadata.get("path") or source.get("uri")
     if not isinstance(raw_path, str) or not raw_path.strip() or "://" in raw_path:
         return None
-    norm_path = os.path.normpath(raw_path).replace("\\", "/")
     candidates = [metadata.get("root"), *origin_roots]
     for base in candidates:
         if not isinstance(base, str) or not base.strip():
             continue
-        norm_base = os.path.normpath(base).replace("\\", "/").rstrip("/")
-        if norm_path.startswith(norm_base + "/"):
-            rel_part = norm_path[len(norm_base) + 1:]
-            p = PurePosixPath(rel_part)
+        rel_parts = origin_relative_parts(raw_path, base)
+        if rel_parts:
+            p = PurePosixPath(*rel_parts)
             if not p.is_absolute() and ".." not in p.parts and not is_reserved_memory(p.as_posix()):
                 return p.as_posix()
     return None

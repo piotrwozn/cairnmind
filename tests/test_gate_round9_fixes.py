@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unicodedata
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 from typing import cast
 
@@ -25,7 +25,7 @@ from cairnmind.mcp.service_routes import read_scope, selected_memory_scope
 from cairnmind.mcp.service_workers import ServiceContext
 from cairnmind.memory import integrations, pulse
 from cairnmind.memory.memory import MemoryManager
-from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.memory.memory_paths import bound_metadata, memory_bindings, origin_relative_parts
 from cairnmind.memory.project_removal import add_outcome
 from cairnmind.memory.project_removal import apply as apply_remove
 from cairnmind.memory.project_removal import plan as plan_remove
@@ -346,7 +346,8 @@ def test_ingest_current_source_and_project_removal_and_live_adapter(tmp_path: Pa
     _, kept, _ = add_outcome(removed_rows, set(), other_proj)
     assert len(kept) == 1
 
-    # memory_bindings matches local_root against registered project_roots canonically
+    # memory_bindings matches local_root canonically and preserves both POSIX and Windows origin_root bindings
+    code_file.write_text("X = 3\n", encoding="utf-8", newline="\n")
     canon_proj = canonical_disk_path(repo)
     store2 = _sqlite_store(tmp_path / "s2")
     p2 = store2.add_project("bindp", repo)
@@ -358,8 +359,51 @@ def test_ingest_current_source_and_project_removal_and_live_adapter(tmp_path: Pa
             "origin_root": "/foreign/repo",
             "local_root": _variant_spelling(repo),
         })
+        db_insert_document(tx, "memory_bindings", {
+            "id": "b2",
+            "project_id": p2["id"],
+            "origin_root": "D:\\ForeignWin\\Repo",
+            "local_root": _variant_spelling(repo),
+        })
     bindings = memory_bindings(store2, p2["id"])
-    assert bindings == [(Path("/foreign/repo"), canon_proj)]
+    assert bindings == [
+        (PurePosixPath("/foreign/repo"), canon_proj),
+        (PureWindowsPath("D:\\ForeignWin\\Repo"), canon_proj),
+    ]
+    mapped_posix = bound_metadata(store2, p2["id"], {"path": "/foreign/repo/pkg/mod.py", "root": "/foreign/repo"}, bindings=bindings)
+    mapped_win = bound_metadata(store2, p2["id"], {"path": "d:\\foreignwin\\repo\\pkg\\mod.py", "root": "d:/foreignwin/repo"}, bindings=bindings)
+    assert mapped_posix == {"path": str(canon_proj / "pkg" / "mod.py"), "root": str(canon_proj)}
+    assert mapped_win == {"path": str(canon_proj / "pkg" / "mod.py"), "root": str(canon_proj)}
+    assert origin_relative_parts("\\\\srv\\share\\repo\\pkg\\mod.py", "//SRV/Share/Repo") == ("pkg", "mod.py")
+    assert origin_relative_parts(Path("rel/a.py"), Path("rel")) is None
+
+    # Imported cross-OS source resolves cleanly in current_source (no TypeError on mixed PurePath flavours)
+    ingest.index_project(store2, p2["id"])
+    imp_bound = store2.snapshot(
+        p2["id"],
+        "D:\\ForeignWin\\Repo\\pkg\\mod.py",
+        "X = 1\n",
+        "code",
+        {"path": "D:\\ForeignWin\\Repo\\pkg\\mod.py", "root": "D:\\ForeignWin\\Repo"},
+    )
+    imp_unmapped = store2.snapshot(
+        p2["id"],
+        "/unmapped/other/mod.py",
+        "X = 1\n",
+        "code",
+        {"path": "/unmapped/other/mod.py", "root": "/unmapped/other"},
+    )
+    with store2.transaction() as tx:
+        db_insert_document(tx, "memory_imports", {
+            "id": "imp1",
+            "project_id": p2["id"],
+            "source_ids": [imp_bound["id"], imp_unmapped["id"]],
+        })
+    resolved_imp = ingest.current_source(store2, imp_bound["id"])
+    assert resolved_imp["is_current"] is True
+    assert resolved_imp["content"] == "X = 3\n"
+    unmapped_res = ingest.current_source(store2, imp_unmapped["id"])
+    assert unmapped_res["is_current"] is False
 
     # Portable snapshot import preserves canonical registered root spelling on alternate-case input
     snap_repo = tmp_path / "SnapRepo"

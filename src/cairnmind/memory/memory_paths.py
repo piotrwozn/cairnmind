@@ -8,9 +8,11 @@ system's own links (/tmp and /var on macOS, see system_links) are spelled out.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
+import posixpath
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, relative_on_disk
 from cairnmind.pal.private_files import is_link
@@ -138,7 +140,7 @@ def is_memory_path(path: str | Path, root: str | Path) -> bool:
     return path.is_relative_to(root) and is_reserved_memory(path.relative_to(root))
 
 
-def _absolute(value):
+def _absolute(value) -> Path | None:
     """A recorded absolute path, normalized and spelled through the system's own links, so that a path
     recorded as /var/folders/... and one recorded as /private/var/folders/... on macOS compare equal (#229).
     No other link is followed: those of an unrelated host would change the path's provenance."""
@@ -148,7 +150,49 @@ def _absolute(value):
     return system_spelling(os.path.normpath(value)) if path.is_absolute() else None
 
 
-def memory_bindings(store, project_id: str) -> list[tuple[Path, Path]]:
+def _origin_absolute(value) -> PurePath | None:
+    """A recorded origin path from either POSIX or Windows, normalized lexically without following foreign symlinks."""
+    if isinstance(value, PurePath):
+        if not value.is_absolute():
+            return None
+        return system_spelling(value) if isinstance(value, Path) else value
+    if not isinstance(value, str) or not value or "\0" in value:
+        return None
+    is_unc = value.startswith(("\\\\", "//")) and not value.startswith("///") and PureWindowsPath(value).is_absolute()
+    if is_unc:
+        norm_unc = ntpath.normpath(value)
+        return Path(norm_unc) if os.name == "nt" else PureWindowsPath(norm_unc)
+    native = Path(value)
+    if native.is_absolute():
+        return system_spelling(os.path.normpath(value))
+    if not value.startswith(("//", "\\")) and PurePosixPath(value).is_absolute():
+        return PurePosixPath(posixpath.normpath(value))
+    if PureWindowsPath(value).is_absolute():
+        return PureWindowsPath(ntpath.normpath(value))
+    return None
+
+
+def origin_relative_parts(value: str | PurePath | None, origin: str | PurePath | None) -> tuple[str, ...] | None:
+    """Relative path parts of ``value`` inside ``origin`` (``()`` when equal), across POSIX and Windows flavours."""
+    path = _origin_absolute(value)
+    base = _origin_absolute(origin)
+    if path is None or base is None:
+        return None
+    if isinstance(path, PurePosixPath) and isinstance(base, PurePosixPath):
+        p_posix, b_posix = PurePosixPath(path), PurePosixPath(base)
+        return p_posix.relative_to(b_posix).parts if p_posix.is_relative_to(b_posix) else None
+    if isinstance(path, PureWindowsPath) and isinstance(base, PureWindowsPath):
+        p_win, b_win = PureWindowsPath(path), PureWindowsPath(base)
+        return p_win.relative_to(b_win).parts if p_win.is_relative_to(b_win) else None
+    return None
+
+
+def is_under_origin(value: str | PurePath | None, origin: str | PurePath | None) -> bool:
+    """True when ``value`` equals or lies inside ``origin`` in the same OS path flavour."""
+    return origin_relative_parts(value, origin) is not None
+
+
+def memory_bindings(store, project_id: str) -> list[tuple[PurePath, Path]]:
     """Return unambiguous, project-scoped mappings into registered local roots."""
     registered = [
         canonical_disk_path(row["path"])
@@ -156,14 +200,14 @@ def memory_bindings(store, project_id: str) -> list[tuple[Path, Path]]:
         if isinstance(row.get("path"), str) and row["path"]
     ]
     rows = db_find(store, "memory_bindings", {"project_id": project_id}, columns=("origin_root", "local_root"))
-    candidates: dict[Path, set[Path]] = {}
+    candidates: dict[PurePath, set[Path]] = {}
     for row in rows:
-        origin, local = _absolute(row.get("origin_root")), _absolute(row.get("local_root"))
+        origin, local = _origin_absolute(row.get("origin_root")), _absolute(row.get("local_root"))
         matched = match_registered_root(local, registered) if (origin is not None and local is not None) else None
         if origin is not None and matched is not None:
             candidates.setdefault(origin, set()).add(Path(matched))
     return sorted(((origin, next(iter(locals_))) for origin, locals_ in candidates.items()
-                   if len(locals_) == 1), key=lambda pair: (-len(pair[0].parts), str(pair[0])))
+                   if len(locals_) == 1), key=lambda pair: (-len(pair[0].parts), str(pair[0]), str(pair[1])))
 
 
 def imported_source_ids(store, project_id: str) -> set[str]:
@@ -184,12 +228,12 @@ def bound_metadata(store, project_id: str, metadata, *, bindings=None) -> dict:
     result = dict(metadata)
     mappings = memory_bindings(store, project_id) if bindings is None else bindings
     for field in ("root", "worktree", "worktree_root", "path"):
-        path = _absolute(result.get(field))
-        if path is None:
+        raw_val = result.get(field)
+        if not isinstance(raw_val, str) or not raw_val:
             continue
         for origin, local in mappings:
-            origin = system_spelling(origin)
-            if path.is_relative_to(origin):
-                result[field] = str(local / path.relative_to(origin))
+            rel_parts = origin_relative_parts(raw_val, origin)
+            if rel_parts is not None:
+                result[field] = str(Path(local).joinpath(*rel_parts))
                 break
     return result
