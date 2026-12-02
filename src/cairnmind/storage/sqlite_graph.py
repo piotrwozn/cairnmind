@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import time
+import unicodedata
 from collections import deque
 from itertools import islice
 from typing import TYPE_CHECKING, Any
@@ -398,10 +399,29 @@ class _SQLiteGraphMixin:
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         conn = self._conn()
-        needle = f"%{substring.casefold()}%"
+        cap = int(limit)
+        if cap <= 0:
+            return []
+        folded = unicodedata.normalize("NFC", substring).casefold()
+        if folded.isascii():
+            needle = f"%{folded}%"
+            rows = conn.execute(
+                "SELECT uri FROM sources WHERE project_id = ? AND is_current = 1 "
+                "AND LOWER(uri) LIKE ? LIMIT ?",
+                (project_id, needle, cap),
+            ).fetchall()
+            return [{"uri": row[0]} for row in rows]
+        pattern = re.escape(folded).replace(r"\_", ".")
+        rx = re.compile(pattern)
         rows = conn.execute(
-            "SELECT uri FROM sources WHERE project_id = ? AND is_current = 1 "
-            "AND LOWER(uri) LIKE ? LIMIT ?",
-            (project_id, needle, int(limit)),
+            "SELECT uri FROM sources WHERE project_id = ? AND is_current = 1",
+            (project_id,),
         ).fetchall()
-        return [{"uri": row[0]} for row in rows]
+        matched: list[dict[str, Any]] = []
+        for row in rows:
+            uri = str(row[0] or "")
+            if rx.search(unicodedata.normalize("NFC", uri).casefold()):
+                matched.append({"uri": uri})
+                if len(matched) >= cap:
+                    break
+        return matched

@@ -203,22 +203,72 @@ def plan_snapshot_healing(
     target_commit: str = "HEAD",
 ) -> HealingPlan:
     """Plan Phase 1 + Phase 2 quote healing for a portable memory payload prior to import."""
-    from cairnmind.memory.quote_healing_apply import hold_moves_the_index_lacks
+    import unicodedata
+    from pathlib import PureWindowsPath
 
-    sources_by_id = {row["id"]: row for row in payload.get("sources", []) if isinstance(row, dict) and "id" in row}
+    from cairnmind.memory.memory_paths import is_reserved_memory, origin_relative_parts
+    from cairnmind.memory.quote_healing_apply import _matches_origin_root, hold_moves_the_index_lacks
+    from cairnmind.pal.path_spelling import ignores_case
+
+    sources_list = [row for row in payload.get("sources", []) if isinstance(row, dict) and "id" in row]
+    sources_by_id = {row["id"]: row for row in sources_list}
     canon_root = canonical_disk_path(root)
     origin_roots: list[str] = list(dict.fromkeys(
         r
         for r in [origin_root, *root_aliases, str(canon_root), str(Path(root).expanduser().resolve())]
         if isinstance(r, str)
     ))
+    fold_case = ignores_case(canon_root) or any(
+        bool(PureWindowsPath(r).drive or r.startswith("\\\\")) for r in origin_roots
+    )
+
+    def _norm_parts(parts: tuple[str, ...]) -> tuple[str, ...]:
+        if fold_case:
+            return tuple(unicodedata.normalize("NFC", p).casefold() for p in parts)
+        return tuple(unicodedata.normalize("NFC", p) for p in parts)
+
+    nested_subroots: list[tuple[str, ...]] = []
+    for src in sources_list:
+        raw_smeta = src.get("metadata")
+        s_meta = raw_smeta if isinstance(raw_smeta, dict) else {}
+        s_root = s_meta.get("root")
+        if not isinstance(s_root, str) or not s_root.strip():
+            continue
+        for orig in origin_roots:
+            parts = origin_relative_parts(s_root, orig)
+            if parts:
+                s_parts = _norm_parts(parts)
+                if s_parts not in nested_subroots:
+                    nested_subroots.append(s_parts)
+
+    def _snapshot_rel_in_scope(rel: str) -> bool:
+        cand = PurePosixPath(rel.replace("\\", "/"))
+        if not rel or cand.is_absolute() or ".." in cand.parts or is_reserved_memory(cand.as_posix()):
+            return False
+        c_parts = _norm_parts(cand.parts)
+        return not any(
+            c_parts == s_parts or (len(c_parts) > len(s_parts) and c_parts[: len(s_parts)] == s_parts)
+            for s_parts in nested_subroots
+        )
+
+    def _snapshot_record_in_scope(rec: dict[str, Any]) -> bool:
+        raw_meta = rec.get("metadata")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        for field in ("root", "worktree", "worktree_root"):
+            val = meta.get(field)
+            if val is not None and not _matches_origin_root(val, origin_roots):
+                return False
+        return True
+
+    scoped_records = [rec for rec in payload.get("records", []) if isinstance(rec, dict) and _snapshot_record_in_scope(rec)]
     plan = _plan_records_healing(
-        payload.get("records", []),
+        scoped_records,
         sources_by_id,
         canon_root,
         origin_roots=origin_roots,
         snapshot_id=snapshot_id,
         target_commit=target_commit,
+        rel_in_scope=_snapshot_rel_in_scope,
     )
     hold_moves_the_index_lacks(plan)
     return plan

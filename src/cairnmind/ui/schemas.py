@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from copy import deepcopy
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -294,26 +295,220 @@ def scan_and_redact_payload(
     return clean, gate
 
 
-def safe_file_fingerprint(repo_root: Path, relative_path: str) -> tuple[bool, str | None]:
-    """Check whether a relative repo path exists safely inside repo_root and return its SHA-256."""
-    normalized = relative_path.replace("\\", "/").strip()
-    if not normalized or "\0" in normalized:
-        return False, None
-    rel = Path(normalized)
-    if rel.is_absolute() or ".." in rel.parts or any(p.casefold() == ".git" for p in rel.parts):
-        return False, None
-    root = repo_root.expanduser().resolve()
-    target = (root / rel).resolve()
+MAX_UI_FILE_BYTES = 1_048_576
+
+
+def _resolve_ui_candidate(
+    repo_root: str | Path,
+    candidate_path: str | Path,
+    *,
+    ignore_matcher: Any = None,
+    max_bytes: int = MAX_UI_FILE_BYTES,
+    allow_in_root_absolute: bool = True,
+) -> tuple[str, Path | None, str | None]:
+    """Validate and resolve `candidate_path` inside `repo_root` against root, symlink/alias, secret, ignore, and size gates."""
+    from cairnmind.memory.memory_paths import is_reserved_memory, origin_relative_parts
+    from cairnmind.pal.path_spelling import (
+        canonical_disk_path,
+        has_alias,
+        relative_on_disk,
+        relative_path_within,
+    )
+    from cairnmind.pal.private_files import is_link
+    from cairnmind.scip.ignore_rules import IgnoreMatcher
+    from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
+
+    if not isinstance(candidate_path, (str, Path)):
+        return "bad_request", None, None
+    raw_str = str(candidate_path)
+    if not raw_str.strip() or "\0" in raw_str:
+        return "bad_request", None, None
+
+    root = canonical_disk_path(repo_root)
+    native_cand = Path(raw_str)
+    if native_cand.is_absolute():
+        if not allow_in_root_absolute:
+            return "forbidden", None, None
+        if not root.is_dir():
+            return "missing_root", None, None
+        raw_parts = origin_relative_parts(raw_str, root)
+        if raw_parts:
+            cur_raw = root
+            for part in raw_parts:
+                cur_raw = cur_raw / part
+                if is_link(cur_raw):
+                    return "forbidden", None, None
+        rel_str = relative_path_within(native_cand, root)
+        if not rel_str or rel_str == ".":
+            return "forbidden", None, None
+    else:
+        win_cand = PureWindowsPath(raw_str)
+        if PurePosixPath(raw_str).is_absolute() or win_cand.is_absolute() or win_cand.drive:
+            return "forbidden", None, None
+        norm = raw_str.replace("\\", "/").strip()
+        p_rel = PurePosixPath(norm)
+        if not norm or norm == "." or p_rel.is_absolute() or ".." in p_rel.parts:
+            return "forbidden", None, None
+        rel_str = p_rel.as_posix()
+
+    if not root.is_dir():
+        return "missing_root", None, None
+
+    rel = Path(rel_str)
+    if any(part.casefold() == ".git" for part in rel.parts):
+        return "forbidden", None, None
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if is_link(cur):
+            return "forbidden", None, None
+    if has_alias(root / rel, root):
+        return "forbidden", None, None
+
+    nfc_rel_str = unicodedata.normalize("NFC", rel_str)
+    if nfc_rel_str != rel_str and not (root / rel).exists():
+        nfc_rel = Path(nfc_rel_str)
+        if any(part.casefold() == ".git" for part in nfc_rel.parts):
+            return "forbidden", None, None
+        cur_nfc = root
+        for part in nfc_rel.parts:
+            cur_nfc = cur_nfc / part
+            if is_link(cur_nfc):
+                return "forbidden", None, None
+        if has_alias(root / nfc_rel, root):
+            return "forbidden", None, None
+        if (root / nfc_rel).exists():
+            rel = nfc_rel
+
+    raw_resolved = (root / rel).resolve()
+    resolved = canonical_disk_path(raw_resolved)
     try:
-        inside = target.is_relative_to(root)
+        inside_raw = raw_resolved.is_relative_to(root.resolve())
+        inside_canon = resolved.is_relative_to(root)
     except ValueError:
-        inside = False
-    if not inside or not target.is_file():
-        return False, None
+        return "forbidden", None, None
+    if not inside_raw or not inside_canon or has_alias(resolved, root):
+        return "forbidden", None, None
     try:
-        return True, hashlib.sha256(target.read_bytes()).hexdigest()
+        resolved_rel = resolved.relative_to(root)
+    except ValueError:
+        return "forbidden", None, None
+    if (
+        not resolved_rel.parts
+        or unicodedata.normalize("NFC", resolved_rel.as_posix()).casefold()
+        != unicodedata.normalize("NFC", rel.as_posix()).casefold()
+    ):
+        return "forbidden", None, None
+
+    on_disk = relative_on_disk(resolved, root)
+    candidates = [rel, resolved_rel]
+    if on_disk is not None:
+        candidates.append(on_disk)
+    matcher = ignore_matcher if ignore_matcher is not None else IgnoreMatcher(root)
+    for r in candidates:
+        if (
+            any(part.casefold() == ".git" for part in r.parts)
+            or _is_secret(r)
+            or is_reserved_memory(r.as_posix())
+            or any(excluded_directory(part) for part in r.parts[:-1])
+            or matcher.is_ignored(r.as_posix())
+        ):
+            return "forbidden", None, None
+
+    if not resolved.is_file():
+        return "not_found", None, rel.as_posix()
+    rel_posix = (on_disk or resolved_rel).as_posix()
+    try:
+        if resolved.stat().st_size > max_bytes:
+            return "too_large", None, rel_posix
     except OSError:
+        return "not_found", None, rel.as_posix()
+    return "ok", resolved, rel_posix
+
+
+def resolve_safe_ui_file(
+    repo_root: str | Path,
+    candidate_path: str | Path,
+    *,
+    ignore_matcher: Any = None,
+    max_bytes: int = MAX_UI_FILE_BYTES,
+    allow_in_root_absolute: bool = True,
+) -> tuple[Path, str] | None:
+    """Resolve `candidate_path` fail-closed inside `repo_root` against root, symlink, secret, ignore, and size gates."""
+    status, target, rel_posix = _resolve_ui_candidate(
+        repo_root,
+        candidate_path,
+        ignore_matcher=ignore_matcher,
+        max_bytes=max_bytes,
+        allow_in_root_absolute=allow_in_root_absolute,
+    )
+    if status != "ok" or target is None or rel_posix is None:
+        return None
+    return target, rel_posix
+
+
+def inspect_ui_file(
+    repo_root: str | Path,
+    candidate_path: str | Path,
+    *,
+    ignore_matcher: Any = None,
+    max_bytes: int = MAX_UI_FILE_BYTES,
+    allow_in_root_absolute: bool = False,
+) -> tuple[str, str | None, bytes | None]:
+    """Single gated UI file reader returning `(status, rel_posix, raw_bytes)`."""
+    status, target, rel_posix = _resolve_ui_candidate(
+        repo_root,
+        candidate_path,
+        ignore_matcher=ignore_matcher,
+        max_bytes=max_bytes,
+        allow_in_root_absolute=allow_in_root_absolute,
+    )
+    if status != "ok" or target is None or rel_posix is None:
+        return status, rel_posix, None
+    try:
+        return "ok", rel_posix, target.read_bytes()
+    except OSError:
+        return "io_error", rel_posix, None
+
+
+def safe_read_ui_file(
+    repo_root: str | Path,
+    candidate_path: str | Path,
+    *,
+    ignore_matcher: Any = None,
+    max_bytes: int = MAX_UI_FILE_BYTES,
+    allow_in_root_absolute: bool = True,
+) -> tuple[str, bytes] | None:
+    """Resolve and read a UI-safe repository file, returning `(rel_path, raw_bytes)` or None."""
+    status, rel_posix, raw = inspect_ui_file(
+        repo_root,
+        candidate_path,
+        ignore_matcher=ignore_matcher,
+        max_bytes=max_bytes,
+        allow_in_root_absolute=allow_in_root_absolute,
+    )
+    if status != "ok" or rel_posix is None or raw is None:
+        return None
+    return rel_posix, raw
+
+
+def safe_file_fingerprint(
+    repo_root: Path,
+    relative_path: str,
+    *,
+    ignore_matcher: Any = None,
+) -> tuple[bool, str | None]:
+    """Check whether a relative repo path passes all UI file gates inside repo_root and return its SHA-256."""
+    loaded = safe_read_ui_file(
+        repo_root,
+        relative_path,
+        ignore_matcher=ignore_matcher,
+        allow_in_root_absolute=False,
+    )
+    if loaded is None:
         return False, None
+    _, raw = loaded
+    return True, hashlib.sha256(raw).hexdigest()
 
 
 # ---------------------------------------------------------------------------

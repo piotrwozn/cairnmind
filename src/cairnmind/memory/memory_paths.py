@@ -12,6 +12,7 @@ import ntpath
 import os
 import posixpath
 import subprocess
+import unicodedata
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, relative_on_disk
@@ -158,6 +159,7 @@ def _origin_absolute(value) -> PurePath | None:
         return system_spelling(value) if isinstance(value, Path) else value
     if not isinstance(value, str) or not value or "\0" in value:
         return None
+    value = unicodedata.normalize("NFC", value)
     is_unc = value.startswith(("\\\\", "//")) and not value.startswith("///") and PureWindowsPath(value).is_absolute()
     if is_unc:
         norm_unc = ntpath.normpath(value)
@@ -183,7 +185,13 @@ def origin_relative_parts(value: str | PurePath | None, origin: str | PurePath |
         return p_posix.relative_to(b_posix).parts if p_posix.is_relative_to(b_posix) else None
     if isinstance(path, PureWindowsPath) and isinstance(base, PureWindowsPath):
         p_win, b_win = PureWindowsPath(path), PureWindowsPath(base)
-        return p_win.relative_to(b_win).parts if p_win.is_relative_to(b_win) else None
+        if p_win.is_relative_to(b_win):
+            return p_win.relative_to(b_win).parts
+        p_parts = tuple(unicodedata.normalize("NFC", part).casefold() for part in p_win.parts)
+        b_parts = tuple(unicodedata.normalize("NFC", part).casefold() for part in b_win.parts)
+        if b_parts and len(p_parts) >= len(b_parts) and p_parts[: len(b_parts)] == b_parts:
+            return p_win.parts[len(b_parts) :]
+        return None
     return None
 
 

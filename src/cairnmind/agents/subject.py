@@ -77,14 +77,17 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable
 from functools import lru_cache
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cairnmind.agents.extraction_input import source_text
 from cairnmind.agents.support import support_citations
+from cairnmind.memory.memory_paths import origin_relative_parts
+from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case
 from cairnmind.storage.arcade import ArcadeError
-from cairnmind.storage.storage_query import db_find_one
+from cairnmind.storage.storage_query import db_find, db_find_one
 
 # What an answer refused by this check says is missing: this fixed prefix, then the names as the
 # question wrote them (a person's text, kept as it is).
@@ -182,7 +185,7 @@ def _starts_sentence(question: str, position: int) -> bool:
 def inflecting(question: str) -> bool:
     """True when ``question`` is in a language whose names take case endings, as far as this check
     can tell: it has a Polish word (in lower case or first in its sentence) or a letter outside ASCII."""
-    question = str(question)[:MAX_QUESTION_CHARS]
+    question = unicodedata.normalize("NFC", str(question))[:MAX_QUESTION_CHARS]
     return any(not character.isascii() and character.isalpha() for character in question) or any(
         match.group().casefold() in POLISH
         and (match.group().islower() or _starts_sentence(question, match.start()))
@@ -207,7 +210,7 @@ def capitals_terms(question: str, own_names: Iterable[str] = ()) -> list[str]:
 def _read(question: str, own_names: Iterable[str]) -> tuple[dict[str, str], set[str]]:
     """The names of ``question`` by key, and the keys of those that no shape but capitals made a name."""
     # A long unbroken run with a digit is a pasted value (a token, a hash, an id): blanked, not read.
-    question = _VALUE.sub(lambda match: " " * len(match.group()), str(question)[:MAX_QUESTION_CHARS])
+    question = _VALUE.sub(lambda match: " " * len(match.group()), unicodedata.normalize("NFC", str(question))[:MAX_QUESTION_CHARS])
     own = {_key(name) for name in own_names if name}
     alone = {match.start(1) for match in _CODE.finditer(question)
              if _WORD.fullmatch(match.group(1))}
@@ -251,16 +254,16 @@ def _read(question: str, own_names: Iterable[str]) -> tuple[dict[str, str], set[
 
 
 def _key(word: str) -> str:
-    return re.sub(r"[\W_]+", "", str(word).casefold())
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFC", str(word)).casefold())
 
 
 def _spread(text: str) -> str:
     """``text`` folded, with a mark where an identifier changes case (consulPort: consul, mark, port)."""
-    return _CAMEL.sub(_HUMP, str(text)).casefold()
+    return _CAMEL.sub(_HUMP, unicodedata.normalize("NFC", str(text))).casefold()
 
 
 def _parts(term: str) -> list[str]:
-    return [part.casefold() for part in _SEAM.split(term) if part]
+    return [part.casefold() for part in _SEAM.split(unicodedata.normalize("NFC", str(term))) if part]
 
 
 @lru_cache(maxsize=512)
@@ -435,7 +438,8 @@ def name_in(name: str, text: str) -> bool:
     model. A name of several words, or a dotted one (``Settings.chat_model``), that does not stand as
     written is found when each of its words stands on its own in ``text``; the version of
     "ArcadeDB 26.11.1" and its name need not be written together."""
-    name, text = " ".join(str(name).casefold().split()), str(text).casefold()
+    name = " ".join(unicodedata.normalize("NFC", str(name)).casefold().split())
+    text = unicodedata.normalize("NFC", str(text)).casefold()
     if not name:
         return False
     if _name_pattern(name).search(text):
@@ -475,21 +479,96 @@ def _backend(store):
     return getattr(store, "backend", None) or ArcadeBackend(store)
 
 
+def _relative_under_any_root(uri: str, all_roots: list[str]) -> str | None:
+    """Return relative POSIX path of `uri` strictly inside one of `all_roots` along segment boundaries."""
+    if not uri:
+        return None
+    u_nfc = unicodedata.normalize("NFC", uri)
+    for r in all_roots:
+        r_nfc = unicodedata.normalize("NFC", r)
+        rel_parts = origin_relative_parts(u_nfc, r_nfc)
+        if rel_parts:
+            return "/".join(rel_parts)
+    if PureWindowsPath(u_nfc).is_absolute():
+        u_win = PureWindowsPath(u_nfc)
+        for r in all_roots:
+            r_nfc = unicodedata.normalize("NFC", r)
+            r_win = PureWindowsPath(r_nfc)
+            if not r_win.is_absolute() or len(u_win.parts) <= len(r_win.parts):
+                continue
+            left = tuple(unicodedata.normalize("NFC", p).casefold() for p in u_win.parts[: len(r_win.parts)])
+            right = tuple(unicodedata.normalize("NFC", p).casefold() for p in r_win.parts)
+            if left == right:
+                return "/".join(u_win.parts[len(r_win.parts) :])
+    if not Path(u_nfc).is_absolute():
+        return None
+    u_norm = canonical_disk_path(u_nfc)
+    for r in all_roots:
+        r_nfc = unicodedata.normalize("NFC", r)
+        if not Path(r_nfc).is_absolute():
+            continue
+        r_path = canonical_disk_path(r_nfc)
+        fold = ignores_case(r_path)
+        u_parts = u_norm.parts
+        r_parts = r_path.parts
+        if not r_parts or len(u_parts) <= len(r_parts):
+            continue
+        if fold:
+            left = tuple(unicodedata.normalize("NFC", p).casefold() for p in u_parts[: len(r_parts)])
+            right = tuple(unicodedata.normalize("NFC", p).casefold() for p in r_parts)
+        else:
+            left = tuple(unicodedata.normalize("NFC", p) for p in u_parts[: len(r_parts)])
+            right = tuple(unicodedata.normalize("NFC", p) for p in r_parts)
+        if left == right:
+            return "/".join(u_parts[len(r_parts) :])
+    return None
+
+
 def _not_own(store, project_id: str, absent: list[str], spreads: list[str], inflected: bool) -> list[str]:
-    """Of the ``absent`` names, those that are not the project's own (its name, the name of its root
-    or of a directory that holds current sources, or an identifier whose prefix is the project's)."""
+    """Of the ``absent`` names, those that are not the project's own (its name, the names of its registered
+    roots or of directories holding current sources, or an identifier whose prefix is the project's)."""
     if not absent:
         return []
     project = db_find_one(store, "projects", {"id": project_id}, columns=("name", "root"))
-    name, root = (str(project.get("name") or ""), str(project.get("root") or "")) if project else ("", "")
-    own = {_key(item) for item in (name, *name.split(), PurePosixPath(root.replace("\\", "/")).name) if item}
+    name, primary_root = (str(project.get("name") or ""), str(project.get("root") or "")) if project else ("", "")
+    root_rows = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
+    raw_roots = [r for r in (primary_root, *(row.get("path") for row in root_rows)) if isinstance(r, str) and r]
+    all_roots: list[str] = list(
+        dict.fromkeys(
+            cand
+            for r in raw_roots
+            for cand in (r, str(canonical_disk_path(r)) if Path(r).is_absolute() else r)
+            if cand
+        )
+    )
+    own = {
+        _key(item)
+        for item in (
+            name,
+            *name.split(),
+            *(
+                (PureWindowsPath(r) if "\\" in r or PureWindowsPath(r).drive else PurePosixPath(r)).name
+                for r in all_roots
+            ),
+        )
+        if item
+    }
     missing = []
     for term in absent:
         if _key(term) in own or any(_without_prefix(term, spread, own, inflected) for spread in spreads):
             continue
-        rows = _backend(store).search_sources_by_uri_substring(project_id, term.casefold(), limit=200) if root else []
-        # LIKE treats '_' as a wildcard, and the directories above the root are not parts of the project.
-        inside = [str(row.get("uri", ""))[len(root):] for row in rows if str(row.get("uri", "")).startswith(root)]
+        rows = (
+            _backend(store).search_sources_by_uri_substring(
+                project_id, unicodedata.normalize("NFC", term).casefold(), limit=200,
+            )
+            if all_roots
+            else []
+        )
+        inside = [
+            rel
+            for row in rows
+            if (rel := _relative_under_any_root(str(row.get("uri") or ""), all_roots)) is not None
+        ]
         if not names_directory(term, inside):
             missing.append(term)
     return missing
