@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cairnmind.config import Settings
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.scip import scip_consent
 from cairnmind.scip.scip_manager import ScipError, cleanup_temp_index, ensure_indexer, run_indexer
 from cairnmind.scip.scip_proto import (
@@ -92,7 +93,7 @@ def scip_to_file_analyses(
     version: str = "",
 ) -> dict[Path, dict[str, Any]]:
     """Convert a decoded ``ScipIndex`` into Cairnmind per-file analysis dicts keyed by resolved Path."""
-    root_resolved = Path(root).resolve()
+    real_root = Path(root).resolve()
     tool_name = indexer or index.metadata.tool_info.name or "scip"
     tool_version = version or index.metadata.tool_info.version or "unknown"
 
@@ -109,12 +110,12 @@ def scip_to_file_analyses(
                 sym_info[info.symbol] = info
         if not doc.relative_path:
             continue
-        candidate = (root_resolved / PurePosixPath(doc.relative_path)).resolve()
+        candidate = (real_root / PurePosixPath(doc.relative_path)).resolve()
         try:
-            candidate.relative_to(root_resolved)
+            candidate.relative_to(real_root)
         except ValueError:
             continue  # Never allow a SCIP document to escape the registered project root.
-        doc_paths.append((candidate, doc))
+        doc_paths.append((canonical_disk_path(candidate), doc))
 
     # Pass 1: collect canonical definitions for every non-local SCIP symbol.
     definitions: dict[str, dict[str, Any]] = {}
@@ -302,16 +303,17 @@ def scip_to_file_analyses(
 
 
 def _validate_registered_root(store, project_id: str, root: Path) -> Path:
-    resolved = Path(root).expanduser().resolve()
     rows = db_find(
         store,
         "project_roots",
-        {"project_id": project_id, "path": str(resolved)},
+        {"project_id": project_id},
         columns=("path",),
     )
-    if not rows:
+    matched = match_registered_root(root, [r["path"] for r in rows if isinstance(r.get("path"), str)])
+    if matched is None:
+        resolved = Path(root).expanduser().resolve()
         raise ValueError(f"Root {resolved} is not registered for project {project_id}")
-    return resolved
+    return canonical_disk_path(matched)
 
 
 def stale_scip_files(store) -> dict[str, int]:
@@ -336,7 +338,7 @@ def _current_sources(store, project_id: str) -> dict[Path, dict[str, Any]]:
         raw_path = row.get("path") or row.get("uri")
         if raw_path:
             try:
-                found[Path(raw_path).resolve()] = row
+                found[canonical_disk_path(raw_path)] = row
             except OSError:
                 continue
     return found
@@ -345,17 +347,18 @@ def _current_sources(store, project_id: str) -> dict[Path, dict[str, Any]]:
 def _inside(root: Path, relative: str) -> Path:
     """The resolved path of a repository-relative ``relative``; ValueError when it leaves ``root``."""
     try:
-        path = (root / PurePosixPath(relative)).resolve()
-        path.relative_to(root)
+        real_root = Path(root).resolve()
+        path = (real_root / PurePosixPath(relative)).resolve()
+        path.relative_to(real_root)
     except (OSError, ValueError):
         raise ValueError(f"The path {relative!r} lies outside the repository.") from None
-    return path
+    return canonical_disk_path(path)
 
 
 def read_manifest(manifest: Path, root: Path) -> dict[Path, str]:
     """A manifest (JSON list of ``{"path", "sha256"}``: the SHA-256 of each file the index was built from) as
     resolved path -> hash. A path that leaves ``root`` refuses the whole manifest."""
-    root = Path(root).resolve()
+    root = canonical_disk_path(root)
     with Path(manifest).open("rb") as stream:
         raw = stream.read(MAX_MANIFEST_BYTES + 1)
     if len(raw) > MAX_MANIFEST_BYTES:
@@ -376,7 +379,7 @@ def read_manifest(manifest: Path, root: Path) -> dict[Path, str]:
 
 def write_manifest(scip_path: Path, root: Path) -> tuple[Path, int]:
     """Write the manifest of the files the index at ``scip_path`` names, as hashed in ``root`` now, beside it."""
-    root = Path(root).resolve()
+    root = canonical_disk_path(root)
     rows = []
     for doc in parse_scip_file(scip_path).documents:
         try:
@@ -397,7 +400,7 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
     skipped: list[dict[str, str]] = []
     for doc in decoded.documents:
         try:
-            path = (root / PurePosixPath(doc.relative_path)).resolve()
+            path = canonical_disk_path((root / PurePosixPath(doc.relative_path)).resolve())
         except (OSError, ValueError):
             kept.append(doc)  # scip_to_file_analyses refuses it
             continue
@@ -662,7 +665,7 @@ def enqueue_project_scip(
             "queued": False,
             "job_id": None,
         }
-    resolved_root = str(Path(root).expanduser().resolve())
+    resolved_root = str(canonical_disk_path(root))
     key = f"scip:{project_id}:{resolved_root}:{dedupe_suffix}"
     job_id = store.enqueue(
         "scip_index",

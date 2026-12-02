@@ -1182,9 +1182,10 @@ class MemoryManager:
         if ((expected_snapshot_id is not None and expected_snapshot_id != snapshot_id)
                 or (expected_project_id is not None and expected_project_id != project_id)):
             raise MemoryConflict("Memory package identity changed after inspection")
-        root = Path(root).expanduser().resolve()
-        if not root.is_dir():
+        expanded = Path(root).expanduser()
+        if not expanded.resolve().is_dir():
             raise ValueError("Memory import target must be an existing directory")
+        root = canonical_disk_path(expanded)
         self.store.require_safe_project_root(root)
         stale_refs = resolve_snapshot_refs(payload, root)
         # Phase 1 + 2 quote self-healing runs outside the database writer lock: read-only Git diff + AST + SHA-256.
@@ -1220,6 +1221,9 @@ class MemoryManager:
             roots = [r for r in all_roots if isinstance(r.get("path"), str) and same_path(r["path"], root)]
             if conflicts or any(r["project_id"] != project_id for r in roots):
                 raise MemoryConflict("Memory target name or root belongs to another project identity")
+            if roots:
+                root = canonical_disk_path(roots[0]["path"])
+                result["project"]["root"] = str(root)
             prior = db_find_one(
                 tx, "memory_imports", {"project_id": project_id}, order_by=(desc("imported_at"), desc("id"))
             )

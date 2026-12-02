@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from cairnmind import __version__
 from cairnmind.config import BROKER_NAMES
-from cairnmind.pal.path_spelling import canonical_disk_path, lies_in
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.service_token import refused_token
@@ -57,8 +57,7 @@ def _resolve_path_str(raw: str) -> str:
 
 
 def _data_dir_in_roots(data_dir: Path, roots: list[str]) -> bool:
-    resolved_data = data_dir.resolve()
-    return any(lies_in(resolved_data, Path(root).resolve()) for root in roots)
+    return any(path_within(data_dir, root) for root in roots)
 
 
 @dataclass

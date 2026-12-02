@@ -22,7 +22,7 @@ Phases:
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cairnmind.memory.quote_healing_apply import (
@@ -188,6 +188,7 @@ from cairnmind.memory.quote_healing_locate import (
 from cairnmind.memory.quote_healing_locate import (
     locate_and_validate_quote as locate_and_validate_quote,
 )
+from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
 from cairnmind.storage.sql import clean_row
 from cairnmind.storage.storage_query import db_find, db_find_one, desc, eq, is_in
 
@@ -205,11 +206,16 @@ def plan_snapshot_healing(
     from cairnmind.memory.quote_healing_apply import hold_moves_the_index_lacks
 
     sources_by_id = {row["id"]: row for row in payload.get("sources", []) if isinstance(row, dict) and "id" in row}
-    origin_roots = [r for r in [origin_root, *root_aliases, str(Path(root).expanduser().resolve())] if isinstance(r, str)]
+    canon_root = canonical_disk_path(root)
+    origin_roots: list[str] = list(dict.fromkeys(
+        r
+        for r in [origin_root, *root_aliases, str(canon_root), str(Path(root).expanduser().resolve())]
+        if isinstance(r, str)
+    ))
     plan = _plan_records_healing(
         payload.get("records", []),
         sources_by_id,
-        Path(root),
+        canon_root,
         origin_roots=origin_roots,
         snapshot_id=snapshot_id,
         target_commit=target_commit,
@@ -236,9 +242,16 @@ def heal_project_quotes(
     the database writer lock; Phase 3 commits atomically under optimistic concurrency CAS.
     """
     from cairnmind.memory.memory import MemoryManager
-    from cairnmind.memory.memory_paths import memory_bindings, nested_reserved
+    from cairnmind.memory.memory_paths import (
+        bound_metadata,
+        is_reserved_below,
+        is_reserved_memory,
+        memory_bindings,
+        nested_reserved,
+    )
 
     project, root = MemoryManager(store)._scope(project_id, worktree)
+    canon_root = canonical_disk_path(root)
     pid = project["id"]
     if expected_versions is not None and (
         not isinstance(expected_versions, dict)
@@ -251,7 +264,27 @@ def heal_project_quotes(
         # source over another one.
         from cairnmind.scip.ingest import index_project
         index_project(store, pid)
-    records = [r for r in store.list_records(pid) if record_ids is None or r["id"] in set(record_ids)]
+
+    bindings = memory_bindings(store, pid)
+    registered_roots = {
+        canonical_disk_path(row["path"])
+        for row in db_find(store, "project_roots", {"project_id": pid}, columns=("path",))
+        if isinstance(row.get("path"), str) and row["path"]
+    } | {canon_root}
+    nested = nested_reserved(store, canon_root)
+    record_id_set = set(record_ids) if record_ids is not None else None
+
+    def _record_in_scope(rec: dict[str, Any]) -> bool:
+        if record_id_set is not None and rec["id"] not in record_id_set:
+            return False
+        bound = bound_metadata(store, pid, rec.get("metadata"), bindings=bindings)
+        for field in ("root", "worktree", "worktree_root"):
+            val = bound.get(field)
+            if val is not None and (not isinstance(val, str) or not val or not same_path(val, canon_root)):
+                return False
+        return True
+
+    records = [r for r in store.list_records(pid) if _record_in_scope(r)]
     source_ids = sorted({
         sid for r in records for sid in (
             *(r.get("source_ids") or []),
@@ -270,9 +303,46 @@ def heal_project_quotes(
             cleaned = clean_row(row)
             sources_by_id[cleaned["id"]] = cleaned
 
-    bindings = memory_bindings(store, pid)
-    origin_roots = [str(root), str(project["root"]), *[str(origin) for origin, _ in bindings]]
-    nested = nested_reserved(store, root)
+    origin_candidates: list[str] = [
+        str(canon_root),
+        *([str(project["root"])]
+          if isinstance(project.get("root"), str) and project["root"] and same_path(project["root"], canon_root)
+          else []),
+        *[str(origin) for origin, local in bindings if same_path(local, canon_root)],
+    ]
+    origin_roots: list[str] = list(dict.fromkeys(origin_candidates))
+
+    def _rel_in_scope(rel: str) -> bool:
+        cand = PurePosixPath(rel.replace("\\", "/"))
+        if not rel or cand.is_absolute() or ".." in cand.parts or is_reserved_memory(cand.as_posix()):
+            return False
+        if is_reserved_below(cand.as_posix(), nested):
+            return False
+        owned = resolve_under_roots(canon_root / cand, registered_roots)
+        return owned is not None and same_path(owned[0], canon_root)
+
+    def _source_rel_in_scope(source: dict[str, Any]) -> str | None:
+        raw_s_meta = source.get("metadata")
+        s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
+        bound = bound_metadata(
+            store,
+            pid,
+            {"path": s_meta.get("path") or source.get("uri"), "root": s_meta.get("root")},
+            bindings=bindings,
+        )
+        b_path = bound.get("path")
+        if isinstance(b_path, str) and b_path and "://" not in b_path and Path(b_path).is_absolute():
+            owned = resolve_under_roots(b_path, registered_roots)
+            if owned is None or not same_path(owned[0], canon_root):
+                return None
+            rel = owned[1]
+            return rel if rel != "." and _rel_in_scope(rel) else None
+        b_root = bound.get("root")
+        if isinstance(b_root, str) and b_root and not same_path(b_root, canon_root):
+            return None
+        rel = _relative_source_path(source, origin_roots)
+        return rel if rel is not None and _rel_in_scope(rel) else None
+
     tip = db_find_one(
         store,
         "memory_snapshots",
@@ -284,15 +354,17 @@ def heal_project_quotes(
     plan = _plan_records_healing(
         records,
         sources_by_id,
-        root,
+        canon_root,
         origin_roots=origin_roots,
         snapshot_id=tip["snapshot_id"] if tip else None,
         target_commit=target_commit,
         nested=nested,
+        source_rel_resolver=_source_rel_in_scope,
+        rel_in_scope=_rel_in_scope,
     )
     if dry_run:
         hold_moves_the_index_lacks(plan)
-        return {"project_id": pid, "worktree": str(root), "dry_run": True, **plan.preview()}
+        return {"project_id": pid, "worktree": str(canon_root), "dry_run": True, **plan.preview()}
 
     # Validate explicit expected_versions even when no actions remain (strict CAS check).
     with store.transaction() as tx:

@@ -16,7 +16,7 @@ import httpx
 from cairnmind.agents.client_runtime import _ID, LIVE, NativeRuntime, _atomic
 from cairnmind.config import ENV_PREFIXES, Settings, tls_verify
 from cairnmind.mcp.mcp_servers import MAX_SERVERS
-from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.private_files import ensure_private_dir, is_link, is_private_stat, open_no_follow
 
 AGENT_CLIENTS = {"api", "copilot"}
@@ -103,7 +103,7 @@ class RuntimeSupervisor(NativeRuntime):
                        or not _ID.fullmatch(str(s.get("id", ""))) for s in selected)
                 or len({s["id"] for s in selected}) != len(selected) or type(resume) is not bool):
             raise ValueError("Select one to eight supported client slots")
-        current = {**project, "root": str(Path(worktree or project["root"]).expanduser().resolve())}
+        current = {**project, "root": str(canonical_disk_path(worktree or project["root"]))}
         native = tuple(dict.fromkeys(s["client"] for s in selected if s["client"] in NATIVE_CLIENTS))
         installation = install_integrations(self.settings, current, clients=native) if native else None
         profiles = {p["id"]: p for p in CockpitState(self.settings).load()["profiles"]}
@@ -139,8 +139,8 @@ class RuntimeSupervisor(NativeRuntime):
         if (client not in AGENT_CLIENTS or not isinstance(slot_id, str) or not _ID.fullmatch(slot_id)
                 or type(resume) is not bool):
             raise ValueError("profile_invalid: invalid agent profile")
-        root = str(Path(project["root"]).resolve())
-        if lies_in(self.settings.data_dir.resolve(), root):
+        root = str(canonical_disk_path(project["root"]))
+        if path_within(self.settings.data_dir, root):
             raise ValueError("agent_storage_in_project: move the Cairnmind data directory outside the worktree")
         with self._locked():
             rows = self._read()

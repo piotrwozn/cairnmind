@@ -348,9 +348,9 @@ def _graph_parts(
 def _stored_graph_is(store, project_id: str, nodes: dict[str, dict], edges: dict[str, dict]) -> bool:
     """Whether the database holds these graph rows as a full replace would write them, read row by row.
 
-    The fingerprint does not cover everything the graph follows from (the root a file was
-    reached through steers import resolution), so a computed graph is remembered as the
-    stored one only after it was compared with what is stored.
+    The fingerprint covers file sources, parser version, SCIP version, and non-default owning roots,
+    while symlinks are resolved dynamically outside it, so a computed graph is remembered as the stored
+    one only after it was compared with what is stored.
     """
     stored_edges = db_find(
         store,
@@ -410,17 +410,19 @@ def _build_graph(
     check_stored = _stored_graph_is if stored_graph_is_fn is None else stored_graph_is_fn
     clock = time if time_mod is None else time_mod
 
-    fingerprint = _identifier(get_parser_id(), *[
-        f"{path}:{indexed[path]['source']['id']}"
-        + (f":{indexed[path]['analysis']['scip_version']}" if indexed[path]["analysis"].get("scip_version") else "")
-        for path in sorted(indexed)
-    ])
     marker = db_find_one(
         store,
         "projects",
         {"id": project_id},
-        columns=("graph_fingerprint", "graph_nodes", "graph_edges"),
+        columns=("root", "graph_fingerprint", "graph_nodes", "graph_edges"),
     )
+    project_root = marker.get("root") if marker and isinstance(marker.get("root"), str) else None
+    fingerprint = _identifier(get_parser_id(), *[
+        f"{path}:{indexed[path]['source']['id']}"
+        + (f":{indexed[path]['analysis']['scip_version']}" if indexed[path]["analysis"].get("scip_version") else "")
+        + (f"@root={indexed[path]['root']}" if str(indexed[path]["root"]) != project_root else "")
+        for path in sorted(indexed)
+    ])
     unchanged = marker is not None and marker.get("graph_fingerprint") == fingerprint
     ours = unchanged and remembered is not None and remembered["fingerprint"] == fingerprint  # the stored graph is this process's
     if unchanged and marker is not None and (state is None or (ours and remembered is not None and remembered.get("links", ()) == links)):

@@ -23,6 +23,7 @@ from cairnmind.cli_cmds.index_mark import BRIDGE_INDEX
 from cairnmind.cli_cmds.service_version import refusal as other_version
 from cairnmind.cli_cmds.upgrade_mark import BRIDGE_UPGRADE, CODE_REPLACED, CODE_UNREADABLE
 from cairnmind.config import Settings, env_names, session_value, tls_verify
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.service_token import foreign_service_text, refused_token
 
 if TYPE_CHECKING:
@@ -186,20 +187,20 @@ def _written_as_path(value: str) -> bool:
 def _resolve_local_project(project: str) -> str:
     local = Path(project).expanduser()
     # Otherwise sent as given, and the service answers "Unknown project".
-    return str(local.resolve()) if _written_as_path(project) and local.exists() else project
+    return str(canonical_disk_path(local)) if _written_as_path(project) and local.exists() else project
 
 
 def _resolve_base_dir(project: str) -> Path:
-    return (Path(project) if os.path.isabs(project) and Path(project).is_dir() else Path.cwd()).resolve()
+    return canonical_disk_path(Path(project) if os.path.isabs(project) and Path(project).is_dir() else Path.cwd())
 
 
 def _match_containing_root(base: Path, roots: list[Any]) -> str | None:
     inside = [
-        str(resolved)
+        (canonical_disk_path(root), str(canonical_disk_path(root)))
         for root in roots
-        if isinstance(root, str) and base.is_relative_to(resolved := Path(root).resolve())
+        if isinstance(root, str) and root and path_within(base, root)
     ]
-    return max(inside, key=len) if inside else None
+    return max(inside, key=lambda item: (len(item[0].parts), len(item[1])))[1] if inside else None
 
 
 UNAVAILABLE = "Cairnmind service is unavailable ({error}); start `cairnmind serve` or use the launcher."
@@ -312,9 +313,9 @@ class ServiceClient:
             # The service resolves paths against its own working directory: send only absolute ones.
             project, worktree = external.get("project"), external.get("worktree")
             if isinstance(project, str) and _looks_like_path(project):
-                project = str(Path(project).expanduser().resolve())
+                project = str(canonical_disk_path(project))
             if worktree is not None:
-                worktree = str(Path(worktree).expanduser().resolve())
+                worktree = str(canonical_disk_path(worktree))
             self.external = {"project": project, "worktree": worktree}
             self.session_id = self.packet_id = None
             self._starting = asyncio.Lock()

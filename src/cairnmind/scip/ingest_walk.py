@@ -13,7 +13,7 @@ import pathspec
 
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import is_memory_path, is_reserved_below, nested_reserved
-from cairnmind.pal.path_spelling import ignores_case, path_identity
+from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case, path_identity
 from cairnmind.pal.private_files import is_link
 from cairnmind.scip.parsing import parser_identity
 from cairnmind.storage.storage_query import db_find
@@ -104,7 +104,10 @@ def _is_managed_mcp_config(path: Path, root: Path) -> bool:
 
 def _roots(store, project: dict) -> list[Path]:
     rows = db_find(store, "project_roots", {"project_id": project["id"]}, columns=("path",))
-    return list(dict.fromkeys([Path(project["root"]).resolve(), *[Path(r["path"]).resolve() for r in rows]]))
+    return list(dict.fromkeys([
+        canonical_disk_path(project["root"]),
+        *[canonical_disk_path(r["path"]) for r in rows if isinstance(r.get("path"), str) and r["path"]],
+    ]))
 
 
 class _NestedMemory:
