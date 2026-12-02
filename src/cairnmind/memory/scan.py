@@ -26,6 +26,7 @@ from cairnmind.memory.symbol_anchor import (
     posix_path,
     validate_symbol_anchor,
 )
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.scip.parsing import analyze_code
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -115,9 +116,10 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         changed = _diff_commits(root, base_commit, target_commit, nested)
 
     roots = {
-        Path(row["path"]).resolve()
+        canonical_disk_path(row["path"])
         for row in db_find(store, "project_roots", {"project_id": project["id"]}, columns=("path",))
-    } | {root}
+        if isinstance(row.get("path"), str) and row["path"]
+    } | {canonical_disk_path(root)}
     bindings = memory_bindings(store, project["id"])
 
     def local_name(path: Any) -> str | None:

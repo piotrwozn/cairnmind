@@ -46,7 +46,7 @@ from cairnmind.mcp.service_models import (
     SessionPrepareBody,
 )
 from cairnmind.mcp.service_workers import ServiceContext
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
 from cairnmind.storage.domain_types import (
     CheckRunRecord,
     MemoryRecord,
@@ -180,7 +180,6 @@ def read_scope(
     requested: str | None,
     session_id: str | None = None,
 ) -> str | None:
-    scope = str(Path(requested).expanduser().resolve()) if requested else None
     if session_id:
         session = db_find_one(
             ctx.store, "sessions", {"id": session_id}, columns=["project_id", "worktree", "status"]
@@ -189,16 +188,20 @@ def read_scope(
             raise ValueError("Session read belongs to another project")
         if session.get("status") == "dropped":
             raise ValueError(f"session_dropped: session {session_id} was dropped; start a new session")
-        if scope and scope != session["worktree"]:
+        if requested and not same_path(requested, session["worktree"]):
             raise ValueError("Requested read worktree differs from session scope")
-        scope = session["worktree"]
-    return scope
+        return session["worktree"]
+    if not requested:
+        return None
+    rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+    matched = match_registered_root(requested, [row["path"] for row in rows if isinstance(row.get("path"), str)])
+    return matched if matched is not None else str(canonical_disk_path(requested))
 
 
 def selected_memory_scope(pid: str, requested: str | None, scope: str | None) -> str | None:
-    if scope and requested and str(Path(requested).expanduser().resolve()) != scope:
+    if scope and requested and not same_path(requested, scope):
         raise ValueError("resume_required: memory worktree does not match the session")
-    return scope or requested
+    return scope or (str(canonical_disk_path(requested)) if requested else None)
 
 
 def person_imports(body: Any) -> None:
@@ -506,11 +509,11 @@ def _resolve_project_root(raw_root: str) -> Path:
         raise ValueError("Project root is unavailable") from exc
     if not root.is_dir():
         raise ValueError("Project root must be an existing directory")
-    return root
+    return canonical_disk_path(root)
 
 
 def _resolve_worktree_path(raw_worktree: str) -> str:
-    return str(Path(raw_worktree).expanduser().resolve())
+    return str(canonical_disk_path(raw_worktree))
 
 
 def register_project_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> None:
@@ -869,8 +872,9 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         pid = resolve_project(ctx, body.project)["id"]
 
         def save(scope: str | None) -> dict[str, Any]:
-            if scope and body.worktree and str(Path(body.worktree).expanduser().resolve()) != scope:
+            if scope and body.worktree and not same_path(body.worktree, scope):
                 raise ValueError("resume_required: worktree does not match the session")
+            target = scope or (str(canonical_disk_path(body.worktree)) if body.worktree else None)
             return ctx.plans.save(
                 pid,
                 body.plan,
@@ -878,7 +882,7 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 body.idempotency_key,
                 body.expected_version,
                 body.task_versions,
-                scope or body.worktree,
+                target,
                 body.activate,
             )
 
@@ -941,9 +945,13 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         pid = resolve_project(ctx, body.project)["id"]
 
         def activate(scope: str | None) -> dict[str, Any]:
-            if scope and body.worktree and str(Path(body.worktree).expanduser().resolve()) != scope:
+            if scope and body.worktree and not same_path(body.worktree, scope):
                 raise ValueError("resume_required: worktree does not match the session")
-            return ctx.plans.activate(pid, body.plan_id, scope or body.worktree)
+            return ctx.plans.activate(
+                pid,
+                body.plan_id,
+                scope or (str(canonical_disk_path(body.worktree)) if body.worktree else None),
+            )
 
         result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, activate)
         ctx.cache.clear()
@@ -1272,9 +1280,11 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             record = dict(body.record)
             if scope:
                 requested = record.get("worktree")
-                if requested and str(Path(requested).expanduser().resolve()) != scope:
+                if requested and not same_path(requested, scope):
                     raise ValueError("resume_required: completion scope differs from session")
                 record["worktree"] = scope
+            elif isinstance(record.get("worktree"), str) and record["worktree"]:
+                record["worktree"] = str(canonical_disk_path(record["worktree"]))
             sources = body.sources
             if not sources and (ctx.store.current_origin() or {}).get("origin_client") == "external":
                 # An external session has no archived conversation to cite (README, external sessions).

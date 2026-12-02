@@ -20,6 +20,7 @@ import typer
 from cairnmind.config import SERVICE_NAMES, Settings, drop_env, session_value, tls_verify
 from cairnmind.pal import kill_log
 from cairnmind.pal.file_locks import lock_exclusive, unlock
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
 from cairnmind.pal.process_control import detached_popen_kwargs
 from cairnmind.pal.service_token import (
     PORT_ADVICE as _PORT_ADVICE,
@@ -206,17 +207,21 @@ READ_KINDS = {
 
 def actor_scope(store, project_id: str, worktree: Path | str | None = None):
     """Read the launcher's worktree without requiring an ACK merely to inspect state."""
-    scope = str(Path(worktree).expanduser().resolve()) if worktree else None
+    from cairnmind.storage.storage_query import db_find, db_find_one
+
     session_id = session_value("SESSION_ID")
     if session_id:
-        from cairnmind.storage.storage_query import db_find_one
         session = db_find_one(store, "sessions", {"id": session_id}, columns=["project_id", "worktree"])
         if not session or session["project_id"] != project_id:
             raise ValueError("resume_required: command project differs from the session")
-        if scope and scope != session["worktree"]:
+        if worktree and not same_path(worktree, session["worktree"]):
             raise ValueError("resume_required: command worktree differs from the session")
-        scope = session["worktree"]
-    return scope
+        return session["worktree"]
+    if not worktree:
+        return None
+    rows = db_find(store, "project_roots", {"project_id": project_id}, columns=["path"])
+    matched = match_registered_root(worktree, [row["path"] for row in rows if isinstance(row.get("path"), str)])
+    return matched if matched is not None else str(canonical_disk_path(worktree))
 
 
 @contextmanager

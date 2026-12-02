@@ -782,9 +782,9 @@ class Retriever:
         """Small deterministic workflow projection; full definitions stay in storage."""
         from cairnmind.memory.plans import PlanManager
 
-        project = self.store.resolve_project(project_id)
-        root = str(Path(worktree if worktree is not None else project["root"]).expanduser().resolve())
-        current = PlanManager(self.store).next_task(project["id"], plan_id, root)
+        pid, canon_root, _ = self._scope(project_id, worktree)
+        root = str(canon_root)
+        current = PlanManager(self.store).next_task(pid, plan_id, root)
         plan, task, blocked = current["plan"], current["task"], current["blocked"]
         workflow_reason = current["reason"]
         gate = ASK.get()

@@ -29,6 +29,7 @@ from cairnmind.memory.quote_healing_git import (
     scan_git_changes,
 )
 from cairnmind.memory.quote_healing_locate import locate_and_validate_quote
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import json_text, utc_now
 from cairnmind.storage.storage_query import db_find_one, desc
@@ -66,6 +67,9 @@ def _select_quote_source(
     record: dict[str, Any],
     sources_by_id: dict[str, dict[str, Any]],
     origin_roots: list[str],
+    *,
+    source_rel_resolver: Callable[[dict[str, Any]], str | None] | None = None,
+    rel_in_scope: Callable[[str], bool] | None = None,
 ) -> tuple[dict[str, Any], str, str, int | None, int | None, str | None] | None:
     """Return `(source, relative_path, quote_text, old_start, old_end, old_commit)` for a record, or None."""
     if record.get("status") == "superseded":
@@ -76,6 +80,11 @@ def _select_quote_source(
     if not isinstance(quote, str) or not quote.strip():
         return None
     norm_quote = normalize_newlines(quote)
+    resolve_rel = (
+        source_rel_resolver
+        if source_rel_resolver is not None
+        else (lambda src: _relative_source_path(src, origin_roots))
+    )
 
     # If the record already carries a quote_ref, prefer that pinned source and line coordinates.
     existing_ref = metadata.get("quote_ref")
@@ -84,7 +93,16 @@ def _select_quote_source(
         if isinstance(src_id, str) and src_id in sources_by_id:
             source = sources_by_id[src_id]
             if source.get("kind") in _FILE_KINDS:
-                rel = existing_ref.get("path") or _relative_source_path(source, origin_roots)
+                src_rel = resolve_rel(source)
+                if src_rel is None:
+                    return None
+                ref_path = existing_ref.get("path")
+                if isinstance(ref_path, str) and ref_path:
+                    if rel_in_scope is not None and not rel_in_scope(ref_path):
+                        return None
+                    rel = ref_path
+                else:
+                    rel = src_rel
                 if isinstance(rel, str) and rel:
                     raw_s_meta = source.get("metadata")
                     s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
@@ -109,7 +127,7 @@ def _select_quote_source(
         source = sources_by_id.get(source_id)
         if not isinstance(source, dict) or source.get("kind") not in _FILE_KINDS:
             continue
-        rel = _relative_source_path(source, origin_roots)
+        rel = resolve_rel(source)
         if not rel:
             continue
         body = normalize_newlines(str(source.get("content") or ""))
@@ -131,9 +149,11 @@ def _plan_records_healing(
     snapshot_id: str | None = None,
     target_commit: str = "HEAD",
     nested: tuple[Path, ...] = (),
+    source_rel_resolver: Callable[[dict[str, Any]], str | None] | None = None,
+    rel_in_scope: Callable[[str], bool] | None = None,
 ) -> HealingPlan:
     """Compute Phase 1 + Phase 2 healing plan for records against Git `target_commit` in `root`."""
-    resolved_root = Path(root).expanduser().resolve()
+    resolved_root = canonical_disk_path(root)
     target_sha = resolve_commit(resolved_root, target_commit)
     if target_sha is None:
         return HealingPlan(
@@ -169,7 +189,13 @@ def _plan_records_healing(
         return hunk_cache[key]
 
     for record in sorted(records, key=lambda r: str(r.get("id", ""))):
-        selected = _select_quote_source(record, sources_by_id, origin_roots)
+        selected = _select_quote_source(
+            record,
+            sources_by_id,
+            origin_roots,
+            source_rel_resolver=source_rel_resolver,
+            rel_in_scope=rel_in_scope,
+        )
         if selected is None:
             continue
         source, old_path, quote_text, old_start, old_end, old_commit = selected
@@ -352,7 +378,7 @@ def _file_source(db, project_id: str, root: Path, action: PlannedHealAction, wal
     person excluded (`.gitignore`, `.cairnmindignore`, secret names) is never read by healing either."""
     if action.new_file_content is None or action.outcome.new_path is None:
         raise ValueError("Healed file source requires new_file_content and new_path")
-    path = (root / action.outcome.new_path).resolve()
+    path = canonical_disk_path(root / action.outcome.new_path)
     existing = db_find_one(db, "sources", {"current_key": json_text([project_id, str(path)]), "is_current": True})
     if existing:
         return existing, existing.get("sha256") == hashlib.sha256(action.new_file_content.encode("utf-8")).hexdigest()
@@ -364,8 +390,8 @@ def _indexed(root: Path, path: Path, walked: dict) -> bool:
     from cairnmind.scip.ingest_walk import _files
 
     if root not in walked:
-        walked[root] = {item.resolve() for item in _files(root)}
-    return path in walked[root]
+        walked[root] = {canonical_disk_path(item) for item in _files(root)}
+    return canonical_disk_path(path) in walked[root]
 
 
 def _store_differs(outcome: HealOutcome) -> HealOutcome:
@@ -388,7 +414,7 @@ def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
     plan.actions = [
         replace(action, outcome=_store_differs(action.outcome))
         if action.outcome.status == "healed" and action.outcome.new_path is not None
-        and not _indexed(plan.root, (plan.root / action.outcome.new_path).resolve(), walked)
+        and not _indexed(plan.root, canonical_disk_path(plan.root / action.outcome.new_path), walked)
         else action
         for action in plan.actions
     ]
@@ -412,7 +438,7 @@ def _ensure_healed_file_source(
     new_path, content = action.outcome.new_path, action.new_file_content
     if new_path is None or content is None:
         return None  # a healed location always has both; no quote moves without them
-    abs_path = (root / new_path).resolve()
+    abs_path = canonical_disk_path(root / new_path)
     uri = str(abs_path)
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     pieces = list(_chunks(content, uri))
@@ -697,7 +723,7 @@ def heal_snapshot_package_impl(
         new_version = old_version + 1
         new_source_id: str | None = None
         if outcome.status == "healed" and action.new_file_content is not None and outcome.new_path is not None:
-            abs_path = str((plan.root / outcome.new_path).resolve())
+            abs_path = str(canonical_disk_path(plan.root / outcome.new_path))
             content = action.new_file_content
             digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
             # A package carries no chunks (import derives them for each current source), so this source needs none.

@@ -40,6 +40,7 @@ from cairnmind.cli_cmds.first_start import (
 )
 from cairnmind.cli_cmds.removed_command import bare_devbrain_entries
 from cairnmind.config import SESSION_NAMES, Settings, drop_env, env_names, session_value, set_env, tls_verify
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
@@ -763,7 +764,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
 
     `recorder` False or True turns the Claude Code recorder subagent off or on for the project and is remembered;
     None keeps the remembered choice (#389)."""
-    root = Path(project["root"]).resolve()
+    root = canonical_disk_path(project["root"])
     if not root.is_dir():
         raise ValueError(f"Project directory does not exist: {root}")
     from cairnmind.agents.recorder_agent import (
@@ -882,7 +883,10 @@ def _packet_file(settings: Settings, prepared: dict[str, Any], project: dict[str
             or not isinstance(packet_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", packet_id)):
         raise ValueError("Prepared session has an invalid packet identity; native launch refused")
     if ((packet.get("session_id"), packet.get("project_id"), packet.get("client")) !=
-            (session_id, project["id"], client) or Path(packet.get("worktree", "")).resolve() != root):
+            (session_id, project["id"], client)
+            or not isinstance(packet.get("worktree"), str)
+            or not packet["worktree"]
+            or not same_path(packet["worktree"], root)):
         raise ValueError("Prepared packet does not match client/project/worktree; native launch refused")
     if not isinstance(packet.get("hash"), str) or not packet["hash"]:
         raise ValueError("Prepared packet hash is missing; native launch refused")
@@ -940,7 +944,7 @@ def prepare_client_launch(settings: Settings, project: dict[str, Any], client: s
     if not binary:
         from cairnmind.pal.platform_hints import hint
         raise ValueError(hint("client_not_installed", client=client))
-    root = Path(project["root"]).resolve()
+    root = canonical_disk_path(project["root"])
     if not root.is_dir():
         raise ValueError(f"Project directory does not exist: {root}")
     if any(value == "--remote" or value.startswith("--remote=") or value == "remote-control"
@@ -1134,9 +1138,9 @@ def _hook_startup_context(settings: Settings, payload: dict[str, Any]) -> dict[s
             if (prepared.get("status") != "ready" or prepared.get("session_id") != session_id
                     or packet.get("id") != packet_id or packet.get("session_id") != session_id):
                 return pending("the captured packet is no longer the exact ready launcher packet")
-            cwd = Path(payload.get("cwd") or Path.cwd()).expanduser().resolve()
+            cwd = canonical_disk_path(payload.get("cwd") or Path.cwd())
             root = packet.get("worktree")
-            if not isinstance(root, str) or not cwd.is_relative_to(Path(root).expanduser().resolve()):
+            if not isinstance(root, str) or not root or not path_within(cwd, root):
                 return pending("the prepared packet does not match this registered worktree")
             for name, field, what in (("PROJECT", "project_id", "the launcher project"),
                                       ("CLIENT", "client", "the native client")):

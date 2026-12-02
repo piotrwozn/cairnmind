@@ -19,7 +19,7 @@ import httpx
 
 from cairnmind.config import tls_verify
 from cairnmind.memory.memory_egress import ordered
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, json_text
@@ -455,7 +455,7 @@ class AgentMemoryClient:
         _journal_path(settings, session_id)
         self.held = ordered(held)  # the classes a hosted run must not receive; the service holds them back (#183)
         self.settings, self.project_id = settings, project_id
-        self.worktree = str(Path(worktree).expanduser().resolve())
+        self.worktree = str(canonical_disk_path(worktree))
         self.session_id, self.client = session_id, client
         self.packet_id = None
         self._seen_packet = None
@@ -513,7 +513,9 @@ class AgentMemoryClient:
     async def status(self):
         result = await self._request("GET", "/sessions/" + quote(self.session_id, safe=""))
         if (result.get("session_id") != self.session_id or result.get("project_id") != self.project_id
-                or result.get("client") != self.client or result.get("worktree") != self.worktree):
+                or result.get("client") != self.client
+                or not isinstance(result.get("worktree"), str)
+                or not same_path(result["worktree"], self.worktree)):
             raise RuntimeError("Own-agent session scope changed")
         return result
 
@@ -537,7 +539,9 @@ class AgentMemoryClient:
             if result.get("session_id") != self.session_id:
                 raise RuntimeError("Session mismatch in returned own-agent packet")
             packet = result.get("packet") or {}
-            if packet and (packet.get("project_id") != self.project_id or packet.get("worktree") != self.worktree):
+            if packet and (packet.get("project_id") != self.project_id
+                           or not isinstance(packet.get("worktree"), str)
+                           or not same_path(packet["worktree"], self.worktree)):
                 raise RuntimeError("Resume packet scope changed")
             self.packet_id = packet.get("id")
             self._seen_packet = packet if packet else None

@@ -12,7 +12,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from cairnmind.pal.path_spelling import relative_on_disk
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, relative_on_disk
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.storage.storage_query import db_find
@@ -65,8 +65,8 @@ def nested_reserved(store, base: str | Path) -> tuple[Path, ...]:
     same repository, a project registered at ``services/a`` of the main checkout still reserves
     ``services/a/.memory/...`` there.
     """
-    base = Path(base).resolve()
-    roots = {Path(row["path"]).resolve() for row in db_find(store, "project_roots", columns=("path",))
+    base = canonical_disk_path(base)
+    roots = {canonical_disk_path(row["path"]) for row in db_find(store, "project_roots", columns=("path",))
              if isinstance(row.get("path"), str) and row["path"]}
     # Below `base` by identity too, spelled as a walk of `base` lists the names: on a file system that ignores
     # case a project registered as `REPO/Services/Alpha` is the folder `services/alpha` of `Repo` (#230).
@@ -150,16 +150,18 @@ def _absolute(value):
 
 def memory_bindings(store, project_id: str) -> list[tuple[Path, Path]]:
     """Return unambiguous, project-scoped mappings into registered local roots."""
-    registered = {
-        Path(row["path"]).resolve()
+    registered = [
+        canonical_disk_path(row["path"])
         for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
-    }
+        if isinstance(row.get("path"), str) and row["path"]
+    ]
     rows = db_find(store, "memory_bindings", {"project_id": project_id}, columns=("origin_root", "local_root"))
     candidates: dict[Path, set[Path]] = {}
     for row in rows:
         origin, local = _absolute(row.get("origin_root")), _absolute(row.get("local_root"))
-        if origin is not None and local is not None and local.resolve() in registered:
-            candidates.setdefault(origin, set()).add(local.resolve())
+        matched = match_registered_root(local, registered) if (origin is not None and local is not None) else None
+        if origin is not None and matched is not None:
+            candidates.setdefault(origin, set()).add(Path(matched))
     return sorted(((origin, next(iter(locals_))) for origin, locals_ in candidates.items()
                    if len(locals_) == 1), key=lambda pair: (-len(pair[0].parts), str(pair[0])))
 

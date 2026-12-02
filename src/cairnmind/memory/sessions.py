@@ -54,7 +54,7 @@ from cairnmind.memory.sessions_packets import (
 from cairnmind.memory.sessions_packets import (
     format_packet as format_packet,
 )
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.pal.path_spelling import match_registered_root, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.storage.domain_types import (
     MemoryRecord,
@@ -389,16 +389,16 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
         worktree_state = clean_row(state_rows[0]) if state_rows else None
         records = self.store.list_records(project_id)
         bindings = memory_bindings(self.store, project_id)
-        relevant, resolved = [], {}
+        relevant, matched_roots = [], {}
         for record in records:
             metadata = bound_metadata(self.store, project_id, record.get("metadata"), bindings=bindings)
             kind = record["kind"]
             record_root = metadata.get("worktree") or metadata.get("worktree_root")
-            # Each distinct root is resolved once: resolving reads the file system, and in a transaction
+            # Check each distinct root string once: filesystem canonicalization reads disk, and in a transaction
             # time spent between two requests counts towards its expiry (#255).
-            if record_root and record_root not in resolved:
-                resolved[record_root] = str(Path(record_root).expanduser().resolve())
-            if record_root and resolved[record_root] != root:
+            if record_root and record_root not in matched_roots:
+                matched_roots[record_root] = isinstance(record_root, str) and same_path(record_root, root)
+            if record_root and not matched_roots[record_root]:
                 continue
             if kind in {"decision", "constraint", "preference", "checkpoint"} or kind == "task" and ((plan and metadata.get("plan_ref") == plan["id"])
                                      or not metadata.get("plan_ref")):

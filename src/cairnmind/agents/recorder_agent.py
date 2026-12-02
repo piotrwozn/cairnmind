@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.pal.private_files import is_link
 
 RECORDER_PATH = ".claude/agents/cairnmind-recorder.md"
@@ -127,7 +128,15 @@ def _inspect(root: Path) -> tuple[Path, bool, bool]:
     path = root / RECORDER_PATH
     # Identity of the path: `.claude` and `.claude/agents` must be real folders of this project, since a symlinked
     # one reaches a folder that other projects or the user's own agents share, outside the folder-trust rule.
-    inside = path.parent.resolve() == root.resolve() / ".claude" / "agents"
+    claude_dir = root / ".claude"
+    agents_dir = claude_dir / "agents"
+    canon_agents = canonical_disk_path(root) / ".claude" / "agents"
+    inside = (
+        not is_link(claude_dir)
+        and not is_link(agents_dir)
+        and same_path(path.parent, canon_agents)
+        and same_path(path.parent.resolve(), canon_agents)
+    )
     regular = inside and path.is_file() and not is_link(path)
     try:
         text = path.read_text(encoding="utf-8") if regular else ""

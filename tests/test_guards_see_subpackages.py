@@ -19,6 +19,7 @@ import test_storage_dal_guard as dal_guard
 import test_windows_guards as windows_guard
 import test_workspace_cli as language_guard
 import test_workspace_setup_screen as setup_guard
+import test_worktree_canonical_guard as worktree_guard
 
 CLEAN = "import os\n\n\ndef f():\n    return os.getcwd()\n"
 
@@ -171,3 +172,52 @@ def test_the_consent_exception_is_by_path_so_a_workspace_finding_module_deeper_i
     source = 'def go(request):\n    return request("POST", "/api/findings", json={})\n'
     assert consent_guard.unguarded_person_acts(source, "terminal/workspace_finding.py") == []
     assert consent_guard.unguarded_person_acts(source, "zzsub/deeper/workspace_finding.py") != []
+
+
+def test_the_worktree_canonical_guard_reads_a_subpackage(tmp_path, monkeypatch):
+    fails_only_with_the_plant(
+        tmp_path,
+        monkeypatch,
+        (source_walk, "SRC"),
+        worktree_guard.test_no_raw_resolve_worktree_or_root_comparisons,
+        "sub/deeper/scope.py",
+        'from pathlib import Path\n\n\ndef ok(req, session):\n    return str(Path(req).resolve()) != session["worktree"]\n',
+        match="same_path",
+    )
+    fails_only_with_the_plant(
+        tmp_path / "rel",
+        monkeypatch,
+        (source_walk, "SRC"),
+        worktree_guard.test_no_raw_resolve_worktree_or_root_comparisons,
+        "sub/deeper/rel.py",
+        'from pathlib import Path\n\n\ndef ok(cwd, root):\n    return cwd.is_relative_to(Path(root).expanduser().resolve())\n',
+        match="path_within",
+    )
+    fails_only_with_the_plant(
+        tmp_path / "toplevel",
+        monkeypatch,
+        (source_walk, "SRC"),
+        worktree_guard.test_no_raw_resolve_worktree_or_root_comparisons,
+        "sub/deeper/pulse_like.py",
+        'from pathlib import Path\n\n\ndef ok(root, git):\n    return root.resolve() != Path(git["toplevel"]).resolve()\n',
+        match="same_path",
+    )
+    fails_only_with_the_plant(
+        tmp_path / "repo",
+        monkeypatch,
+        (source_walk, "SRC"),
+        worktree_guard.test_no_raw_resolve_worktree_or_root_comparisons,
+        "sub/deeper/repo_like.py",
+        'from pathlib import Path\n\n\ndef ok(top, root):\n    return Path(top.stdout.strip()).resolve() != root\n',
+        match="same_path",
+    )
+    fails_only_with_the_plant(
+        tmp_path / "self_link",
+        monkeypatch,
+        (source_walk, "SRC"),
+        worktree_guard.test_no_raw_resolve_worktree_or_root_comparisons,
+        "sub/deeper/self_link.py",
+        'from pathlib import Path\n\n\ndef ok(root, git):\n    return root.resolve() != Path(git["toplevel"]).resolve()\n',
+        clean="def ok(root):\n    return root.resolve() != root\n",
+        match="same_path",
+    )

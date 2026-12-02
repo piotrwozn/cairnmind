@@ -59,6 +59,7 @@ from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.agents.subject import name_in
 from cairnmind.config import Settings
 from cairnmind.memory.memory_models import from_settings
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.storage_query import db_find
@@ -227,16 +228,16 @@ def tracked_files(root: Path, excluded: list[str]) -> list[str]:
                             capture_output=True, timeout=60, check=False)
     top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True, timeout=30, check=False)
-    if listed.returncode or top.returncode or Path(top.stdout.strip()).resolve() != root:
+    if listed.returncode or top.returncode or not same_path(top.stdout.strip(), root):
         raise ValueError(f"{root} is not the top of a Git worktree; the evaluation indexes only the files Git tracks")
     files = []
     for name in sorted({part.decode("utf-8", "surrogateescape") for part in listed.stdout.split(b"\0") if part}):
         if any(name == item or (item.endswith("/") and name.startswith(item)) for item in excluded):
             continue
         path = root / name
-        if is_link(path) or not path.is_file() or not path.resolve().is_relative_to(root):
+        if is_link(path) or not path.is_file() or not path_within(path.resolve(), root):
             continue
-        if any(is_link(parent) for parent in path.parents if parent.is_relative_to(root) and parent != root):
+        if any(is_link(parent) for parent in path.parents if path_within(parent, root) and not same_path(parent, root)):
             continue
         files.append(name)
     return files
@@ -333,12 +334,13 @@ def _drop(isolated: Settings, measured, report: dict) -> None:
 def run_repository_evaluation(settings: Settings, root: Path, questions_path: Path, *,
                               report_dir: Path | None = None, ollama=None) -> dict:
     """Ask the questions of ``questions_path`` about ``root``; see the module docstring."""
-    root = Path(root).expanduser().resolve()
+    root = canonical_disk_path(root)
     if not root.is_dir():
         raise ValueError(f"{root} is not a directory")
     cases = load_questions(questions_path, root)
-    listed = Path(questions_path).expanduser().resolve()
-    excluded = [*NOT_INDEXED, *([listed.relative_to(root).as_posix()] if listed.is_relative_to(root) else [])]
+    listed = canonical_disk_path(questions_path)
+    rel_listed = relative_path_within(listed, root)
+    excluded = [*NOT_INDEXED, *([rel_listed] if rel_listed and rel_listed != "." else [])]
     files = tracked_files(root, excluded)
     names, named = naming_files(root, files, cases)
     files = [file for file in files if file not in named]
