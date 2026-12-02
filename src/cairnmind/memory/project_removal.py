@@ -396,7 +396,7 @@ def plan(settings, store, project: dict, root: Path | None = None) -> dict:
         r["path"]
         for r in db_find(store, "project_roots", {"project_id": pid}, columns=("path",), order_by=(asc("path"),))
     ]
-    roots = [main, *[p for p in paths if p != main]]
+    roots = [main, *[p for p in paths if not same_path(p, main)]]
     if root is not None:
         if same_path(root, main):
             raise Refused(MAIN_ROOT.format(root=safe_text(str(root)), project=name))
@@ -457,7 +457,7 @@ def apply(store, result: dict) -> dict:
                     "removed_at": removed_at,
                     "removed_name": row["name"],
                     "removed_root": row["root"],
-                    "removed_roots": sorted(p for p in paths if p != row["root"]),
+                    "removed_roots": sorted(p for p in paths if not same_path(p, row["root"])),
                 },
                 remove_fields=("name", "root"),
                 where={"id": pid},
@@ -542,7 +542,11 @@ def add_outcome(removed: list[dict], known: set, project: dict) -> tuple[dict | 
     the name or the folder and were not brought back, and the keys the JSON gains for them (only when set)."""
     restored = next((row for row in removed if row["id"] == project["id"]), None)
     kept = [] if restored or project["id"] in known else [
-        row for row in removed if row.get("removed_name") == project["name"] or row.get("removed_root") == project["root"]]
+        row for row in removed
+        if row.get("removed_name") == project["name"]
+        or (isinstance(row.get("removed_root"), str) and bool(row["removed_root"])
+            and same_path(row["removed_root"], project["root"]))
+    ]
     details = {}
     if restored:
         details["restored"] = {"removed_at": restored.get("removed_at"), "roots": restored.get("removed_roots") or []}

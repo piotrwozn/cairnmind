@@ -9,6 +9,7 @@ import hashlib
 import os
 import subprocess  # noqa: F401 - kept on module for tests patching ingest.subprocess.run
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from cairnmind.memory.memory_paths import (
     bound_metadata,
     imported_source_ids,
     is_memory_path,
+    is_under_origin,
     memory_bindings,
 )
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa: F401
@@ -34,6 +36,7 @@ from cairnmind.pal.path_spelling import (
     same_path,
 )
 from cairnmind.pal.private_files import is_link
+from cairnmind.pal.system_links import system_spelling
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip import ingest_batch as _ingest_batch
 from cairnmind.scip import ingest_graph as _ingest_graph
@@ -108,7 +111,7 @@ from cairnmind.scip.parsing import analyze_code, parser_identity
 from cairnmind.storage import graph_duplicates
 from cairnmind.storage.graph_transactions import GraphTransactions, await_vertices  # noqa: F401
 from cairnmind.storage.journal import MAX_TRANSACTION_EVENTS
-from cairnmind.storage.storage_query import col, db_find, db_update_where
+from cairnmind.storage.storage_query import col, db_find, db_update_where, eq, is_in
 
 FILES_PER_TRANSACTION = 8
 EVENTS_PER_TRANSACTION = 200  # far below the number at which the journal stops naming single rows
@@ -761,6 +764,25 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     return counts
 
 
+def _lexical_path_under_root(spelled: Path, root: Path) -> Path | None:
+    """Map an expanded/system-spelled path lexically under ``root`` across case/NFC differences."""
+    if spelled.is_relative_to(root):
+        return spelled
+    if len(spelled.parts) < len(root.parts):
+        return None
+    prefix = Path(*spelled.parts[:len(root.parts)])
+    if not all(
+        unicodedata.normalize("NFC", left).casefold() == unicodedata.normalize("NFC", right).casefold()
+        for left, right in zip(prefix.parts, root.parts, strict=True)
+    ):
+        return None
+    if any(is_link(Path(*spelled.parts[:idx])) for idx in range(2, len(prefix.parts) + 1)):
+        return None
+    if not same_path(prefix, root):
+        return None
+    return root.joinpath(*spelled.parts[len(root.parts):])
+
+
 def current_source(store, source_id: str, scope=None, row: dict | None = None) -> dict:
     """Refresh code/document evidence against disk; never read outside registered roots.
 
@@ -776,8 +798,9 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     project = scope.project if scope else store.resolve_project(source["project_id"])
     # the registered folders, as _roots lists them
     folders = scope.folders if scope else project_folders.folder_states(store, project)
-    roots = [Path(folder["root"]) for folder in folders]
+    roots = [canonical_disk_path(folder["root"]) for folder in folders]
     path = Path(os.path.normpath(metadata["path"]))
+    spelled_path = system_spelling(path)
     bindings = scope.bindings if scope else memory_bindings(store, project["id"])
     local = bound_metadata(store, project["id"], metadata, bindings=bindings)
     mapped_path = Path(local["path"])
@@ -785,20 +808,35 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     if imported:
         # A saved foreign URI is provenance, never a request to read that host
         # path. Only the actual local index can establish a current file source.
-        latest = _source_before(store, project["id"], str(mapped_path)) if mapped_path != path or any(
-            path.is_relative_to(origin) for origin, _ in bindings) else None
+        latest = None
+        if mapped_path != path or any(is_under_origin(metadata["path"], origin) for origin, _ in bindings):
+            for candidate_uri in dict.fromkeys((str(canonical_disk_path(mapped_path)), str(mapped_path))):
+                latest = _source_before(store, project["id"], candidate_uri)
+                if latest:
+                    break
         if latest and latest["id"] != source_id:
             return current_source(store, latest["id"], scope)
         return {**source, "is_current": False,
                 "freshness_warning": "Imported file snapshot is historical until the local checkout is indexed"}
     # A cited file under a folder this machine cannot read, or that belongs to another machine, is neither
     # deactivated nor indexed from a same-named path here (#371); the same sentence as a missing root.
-    if (any(f["state"] != "available" and path.is_relative_to(f["root"]) for f in folders)
-            and not any(f["state"] == "available" and path.is_relative_to(f["root"]) for f in folders)):
+    if (any(f["state"] != "available" and _lexical_path_under_root(spelled_path, canonical_disk_path(f["root"])) is not None
+            for f in folders)
+            and not any(f["state"] == "available"
+                        and _lexical_path_under_root(spelled_path, canonical_disk_path(f["root"])) is not None
+                        for f in folders)):
         return {**source, "freshness_warning": "Project root is unavailable; the current file cannot be checked"}
-    resolved = path.resolve()
-    allowed_roots = [root for root in roots if path.is_absolute() and path.is_relative_to(root)
-                     and resolved.is_relative_to(root)]
+    real_resolved = path.resolve()
+    resolved = canonical_disk_path(path)
+    allowed_pairs = [
+        (root, rooted)
+        for root in roots
+        if path.is_absolute()
+        and (rooted := _lexical_path_under_root(spelled_path, root)) is not None
+        and resolved.is_relative_to(root)
+        and path_within(real_resolved, root.resolve())
+    ]
+    allowed_roots = [root for root, _ in allowed_pairs]
 
     def _has_link_below(candidate: Path, root: Path) -> bool:
         cur = candidate
@@ -821,21 +859,22 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         return on_disk is not None and any(excluded_directory(part) for part in on_disk.parts[:-1])
 
     in_excluded = any(
-        _in_excluded_parts(path, root) or _in_excluded_parts(resolved, root)
-        for root in allowed_roots
+        _in_excluded_parts(rooted, root) or _in_excluded_parts(resolved, root)
+        for root, rooted in allowed_pairs
     )
     # A short 8.3 alias (`SSH~1`) and a data directory spelled with other letter case are not seen by the
     # name checks; they are refused by spelling and by identity (#230).
-    if (is_link(path) or not allowed_roots
-            or any(_has_link_below(path, root) for root in allowed_roots)
+    if (is_link(path) or not allowed_pairs
+            or any(_has_link_below(rooted, root) for root, rooted in allowed_pairs)
             or _is_secret(path) or _is_secret(resolved) or in_excluded
-            or any(has_alias(path, root) or has_alias(resolved, root) for root in allowed_roots)
-            or any(is_memory_path(path, root) or is_memory_path(resolved, root) for root in roots)
-            or any(_NestedMemory(store, root).covers(path) or _NestedMemory(store, root).covers(resolved)
-                   for root in allowed_roots)
+            or any(has_alias(rooted, root) or has_alias(resolved, root) for root, rooted in allowed_pairs)
+            or any(is_memory_path(spelled_path, root) or is_memory_path(resolved, root) for root in roots)
+            or any(_NestedMemory(store, root).covers(rooted) or _NestedMemory(store, root).covers(resolved)
+                   for root, rooted in allowed_pairs)
             or resolved.is_relative_to(store.data_dir)
             or same_or_below(resolved, path_identity(store.data_dir))):
         raise ValueError("Source path is outside registered roots or excluded")
+    candidate_uris = list(dict.fromkeys((str(resolved), str(source["uri"]))))
     if not path.is_file():
         if not any(root.is_dir() for root in allowed_roots):
             # As in index_project: an unavailable root is not a deletion of its files.
@@ -843,7 +882,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         active = db_find(
             store,
             "sources",
-            {"project_id": project["id"], "uri": source["uri"], "is_current": True},
+            [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
             columns=("id",),
         )
         for row in active:
@@ -852,7 +891,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         # untouched (a parent directory renamed away and back), it must be indexed again.
         forget_index_signature(store, project["id"])
         return {**source, "is_current": False, "deleted": True}
-    for root in allowed_roots:
+    for root, rooted in allowed_pairs:
         if scope is not None:
             matcher = scope.ignore_matchers.get(root)
             if matcher is None:
@@ -862,7 +901,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             matcher = IgnoreMatcher(root)
         rel_candidates = [
             cand.relative_to(root).as_posix()
-            for cand in (path, resolved)
+            for cand in (rooted, resolved)
             if cand.is_relative_to(root)
         ]
         if rel_candidates and matcher.ignored_set(rel_candidates):
@@ -870,7 +909,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
                 active = db_find(
                     store,
                     "sources",
-                    {"project_id": project["id"], "uri": source["uri"], "is_current": True},
+                    [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
                     columns=("id",),
                 )
                 for active_row in active:
@@ -885,11 +924,13 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     except (UnicodeDecodeError, OSError) as exc:
         return {**source, "freshness_warning": str(exc)}
     digest = hashlib.sha256(content.encode()).hexdigest()
-    latest = _source_before(store, project["id"], source["uri"])
-    if latest and latest["sha256"] == digest:
-        return latest
+    for candidate_uri in candidate_uris:
+        latest = _source_before(store, project["id"], candidate_uri)
+        if latest and latest["sha256"] == digest:
+            return latest
     index_project(store, project["id"])
-    refreshed = _source_before(store, project["id"], source["uri"])
-    if refreshed and refreshed.get("sha256") == digest:
-        return refreshed
+    for candidate_uri in candidate_uris:
+        refreshed = _source_before(store, project["id"], candidate_uri)
+        if refreshed and refreshed.get("sha256") == digest:
+            return refreshed
     return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}

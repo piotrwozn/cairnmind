@@ -34,7 +34,7 @@ from cairnmind.memory.memory_paths import (
     nested_reserved,
     snapshot_directory,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path, path_within
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.arcade import ArcadeError
@@ -129,7 +129,7 @@ def _has_git_marker(path: Path) -> bool:
 
 def _git_toplevel(root: Path) -> Path | None:
     """Resolve Git worktree toplevel with 0 subprocesses for standard repo/worktree roots and non-Git dirs."""
-    resolved = root.resolve()
+    resolved = canonical_disk_path(root)
     if not os.environ.get("GIT_DIR") and (resolved / ".git").exists():
         return resolved
     if not _has_git_marker(resolved):
@@ -138,7 +138,7 @@ def _git_toplevel(root: Path) -> Path | None:
     if proc is None or proc.returncode != 0 or not proc.stdout.strip():
         return None
     try:
-        return Path(os.fsdecode(proc.stdout).strip()).resolve()
+        return canonical_disk_path(os.fsdecode(proc.stdout).strip())
     except OSError:
         return None
 
@@ -159,12 +159,9 @@ def _parse_porcelain_v2_with_branch(
     index = 0
     prefix = ""
     if toplevel is not None:
-        try:
-            rel_root = root.resolve().relative_to(toplevel.resolve())
-            if str(rel_root) != ".":
-                prefix = rel_root.as_posix().rstrip("/") + "/"
-        except ValueError:
-            prefix = ""
+        rel_root = relative_path_within(root, toplevel)
+        if rel_root and rel_root != ".":
+            prefix = rel_root.rstrip("/") + "/"
 
     def normalize(raw_path: str, *, include_managed: bool = False) -> str | None:
         rel = raw_path
@@ -387,7 +384,7 @@ def _single_pass_code_state(
             unknowns.extend(local_unknowns)
     else:
         entries = [_entry(root, p, modes.get(p), unknowns, inside) for p in ordered]
-    below = bool(git.get("toplevel") and root.resolve() != Path(git["toplevel"]).resolve())
+    below = bool(git.get("toplevel") and not same_path(root, git["toplevel"]))
     if below and not entries:
         unknowns.append("Git lists no file of the registered root")
     unknowns = sorted(set(unknowns))
@@ -523,9 +520,10 @@ def _source_relative_path(source: dict[str, Any], root: Path) -> str | None:
         return None
     candidate = Path(raw_path)
     if candidate.is_absolute():
-        try:
-            rel = candidate.resolve().relative_to(root.resolve()).as_posix()
-        except ValueError:
+        if not path_within(candidate.resolve(), root.resolve()):
+            return None
+        rel = relative_path_within(candidate, root)
+        if rel is None or rel == ".":
             return None
     else:
         rel = _strip_dot_slash(candidate.as_posix())
@@ -772,7 +770,7 @@ def _check_test_freshness(
         )
         has_staged_unknowns = staged is not None and (
             bool(staged[1])
-            or (bool(git.get("toplevel") and root.resolve() != Path(git["toplevel"]).resolve()) and not staged[0])
+            or (bool(git.get("toplevel") and not same_path(root, git["toplevel"])) and not staged[0])
         )
         if use_exact or needs_extra_inputs or has_dirty_tree_run:
             status = _verification_status(store, store, task, root, capture=memo_capture)
@@ -1054,7 +1052,7 @@ def run_pulse(
             "backend": backend,
             "backend_mode": backend_mode,
             "project": None,
-            "worktree": str(Path(worktree).expanduser().resolve()) if worktree else None,
+            "worktree": str(canonical_disk_path(worktree)) if worktree else None,
             "git_available": False,
             "branch_or_tree_diverged": False,
             "drift_files": [],

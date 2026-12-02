@@ -6,7 +6,6 @@ import itertools
 import json
 import re
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.agents.extraction_input import source_text
@@ -464,6 +463,7 @@ class _KnowledgeQueryMixin:
         return workflow
 
     def _check_status(self, project_id, task_id, evidence, worktree=None):
+        from cairnmind.memory.verification import _root as _verification_root
         from cairnmind.memory.verification import verification_status
 
         if not isinstance(task_id, str) or not task_id:
@@ -476,8 +476,7 @@ class _KnowledgeQueryMixin:
         if gate and gate.record_held(task):
             raise ValueError("Task does not exist in this project")
         status = verification_status(self.store, task, worktree)
-        project = self.store.resolve_project(project_id)
-        root = str(Path(worktree if worktree is not None else project["root"]).expanduser().resolve())
+        root = str(_verification_root(self.store, project_id, worktree))
         rows = db_find(
             self.store,
             "check_runs",

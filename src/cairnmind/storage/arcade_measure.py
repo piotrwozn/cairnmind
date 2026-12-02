@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from cairnmind.storage import schema_messages
-from cairnmind.storage.arcade import ArcadeError
+from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT, ArcadeError
 from cairnmind.storage.arcade_graph import vector_type_name
+from cairnmind.storage.graph_transactions import await_vertices
 from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, json_text, quote_name
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS
@@ -255,11 +256,8 @@ class _ArcadeMeasureMixin:
                 if col in existing_types:
                     tx.command(f"DELETE FROM {quote_name(col)}")
 
-    def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:
-        if not rows:
-            return
-        ids = [r["id"] for r in rows if isinstance(r.get("id"), str)]
-        with self._client.transaction() as tx:
+    def _import_migration_batch_once(self, collection: str, rows: list[dict[str, Any]], ids: list[str]) -> None:
+        with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
             if collection == "journal_state":
                 tx.command("DELETE FROM journal_state")
                 existing_ids: set[str] = set()
@@ -273,20 +271,67 @@ class _ArcadeMeasureMixin:
             if to_insert:
                 if collection == "nodes":
                     for offset in range(0, len(to_insert), 250):
-                        tx.command("CREATE VERTEX nodes CONTENT :rows", {"rows": to_insert[offset:offset + 250]})
+                        part = to_insert[offset:offset + 250]
+                        stored = tx.command("CREATE VERTEX nodes CONTENT :rows", {"rows": part})
+                        if len(stored) != len(part):
+                            raise RuntimeError("The database did not create every graph vertex of a group")
                 elif collection == "edges":
-                    for edge in to_insert:
-                        tx.command(
-                            "CREATE EDGE edges FROM (SELECT FROM nodes WHERE id=:from_id) "
-                            f"TO (SELECT FROM nodes WHERE id=:to_id) CONTENT {json_text(edge)}",
-                            {"from_id": edge["from_id"], "to_id": edge["to_id"]},
-                        )
+                    for offset in range(0, len(to_insert), 250):
+                        part = to_insert[offset:offset + 250]
+                        expected_ids = list(dict.fromkeys(str(edge["id"]) for edge in part if edge.get("id") is not None))
+                        if hasattr(tx, "script"):
+                            edge_statements: list[str] = []
+                            edge_params: dict[str, Any] = {"ids": expected_ids}
+                            for index, edge in enumerate(part):
+                                edge_statements.append(
+                                    f"CREATE EDGE edges FROM (SELECT FROM nodes WHERE id=:f{index}) "
+                                    f"TO (SELECT FROM nodes WHERE id=:t{index}) CONTENT :e{index}"
+                                )
+                                edge_params.update({
+                                    f"f{index}": edge["from_id"],
+                                    f"t{index}": edge["to_id"],
+                                    f"e{index}": edge,
+                                })
+                            edge_statements.append("SELECT count(*) AS n FROM edges WHERE id IN :ids")
+                            found_edges = tx.script(";\n".join(edge_statements), edge_params)
+                            if not found_edges or found_edges[0].get("n") != len(expected_ids):
+                                raise RuntimeError("The database did not create every graph edge of a group")
+                        else:
+                            for edge in part:
+                                created = tx.command(
+                                    "CREATE EDGE edges FROM (SELECT FROM nodes WHERE id=:from_id) "
+                                    f"TO (SELECT FROM nodes WHERE id=:to_id) CONTENT {json_text(edge)}",
+                                    {"from_id": edge["from_id"], "to_id": edge["to_id"]},
+                                )
+                                if not created:
+                                    raise RuntimeError("The database did not create every graph edge of a group")
                 else:
                     for offset in range(0, len(to_insert), 250):
                         tx.command(
                             f"INSERT INTO {quote_name(collection)} CONTENT :rows",
                             {"rows": to_insert[offset:offset + 250]},
                         )
+
+    def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        ids = [r["id"] for r in rows if isinstance(r.get("id"), str)]
+        try:
+            self._import_migration_batch_once(collection, rows, ids)
+        except (ValueError, RuntimeError) as exc:
+            if collection != "edges" or isinstance(exc, ArcadeError):
+                raise
+            ends = {
+                str(edge[key])
+                for edge in rows
+                for key in ("from_id", "to_id")
+                if isinstance(edge.get(key), str) and edge[key]
+            }
+            if not ends:
+                raise
+            target_store = self._store if getattr(self, "_store", None) is not None else self
+            await_vertices(target_store, ends, RESTORE_COMMIT_TIMEOUT)
+            self._import_migration_batch_once(collection, rows, ids)
 
         if collection == "vector_indexes":
             for row in rows:
@@ -298,7 +343,7 @@ class _ArcadeMeasureMixin:
                     self.ensure_vector_index(pid, ns, dim, model)
         elif collection == "embeddings":
             existing_types = self.list_collections(self._client)
-            with self._client.transaction() as tx:
+            with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
                 for row in rows:
                     vec = row.get("vector")
                     pid = row.get("project_id")

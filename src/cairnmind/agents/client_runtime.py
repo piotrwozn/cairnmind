@@ -335,7 +335,7 @@ class NativeRuntime:
             raise ValueError("Select one to eight supported native client slots")
         if len({s["id"] for s in selected}) != len(selected):
             raise ValueError("Native slot IDs must be unique")
-        project = {**project, "root": str(Path(worktree or project["root"]).expanduser().resolve())}
+        project = {**project, "root": str(canonical_disk_path(worktree or project["root"]))}
         installation = install_integrations(self.settings, project, clients=tuple(dict.fromkeys(s["client"] for s in selected)))
         runs, errors = [], []
         for slot in selected:
@@ -363,7 +363,7 @@ class NativeRuntime:
         profile_id = profile_id or client
         if not _ID.fullmatch(slot_id) or not _ID.fullmatch(profile_id):
             raise ValueError("Invalid native slot ID")
-        project = {**project, "root": str(Path(worktree or project["root"]).expanduser().resolve())}
+        project = {**project, "root": str(canonical_disk_path(worktree or project["root"]))}
         # Capability preflight contains no inference and is kept separate from
         # login state. Unknown budget never masquerades as a signed-out account.
         from cairnmind.agents.client_auth import probe_client

@@ -38,6 +38,7 @@ from cairnmind.memory.integrations import (
     codex_tool_timeout,
 )
 from cairnmind.pal import private_files
+from cairnmind.pal.path_spelling import same_path
 
 # Keys that bypass client consent/trust flows — forbidden in every generated preset.
 FORBIDDEN_CONSENT_KEYS = frozenset({
@@ -499,19 +500,13 @@ def _check_entry_conflicts(
         )
     if scope == "user" and not force:
         prev_project = _entry_project_path(existing)
-        target_project = str(project_root.expanduser().resolve())
-        if prev_project:
-            try:
-                prev_norm = str(Path(prev_project).expanduser().resolve())
-            except OSError:
-                prev_norm = prev_project
-            if prev_norm != target_project:
-                suggested = suggest_server_name(project_root)
-                raise MultiProjectConflictError(
-                    f"Global config {path} already binds {server_name!r} to another project ({prev_project}). "
-                    f"Refusing to overwrite it silently; use `--name {suggested}` for this project "
-                    "or pass `--force` to replace it."
-                )
+        if prev_project and not same_path(prev_project, project_root):
+            suggested = suggest_server_name(project_root)
+            raise MultiProjectConflictError(
+                f"Global config {path} already binds {server_name!r} to another project ({prev_project}). "
+                f"Refusing to overwrite it silently; use `--name {suggested}` for this project "
+                "or pass `--force` to replace it."
+            )
 
 
 def merge_json_document(

@@ -26,6 +26,7 @@ from cairnmind.memory.symbol_anchor import (
     make_symbol_anchor,
     posix_path,
 )
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.storage.sql import utc_now
 from cairnmind.storage.storage_query import db_find, db_find_one, db_insert_document, db_update_where
 
@@ -545,7 +546,7 @@ def _ingest_adrs(store, project_id: str, indexed: dict[Path, dict[str, Any]]) ->
 
 def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any]:
     created = existing = skipped = 0
-    for root in sorted({Path(r).resolve() for r in roots}):
+    for root in sorted({canonical_disk_path(r) for r in roots}):
         if not root.is_dir():
             continue
         entries = _git_trailer_entries(root)

@@ -48,6 +48,8 @@ from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import migration_messages as messages
 from cairnmind.storage import store_writer
+from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT
+from cairnmind.storage.graph_transactions import await_vertices
 from cairnmind.storage.restore_claims import BackupClaims
 from cairnmind.storage.restore_staged import MARK
 from cairnmind.storage.said import Said
@@ -804,9 +806,20 @@ def migrate(
             step_transform = _migration_row_transform(claims, me.id if source_role == "reader" else None)
 
             # --- Step 3: Idempotent batched streaming transfer ---
+            migrated_node_ids: set[str] = set()
             for collection in MIGRATION_COLLECTIONS:
                 if collection in completed_collections:
                     continue
+                if collection == "edges" and target_backend == "arcade":
+                    if not migrated_node_ids and "nodes" in completed_collections:
+                        for nbatch in source_store.backend.iter_collection(
+                            source_store.client, "nodes", batch_size=batch_size
+                        ):
+                            migrated_node_ids.update(
+                                str(row["id"]) for row in nbatch if isinstance(row.get("id"), str) and row["id"]
+                            )
+                    if migrated_node_ids:
+                        await_vertices(target_store, migrated_node_ids, RESTORE_COMMIT_TIMEOUT)
                 state["current_collection"] = collection
                 _atomic_write_json(migration_state_path(data_dir), state)
 
@@ -819,6 +832,10 @@ def migrate(
                         if step_transform is not None
                         else batch
                     )
+                    if collection == "nodes" and target_backend == "arcade":
+                        migrated_node_ids.update(
+                            str(row["id"]) for row in transformed if isinstance(row.get("id"), str) and row["id"]
+                        )
                     _write_batch_to_target(target_store, target_backend, collection, transformed)
                     copied_here += len(transformed)
                     rows_copied[collection] = copied_here
@@ -852,12 +869,14 @@ def migrate(
             )
 
             mismatches = []
+            failed_collections: list[str] = []
             # A row the target made for itself (a one-time marker its own opening wrote) is not a difference.
             target_meta = {row["name"]: row for row in _carried_meta(target_store)}
             if any(target_meta.get(row["name"]) != row for row in _carried_meta(source_store)):
                 mismatches.append(Said(messages.PARITY_META_DIFFERS, collection=META_COLLECTION))
             for col in MIGRATION_COLLECTIONS:
                 if src_counts[col] != dst_counts[col] or src_digests[col] != dst_digests[col]:
+                    failed_collections.append(col)
                     mismatches.append(
                         f"{col}: source=({src_counts[col]}, {src_digests[col][:12]}) "
                         f"!= target=({dst_counts[col]}, {dst_digests[col][:12]})"
@@ -886,10 +905,14 @@ def migrate(
                         expected_vecs = expected_by_key.get(key, 0)
                         actual_vecs = db_count(target_store.client, tname)
                         if actual_vecs != expected_vecs:
+                            failed_collections.append("embeddings")
                             mismatches.append(
                                 f"{tname}: expected {expected_vecs} vector rows, got {actual_vecs}"
                             )
             if mismatches or src_sha != dst_sha:
+                for failed_col in failed_collections:
+                    completed_collections.discard(failed_col)
+                state["completed_collections"] = sorted(completed_collections)
                 state["status"] = "parity_failed"
                 _atomic_write_json(migration_state_path(data_dir), state)
                 raise MigrationParityError(

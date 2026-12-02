@@ -157,18 +157,18 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def _resolve_mcp_project_root(settings: Settings, project: str | None) -> Path:
         """Resolve `--project` to an absolute folder path without starting any engine or service."""
         if project is None:
-            return Path.cwd().resolve()
+            return canonical_disk_path(Path.cwd())
         candidate = Path(project).expanduser()
         if candidate.exists() and candidate.is_dir():
-            return candidate.resolve()
+            return canonical_disk_path(candidate)
         # Try resolving a registered project name/id read-only when the store is available.
         try:
             selected = _io.resolve_project(_io.store_for_read(settings), project)
-            return Path(selected["root"]).expanduser().resolve()
+            return canonical_disk_path(selected["root"])
         except Exception as exc:  # noqa: BLE001 - best-effort read-only lookup before path fallback
             _log.debug("Read-only project lookup failed for MCP root %r: %s", project, exc)
             if candidate.is_absolute() or "/" in project or "\\" in project or project.startswith((".", "~")):
-                return candidate.resolve()
+                return canonical_disk_path(candidate)
             raise ValueError(
                 f"Could not resolve project {project!r} as an existing directory or registered project."
             ) from None
@@ -198,7 +198,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             run(ctx.obj)
             return
         run(ctx.obj, external={"project": project or str(Path.cwd()),
-                               "worktree": str(worktree.expanduser().resolve()) if worktree is not None else None})
+                               "worktree": str(canonical_disk_path(worktree)) if worktree is not None else None})
 
     @mcp_app.command("generate")
     def mcp_generate(

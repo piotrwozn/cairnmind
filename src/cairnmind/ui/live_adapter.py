@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from cairnmind.memory.confirmation import kept_verdict
-from cairnmind.pal.path_spelling import relative_on_disk
+from cairnmind.pal.path_spelling import canonical_disk_path, relative_on_disk, relative_path_within
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
@@ -150,7 +150,7 @@ class LiveUiAdapter(LiveCockpitMixin):
 
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
-        root_path = Path(proj["root"]).expanduser().resolve()
+        root_path = canonical_disk_path(proj["root"])
         state_rev = self._state_rev(pid)
         now = _utc_now()
 
@@ -293,7 +293,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 raw_path = smeta.get("path") or file_src.get("uri") or ""
                 try:
                     p = Path(raw_path)
-                    rel_path = p.resolve().relative_to(root_path).as_posix() if p.is_absolute() else Path(raw_path).as_posix()
+                    rel_path = (relative_path_within(p, root_path) or str(raw_path)) if p.is_absolute() else Path(raw_path).as_posix()
                 except (OSError, ValueError):
                     rel_path = str(raw_path)
                 recorded_sha = str(file_src.get("sha256") or "")
@@ -536,7 +536,7 @@ class LiveUiAdapter(LiveCockpitMixin):
         proj = self._resolve_project(project_arg)
         # The product's own gates of what it reads from a project: secret files, excluded directories and
         # ignore rules are never shown, and a known secret or a key shape inside a line is replaced.
-        root = Path(proj["root"]).expanduser().resolve()
+        root = canonical_disk_path(proj["root"])
         rel = Path(path.replace("\\", "/").strip())
         # The gate looks at the file that would be opened: a link in the project may not lead to a private file,
         # so a request whose resolved path differs from its own name (a link in any part of it) is refused too.

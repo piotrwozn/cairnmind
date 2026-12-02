@@ -4,6 +4,13 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 9)
+
+- Canonicalized remaining worktree, project-root, and source-root path comparisons across HTTP service routes (`service_routes.py`), CLI scope resolution (`cli_cmds/io.py`, `cli_cmds/sessions.py`), session/hook/cockpit checks (`sessions.py`, `integrations.py`, `agent_memory.py`, `cockpit_handlers.py`, `mcp_presets.py`), MCP root matching (`mcp_server.py`), agent runtimes/evaluations/queries (`api_runtime.py`, `client_runtime.py`, `agent_tools_query.py`, `retrieval.py`, `recorder_agent.py`, `repository_evaluation.py`), SCIP ingestion (`ingest.py`, `ingest_walk.py`, `scip_ingest.py`), project removal/import (`project_removal.py`, `memory.py`, `memory_paths.py`), decisions/pulse/live adapter (`code_decisions.py`, `scan.py`, `pulse.py`, `ui/live_adapter.py`, `ui/live_cockpit_ops.py`, `ui/live_cockpit_plans.py`), and added a subpackage-aware static AST guard (`test_worktree_canonical_guard.py`) forbidding raw `.resolve()` comparisons against worktree/root scopes (#699).
+- Scoped `heal_project_quotes` in `quote_healing.py` and `quote_healing_apply.py` to records matching the selected worktree and file sources whose deepest owning registered root equals that worktree so healing never touches sibling worktrees or nested registered subprojects (#700).
+- Included non-default owning root bindings in `ingest_graph._build_graph` code-graph fingerprints so registering or removing nested project roots invalidates stale cached graph edges even when source files are unedited (#701).
+- Awaited `await_vertices` before streaming `edges` in `migration.migrate`, verified vertex and edge creation counts with single retry after `await_vertices` under `RESTORE_COMMIT_TIMEOUT` in `ArcadeMeasureMixin.import_migration_batch`, and cleared failed collections from `completed_collections` on `MigrationParityError` so `--resume` recovers cleanly (#702).
+
 ### Release-gate hardening (Round 8)
 
 - Canonicalized on-disk path spelling (case and macOS Unicode NFC) in `cairnmind.pal.path_spelling` (`canonical_disk_path`, `same_path`, `path_within`, `match_registered_root`) and used it across `store_writer.installation()`, `config.derived_database()`, `Settings.load()`, and workspace/service/runtime socket and instance identifiers (#689).
