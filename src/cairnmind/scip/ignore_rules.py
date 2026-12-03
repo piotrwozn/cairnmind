@@ -23,6 +23,7 @@ from cairnmind.pal.private_files import is_link
 CAIRNMINDIGNORE = ".cairnmindignore"
 GITIGNORE = ".gitignore"
 BINARY_PROBE_BYTES = 8192
+_DIR_MARK = "ps_d"
 
 
 def is_unicode_insensitive(_root: Path) -> bool:
@@ -124,12 +125,25 @@ def load_spec_file(
         lines = [unicodedata.normalize("NFC", line) for line in lines]
     patterns: list[GitWildMatchPattern] = []
     for line in lines:
-        compiled = GitWildMatchPattern(line)
+        try:
+            compiled = GitWildMatchPattern(line)
+        except ValueError:
+            fallback_line = re.sub(r"(?<!\\)((?:\\\\)*)\\/", r"\1/", line)
+            if fallback_line == line:
+                continue
+            try:
+                compiled = GitWildMatchPattern(fallback_line)
+            except ValueError:
+                continue
         if compiled.regex is not None:
             raw_pattern = compiled.regex.pattern
             pattern = raw_pattern
-            # Git treats `dir/**` as matching strictly inside `dir/`, never `dir/` itself, so `!dir/file` can re-include.
-            if pattern.endswith("/.*$") and not pattern.endswith("(?P<ps_d>/).*$"):
+            if pattern == "^(?:.+/)?(?P<ps_d>/).*$":
+                pattern = "^.+(?P<ps_d>/).*$"
+            elif pattern.endswith("(?:/.+)?(?P<ps_d>/).*$"):
+                pattern = pattern.removesuffix("(?:/.+)?(?P<ps_d>/).*$") + "/.+(?P<ps_d>/).*$"
+            elif pattern.endswith("/.*$") and not pattern.endswith("(?P<ps_d>/).*$"):
+                # Git treats `dir/**` as matching strictly inside `dir/`, never `dir/` itself, so `!dir/file` can re-include.
                 pattern = f"{pattern.removesuffix('/.*$')}/.+$"
             # Allow `!dir/` / `!dir` directory negations to reopen directories blocked by `dir/**` without un-ignoring files inside.
             if compiled.include is False:
@@ -171,7 +185,8 @@ def match_specs(
         return False
     raw_rel_parts = PurePosixPath(rel_posix).parts
     norm_rel_parts = _norm_part_tuple(raw_rel_parts, ignore_case=ignore_case, normalize_nfc=normalize_nfc)
-    answer = False
+    out_include: bool | None = None
+    out_priority = 0
     for base, spec in sorted(specs.items(), key=lambda row: len(row[0].parts)):
         if not base.is_relative_to(root):
             continue
@@ -182,10 +197,19 @@ def match_specs(
         relative = "/".join(raw_rel_parts[depth:]) + ("/" if is_dir else "")
         if normalize_nfc:
             relative = unicodedata.normalize("NFC", relative)
-        checked = spec.check_file(relative)
-        if checked.include is not None:
-            answer = checked.include
-    return answer
+        for pattern in spec.patterns:
+            if pattern.include is None:
+                continue
+            matched = pattern.match_file(relative)
+            if matched is None:
+                continue
+            dir_mark = matched.match.groupdict().get(_DIR_MARK)
+            is_ancestor_mark = bool(dir_mark) and matched.match.end(_DIR_MARK) < len(relative)
+            priority = 1 if is_ancestor_mark else 2
+            if priority >= out_priority:
+                out_include = pattern.include
+                out_priority = priority
+    return bool(out_include)
 
 
 def _normalize_rel_posix(rel_path: str) -> str | None:
