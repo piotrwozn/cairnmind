@@ -744,7 +744,7 @@ class Retriever:
             node = {key: row.get(key) for key in ("id", "project_id", "kind", "label", "source_id", "distance")}
             if source_id and source_id not in eligible_sources:
                 node.update(source_id=None, provenance_outside_worktree=True)
-            node["label"] = str(node["label"])[:500]
+            node["label"], _ = eval_slice(str(node["label"]), 500)
             node["metadata"] = public_metadata(
                 row.get("metadata"), RECORD_METADATA_KEYS + SOURCE_METADATA_KEYS + (
                     "source_id", "source_kind", "record_id", "status", "line_start", "line_end", "unresolved", "reason",

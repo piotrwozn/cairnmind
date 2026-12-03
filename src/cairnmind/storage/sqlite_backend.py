@@ -17,6 +17,7 @@ import random
 import sqlite3
 import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, suppress
@@ -98,7 +99,13 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         read_only: bool = False,
         store: Any = None,
     ) -> None:
-        self._store = store
+        self._store_ref: weakref.ref[Any] | None = None
+        self._store_fallback: Any = None
+        if store is not None:
+            try:
+                self._store_ref = weakref.ref(store)
+            except TypeError:
+                self._store_fallback = store
         self._read_only = bool(read_only)
         self._is_memory = str(db_path) == ":memory:"
         self.db_path = Path(":memory:") if self._is_memory else Path(db_path).expanduser().resolve()
@@ -119,6 +126,12 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         self._fts_latencies_ms: deque[float] = deque(maxlen=500)
         self._graph_latencies_ms: deque[float] = deque(maxlen=500)
         self._last_metrics_persisted: float = 0.0
+
+    @property
+    def _store(self) -> Any:
+        if self._store_ref is not None:
+            return self._store_ref()
+        return self._store_fallback
 
     def _metrics_data_dir(self) -> Path | None:
         if self._is_memory or self._read_only:

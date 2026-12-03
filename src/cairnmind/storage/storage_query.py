@@ -610,6 +610,12 @@ def db_update_where(
         return target.update_where(
             collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_update_where(
+                    tx, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+                )
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "update_where"):
         return backend.update_where(
@@ -643,6 +649,10 @@ def db_delete_where(
     """Structured delete mutation against a Store, tx, or StorageBackend."""
     if callable(getattr(target, "delete_where", None)):
         return target.delete_where(collection, where, limit=limit)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_delete_where(tx, collection, where, limit=limit)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "delete_where"):
         return backend.delete_where(target, collection, where, limit=limit)
@@ -656,6 +666,10 @@ def db_insert_document(target: Any, collection: str, data: dict[str, Any]) -> di
     """Insert a single document through the structured StorageBackend / transaction API."""
     if callable(getattr(target, "insert_document", None)):
         return target.insert_document(collection, data)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_insert_document(tx, collection, data)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "insert_document"):
         return backend.insert_document(target, collection, data)
@@ -668,6 +682,10 @@ def db_insert_documents(target: Any, collection: str, rows: list[dict[str, Any]]
     """Batch-insert documents through the structured StorageBackend / transaction API."""
     if callable(getattr(target, "insert_documents", None)):
         return target.insert_documents(collection, rows)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_insert_documents(tx, collection, rows)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "insert_documents"):
         return backend.insert_documents(target, collection, rows)
@@ -713,12 +731,13 @@ def db_upsert_document(
     """Upsert a document by `key_field` through the structured StorageBackend / transaction API."""
     if callable(getattr(target, "upsert_document", None)):
         return target.upsert_document(collection, data, key_field=key_field)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_upsert_document(tx, collection, data, key_field=key_field)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "upsert_document"):
         return backend.upsert_document(target, collection, data, key_field=key_field)
-    if callable(getattr(target, "transaction", None)):
-        with target.transaction() as tx:
-            return db_upsert_document(tx, collection, data, key_field=key_field)
     setters = ",".join(f"{quote_name(key)}=:value_{key}" for key in data)
     params = {f"value_{key}": value for key, value in data.items()}
     params["upsert_key"] = data[key_field]

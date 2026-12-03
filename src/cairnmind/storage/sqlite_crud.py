@@ -183,14 +183,20 @@ class _SQLiteCrudMixin:
     # --- StorageBackend Protocol Document CRUD ---
 
     def insert_document(self, tx: Any, collection: str, data: dict[str, Any]) -> dict[str, Any]:
-        if hasattr(tx, "insert_document"):
+        if hasattr(tx, "insert_document") and tx is not self:
             return tx.insert_document(collection, data)
+        if self._read_only:
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
         self._insert_row(self._conn(), collection, data)
         return data
 
     def insert_documents(self, tx: Any, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if hasattr(tx, "insert_documents"):
+        if hasattr(tx, "insert_documents") and tx is not self:
             return tx.insert_documents(collection, rows)
+        if self._read_only:
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
         for row in rows:
             self._insert_row(self._conn(), collection, row)
         return list(rows)
@@ -215,8 +221,11 @@ class _SQLiteCrudMixin:
         data: dict[str, Any],
         key_field: str = "id",
     ) -> dict[str, Any]:
-        if hasattr(tx, "upsert_document"):
+        if hasattr(tx, "upsert_document") and tx is not self:
             return tx.upsert_document(collection, data, key_field=key_field)
+        if self._read_only:
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
         self._upsert_row(self._conn(), collection, data, key_field=key_field)
         return data
 
@@ -473,6 +482,9 @@ class _SQLiteCrudMixin:
             return tx.update_where(
                 collection, set_fields=set_fields, remove_fields=remove_fields, where=where
             )
+        if self._read_only:
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
         return self._update_where_rows(
             self._conn(), collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
@@ -487,4 +499,7 @@ class _SQLiteCrudMixin:
     ) -> list[dict[str, Any]]:
         if hasattr(tx, "delete_where") and tx is not self:
             return tx.delete_where(collection, where, limit=limit)
+        if self._read_only:
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
         return self._delete_where_rows(self._conn(), collection, where, limit=limit)

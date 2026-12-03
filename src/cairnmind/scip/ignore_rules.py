@@ -219,28 +219,23 @@ class IgnoreMatcher:
 
     def _collect_specs(self, filename: str) -> dict[Path, pathspec.GitIgnoreSpec]:
         specs: dict[Path, pathspec.GitIgnoreSpec] = {}
-        root_file = self.root / filename
-        if root_file.is_file() and not is_link(root_file):
-            spec = load_spec_file(root_file, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc)
-            if spec is not None:
-                specs[self.root] = spec
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
             folder = Path(dirpath)
-            dirs[:] = [
-                d
-                for d in dirs
-                if d != ".git"
-                and not is_link(folder / d)
-                and not self._matches_specs(self.root, specs, (folder / d).relative_to(self.root).as_posix(), is_dir=True)
-            ]
-            if folder == self.root:
-                continue
-            if filename in names:
+            if filename in names and not is_link(folder / filename):
                 spec = load_spec_file(
                     folder / filename, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc
                 )
                 if spec is not None:
                     specs[folder] = spec
+            dirs[:] = [
+                d
+                for d in dirs
+                if d != ".git"
+                and not is_link(folder / d)
+                and not self._matches_specs(
+                    self.root, specs, (folder / d).relative_to(self.root).as_posix(), is_dir=True
+                )
+            ]
         return specs
 
     def _matches_specs(self, root: Path, specs: dict[Path, pathspec.GitIgnoreSpec], rel_posix: str,

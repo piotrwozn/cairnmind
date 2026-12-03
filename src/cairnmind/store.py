@@ -204,8 +204,13 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         return cls(root, settings=settings, backend="sqlite", db_path=":memory:")
 
     def close(self) -> None:
-        if hasattr(self, "backend") and self.backend is not None:
-            self.backend.close()
+        backend = getattr(self, "_backend", None)
+        if backend is not None:
+            backend.close()
+        else:
+            client = getattr(self, "client", None)
+            if client is not None and callable(getattr(client, "close", None)):
+                client.close()
 
     def __init__(
         self,
@@ -245,34 +250,38 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         effective_original = raw_hint if raw_hint is not None and same_path(raw_hint, self.data_dir) else data_dir
         self.installation = installation(self.data_dir, original_dir=effective_original)
         chosen = (backend or "").strip().lower() or resolved_backend(self.settings)
-        if chosen == "sqlite":
-            from dataclasses import replace
+        try:
+            if chosen == "sqlite":
+                from dataclasses import replace
 
-            from cairnmind.storage.sqlite_backend import SQLiteBackend
-            if db_path is not None:
-                target_db: Path | str = sqlite_db_path(replace(self.settings, db_path=str(db_path)))
+                from cairnmind.storage.sqlite_backend import SQLiteBackend
+                if db_path is not None:
+                    target_db: Path | str = sqlite_db_path(replace(self.settings, db_path=str(db_path)))
+                else:
+                    target_db = sqlite_db_path(self.settings)
+                self.backend = SQLiteBackend(target_db, store=self)
+                self.client: Any = self.backend.as_client_proxy()
+                self.backend.ensure_database()
+            elif chosen == "arcade":
+                from cairnmind.storage.arcade import ArcadeClient
+                from cairnmind.storage.arcade_backend import ArcadeBackend
+                from cairnmind.storage.engine import ensure_engine
+                ensure_engine(self.settings)
+                self.client = ArcadeClient(self.settings)
+                self.backend = ArcadeBackend(self)
+                self.client.ensure_database()
             else:
-                target_db = sqlite_db_path(self.settings)
-            self.backend = SQLiteBackend(target_db, store=self)
-            self.client: Any = self.backend.as_client_proxy()
-            self.backend.ensure_database()
-        elif chosen == "arcade":
-            from cairnmind.storage.arcade import ArcadeClient
-            from cairnmind.storage.arcade_backend import ArcadeBackend
-            from cairnmind.storage.engine import ensure_engine
-            ensure_engine(self.settings)
-            self.client = ArcadeClient(self.settings)
-            self.backend = ArcadeBackend(self)
-            self.client.ensure_database()
-        else:
-            raise ValueError(f"Unsupported storage backend: {chosen!r}")
-        self._local = threading.local()
-        self._stamp_lock = threading.Lock()
-        self._stamp_cursor: dict[str, Any] | None = None
-        self._stamp_base = 0
-        self._stamp_global = 0
-        self._stamp_seq: dict[Any, int] = {}
-        self.init()
+                raise ValueError(f"Unsupported storage backend: {chosen!r}")
+            self._local = threading.local()
+            self._stamp_lock = threading.Lock()
+            self._stamp_cursor: dict[str, Any] | None = None
+            self._stamp_base = 0
+            self._stamp_global = 0
+            self._stamp_seq: dict[Any, int] = {}
+            self.init()
+        except BaseException:
+            self.close()
+            raise
 
     @contextmanager
     def held(self) -> Iterator[None]:
@@ -402,6 +411,50 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             return self.backend.delete_where(tx, collection, where, limit=limit)
         with self.transaction() as active_tx:
             return self.backend.delete_where(active_tx, collection, where, limit=limit)
+
+    def insert_document(self, collection: str, data: dict[str, Any]) -> dict[str, Any]:
+        if self.read_only:
+            if self.not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+                raise StoreNotWriter(self.not_writer)
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        tx = getattr(self._local, "transaction", None)
+        if tx is not None:
+            return self.backend.insert_document(tx, collection, data)
+        with self.transaction() as active_tx:
+            return self.backend.insert_document(active_tx, collection, data)
+
+    def insert_documents(self, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if self.read_only:
+            if self.not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+                raise StoreNotWriter(self.not_writer)
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        tx = getattr(self._local, "transaction", None)
+        if tx is not None:
+            return self.backend.insert_documents(tx, collection, rows)
+        with self.transaction() as active_tx:
+            return self.backend.insert_documents(active_tx, collection, rows)
+
+    def upsert_document(
+        self,
+        collection: str,
+        data: dict[str, Any],
+        key_field: str = "id",
+    ) -> dict[str, Any]:
+        if self.read_only:
+            if self.not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+                raise StoreNotWriter(self.not_writer)
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        tx = getattr(self._local, "transaction", None)
+        if tx is not None:
+            return self.backend.upsert_document(tx, collection, data, key_field=key_field)
+        with self.transaction() as active_tx:
+            return self.backend.upsert_document(active_tx, collection, data, key_field=key_field)
 
     def command(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         from cairnmind.storage.journal import mutation
