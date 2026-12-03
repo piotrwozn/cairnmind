@@ -23,8 +23,7 @@ from cairnmind.memory.memory_published_secrets import (
     scan_text,
     value_sha256,
 )
-from cairnmind.pal.private_files import is_link
-from cairnmind.scip.ignore_rules import IgnoreMatcher, escapes_root, is_git_worktree
+from cairnmind.scip.ignore_rules import IgnoreMatcher, is_git_worktree
 
 PROFILE_TEAM = "team"
 PROFILE_FULL = "full"
@@ -131,6 +130,15 @@ def _blob_at_commit(root: Path, commit_sha: str, rel_posix: str) -> bytes | None
         return None
     prefix_raw = _git_bytes(root, "rev-parse", "--show-prefix")
     prefix = prefix_raw.decode("utf-8", "surrogateescape").strip("\n") if prefix_raw else ""
+    tree_raw = _git_bytes(root, "ls-tree", "-z", "--full-tree", commit_sha, "--", f"{prefix}{rel_posix}")
+    if tree_raw is None:
+        return None
+    entries = [entry for entry in tree_raw.split(b"\0") if entry]
+    if len(entries) != 1:
+        return None
+    meta = entries[0].partition(b"\t")[0].decode("ascii", "replace").split()
+    if len(meta) < 3 or meta[1] != "blob" or meta[0] == "120000" or meta[0] not in ("100644", "100755"):
+        return None
     spec = f"{commit_sha}:{prefix}{rel_posix}"
     return _git_bytes(root, "cat-file", "-p", spec)
 
@@ -600,9 +608,14 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
     exists in `root`, checks `file_path` + `content_sha256` at current `HEAD` (or working tree if no HEAD).
     Never trusts blindly when content hashes disagree.
     """
+    from cairnmind.memory.quote_healing_git import read_worktree_file
+    from cairnmind.scip.ignore_rules import IgnoreMatcher
+    from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
+
     root = Path(root).expanduser().resolve()
     in_git = root.is_dir() and is_git_worktree(root)
     head_commit, head_tree = _head_tree_blobs(root) if in_git else (None, {})
+    ignore_matcher = IgnoreMatcher(root) if root.is_dir() else None
     stale_refs: list[dict[str, Any]] = []
 
     for source in payload.get("sources", []):
@@ -622,9 +635,13 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
         }
         resolved_text: str | None = None
         resolution_mode: str | None = None
+        norm_rel = normalize_safe_rel_path(rel) if isinstance(rel, str) else None
+        excluded_rel = norm_rel is None or is_excluded_rel_path(
+            root, norm_rel, ignore_matcher=ignore_matcher, check_ignore=ignore_matcher is not None
+        )
 
-        if in_git and isinstance(rel, str) and isinstance(commit_sha, str) and isinstance(expected_sha, str):
-            matched_blob = _blob_matches_sha(_blob_at_commit(root, commit_sha, rel), expected_sha)
+        if in_git and not excluded_rel and norm_rel is not None and isinstance(commit_sha, str) and isinstance(expected_sha, str):
+            matched_blob = _blob_matches_sha(_blob_at_commit(root, commit_sha, norm_rel), expected_sha)
             if matched_blob is not None:
                 try:
                     resolved_text = matched_blob.decode("utf-8")
@@ -632,18 +649,14 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
                 except UnicodeDecodeError:
                     resolved_text = None
 
-        if resolved_text is None and isinstance(rel, str) and _safe_rel_posix(rel) and isinstance(expected_sha, str):
+        if resolved_text is None and not excluded_rel and norm_rel is not None and _safe_rel_posix(norm_rel) and isinstance(expected_sha, str):
             # Fallback after rebase/amend/squash: check file_path + content_sha256 at HEAD
             head_blob: bytes | None = None
-            if in_git and head_commit and rel in head_tree and head_tree[rel][0] != "120000":
-                head_blob = _blob_at_commit(root, head_commit, rel)
+            if in_git and head_commit and norm_rel in head_tree and head_tree[norm_rel][0] != "120000":
+                head_blob = _blob_at_commit(root, head_commit, norm_rel)
             elif not in_git:
-                local_file = root / rel
-                if local_file.is_file() and not is_link(local_file) and not escapes_root(local_file, root):
-                    try:
-                        head_blob = local_file.read_bytes()
-                    except OSError:
-                        head_blob = None
+                text_on_disk = read_worktree_file(root, norm_rel, ignore_matcher=ignore_matcher)
+                head_blob = text_on_disk.encode("utf-8") if text_on_disk is not None else None
             matched_head = _blob_matches_sha(head_blob, expected_sha)
             if matched_head is not None:
                 try:

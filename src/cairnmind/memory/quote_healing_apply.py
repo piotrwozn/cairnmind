@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
@@ -34,6 +35,19 @@ from cairnmind.storage.sql import json_text, utc_now
 from cairnmind.storage.storage_query import db_find_one, desc
 
 MAX_HEALED_FILE_CHUNKS = 90  # chunks and their jobs stay far below the events one transaction may carry
+
+
+def _rel_lexists_within_root(root: Path, rel: str) -> bool:
+    """True when `rel` exists under `root` without traversing past any intermediate symlink."""
+    cur = root
+    parts = Path(rel).parts
+    for idx, part in enumerate(parts):
+        cur = cur / part
+        if not os.path.lexists(cur):
+            return False
+        if idx + 1 < len(parts) and cur.is_symlink():
+            return True
+    return True
 
 
 def _matches_origin_root(candidate_root: Any, origin_roots: list[str]) -> bool:
@@ -199,6 +213,11 @@ def _plan_records_healing(
             hunk_cache[key] = git_diff_hunks(resolved_root, old_sha, target_sha, old_path, new_path)
         return hunk_cache[key]
 
+    from cairnmind.scip.ignore_rules import IgnoreMatcher
+    from cairnmind.scip.ingest_walk import is_excluded_rel_path
+
+    ignore_matcher = IgnoreMatcher(resolved_root)
+
     for record in sorted(records, key=lambda r: str(r.get("id", ""))):
         selected = _select_quote_source(
             record,
@@ -217,49 +236,86 @@ def _plan_records_healing(
         # Check Git diff between old_commit and target_sha when old_commit is reachable.
         new_path: str | None = old_path
         hunks: list[DiffHunk] | None = None
+        entry: dict[str, Any] | None = None
         if old_commit and commit_exists(resolved_root, old_commit) and old_commit != target_sha:
             changed = changes_since(old_commit)
             entry = changed.get(old_path)
             if entry is not None:
                 new_path = entry.get("new_path")
-                if new_path is not None:
-                    if rel_in_scope is not None and not rel_in_scope(new_path):
-                        actions.append(PlannedHealAction(
-                            record_id=record["id"],
-                            expected_version=record["version"],
-                            old_source_id=source["id"],
-                            new_file_content=None,
-                            new_file_kind=source.get("kind") or "code",
-                            outcome=HealOutcome(
-                                status="stale_ref",
-                                ref_status="stale_ref",
-                                stale_ref=True,
-                                validation_status="needs_person",
-                                requires_intervention=True,
-                                old_path=old_path,
-                                new_path=None,
-                                old_commit_sha=old_commit,
-                                new_commit_sha=target_sha,
-                                old_line_start=old_start,
-                                old_line_end=old_end,
-                                new_line_start=None,
-                                new_line_end=None,
-                                quote_sha256=hashlib.sha256(quote_text.encode("utf-8")).hexdigest(),
-                                strategy="moved_outside_worktree_scope",
-                                reason=(
-                                    "Cited file moved outside this worktree root scope "
-                                    "(into another registered root or excluded path); review manually."
-                                ),
+        if new_path is not None:
+            excluded = is_excluded_rel_path(resolved_root, new_path, ignore_matcher=ignore_matcher, check_ignore=True)
+            if (rel_in_scope is not None and not rel_in_scope(new_path)) or (excluded and new_path != old_path):
+                actions.append(PlannedHealAction(
+                    record_id=record["id"],
+                    expected_version=record["version"],
+                    old_source_id=source["id"],
+                    new_file_content=None,
+                    new_file_kind=source.get("kind") or "code",
+                    outcome=HealOutcome(
+                        status="stale_ref",
+                        ref_status="stale_ref",
+                        stale_ref=True,
+                        validation_status="needs_person",
+                        requires_intervention=True,
+                        old_path=old_path,
+                        new_path=None,
+                        old_commit_sha=old_commit,
+                        new_commit_sha=target_sha,
+                        old_line_start=old_start,
+                        old_line_end=old_end,
+                        new_line_start=None,
+                        new_line_end=None,
+                        quote_sha256=hashlib.sha256(quote_text.encode("utf-8")).hexdigest(),
+                        strategy="moved_outside_worktree_scope",
+                        reason=(
+                            "Cited file moved outside this worktree root scope "
+                            "(into another registered root or excluded path); review manually."
+                        ),
+                    ),
+                ))
+                continue
+            if excluded:
+                if _rel_lexists_within_root(resolved_root, new_path):
+                    actions.append(PlannedHealAction(
+                        record_id=record["id"],
+                        expected_version=record["version"],
+                        old_source_id=source["id"],
+                        new_file_content=None,
+                        new_file_kind=source.get("kind") or "code",
+                        outcome=HealOutcome(
+                            status="stale_ref",
+                            ref_status="stale_ref",
+                            stale_ref=True,
+                            validation_status="needs_person",
+                            requires_intervention=True,
+                            old_path=old_path,
+                            new_path=old_path,
+                            old_commit_sha=old_commit,
+                            new_commit_sha=target_sha,
+                            old_line_start=old_start,
+                            old_line_end=old_end,
+                            new_line_start=None,
+                            new_line_end=None,
+                            quote_sha256=hashlib.sha256(quote_text.encode("utf-8")).hexdigest(),
+                            candidate_sha256=None,
+                            candidate_lines=(),
+                            strategy="store_differs_from_disk",
+                            reason=(
+                                "The index holds no current version of the file as it is on disk "
+                                "(it is left out of the index, or the index is behind); "
+                                "index the project and heal again."
                             ),
-                        ))
-                        continue
-                    # Use Git unified diff hunks when the archived source matches old_commit's blob.
-                    committed_old = read_blob(old_commit, old_path)
-                    if committed_old is not None and normalize_newlines(committed_old) == old_norm:
-                        hunks = read_hunks(old_commit, old_path, new_path)
+                        ),
+                    ))
+                    continue
+            elif entry is not None and old_commit:
+                # Use Git unified diff hunks when the archived source matches old_commit's blob.
+                committed_old = read_blob(old_commit, old_path)
+                if committed_old is not None and normalize_newlines(committed_old) == old_norm:
+                    hunks = read_hunks(old_commit, old_path, new_path)
         # The file as it is on disk, never the committed text: an evidence state is a statement about the file.
-        new_content = read_worktree_file(resolved_root, new_path) if new_path is not None else None
-        if hunks is not None and new_path is not None and new_content != read_blob(target_sha, new_path):
+        new_content = read_worktree_file(resolved_root, new_path, ignore_matcher=ignore_matcher) if new_path is not None else None
+        if hunks is not None and new_path is not None and (new_content is None or new_content != read_blob(target_sha, new_path)):
             hunks = None  # the diff between commits does not describe an edited file
 
         # If target file has identical content to the cited archived source, nothing drifted.

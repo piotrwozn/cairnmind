@@ -129,10 +129,19 @@ def _text_sha256(text: str) -> str:
     return hashlib.sha256(_norm_text(text).encode("utf-8")).hexdigest()
 
 
-def comment_decision_key(relative_path: str | Path, symbol: str | None, tag: str, text_sha256: str) -> str:
+def comment_decision_key(
+    relative_path: str | Path,
+    symbol: str | None,
+    tag: str,
+    text_sha256: str,
+    *,
+    worktree_root: str | None = None,
+) -> str:
     """Deterministic key for a tagged comment so re-reading the same text creates one record."""
     rel = posix_path(relative_path)
-    digest = hashlib.sha256(f"{rel}\0{symbol or ''}\0{tag}\0{text_sha256}".encode()).hexdigest()[:24]
+    base = f"{rel}\0{symbol or ''}\0{tag}\0{text_sha256}"
+    payload = f"{worktree_root}\0{base}" if worktree_root else base
+    digest = hashlib.sha256(payload.encode()).hexdigest()[:24]
     return f"comment:{tag.lower()}:{digest}"
 
 
@@ -144,9 +153,11 @@ def adr_decision_key(relative_path: str | Path, text_sha256: str, *, worktree_ro
     return f"adr:{digest}"
 
 
-def trailer_decision_key(tag: str, text_sha256: str) -> str:
+def trailer_decision_key(tag: str, text_sha256: str, *, worktree_root: str | None = None) -> str:
     """Deterministic key for a Git trailer decision so reading the same text twice makes one record."""
-    digest = hashlib.sha256(f"{tag.lower()}\0{text_sha256}".encode()).hexdigest()[:24]
+    base = f"{tag.lower()}\0{text_sha256}"
+    payload = f"{worktree_root}\0{base}" if worktree_root else base
+    digest = hashlib.sha256(payload.encode()).hexdigest()[:24]
     return f"trailer:{tag.lower()}:{digest}"
 
 
@@ -414,11 +425,17 @@ def _record_exists(store, project_id: str, kind: str, key: str) -> bool:
     )
 
 
+def _primary_worktree_root(store, project_id: str) -> Path | None:
+    proj = db_find_one(store, "projects", {"id": project_id}, columns=("root",))
+    return canonical_disk_path(proj["root"]) if proj and isinstance(proj.get("root"), str) and proj["root"] else None
+
+
 def _ingest_comments(store, project_id: str, indexed: dict[Path, dict[str, Any]]) -> dict[str, Any]:
     created = existing = skipped = 0
+    primary_root = _primary_worktree_root(store, project_id)
     entries = sorted(
         indexed.items(),
-        key=lambda pair: _relative_posix(pair[0], Path(pair[1]["root"])),
+        key=lambda pair: (str(canonical_disk_path(pair[1]["root"])), _relative_posix(pair[0], Path(pair[1]["root"]))),
     )
     for path, entry in entries:
         source_id = (entry.get("source") or {}).get("id")
@@ -427,7 +444,10 @@ def _ingest_comments(store, project_id: str, indexed: dict[Path, dict[str, Any]]
         if not source_id or not comments:
             continue
         root = Path(entry["root"])
+        canon_root = canonical_disk_path(root)
+        canon_root_str = str(canon_root)
         rel = _relative_posix(path, root)
+        wt_scope = canon_root_str if (primary_root is not None and not same_path(canon_root, primary_root)) else None
         for item in comments:
             tag = item.get("tag")
             text = item.get("text")
@@ -439,7 +459,7 @@ def _ingest_comments(store, project_id: str, indexed: dict[Path, dict[str, Any]]
             symbol = item.get("symbol") if isinstance(item.get("symbol"), str) and item.get("symbol") else None
             symbol_kind = item.get("symbol_kind")
             symbol_hash = item.get("symbol_body_hash")
-            key = comment_decision_key(rel, symbol, tag, text_sha256)
+            key = comment_decision_key(rel, symbol, tag, text_sha256, worktree_root=wt_scope)
             if _record_exists(store, project_id, kind, key):
                 existing += 1
                 continue
@@ -461,7 +481,7 @@ def _ingest_comments(store, project_id: str, indexed: dict[Path, dict[str, Any]]
                 "origin": "code_comment",
                 "evidence": raw_quote,
                 "path": str(path),
-                "root": str(root),
+                "root": canon_root_str,
             }
             if symbol:
                 metadata["symbol"] = symbol
@@ -556,9 +576,17 @@ def _ingest_adrs(store, project_id: str, indexed: dict[Path, dict[str, Any]]) ->
 
 def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any]:
     created = existing = skipped = 0
-    for root in sorted({canonical_disk_path(r) for r in roots}):
+    primary_root = _primary_worktree_root(store, project_id)
+    ordered_roots = sorted(
+        {canonical_disk_path(r) for r in roots},
+        key=lambda r: (0 if (primary_root is not None and same_path(r, primary_root)) else 1, str(r)),
+    )
+    for root in ordered_roots:
         if not root.is_dir():
             continue
+        canon_root_str = str(root)
+        wt_scope = canon_root_str if (primary_root is not None and not same_path(root, primary_root)) else None
+        uri_suffix = f"#{hashlib.sha256(wt_scope.encode()).hexdigest()[:12]}" if wt_scope is not None else ""
         entries = _git_trailer_entries(root)
         raw_by_commit: dict[str, list[str]] = {}
         for item in entries:
@@ -566,7 +594,7 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
             if item["raw"] not in raw_list:
                 raw_list.append(item["raw"])
         for item in entries:
-            key = trailer_decision_key(item["tag"], item["text_sha256"])
+            key = trailer_decision_key(item["tag"], item["text_sha256"], worktree_root=wt_scope)
             if _record_exists(store, project_id, item["kind"], key):
                 existing += 1
                 continue
@@ -574,7 +602,7 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
             commit_text = f"commit {item['commit']}\n{item['subject']}\n\n{joined_raw}\n"
             src = store.snapshot(
                 project_id,
-                f"git://commit/{item['commit']}",
+                f"git://commit/{item['commit']}{uri_suffix}",
                 commit_text,
                 "manual",
                 {
@@ -582,7 +610,7 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
                     "role": "git",
                     "git_commit": item["commit"],
                     "source_timestamp": item["committed_at"],
-                    "root": str(root),
+                    "root": canon_root_str,
                 },
             )
             trailer_anchor = {
@@ -595,7 +623,7 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
             metadata: dict[str, Any] = {
                 "origin": "git_trailer",
                 "evidence": item["raw"],
-                "root": str(root),
+                "root": canon_root_str,
             }
             store.remember(
                 project_id,

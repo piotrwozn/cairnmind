@@ -20,6 +20,7 @@ from cairnmind.agents.retrieval import (
     with_source_origin,
 )
 from cairnmind.memory.memory_egress import ASK, HELD_BACK_SOURCE
+from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
 from cairnmind.scip.definitions import (
     MAX_DEFINITION_ATTEMPTS,
     MAX_DEFINITIONS,
@@ -462,7 +463,7 @@ class _KnowledgeQueryMixin:
             self._source(source_id, project_id, evidence, current=False)
         return workflow
 
-    def _check_status(self, project_id, task_id, evidence, worktree=None):
+    def _check_status(self, project_id, task_id, evidence, worktree=None, scope=None):
         from cairnmind.memory.verification import _root as _verification_root
         from cairnmind.memory.verification import verification_status
 
@@ -474,6 +475,17 @@ class _KnowledgeQueryMixin:
         task = tasks[0]
         gate = ASK.get()
         if gate and gate.record_held(task):
+            raise ValueError("Task does not exist in this project")
+        if scope is not None:
+            root_scope, roots_scope, bindings = scope.root, scope.roots, scope.bindings
+        else:
+            _, root_scope, roots_scope = self.retriever._scope(project_id, worktree)
+            bindings = memory_bindings(self.store, project_id)
+        if not self.retriever._matches_scope(
+            bound_metadata(self.store, project_id, task.get("metadata"), bindings=bindings),
+            root_scope,
+            roots_scope,
+        ):
             raise ValueError("Task does not exist in this project")
         status = verification_status(self.store, task, worktree)
         root = str(_verification_root(self.store, project_id, worktree))
@@ -591,12 +603,34 @@ class _KnowledgeQueryMixin:
             record_id = arguments.get("record_id")
             if not isinstance(record_id, str):
                 raise ValueError("record_id must be a string")
-            scoped = db_find(self.store, "records", {"id": record_id, "project_id": project_id}, columns=("id",))
-            if not scoped:
+            if scope is not None:
+                root_scope, roots_scope, bindings = scope.root, scope.roots, scope.bindings
+            else:
+                _, root_scope, roots_scope = self.retriever._scope(project_id, worktree)
+                bindings = memory_bindings(self.store, project_id)
+            scoped = db_find(self.store, "records", {"id": record_id, "project_id": project_id})
+            gate = ASK.get()
+            if (
+                not scoped
+                or (gate and gate.record_held(scoped[0]))
+                or not self.retriever._matches_scope(
+                    bound_metadata(self.store, project_id, scoped[0].get("metadata"), bindings=bindings),
+                    root_scope,
+                    roots_scope,
+                )
+            ):
                 raise ValueError("Record does not exist in this project")
             revisions = await asyncio.to_thread(self.store.record_history, record_id)
-            gate = ASK.get()
-            revisions = [revision for revision in revisions if not (gate and gate.record_held(revision))]
+            revisions = [
+                revision
+                for revision in revisions
+                if not (gate and gate.record_held(revision))
+                and self.retriever._matches_scope(
+                    bound_metadata(self.store, project_id, revision.get("metadata"), bindings=bindings),
+                    root_scope,
+                    roots_scope,
+                )
+            ]
             offset = max(0, _int_arg(arguments, "offset", 0))
             limit = max(1, min(40, _int_arg(arguments, "limit", 20)))
             result = []
@@ -616,7 +650,7 @@ class _KnowledgeQueryMixin:
             task_id = arguments.get("task_id")
             if task_id is not None and not isinstance(task_id, str):
                 raise ValueError("task_id must be a string")
-            return await asyncio.to_thread(self._check_status, project_id, task_id, evidence, worktree)
+            return await asyncio.to_thread(self._check_status, project_id, task_id, evidence, worktree, scope)
         raise ValueError(f"Tool {name!r} is not permitted")
 
     def _result(self, status: str, answer: str, evidence: dict, unknowns: list[str], started: float,

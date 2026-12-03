@@ -285,7 +285,7 @@ def import_mark(package, where, confirmed_by, imported_at, version) -> dict:
             "imported_at": imported_at, "version": version}
 
 
-def archive_claims(record, sources) -> list:
+def archive_claims(record, sources, *, plan_revisions=None) -> list:
     """Who a full archive says confirmed a record, read from the notes the package carries for it.
 
     A package never carries the store's own mark (it is local, like the extraction mark), so the claim is
@@ -299,7 +299,8 @@ def archive_claims(record, sources) -> list:
     from cairnmind.memory.memory_published_format import audit_covers, identity_hash, row_definition_hash
     if not isinstance(record, dict) or record.get("status") != "confirmed":
         return []
-    metadata = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+    raw_meta = record.get("metadata")
+    metadata: dict = raw_meta if isinstance(raw_meta, dict) else {}
     definition = row_definition_hash(record["content"], metadata) if record["kind"] == "task" else None
     identity = identity_hash(record["kind"], record["key"], record.get("supersedes"))
     claims, replaced = [], False
@@ -315,6 +316,13 @@ def archive_claims(record, sources) -> list:
                 continue
             if isinstance(audit, dict) and audit_covers(audit, record["id"], record["kind"], "confirmed",
                                                         record["content"], definition, identity):
+                if audit.get("action") == "confirm_plan" and isinstance(plan_revisions, dict):
+                    rev = plan_revisions.get(f"{audit.get('plan_id')}:{audit.get('plan_version')}")
+                    snap = rev.get("snapshot") if isinstance(rev, dict) else None
+                    rev_plan = snap.get("plan") if isinstance(snap, dict) else None
+                    if (isinstance(rev_plan, dict) and rev_plan.get("context_hash")
+                            and metadata.get("plan_context_hash") != rev_plan.get("context_hash")):
+                        continue
                 claims.append({"name": audit.get("actor_name"), "action": audit.get("action"),
                                "branch": audit.get("branch"), "commit": audit.get("commit"), "at": audit.get("at")})
                 replaced = replaced or bool(audit.get("replaces"))

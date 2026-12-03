@@ -305,7 +305,7 @@ class Retriever:
         if not isinstance(metadata, dict):
             return False
         canon_root = canonical_disk_path(root)
-        for field in ("root", "worktree"):
+        for field in ("root", "worktree", "worktree_root"):
             value = metadata.get(field)
             if value is not None and (
                 not isinstance(value, str) or not value or not same_path(value, canon_root)
@@ -344,11 +344,12 @@ class Retriever:
                 "kind",
                 col("metadata.root", "root"),
                 col("metadata.worktree", "worktree"),
+                col("metadata.worktree_root", "worktree_root"),
                 col("metadata.path", "path"),
             ),
         )
         return {row["id"] for row in rows if self._matches_scope(
-            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "path")},
+            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")},
                            bindings=bindings), root, roots,
             file_path=row.get("kind") in {"code", "document", "file"})}
 
@@ -384,10 +385,11 @@ class Retriever:
             self.store,
             "records",
             [eq("project_id", project_id), ne("status", "superseded")],
-            columns=("id", col("metadata.root", "root"), col("metadata.worktree", "worktree")),
+            columns=("id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
+                     col("metadata.worktree_root", "worktree_root")),
         )
         return {row["id"] for row in rows if self._matches_scope(
-            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree")},
+            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "worktree_root")},
                            bindings=bindings), root, roots)}
 
     def records(self, project_id, include_history=False, worktree=None):
@@ -413,10 +415,11 @@ class Retriever:
                 eq("is_current", True),
                 any_of(is_null("metadata.status"), ne("metadata.status", "superseded")),
             ],
-            columns=("id", "kind", "source_id", col("metadata.root", "root"), col("metadata.worktree", "worktree")),
+            columns=("id", "kind", "source_id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
+                     col("metadata.worktree_root", "worktree_root")),
         )
         nodes = {row["id"] for row in rows if self._matches_scope(
-            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree")},
+            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "worktree_root")},
                            bindings=bindings), root, roots)
             and (row["kind"] in global_kinds or not row.get("source_id") or row["source_id"] in source_ids)}
         rows = db_find(

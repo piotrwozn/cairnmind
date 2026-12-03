@@ -262,7 +262,12 @@ class IgnoreMatcher:
         for rel in normalized:
             # Evaluate the canonical on-disk spelling so a root rule on a non-canonical
             # query cannot short-circuit a nested directory negation (e.g. Sub/!keep.log).
-            if self._matches_specs(self.root, self._cairnmind_specs, disk_by_rel[rel]):
+            disk_rel = disk_by_rel[rel]
+            if (
+                any(part.casefold() == ".git" for part in PurePosixPath(rel).parts)
+                or any(part.casefold() == ".git" for part in PurePosixPath(disk_rel).parts)
+                or self._matches_specs(self.root, self._cairnmind_specs, disk_rel)
+            ):
                 ignored_norms.add(rel)
             else:
                 remaining.append(rel)

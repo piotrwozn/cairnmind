@@ -15,6 +15,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from cairnmind.memory.confirmation import (
+    MARK,
     PLAN_CONTEXT_KEPT,
     ConfirmationRefused,
     VerdictKept,
@@ -409,10 +410,26 @@ class PlanManager:
                                   "test_source_ids", "review_passed", "review_source_ids"):
                         if field in existing["metadata"]:
                             metadata[field] = deepcopy(existing["metadata"][field])
-                record = {"id": ids[key], "kind": "task", "key": f"plan:{plan_id}:{key}",
+                record: dict[str, Any] = {"id": ids[key], "kind": "task", "key": f"plan:{plan_id}:{key}",
                           "content": step["content"], "metadata": metadata}
                 if existing:
                     record["expected_version"] = existing["version"]
+                    if differs and not self.store._persons_act() and existing.get("status") == "confirmed":
+                        mark = (existing.get("metadata") or {}).get(MARK)
+                        if isinstance(mark, dict) and (
+                            mark.get("route") == "confirm_plan"
+                            or (
+                                mark.get("by") == "import"
+                                and (
+                                    not mark.get("confirmed_by")
+                                    or any(
+                                        isinstance(claim, dict) and claim.get("action") == "confirm_plan"
+                                        for claim in (mark.get("confirmed_by") or [])
+                                    )
+                                )
+                            )
+                        ):
+                            record["status"] = "proposed"
                 sources = list(dict.fromkeys([source["id"]] + (existing["source_ids"] if existing else [])))
                 # Only a step whose stored result differs carries the writer's mark (decided inside _remember on
                 # what it stores, so a field the write drops counts too); an unchanged step keeps its own.

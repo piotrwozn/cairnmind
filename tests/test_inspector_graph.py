@@ -35,18 +35,18 @@ class WholeRead(Inspector):
         from cairnmind.storage.inspector_graph import _columns
         from cairnmind.storage.storage_query import asc, db_find
         fields = {
-            "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
-            "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path",
+            "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
+            "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
             "plans": "id,title,version",
-            "record_revisions": "id,record_id,version,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree",
+            "record_revisions": "id,record_id,version,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
             "plan_revisions": "id,plan_id,version",
-            "nodes": "id,kind,label,source_id,is_current,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path",
+            "nodes": "id,kind,label,source_id,is_current,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
             "edges": "id,from_id,to_id,kind,source_id,is_current,status",
         }
         for table, selected in fields.items():
             rows = db_find(self.store, table, {"project_id": pid}, columns=_columns(selected), order_by=[asc("id")])
             result[table] = [row for row in rows if self._matches(scope, {"kind": row.get("kind"),
-                "metadata": {key: row.get(key) for key in ("root", "worktree", "path")}}, source=table == "sources")]
+                "metadata": {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")}}, source=table == "sources")]
         if scope[1] is not None:
             source_ids = {row["id"] for row in result["sources"]}
             record_ids = {row["id"] for row in result["records"]}

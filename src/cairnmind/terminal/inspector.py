@@ -143,11 +143,13 @@ class Inspector:
                 reader,
                 collection,
                 filters,
-                columns=["id", "kind", col("metadata.root", "root"), scope_col, col("metadata.path", "path")],
+                columns=["id", "kind", col("metadata.root", "root"), scope_col,
+                         col("metadata.worktree_root", "worktree_root"), col("metadata.path", "path")],
                 order_by=[asc("id")],
             )
             ids = [row["id"] for row in rows if self._matches(scope, {"kind": row.get("kind"),
-                "metadata": {key: row.get(key) for key in ("root", "worktree", "path")}}, source=collection == "sources")]
+                "metadata": {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")}},
+                source=collection == "sources")]
             available = [identifier for identifier in ids if after is None or identifier > after]
             selected = available[:limit]
             source_cols = (
@@ -444,7 +446,7 @@ class Inspector:
             columns = [col(*part.split(" AS ")) if " AS " in part else part for part in selected.split(",")]
             rows = db_find(self.store, table, {"project_id": pid}, columns=columns, order_by=[asc("id")])
             result[table] = [row for row in rows if self._matches(scope, {"kind": row.get("kind"),
-                "metadata": {key: row.get(key) for key in ("root", "worktree", "path")}}, source=table == "sources")]
+                "metadata": {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")}}, source=table == "sources")]
         if scope[1] is not None:
             source_ids = {row["id"] for row in result["sources"]}
             record_ids = {row["id"] for row in result["records"]}
