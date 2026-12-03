@@ -727,8 +727,8 @@ def run_evaluation(settings: Settings, *, clients: bool = False, skip_claude: bo
             seed_ctx = deterministic_uuid4("cairnmind-eval-recall-v1") if isinstance(ollama, VcrOllama) else nullcontext()
             with seed_ctx:
                 project, cases, canonical = _seed(store, worktree, other)
-            results = asyncio.run(_local_cases(store, isolated, project, cases, canonical,
-                                                ollama or from_settings(isolated, credentials=settings)))
+                results = asyncio.run(_local_cases(store, isolated, project, cases, canonical,
+                                                    ollama or from_settings(isolated, credentials=settings)))
             # Deterministic checks are scored independently of model availability.
             stored = {r["id"]: r for r in store.list_records(project["id"])}
             provenance_source = store.get_source(canonical["source_id"])

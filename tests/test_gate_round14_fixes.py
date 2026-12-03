@@ -18,7 +18,7 @@ from cairnmind.agents.evaluation import run_evaluation
 from cairnmind.agents.extraction_input import source_text
 from cairnmind.agents.memory_evaluation import run_memory_evaluation
 from cairnmind.agents.repository_evaluation import run_repository_evaluation
-from cairnmind.agents.vcr import VcrOllama, normalize_for_key
+from cairnmind.agents.vcr import VcrOllama, deterministic_uuid4, normalize_for_key
 from cairnmind.config import Settings
 from cairnmind.mcp import service_workers
 from cairnmind.memory.code_decisions import set_decision_source
@@ -962,6 +962,34 @@ def test_renamed_symbol_comment_anchor_heals_for_proposed_and_confirmed(tmp_path
             assert rec["metadata"]["comment_anchor"]["symbol"] == new_sym
             assert states[rec_id]["evidence_state"] == "anchored"
             assert states[rec_id]["symbol_state"] == "unchanged"
+
+        # CRLF-encoded Python comment nodes must not retain trailing `\r` -> `\n` in extracted evidence.
+        crlf_path = repo / "crlf_mod.py"
+        crlf_path.write_bytes(
+            b"class CrlfAuth:\r\n"
+            b"    # INVARIANT: Preserve CRLF comment evidence\r\n"
+            b"    def old_crlf(self):\r\n"
+            b"        return 1\r\n"
+        )
+        _git(repo, "add", "crlf_mod.py")
+        _git(repo, "commit", "--quiet", "-m", "add crlf file")
+        index_project(store, pid)
+        crlf_rec = next(
+            r for r in store.list_records(pid)
+            if (r.get("metadata") or {}).get("symbol") == "CrlfAuth.old_crlf"
+        )
+        assert not crlf_rec["metadata"]["evidence"].endswith(("\r", "\n"))
+        crlf_path.write_bytes(
+            b"class CrlfAuth:\r\n"
+            b"    # INVARIANT: Preserve CRLF comment evidence\r\n"
+            b"    def new_crlf(self):\r\n"
+            b"        return 1\r\n"
+        )
+        _git(repo, "add", "crlf_mod.py")
+        _git(repo, "commit", "--quiet", "-m", "rename crlf method")
+        index_project(store, pid)
+        healed_crlf = heal_project_quotes(store, pid)
+        assert any(item["record_id"] == crlf_rec["id"] for item in healed_crlf["healed"])
     finally:
         store.close()
 
@@ -1128,3 +1156,22 @@ def test_vcr_record_replay_determinism_for_run_memory_and_repo_eval(tmp_path: Pa
     assert normalize_for_key(
         "Check /api/v1/health inside /tmp/my eval dir/cairnmind-memory-eval-xyz_9/worktree/README.md"
     ) == "Check /api/v1/health inside <EVAL_TMP>/worktree/README.md"
+
+    # 5. deterministic_uuid4 supplies strictly monotonic sql.utc_now timestamps and restores lazily imported modules.
+    import sys
+
+    from cairnmind.storage import sql as storage_sql
+
+    sys.modules.pop("cairnmind.memory.project_removal", None)
+    with deterministic_uuid4("vcr-clock-seed"):
+        import cairnmind.memory.project_removal as lazy_mod
+
+        ts_a = storage_sql.utc_now()
+        ts_b = lazy_mod.utc_now()
+    assert lazy_mod.utc_now is storage_sql.utc_now
+    assert not lazy_mod.utc_now().startswith("2026-01-01T00:00:00.")
+    with deterministic_uuid4("vcr-clock-seed"):
+        ts_a2 = storage_sql.utc_now()
+        ts_b2 = lazy_mod.utc_now()
+    assert ts_a == ts_a2 and ts_b == ts_b2 and ts_b > ts_a
+    assert lazy_mod.utc_now is storage_sql.utc_now

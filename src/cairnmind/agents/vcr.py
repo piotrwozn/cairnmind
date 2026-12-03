@@ -16,6 +16,7 @@ import re
 import tempfile
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -44,6 +45,7 @@ class DeterministicIdGenerator:
     def __init__(self, seed: str = "cairnmind-vcr-seed-v1"):
         self._seed = seed
         self._counter = 0
+        self._ts_counter = 0
 
     def next_uuid(self) -> str:
         self._counter += 1
@@ -58,16 +60,22 @@ class DeterministicIdGenerator:
         digest = hashlib.sha256(f"{self._seed}:hex:{self._counter}".encode()).hexdigest()
         return digest[:length]
 
+    def next_timestamp(self) -> str:
+        self._ts_counter += 1
+        dt = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(microseconds=self._ts_counter)
+        return dt.isoformat(timespec="microseconds")
+
 
 @contextmanager
 def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
-    """Temporarily replace `uuid4` across `uuid` and Cairnmind modules for repeatable VCR evals."""
+    """Temporarily replace `uuid4` and `sql.utc_now` across Cairnmind modules for repeatable VCR evals."""
     import importlib
     import sys
     import uuid as _uuid
     from contextlib import suppress
 
     for preload_name in (
+        "cairnmind.storage.sql",
         "cairnmind.store",
         "cairnmind.storage.store_records",
         "cairnmind.storage.journal",
@@ -86,13 +94,23 @@ def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
         with suppress(ImportError):
             importlib.import_module(preload_name)
 
+    sql_mod: Any = importlib.import_module("cairnmind.storage.sql")
+    orig_uuid4 = _uuid.uuid4
+    orig_utc_now = sql_mod.utc_now
     gen = DeterministicIdGenerator(seed)
 
     def fake_uuid4() -> UUID:
         return UUID(gen.next_uuid())
 
-    patched: list[tuple[Any, str, Any]] = [(_uuid, "uuid4", _uuid.uuid4)]
+    def fake_utc_now() -> str:
+        return gen.next_timestamp()
+
+    patched: list[tuple[Any, str, Any]] = [
+        (_uuid, "uuid4", orig_uuid4),
+        (sql_mod, "utc_now", orig_utc_now),
+    ]
     _uuid.uuid4 = fake_uuid4
+    sql_mod.utc_now = fake_utc_now
     for mod_name, mod in sorted(list(sys.modules.items())):
         if mod is None or (mod_name != "cairnmind" and not mod_name.startswith("cairnmind.")):
             continue
@@ -101,11 +119,24 @@ def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
         if callable(current) and current is not fake_uuid4:
             patched.append((mod_any, "uuid4", current))
             mod_any.uuid4 = fake_uuid4
+        current_utc = getattr(mod_any, "utc_now", None)
+        if current_utc is orig_utc_now and current_utc is not fake_utc_now:
+            patched.append((mod_any, "utc_now", current_utc))
+            mod_any.utc_now = fake_utc_now
     try:
         yield gen
     finally:
         for obj, attr, original in reversed(patched):
             setattr(obj, attr, original)
+        # Also restore any Cairnmind modules lazily imported while fake_uuid4 / fake_utc_now were active.
+        for mod_name, mod in list(sys.modules.items()):
+            if mod is None or (mod_name != "cairnmind" and not mod_name.startswith("cairnmind.")):
+                continue
+            mod_any = mod
+            if getattr(mod_any, "uuid4", None) is fake_uuid4:
+                mod_any.uuid4 = orig_uuid4
+            if getattr(mod_any, "utc_now", None) is fake_utc_now:
+                mod_any.utc_now = orig_utc_now
 
 
 def normalize_for_key(value: Any) -> Any:
