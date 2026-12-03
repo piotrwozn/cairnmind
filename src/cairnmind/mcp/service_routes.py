@@ -387,7 +387,7 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         from cairnmind.agents import knowledge_mode
         from cairnmind.cli_cmds.topology import topology
         from cairnmind.memory.project_folders import unavailable
-        from cairnmind.storage.database_mode import address, describe
+        from cairnmind.storage.database_mode import storage_summary
 
         pid = ctx.store.resolve_project(project)["id"] if project else None
         result = await asyncio.to_thread(ctx.store.status, pid)
@@ -399,7 +399,7 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         report = {
             **result,
             "writer": writer,
-            "storage": {**describe(ctx.settings), "url": address(ctx.settings)},
+            "storage": storage_summary(ctx.settings),
             "topology": topology(ctx.settings, writer=writer),
             "background": {**ctx.background_status, "inference": ctx.inference_status()},
             "pipeline_jobs": pipeline,

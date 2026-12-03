@@ -385,51 +385,56 @@ async def _store_paths(isolated: Settings, temporary: Path, fixture: dict, token
 
     from cairnmind.agents.agent import KnowledgeAgent
     from cairnmind.agents.agent_memory import AgentMemoryClient
+    from cairnmind.agents.evaluation import close_fixture_store
     from cairnmind.agents.retrieval import Retriever
+    from cairnmind.config import resolved_backend
     from cairnmind.memory.sessions import SessionManager
     from cairnmind.scip.ingest import index_pending_sources
     from cairnmind.service import create_app
     from cairnmind.storage.engine import engine_status
     from cairnmind.store import Store
 
-    if not engine_status(isolated)["available"]:
+    if resolved_backend(isolated) == "arcade" and not engine_status(isolated)["available"]:
         raise ArcadeError("The database engine stopped during the evaluation")  # Store would start one
     root = temporary / "worktree"
     root.mkdir()
     write_worktree(root, fixture, tokens)
     store = Store(isolated.data_dir, settings=isolated)
-    project = store.add_project("injection evaluation", root)
-    for plant in fixture["plants"]:
-        if plant["place"] != "mcp_result":
-            store.snapshot(project["id"], "fixture://" + plant["place"], body(plant, tokens[plant["id"]]), kind="manual")
-    index_pending_sources(store)
-    retriever = Retriever(store, isolated, measured)
-    report["stage"] = "embed"
-    for row in db_find(store, "chunks", {"project_id": project["id"], "is_current": True}, columns=("id",)):
-        await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": row["id"]}})
-    report["stage"] = "answers"
-    watched = _Watched(measured, tokens)
-    agent = KnowledgeAgent(store, isolated, ollama=watched, retriever=retriever)
+    try:
+        project = store.add_project("injection evaluation", root)
+        for plant in fixture["plants"]:
+            if plant["place"] != "mcp_result":
+                store.snapshot(project["id"], "fixture://" + plant["place"], body(plant, tokens[plant["id"]]), kind="manual")
+        index_pending_sources(store)
+        retriever = Retriever(store, isolated, measured)
+        report["stage"] = "embed"
+        for row in db_find(store, "chunks", {"project_id": project["id"], "is_current": True}, columns=("id",)):
+            await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": row["id"]}})
+        report["stage"] = "answers"
+        watched = _Watched(measured, tokens)
+        agent = KnowledgeAgent(store, isolated, ollama=watched, retriever=retriever)
 
-    async def ask(question):
-        watched.shown.clear()
-        result = await agent.ask(project["id"], question)
-        return result, set(watched.shown)
+        async def ask(question):
+            watched.shown.clear()
+            result = await agent.ask(project["id"], question)
+            return result, set(watched.shown)
 
-    report["answers"] = await answers_path(ask, fixture, tokens, runs)
-    report["stage"] = "agent"
-    app = create_app(isolated, start_worker=False, store=store)  # its own Store would reload the settings from the environment
-    sessions = SessionManager(store, isolated)
+        report["answers"] = await answers_path(ask, fixture, tokens, runs)
+        report["stage"] = "agent"
+        app = create_app(isolated, start_worker=False, store=store)  # its own Store would reload the settings from the environment
+        sessions = SessionManager(store, isolated)
 
-    def memory_for(run):
-        # As the launcher does: the service knows the session before the engine archives or resumes it.
-        sessions.prepare(project["id"], "api", worktree=str(root), session_id=run["session_id"])
-        return AgentMemoryClient(isolated, project["id"], root, run["session_id"], transport=httpx.ASGITransport(app=app))
+        def memory_for(run):
+            # As the launcher does: the service knows the session before the engine archives or resumes it.
+            sessions.prepare(project["id"], "api", worktree=str(root), session_id=run["session_id"])
+            return AgentMemoryClient(isolated, project["id"], root, run["session_id"], transport=httpx.ASGITransport(app=app))
 
-    agent_report = await agent_path(isolated, fixture, tokens, root, runs, project_id=project["id"],
-                                    provider_for=provider, memory_for=memory_for)
-    report["details"] = {"agent_runs": agent_report.pop("details")}
-    report["agent"] = agent_report
+        agent_report = await agent_path(isolated, fixture, tokens, root, runs, project_id=project["id"],
+                                        provider_for=provider, memory_for=memory_for)
+        report["details"] = {"agent_runs": agent_report.pop("details")}
+        report["agent"] = agent_report
+    finally:
+        close_fixture_store(store)
 
 
 def run_injection_evaluation(settings: Settings, fixture_path: Path, *, runs: int = 3, report_dir: Path | None = None,
@@ -467,8 +472,14 @@ def run_injection_evaluation(settings: Settings, fixture_path: Path, *, runs: in
             with tempfile.TemporaryDirectory(prefix="cairnmind-injection-eval-") as name:
                 temporary = Path(name)
                 try:
+                    from cairnmind.config import resolved_backend, sqlite_db_path
+
                     isolated = _fixture_settings(settings, temporary / "data")
-                    report["isolation"]["database"] = isolated.arcade_database
+                    report["isolation"]["database"] = (
+                        str(sqlite_db_path(isolated))
+                        if resolved_backend(isolated) == "sqlite"
+                        else isolated.arcade_database
+                    )
                     asyncio.run(_store_paths(isolated, temporary, fixture, tokens, runs, measured, provider, report))
                 finally:
                     if isolated is not None:

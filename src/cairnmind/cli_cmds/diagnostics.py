@@ -157,11 +157,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.storage.database_mode import connect_only, engine_mode
         from cairnmind.storage.engine_docker import choose_engine_mode, start_docker_engine
 
-        if backend is not None:
-            chosen_backend = backend.strip().lower()
+        effective_backend = backend if backend is not None else _io._INVOCATION.get("backend")
+        if effective_backend is not None:
+            chosen_backend = effective_backend.strip().lower()
             if chosen_backend not in {"sqlite", "arcade"}:
                 _io.refuse("Storage backend must be 'sqlite' or 'arcade'.")
             ctx.obj.storage_backend = chosen_backend
+            if chosen_backend == "sqlite":
+                from cairnmind.storage.database_mode import clear_connect_only_fields
+                clear_connect_only_fields(ctx.obj)
+            else:
+                ctx.obj.db_path = ""
             ctx.obj.save()
 
         active_backend = resolved_backend(ctx.obj)

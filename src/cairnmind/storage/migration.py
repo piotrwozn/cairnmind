@@ -946,15 +946,19 @@ def migrate(
             target_store.close()
             target_store = None
 
+            from cairnmind.storage.database_mode import clear_connect_only_fields
+
             updated = Settings.load(data_dir, create=False)
             updated.storage_backend = target_backend
             if target_backend == "arcade":
                 updated.db_path = ""
                 updated.arcade_database = effective_ns
-            elif target_db_path_str and Path(target_db_path_str).resolve() != (data_dir.expanduser().resolve() / "state.db"):
-                updated.db_path = target_db_path_str
             else:
-                updated.db_path = ""
+                clear_connect_only_fields(updated)
+                if target_db_path_str and Path(target_db_path_str).resolve() != (data_dir.expanduser().resolve() / "state.db"):
+                    updated.db_path = target_db_path_str
+                else:
+                    updated.db_path = ""
             updated.save()
             cutover_committed = True
             state["cutover_done"] = True

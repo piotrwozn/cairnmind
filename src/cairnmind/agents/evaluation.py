@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -25,10 +26,11 @@ from cairnmind import __version__
 from cairnmind.agents.agent import KnowledgeAgent, parse_object
 from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.agents.retrieval import Retriever
-from cairnmind.config import Settings, env_names, set_env
+from cairnmind.config import Settings, env_names, resolved_backend, set_env
 from cairnmind.memory.memory_models import from_settings
 from cairnmind.pal.private_files import ensure_private_dir, make_private
 from cairnmind.scip.ingest import index_pending_sources
+from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.storage_query import db_find
 from cairnmind.store import Store
 
@@ -200,10 +202,52 @@ def _git(path: Path, *args: str) -> None:
 def _fixture_settings(settings: Settings, data_dir: Path) -> Settings:
     # Copy only local runtime settings. The namespace is never derived from a user
     # environment override; Store's explicit settings parameter preserves isolation.
-    fixture = replace(settings, data_dir=data_dir, arcade_database="cairnmind_eval_" + uuid4().hex,
-                      token=secrets.token_urlsafe(32))
+    from cairnmind.storage.database_mode import connect_only
+
+    if connect_only(settings):
+        raise ValueError(
+            "Evaluations require a managed local database or SQLite, not a connect-only remote database."
+        )
+    backend = resolved_backend(settings)
+    replacements: dict[str, Any] = {
+        "data_dir": data_dir,
+        "storage_backend": backend,
+        "db_path": "",
+        "arcade_connect_url": "",
+        "arcade_database": "cairnmind_eval_" + uuid4().hex,
+        "token": secrets.token_urlsafe(32),
+    }
+    if backend != "arcade":
+        replacements.update(
+            arcade_url=str(Settings.__dataclass_fields__["arcade_url"].default),
+            arcade_password_file="",
+            arcade_ca_file="",
+        )
+    fixture = replace(settings, **replacements, _origin={})
     fixture.save()
     return fixture
+
+
+def close_fixture_store(store: Any) -> None:
+    """Safely close a fixture `Store` (or test stand-in) without assuming `.close()` exists."""
+    close = getattr(store, "close", None)
+    if callable(close):
+        with suppress(OSError, ArcadeError):
+            close()
+
+
+def drop_fixture_database(isolated: Settings, *, store: Any = None, client_cls: Any = None) -> None:
+    """Drop an evaluation's throwaway database when it runs on ArcadeDB."""
+    from cairnmind.storage.database_credentials import require_safe_database
+
+    server_command = getattr(getattr(store, "client", None), "server_command", None) if store is not None else None
+    if server_command is not None:
+        server_command("drop database " + require_safe_database(isolated.arcade_database))
+        return
+    if resolved_backend(isolated) == "sqlite":
+        return
+    cls = client_cls or ArcadeClient
+    cls(isolated).server_command("drop database " + require_safe_database(isolated.arcade_database))
 
 
 def _seed(store: Store, root: Path, other: Path) -> tuple[dict, list[GoldenCase], dict]:
@@ -477,9 +521,12 @@ def _native_client(client: str, root: Path, settings: Settings, project_id: str,
                 "process_started": False}
     env = dict(os.environ)
     # Use saved interactive logins only. API-key environment fallback is disabled.
-    for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", *env_names("ARCADE_DATABASE"),
+    for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
                  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
         env.pop(name, None)
+    for var_name in ("ARCADE_DATABASE", "ARCADE_CONNECT_URL", "ARCADE_URL", "BACKEND", "STORAGE_BACKEND", "DB_PATH"):
+        for env_key in env_names(var_name):
+            env.pop(env_key, None)
     set_env(env, "HOME", str(settings.data_dir))
     process_started = False
     try:
@@ -496,8 +543,12 @@ def _native_client(client: str, root: Path, settings: Settings, project_id: str,
         if not authenticated:
             return {"status": "not_run", "error_code": "authentication_required",
                     "reason": f"{client} does not report a supported interactive login", "process_started": False}
+        active_backend = resolved_backend(settings)
+        server_env = {env_names("ARCADE_DATABASE")[0]: settings.arcade_database}
+        if active_backend == "sqlite":
+            server_env[env_names("STORAGE_BACKEND")[0]] = active_backend
         server = {"command": sys.executable, "args": ["-m", "cairnmind.agents.evaluation", "mcp", "--data-dir",
-                  str(settings.data_dir)], "env": {env_names("ARCADE_DATABASE")[0]: settings.arcade_database}}
+                  str(settings.data_dir)], "env": server_env}
         if session:
             server["args"] += ["--session-id", session["session_id"]]
         prompt = ("First call Cairnmind evaluation resume_context, read its complete packet, and call ack_resume "
@@ -715,10 +766,10 @@ def run_evaluation(settings: Settings, *, clients: bool = False, skip_claude: bo
         finally:
             # Drop only this invocation's randomly named namespace, never a name
             # loaded back from environment or supplied by a model/client.
-            server_command = getattr(store.client, "server_command", None)
-            if server_command is not None:
-                from cairnmind.storage.database_credentials import require_safe_database
-                server_command("drop database " + require_safe_database(isolated.arcade_database))
+            try:
+                drop_fixture_database(isolated, store=store)
+            finally:
+                close_fixture_store(store)
     path = output / ("recall-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid4().hex[:8] + ".json")
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     make_private(path)

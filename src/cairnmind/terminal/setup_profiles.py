@@ -27,6 +27,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from cairnmind.agents import knowledge_mode
@@ -43,12 +44,13 @@ from cairnmind.storage.said import Said as StoredSaid
 
 PROFILES = ("local", "remote-db", "remote")
 STORAGE_FIELDS = ("arcade_url", "arcade_connect_url", "arcade_user", "arcade_database", "arcade_password_file",
-                  "arcade_ca_file")
+                  "arcade_ca_file", "storage_backend", "db_path")
 # The variables that replace a setting setup saves; an empty one names nothing, as in Settings.load.
 SETTINGS_VARIABLES = {"arcade_url": "ARCADE_URL", "arcade_connect_url": "ARCADE_CONNECT_URL",
                       "arcade_user": "ARCADE_USER", "arcade_database": "ARCADE_DATABASE",
                       "arcade_password_file": "ARCADE_PASSWORD_FILE", "arcade_ca_file": "ARCADE_CA_FILE",
-                      "arcade_password": "ARCADE_PASSWORD", "ollama_url": "OLLAMA_URL"}
+                      "arcade_password": "ARCADE_PASSWORD", "ollama_url": "OLLAMA_URL",
+                      "storage_backend": "STORAGE_BACKEND", "db_path": "DB_PATH"}
 REMOTE_OPTIONS = ("url", "user", "database", "password_file")
 MODEL_OPTIONS = ("models_url", "provider", "chat_model", "embedding_model")
 OPTION_NAMES = {"url": "--url", "user": "--user", "database": "--database", "password_file": "--password-file",
@@ -432,7 +434,7 @@ def option_problem(request: Request) -> Said | None:
 def environment_problem(settings) -> SetupRefused | None:
     """A variable that replaces a setting setup saves would make the test and the saved value disagree (a later
     process would use the variable): refused and named, never worked around."""
-    for variable in SETTINGS_VARIABLES.values():
+    for variable in (*SETTINGS_VARIABLES.values(), "BACKEND"):
         named = next((key for key in env_names(variable) if os.environ.get(key)), None)
         if named:
             return SetupRefused(VARIABLE_SET, variable=named)
@@ -453,7 +455,8 @@ def remote_storage(settings, request) -> tuple[dict, Settings]:
     ca_file = os.path.abspath(os.path.expanduser(request.ca_file)) if request.ca_file else ""
     password, source, problem = database_credentials.resolve_password(
         {"arcade_url": url, "arcade_password_file": password_file}, environ={})
-    candidate = replace(settings, arcade_connect_url=url, arcade_url=url, arcade_user=request.user,
+    candidate = replace(settings, storage_backend="arcade", db_path="",
+                        arcade_connect_url=url, arcade_url=url, arcade_user=request.user,
                         arcade_database=request.database, arcade_password_file=password_file,
                         arcade_ca_file=ca_file, arcade_password=password,
                         _origin={"password": source, "problem": problem, "kept": {}, "environment": {},
@@ -461,8 +464,14 @@ def remote_storage(settings, request) -> tuple[dict, Settings]:
     refused = database_credentials.problem(candidate)
     if refused:
         raise SetupRefused(STORAGE_REFUSED, url=database_mode.shown(url), error=refused)
-    return ({"arcade_connect_url": url, "arcade_user": request.user, "arcade_database": request.database,
-             "arcade_password_file": password_file, "arcade_ca_file": ca_file}, candidate)
+    fields: dict[str, Any] = {"arcade_connect_url": url, "arcade_user": request.user,
+                              "arcade_database": request.database, "arcade_password_file": password_file,
+                              "arcade_ca_file": ca_file}
+    if getattr(settings, "storage_backend", "") not in ("", "arcade") or (settings.data_dir / "state.db").is_file():
+        fields["storage_backend"] = "arcade"
+    if getattr(settings, "db_path", ""):
+        fields["db_path"] = ""
+    return (fields, candidate)
 
 
 def save_storage(data_dir: Path, fields: dict) -> None:
@@ -530,9 +539,16 @@ def local_storage(settings) -> dict:
         raise SetupRefused(BAD_PREFIX, variable=next(key for key in env_names("ARCADE_DB_PREFIX") if os.environ.get(key)))
     stored = (settings._origin or {}).get("kept", {}).get("arcade_url", (settings.arcade_url,))[0]
     default = Settings.__dataclass_fields__["arcade_url"].default
-    return {"arcade_url": stored if isinstance(stored, str) and database_mode.is_managed_url(stored) else default,
-            "arcade_connect_url": "", "arcade_user": "root", "arcade_database": derived_database(settings.data_dir),
-            "arcade_password_file": "", "arcade_ca_file": ""}
+    fields: dict[str, Any] = {
+        "arcade_url": stored if isinstance(stored, str) and database_mode.is_managed_url(stored) else default,
+        "arcade_connect_url": "", "arcade_user": "root", "arcade_database": derived_database(settings.data_dir),
+        "arcade_password_file": "", "arcade_ca_file": "",
+    }
+    if getattr(settings, "storage_backend", "") not in ("", "arcade") or (settings.data_dir / "state.db").is_file():
+        fields["storage_backend"] = "arcade"
+    if getattr(settings, "db_path", ""):
+        fields["db_path"] = ""
+    return fields
 
 
 def _test_readable(settings, result) -> None:
@@ -780,12 +796,16 @@ def _plan_lines(settings, request, plan, moves, result) -> None:
         if fields["arcade_ca_file"]:
             changes.append((CHANGE_CA, {"ca_file": fields["arcade_ca_file"]}))
         if not was_connect:
-            left.append((LEFT_LOCAL_STORE, {"path": settings.data_dir / "arcade"}))
-            if settings.arcade_database != derived_database(settings.data_dir):  # a moved directory, another prefix
-                left.append((LOCAL_NAME_DIFFERS, {"database": settings.arcade_database,
-                                                  "derived": derived_database(settings.data_dir)}))
-            if engine.local_process_recorded(settings) or engine_docker.container_recorded(settings):
-                left.append((LEFT_ENGINE, {}))
+            from cairnmind.config import resolved_backend, sqlite_db_path
+            if resolved_backend(settings) == "sqlite":
+                left.append((LEFT_LOCAL_STORE, {"path": sqlite_db_path(settings)}))
+            else:
+                left.append((LEFT_LOCAL_STORE, {"path": settings.data_dir / "arcade"}))
+                if settings.arcade_database != derived_database(settings.data_dir):  # a moved directory, another prefix
+                    left.append((LOCAL_NAME_DIFFERS, {"database": settings.arcade_database,
+                                                      "derived": derived_database(settings.data_dir)}))
+                if engine.local_process_recorded(settings) or engine_docker.container_recorded(settings):
+                    left.append((LEFT_ENGINE, {}))
     if plan and request.profile == "local":
         fields = plan["fields"]
         url = database_mode.address(settings)
