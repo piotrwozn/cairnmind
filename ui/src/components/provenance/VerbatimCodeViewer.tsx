@@ -14,8 +14,8 @@ export function VerbatimCodeViewer({ claim }: VerbatimCodeViewerProps) {
   const lineEnd = Math.max(claim.line_end + 4, lineStart + 18);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['ui-file-context', claim.source_path, lineStart, lineEnd],
-    queryFn: () => fetchFileContext(claim.source_path, lineStart, lineEnd),
+    queryKey: ['ui-file-context', claim.id, claim.source_path, lineStart, lineEnd],
+    queryFn: () => fetchFileContext(claim.source_path, lineStart, lineEnd, claim.id),
     enabled: Boolean(claim.source_path),
     staleTime: 10_000,
   });

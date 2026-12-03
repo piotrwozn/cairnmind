@@ -64,6 +64,8 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -485,11 +487,11 @@ def require_writer(store) -> None:
         raise StoreWriterLost(store._writer_lost)
 
 
-def require_wipe_writer(store) -> None:
-    """Enforce read-only mode, cached fence state, and live writer ownership before wiping collections."""
-    from contextlib import nullcontext
-
+@contextmanager
+def hold_wipe_writer(store) -> Iterator[None]:
+    """Hold the local store writer lock and enforce live writer ownership around a wipe."""
     if store is None:
+        yield
         return
     writer_lost = getattr(store, "_writer_lost", None)
     if writer_lost:
@@ -499,10 +501,45 @@ def require_wipe_writer(store) -> None:
         raise StoreNotWriter(not_writer)
     if getattr(store, "read_only", False):
         raise StoreNotWriter("Store is opened in read-only mode.")
-    if getattr(store, "installation", None) is not None and getattr(store, "client", None) is not None:
-        lock_ctx = store._lock() if hasattr(store, "_lock") else nullcontext()
-        with lock_ctx:
+    if hasattr(store, "hold_writer_lock"):
+        lock_ctx = store.hold_writer_lock()
+    elif hasattr(store, "_lock"):
+        lock_ctx = store._lock()
+    else:
+        lock_ctx = nullcontext()
+    with lock_ctx:
+        if getattr(store, "installation", None) is not None and getattr(store, "client", None) is not None:
             require_writer(store)
+        yield
+
+
+def verify_wipe_writer_in_tx(store, tx, existing_types: set[str] | frozenset[str]) -> None:
+    """Verify inside the wipe transaction that this installation still holds writer ownership."""
+    if (
+        store is None
+        or getattr(store, "installation", None) is None
+        or "devbrain_meta" not in existing_types
+    ):
+        return
+    head_tx = (
+        db_find_one(tx, "journal_state", {"id": "current"}, columns=("writer",))
+        if "journal_state" in existing_types
+        else None
+    )
+    row = read_writer(tx)
+    if not row and not getattr(store, "_writer_lost", None):
+        return
+    named = head_tx.get("writer") if head_tx else None
+    reason = fence_reason(row, named, store.installation.id)
+    if reason:
+        store._writer_lost = reason
+        raise StoreWriterLost(reason)
+
+
+def require_wipe_writer(store) -> None:
+    """Enforce read-only mode, cached fence state, and live writer ownership before wiping collections."""
+    with hold_wipe_writer(store):
+        pass
 
 
 def valid_note(note) -> str | None:
@@ -701,6 +738,8 @@ def inspect(settings) -> dict:
     from cairnmind.storage.restore_staged import RestoreUnfinished
     from cairnmind.storage.store_readonly import StoreNotReady
     from cairnmind.store import Store
+
+    store = None
     try:
         store = Store.open_readonly(settings)
         store.installation = installation(settings.data_dir)
@@ -710,3 +749,6 @@ def inspect(settings) -> dict:
         return {"role": "unknown", "reason": str(exc), "restore_unfinished": True}
     except (StoreNotReady, ArcadeError, ValueError, OSError) as exc:
         return {"role": "unknown", "reason": str(exc)[:300]}
+    finally:
+        if store is not None:
+            store.close()

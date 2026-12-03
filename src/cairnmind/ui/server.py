@@ -134,6 +134,8 @@ def _bind_cockpit_routes(
         path: str = Query(min_length=1, max_length=2048),
         lineStart: int = Query(default=1, ge=1),
         lineEnd: int = Query(default=60, ge=1),
+        claimId: str | None = Query(default=None, max_length=256),
+        claim_id: str | None = Query(default=None, max_length=256),
         project_id: str | None = None,
         project: str | None = Query(default=None),
         mock: int | None = Query(default=None),
@@ -141,8 +143,14 @@ def _bind_cockpit_routes(
         if _use_mock(mock):
             return _mock().file_context(path, lineStart, lineEnd)
         adapter = _require_live()
+        selected_claim = (claimId or claim_id or "").strip() or None
         return await asyncio.to_thread(
-            adapter.file_context, path, lineStart, lineEnd, _pick_project(project_id, project)
+            adapter.file_context,
+            path,
+            lineStart,
+            lineEnd,
+            _pick_project(project_id, project),
+            claim_id=selected_claim,
         )
 
     @router.get(f"{p}/events")

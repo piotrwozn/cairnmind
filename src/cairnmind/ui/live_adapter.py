@@ -28,6 +28,7 @@ from cairnmind.storage.storage_query import (
 from cairnmind.storage.store_validation import degraded_origin
 from cairnmind.ui.event_bus import UiEventBus
 from cairnmind.ui.graph import (
+    MAX_CONTEXT_FILE_BYTES,
     _build_graph_from_entities,
     _classify_reason_code,
     _utc_now,
@@ -37,12 +38,15 @@ from cairnmind.ui.live_cockpit_ops import _LiveOpsMixin
 from cairnmind.ui.live_cockpit_plans import (
     _LivePlansMixin,
     _project_claim_title,
+    _roots_for_target,
     collect_project_roots,
+    preferred_claim_root,
     resolve_claim_source_details,
 )
 from cairnmind.ui.schemas import (
     classify_audit_origin,
     classify_record_origin,
+    inspect_ui_file,
 )
 
 log = logging.getLogger(__name__)
@@ -349,6 +353,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 claims_by_source_path.setdefault(rel_path, []).append(rec["id"])
 
         # 3. Tasks & Test Gates
+        registered_root_set = {r for r, _ in project_roots}
         tasks_out: list[dict[str, Any]] = []
         for task in task_records:
             raw_meta = task.get("metadata")
@@ -357,9 +362,15 @@ class LiveUiAdapter(LiveCockpitMixin):
             plan = plans_by_id.get(plan_id)
             task_checks = checks_by_task.get(task["id"], [])
             latest_check = task_checks[0] if task_checks else None
+            check_root = str(root_path)
+            raw_wt = latest_check.get("worktree") if latest_check else None
+            if isinstance(raw_wt, str) and raw_wt.strip():
+                canon_wt = canonical_disk_path(raw_wt)
+                if canon_wt in registered_root_set:
+                    check_root = str(canon_wt)
             ver = None
             try:
-                ver = verification_status(self.store, task, str(root_path))
+                ver = verification_status(self.store, task, check_root)
             except (
                 ArcadeError,
                 OSError,
@@ -383,12 +394,17 @@ class LiveUiAdapter(LiveCockpitMixin):
                 ran_at = latest_check.get("ended_at")
                 fp_val = str(latest_check.get("profile_hash") or latest_check.get("task_definition_hash") or "")
                 sha_short = fp_val[:7] if fp_val else None
-                if ver and ver.get("stale"):
-                    gate_status = "STALE_CODE"
-                elif latest_check.get("passed") is True:
-                    gate_status = "PASS"
-                else:
+                ver_status = ver.get("status") if isinstance(ver, dict) else None
+                is_stale = bool(
+                    isinstance(ver, dict)
+                    and (ver.get("stale") is True or ver_status in {"stale", "reported"})
+                )
+                if latest_check.get("passed") is not True:
                     gate_status = "FAIL"
+                elif is_stale:
+                    gate_status = "STALE_CODE"
+                else:
+                    gate_status = "PASS"
 
             # Link claims touching overlapping scope/source paths
             scope_paths = [str(p) for p in (meta.get("scope") or []) if isinstance(p, str)]
@@ -483,7 +499,14 @@ class LiveUiAdapter(LiveCockpitMixin):
             entry.setdefault("origin", classify_audit_origin(entry))
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
-        plans_out = self._project_plans(pid, root_path, tasks_out, ignore_matcher=ignore_matcher, plan_rows=plans)
+        plans_out = self._project_plans(
+            pid,
+            root_path,
+            tasks_out,
+            ignore_matcher=ignore_matcher,
+            plan_rows=plans,
+            project_roots=project_roots,
+        )
         # Approved means a person confirmed every current step (confirm_plan); adding a new unconfirmed step
         # invalidates plan approval until re-confirmed, and step_ids guard against limit=300 truncation.
         tasks_by_plan_ref: dict[str, list[dict[str, Any]]] = {}
@@ -540,17 +563,64 @@ class LiveUiAdapter(LiveCockpitMixin):
             },
         }
 
-    def file_context(self, path: str, line_start: int, line_end: int, project_arg: str | None = None) -> dict[str, Any]:
+    def file_context(
+        self,
+        path: str,
+        line_start: int,
+        line_end: int,
+        project_arg: str | None = None,
+        *,
+        claim_id: str | None = None,
+    ) -> dict[str, Any]:
         from cairnmind.memory.secret_mask import Masker, ingest_masker
 
         proj = self._resolve_project(project_arg)
+        pid = proj["id"]
         try:
             masker = ingest_masker(self.settings) if self.settings is not None else Masker()
         except ValueError:
             raise HTTPException(503, "The saved secrets cannot be read, so no file text is shown.") from None
-        return safe_read_file_context(
-            proj["root"], path, line_start=line_start, line_end=line_end, masker=masker
-        )
+        root_path = canonical_disk_path(proj["root"])
+        ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
+        project_roots = collect_project_roots(self.store, pid, root_path, ignore_matcher)
+        pref_root: str | None = None
+        if isinstance(claim_id, str) and claim_id.strip():
+            rec = db_find_one(self.store, "records", {"id": claim_id.strip(), "project_id": pid})
+            if rec is not None:
+                pref_root = preferred_claim_root(self.store, pid, rec)
+        candidates = _roots_for_target(project_roots, path, preferred_root=pref_root)
+        saw_missing_file = False
+        for cand_root, cand_ignore in candidates:
+            status, _, _ = inspect_ui_file(
+                cand_root,
+                path,
+                max_bytes=MAX_CONTEXT_FILE_BYTES,
+                ignore_matcher=cand_ignore,
+                allow_in_root_absolute=False,
+            )
+            if status == "bad_request":
+                if not isinstance(path, str) or not path.strip():
+                    raise HTTPException(400, "path is required")
+                raise HTTPException(400, "Invalid path")
+            if status == "forbidden":
+                raise HTTPException(
+                    403,
+                    "This file is private to the project (secret file, excluded, ignored, outside root, or a link) and is not shown.",
+                )
+            if status == "too_large":
+                raise HTTPException(413, "File exceeds 1 MiB inspection limit")
+            if status == "io_error":
+                raise HTTPException(500, "Cannot read file")
+            if status == "ok":
+                return safe_read_file_context(
+                    cand_root, path, line_start=line_start, line_end=line_end, masker=masker
+                )
+            if status == "not_found":
+                saw_missing_file = True
+        if saw_missing_file:
+            normalized = path.replace("\\", "/").strip()
+            raise HTTPException(404, f"File not found: {normalized}")
+        raise HTTPException(404, "Repository root does not exist")
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.scip.ingest import index_project_if_changed

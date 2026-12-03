@@ -566,9 +566,8 @@ class _SQLiteClientProxy:
         remove_fields: Any = (),
         where: Any = (),
     ) -> list[dict[str, Any]]:
-        return self._backend.update_where(
-            self._backend, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
-        )
+        with self._backend.raw_transaction() as tx:
+            return tx.update_where(collection, set_fields=set_fields, remove_fields=remove_fields, where=where)
 
     def delete_where(
         self,
@@ -577,7 +576,8 @@ class _SQLiteClientProxy:
         *,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        return self._backend.delete_where(self._backend, collection, where, limit=limit)
+        with self._backend.raw_transaction() as tx:
+            return tx.delete_where(collection, where, limit=limit)
 
     def transaction(self, commit_timeout: float = 30.0, *, commit: bool = True):
         return self._backend.raw_transaction(commit_timeout=commit_timeout, commit=commit)

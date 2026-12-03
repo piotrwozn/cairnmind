@@ -132,20 +132,23 @@ class _SQLiteMeasureMixin:
                     _vec.ensure_vec0_table(conn, name, dimension)
 
     def wipe_all_collections(self, collections: tuple[str, ...]) -> None:
-        from cairnmind.storage.store_writer import StoreNotWriter, require_wipe_writer
+        from cairnmind.storage.store_writer import StoreNotWriter, hold_wipe_writer, verify_wipe_writer_in_tx
 
         if self._read_only:
             raise StoreNotWriter("Store is opened in read-only mode.")
-        require_wipe_writer(getattr(self, "_store", None))
-        wipe_order = list(reversed(collections))
-        with self.raw_transaction() as tx:
-            for col in wipe_order:
-                tx._conn.execute(f'DELETE FROM "{col}"')
-            tx._conn.execute("DELETE FROM chunks_fts")
-            tx._conn.execute("DELETE FROM records_fts")
-            if self._sqlite_vec_available:
-                _vec.drop_all_vec0_tables(tx._conn)
-        self._vec0_synced.clear()
+        store = getattr(self, "_store", None)
+        with hold_wipe_writer(store):
+            wipe_order = list(reversed(collections))
+            with self.raw_transaction() as tx:
+                existing_types = self.list_collections()
+                verify_wipe_writer_in_tx(store, tx, existing_types)
+                for col in wipe_order:
+                    tx._conn.execute(f'DELETE FROM "{col}"')
+                tx._conn.execute("DELETE FROM chunks_fts")
+                tx._conn.execute("DELETE FROM records_fts")
+                if self._sqlite_vec_available:
+                    _vec.drop_all_vec0_tables(tx._conn)
+            self._vec0_synced.clear()
 
     def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:
         if not rows:

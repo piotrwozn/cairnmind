@@ -302,7 +302,7 @@ def open_readonly(store_class, settings: Settings):
             raise
         store.data_dir, store.settings = data_dir, settings
         store.backend = backend
-        store.client = backend.as_client_proxy()
+        store.client = ReadOnlyClient(backend.as_client_proxy())
         store.read_only = True
         store._local = threading.local()
         store._stamp_lock = threading.Lock()
@@ -311,7 +311,11 @@ def open_readonly(store_class, settings: Settings):
     if not (data_dir / "config.json").is_file():
         raise StoreNotReady(f"There is no Cairnmind configuration in {data_dir}; run `cairnmind init` first.")
     client = ArcadeClient(settings)
-    check_ready(client, settings)
+    try:
+        check_ready(client, settings)
+    except BaseException:
+        client.close()
+        raise
     store = store_class.__new__(store_class)
     store.data_dir, store.settings, store.client, store.read_only = data_dir, settings, ReadOnlyClient(client), True
     from cairnmind.storage.arcade_backend import ArcadeBackend

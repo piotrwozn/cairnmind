@@ -185,9 +185,15 @@ export class HttpCockpitAdapter implements CockpitApiAdapter {
     path: string,
     lineStart: number,
     lineEnd: number,
+    claimId?: string,
   ): Promise<FileContextResponse> {
     const res = await fetch(
-      this.buildEndpointUrl('/file-context', { path, lineStart, lineEnd }),
+      this.buildEndpointUrl('/file-context', {
+        path,
+        lineStart,
+        lineEnd,
+        ...(claimId ? { claimId } : {}),
+      }),
       {
         headers: this.buildHeaders({}, true),
         credentials: 'same-origin',

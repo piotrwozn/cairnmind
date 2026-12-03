@@ -88,7 +88,8 @@ export const fetchFileContext = (
   path: string,
   lineStart: number,
   lineEnd: number,
-): Promise<FileContextResponse> => getCockpitAdapter().fetchFileContext(path, lineStart, lineEnd);
+  claimId?: string,
+): Promise<FileContextResponse> => getCockpitAdapter().fetchFileContext(path, lineStart, lineEnd, claimId);
 
 export const triggerReverify = (): Promise<ReverifyResponse> =>
   getCockpitAdapter().triggerReverify();

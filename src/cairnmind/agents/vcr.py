@@ -34,6 +34,8 @@ _WIN_SEP = r"\\{1,4}"
 _WIN_TEMP_PATH = re.compile(
     rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:\\{{2,8}}\?{_WIN_SEP})?[A-Za-z]:{_WIN_SEP}(?:{_WIN_SEG}{_WIN_SEP})*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
 )
+_DEF_ID = re.compile(r"\bdefinition:[0-9a-f]{64}\b")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
 class CassetteMissError(RuntimeError):
@@ -140,6 +142,126 @@ def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
                 mod_any.utc_now = orig_utc_now
 
 
+def _normalize_graph_payload(out: dict[str, Any]) -> None:
+    """Replace temp-path-hashed 64-hex graph node/edge IDs deterministically inside graph tool outputs."""
+    nodes = out.get("nodes")
+    edges = out.get("edges")
+    if not (isinstance(nodes, list) and isinstance(edges, list)):
+        return
+    dict_nodes: list[dict[str, Any]] = [n for n in nodes if isinstance(n, dict)]
+    if len(dict_nodes) != len(nodes):
+        return
+
+    raw_by_id: dict[str, tuple[str, str, str]] = {}
+    for node in dict_nodes:
+        nid = str(node.get("id") or "")
+        if nid:
+            raw_by_id[nid] = (
+                str(node.get("kind") or ""),
+                str(node.get("label") or ""),
+                str(node.get("source_id") or ""),
+            )
+
+    neighbor_sigs: dict[str, list[str]] = {}
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        ekind = str(edge.get("kind") or "")
+        estatus = str(edge.get("status") or "")
+        esrc = str(edge.get("source_id") or "")
+        fid = str(edge.get("from_id") or "")
+        tid = str(edge.get("to_id") or "")
+        if fid:
+            peer_to = raw_by_id.get(tid, ("", "", "<EXT>" if _HEX64.match(tid) else tid))
+            neighbor_sigs.setdefault(fid, []).append(
+                f"out:{ekind}:{estatus}:{esrc}:{peer_to[0]}:{peer_to[1]}:{peer_to[2]}"
+            )
+        if tid:
+            peer_from = raw_by_id.get(fid, ("", "", "<EXT>" if _HEX64.match(fid) else fid))
+            neighbor_sigs.setdefault(tid, []).append(
+                f"in:{ekind}:{estatus}:{esrc}:{peer_from[0]}:{peer_from[1]}:{peer_from[2]}"
+            )
+
+    def _node_sort_key(node: dict[str, Any]) -> tuple[Any, ...]:
+        raw_meta = node.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        nid = str(node.get("id") or "")
+        return (
+            int(node.get("distance") or 0),
+            str(node.get("kind") or ""),
+            str(node.get("label") or ""),
+            str(node.get("source_id") or ""),
+            bool(node.get("provenance_outside_worktree")),
+            str(meta.get("status") or ""),
+            str(meta.get("source_kind") or ""),
+            str(meta.get("record_id") or ""),
+            str(meta.get("reason") or ""),
+            bool(meta.get("unresolved")),
+            int(meta.get("line_start") or meta.get("line") or 0),
+            int(meta.get("line_end") or 0),
+            tuple(sorted(neighbor_sigs.get(nid, []))),
+            nid if not _HEX64.match(nid) else "",
+        )
+
+    dict_nodes.sort(key=_node_sort_key)
+    node_id_map: dict[str, str] = {}
+    for idx, node in enumerate(dict_nodes, start=1):
+        raw_meta = node.get("metadata")
+        if isinstance(raw_meta, dict):
+            # public_metadata() varies path truncation / omitted_fields / truncated flags with TMPDIR length.
+            raw_meta.pop("path", None)
+            raw_meta.pop("truncated", None)
+            raw_meta.pop("omitted_fields", None)
+        nid = str(node.get("id") or "")
+        if _HEX64.match(nid):
+            placeholder = f"<GRAPH_NODE_{idx}>"
+            node_id_map[nid] = placeholder
+            node["id"] = placeholder
+
+    normalized_edges: list[dict[str, Any]] = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        for field in ("from_id", "to_id"):
+            val = str(edge.get(field) or "")
+            if _HEX64.match(val):
+                edge[field] = node_id_map.get(val, "<GRAPH_EXT_NODE>")
+        normalized_edges.append(edge)
+
+    normalized_edges.sort(
+        key=lambda e: (
+            str(e.get("kind") or ""),
+            str(e.get("from_id") or ""),
+            str(e.get("to_id") or ""),
+            str(e.get("source_id") or ""),
+            str(e.get("status") or ""),
+            bool(e.get("provenance_outside_worktree")),
+        )
+    )
+    for idx, edge in enumerate(normalized_edges, start=1):
+        eid = str(edge.get("id") or "")
+        if _HEX64.match(eid):
+            edge["id"] = f"<GRAPH_EDGE_{idx}>"
+
+    out["nodes"] = dict_nodes
+    if len(normalized_edges) == len(edges):
+        out["edges"] = normalized_edges
+
+    raw_sources = out.get("sources")
+    if isinstance(raw_sources, list):
+        dict_sources: list[dict[str, Any]] = [s for s in raw_sources if isinstance(s, dict)]
+        if len(dict_sources) == len(raw_sources):
+            dict_sources.sort(
+                key=lambda s: (
+                    str(s.get("uri") or ""),
+                    str(s.get("id") or ""),
+                    str(s.get("sha256") or ""),
+                    bool(s.get("historical")),
+                )
+            )
+            out["sources"] = dict_sources
+
+
 def normalize_for_key(value: Any) -> Any:
     """Normalize transient fields (temp paths, timestamps, JSON strings) before hashing a VCR key."""
     if isinstance(value, str):
@@ -155,6 +277,7 @@ def normalize_for_key(value: Any) -> Any:
         text = _TEMP_PATH.sub("<EVAL_TMP>", value)
         text = _WIN_TEMP_PATH.sub("<EVAL_TMP>", text)
         text = _ISO_TS.sub("<TIMESTAMP>", text)
+        text = _DEF_ID.sub("definition:<NODE_ID>", text)
         return text
     if isinstance(value, list):
         return [normalize_for_key(item) for item in value]
@@ -191,6 +314,8 @@ def normalize_for_key(value: Any) -> Any:
                 if best < n:
                     norm_v = norm_v[:best]
             out[key_str] = norm_v
+        if isinstance(out.get("nodes"), list) and isinstance(out.get("edges"), list) and "node_budget" in out and "max_depth" in out:
+            _normalize_graph_payload(out)
         return out
     return value
 

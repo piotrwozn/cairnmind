@@ -193,7 +193,9 @@ def rank_definitions(question: str, rows: list[dict]) -> list[dict]:
                                          _KIND_ORDER.get(row["symbol"].get("kind"), 3) >= 2,
                                          -row["file_relevance"], row["shared_by"],
                                          _KIND_ORDER.get(row["symbol"].get("kind"), 3),
-                                         row["path"], int(row["symbol"].get("line_start") or 0), str(row.get("node_id", ""))))
+                                         row["path"], int(row["symbol"].get("line_start") or 0),
+                                         str(row["symbol"].get("name", "")), str(row["symbol"].get("kind", "")),
+                                         str(row.get("node_id", ""))))
 
 
 def pattern_words(question: str) -> list[str]:

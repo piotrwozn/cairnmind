@@ -246,18 +246,30 @@ class _ArcadeMeasureMixin:
             )
 
     def wipe_all_collections(self, collections: tuple[str, ...]) -> None:
-        from cairnmind.storage.store_writer import require_wipe_writer
+        from cairnmind.storage.store_writer import hold_wipe_writer, require_writer, verify_wipe_writer_in_tx
 
-        require_wipe_writer(getattr(self, "_store", None))
-        wipe_order = list(reversed(collections))
-        existing_types = self.list_collections(self._client)
-        with self._client.transaction() as tx:
-            for tname in sorted(existing_types):
-                if tname.startswith("vector_"):
-                    tx.command(f"DELETE FROM {quote_name(tname)}")
-            for col in wipe_order:
-                if col in existing_types:
-                    tx.command(f"DELETE FROM {quote_name(col)}")
+        store = getattr(self, "_store", None)
+        with hold_wipe_writer(store):
+            wipe_order = list(reversed(collections))
+            existing_types = self.list_collections(self._client)
+            try:
+                with self._client.transaction() as tx:
+                    verify_wipe_writer_in_tx(store, tx, existing_types)
+                    for tname in sorted(existing_types):
+                        if tname.startswith("vector_"):
+                            tx.command(f"DELETE FROM {quote_name(tname)}")
+                    for col in wipe_order:
+                        if col in existing_types:
+                            tx.command(f"DELETE FROM {quote_name(col)}")
+            except ArcadeError as exc:
+                if (
+                    getattr(exc, "status_code", None) == 503
+                    and "ConcurrentModification" in getattr(exc, "exception_name", "")
+                    and store is not None
+                    and getattr(store, "installation", None) is not None
+                ):
+                    require_writer(store)
+                raise
 
     def _import_migration_batch_once(self, collection: str, rows: list[dict[str, Any]], ids: list[str]) -> None:
         with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:

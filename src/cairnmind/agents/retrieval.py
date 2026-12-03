@@ -750,6 +750,7 @@ class Retriever:
                     is_in("from_id", ids),
                     is_in("to_id", ids),
                 ],
+                order_by=(asc("kind"), asc("source_id"), asc("id")),
                 limit=limit * 3 + 1,
             )
             if ids and eligible_edges

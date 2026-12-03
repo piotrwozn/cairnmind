@@ -464,6 +464,10 @@ class Settings:
         obj = cls(data_dir=root, **values, _origin={"password": source, "problem": problem, "kept": kept,
                                                     "environment": environment, "database": named_database, "connect_problem": conflict,
                                                     "user": named_user, "raw_data_dir": raw_root})
+        if backend:
+            obj.storage_backend = backend
+        if db_path is not None:
+            obj.db_path = db_path.strip()
         return obj
 
     def save(self) -> None:
