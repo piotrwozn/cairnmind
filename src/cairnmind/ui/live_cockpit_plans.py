@@ -3,26 +3,32 @@ from __future__ import annotations
 
 import logging
 import re
-from pathlib import Path
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 
-from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.memory.memory_paths import bound_metadata, is_reserved_memory, memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
+from cairnmind.pal.private_files import is_link
+from cairnmind.scip.ignore_rules import IgnoreMatcher
+from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
     db_find,
     desc,
+    is_in,
 )
+from cairnmind.ui.graph import _sha256_bytes, find_quote_lines_in_text
 from cairnmind.ui.schemas import (
     TASK_OF_A_PLAN_REFUSED,
     CloneVersionRequest,
     CreateFactRequest,
     CreatePlanRequest,
     CreateTaskRequest,
-    PlanStepInput,
     PromotePlanRequest,
     UpdatePlanRequest,
     classify_record_origin,
@@ -30,10 +36,169 @@ from cairnmind.ui.schemas import (
     make_origin,
     person_act_refused,
     safe_file_fingerprint,
+    safe_read_ui_file,
     utc_now,
 )
 
 log = logging.getLogger(__name__)
+
+
+def normalized_line_bounds(meta: dict[str, Any]) -> tuple[int, int]:
+    """Return validated 1-based inclusive line bounds from record metadata."""
+    raw_start = meta.get("line_start")
+    raw_end = meta.get("line_end")
+    line_start = raw_start if isinstance(raw_start, int) and not isinstance(raw_start, bool) and raw_start >= 1 else 1
+    if isinstance(raw_end, int) and not isinstance(raw_end, bool) and raw_end >= 1:
+        line_end = max(line_start, raw_end)
+    else:
+        line_end = max(line_start, 20)
+    return line_start, line_end
+
+
+def safe_display_rel_path(
+    candidates: Iterable[Any],
+    root_path: Path,
+    *,
+    ignore_matcher: Any = None,
+) -> str:
+    """Validate an unreadable/deleted candidate relative path without traversing outside `root_path`."""
+    for cand_disp in candidates:
+        if not isinstance(cand_disp, str) or "\0" in cand_disp or not cand_disp.strip():
+            continue
+        raw_disp = cand_disp.strip()
+        native_disp = Path(raw_disp)
+        if native_disp.is_absolute():
+            rel_cand = relative_path_within(native_disp, root_path) if root_path.is_dir() else None
+            if not rel_cand or rel_cand == ".":
+                continue
+            disp_rel = PurePosixPath(rel_cand)
+        else:
+            win_disp = PureWindowsPath(raw_disp)
+            if PurePosixPath(raw_disp).is_absolute() or win_disp.is_absolute() or win_disp.drive:
+                continue
+            disp_rel = PurePosixPath(raw_disp.replace("\\", "/"))
+            if disp_rel.is_absolute() or not disp_rel.parts or disp_rel.as_posix() == ".":
+                continue
+        if (
+            ".." in disp_rel.parts
+            or any(part.casefold() == ".git" for part in disp_rel.parts)
+            or _is_secret(Path(disp_rel.as_posix()))
+            or is_reserved_memory(disp_rel.as_posix())
+            or any(excluded_directory(part) for part in disp_rel.parts[:-1])
+            or (ignore_matcher is not None and ignore_matcher.is_ignored(disp_rel.as_posix()))
+        ):
+            continue
+        cur_disp = root_path
+        linked = False
+        for part in disp_rel.parts:
+            cur_disp = cur_disp / part
+            if is_link(cur_disp):
+                linked = True
+                break
+        if linked or has_alias(root_path / Path(disp_rel.as_posix()), root_path):
+            continue
+        if root_path.is_dir() and (root_path / Path(disp_rel.as_posix())).exists():
+            continue
+        return disp_rel.as_posix()
+    return ""
+
+
+def resolve_claim_source_location(
+    store: Any,
+    pid: str,
+    rec: dict[str, Any],
+    sources_by_id: dict[str, dict[str, Any]],
+    root_path: Path,
+    *,
+    bindings: Any = None,
+    ignore_matcher: Any = None,
+) -> tuple[str, int, int, str, str]:
+    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256)` for a claim."""
+    raw_meta = rec.get("metadata")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    quote = str(meta.get("evidence") or "")
+    file_src = next(
+        (
+            sources_by_id[sid]
+            for sid in (rec.get("source_ids") or [])
+            if sid in sources_by_id and sources_by_id[sid].get("kind") in {"code", "document", "file"}
+        ),
+        None,
+    )
+    rel_path = ""
+    recorded_sha = str(meta.get("recorded_sha256") or "")
+    disk_sha = ""
+    line_start, line_end = normalized_line_bounds(meta)
+    if file_src:
+        raw_smeta = file_src.get("metadata")
+        smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
+        bound_src = bound_metadata(
+            store,
+            pid,
+            {"path": smeta.get("path") or file_src.get("uri") or "", "root": smeta.get("root")},
+            bindings=bindings,
+        )
+        recorded_sha = str(file_src.get("sha256") or "")
+        safe_loaded = safe_read_ui_file(
+            root_path,
+            bound_src.get("path") or "",
+            ignore_matcher=ignore_matcher,
+        )
+        if safe_loaded is not None:
+            rel_path, raw_bytes = safe_loaded
+            disk_sha = _sha256_bytes(raw_bytes)
+            line_start, line_end = find_quote_lines_in_text(
+                raw_bytes.decode("utf-8", errors="replace"),
+                quote,
+            )
+        else:
+            rel_path = safe_display_rel_path(
+                (smeta.get("relative_path"), bound_src.get("path")),
+                root_path,
+                ignore_matcher=ignore_matcher,
+            )
+    else:
+        meta_path = meta.get("source_path")
+        if isinstance(meta_path, str) and meta_path.strip():
+            safe_loaded = safe_read_ui_file(
+                root_path,
+                meta_path.strip(),
+                ignore_matcher=ignore_matcher,
+            )
+            if safe_loaded is not None:
+                rel_path, raw_bytes = safe_loaded
+                disk_sha = _sha256_bytes(raw_bytes)
+                if quote.strip():
+                    text = raw_bytes.decode("utf-8", errors="replace")
+                    if quote.strip() in text:
+                        line_start, line_end = find_quote_lines_in_text(text, quote)
+            else:
+                rel_path = safe_display_rel_path(
+                    (meta_path.strip(),),
+                    root_path,
+                    ignore_matcher=ignore_matcher,
+                )
+    return rel_path, line_start, line_end, recorded_sha, disk_sha
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _project_claim_title(rec: dict[str, Any], meta: dict[str, Any]) -> str:
+    title = meta.get("title")
+    if isinstance(title, str) and title.strip():
+        return title.strip()
+    return str(rec.get("content") or "")[:120]
+
+
+def _clamp_with_suffix(base: str, suffix: str, max_len: int) -> str:
+    clean_base = base.strip() or "item"
+    clean_suffix = suffix.strip()
+    if not clean_suffix:
+        return clean_base[:max_len]
+    head_limit = max(1, max_len - len(clean_suffix) - 1)
+    return f"{clean_base[:head_limit]} {clean_suffix}"[:max_len]
 
 
 class _LivePlansMixin:
@@ -265,6 +430,116 @@ class _LivePlansMixin:
             "state_rev": rev,
         }
 
+    def _project_version_snapshot(
+        self,
+        entity_kind: str,
+        raw_snap: dict[str, Any],
+        *,
+        pid: str,
+        origin: dict[str, Any],
+        root_path: Path,
+        sources_by_id: dict[str, dict[str, Any]],
+        bindings: Any,
+        ignore_matcher: Any,
+    ) -> dict[str, Any]:
+        """Project a stored `plan_revisions` / `record_revisions` snapshot into a uniform UI DTO shape."""
+        if entity_kind == "plan":
+            plan_row = _as_dict(raw_snap.get("plan")) or raw_snap
+            if "step_count" in plan_row and "steps" in plan_row:
+                return dict(plan_row)
+            tasks_val = raw_snap.get("tasks")
+            raw_tasks = tasks_val if isinstance(tasks_val, list) else []
+            pmeta = _as_dict(plan_row.get("metadata"))
+            task_steps: list[dict[str, Any]] = []
+            for t in raw_tasks:
+                if not isinstance(t, dict):
+                    continue
+                tmeta = _as_dict(t.get("metadata"))
+                task_steps.append({
+                    "key": str(tmeta.get("step_key") or t.get("key") or t.get("id") or ""),
+                    "title": str(t.get("content") or "")[:160],
+                    "depends_on": list(tmeta.get("depends_on") or []),
+                    "scope": list(tmeta.get("scope") or []),
+                    "acceptance_criteria": list(tmeta.get("acceptance_criteria") or []),
+                })
+            raw_steps = pmeta.get("steps")
+            steps = raw_steps if isinstance(raw_steps, list) and raw_steps else task_steps
+            linked_files = list(
+                dict.fromkeys(
+                    list(pmeta.get("linked_files") or [])
+                    + [
+                        p
+                        for s in steps
+                        if isinstance(s, dict)
+                        for p in (s.get("scope") or [])
+                        if isinstance(p, str)
+                    ]
+                )
+            )
+            return {
+                "id": str(plan_row.get("id") or ""),
+                "title": str(plan_row.get("title") or ""),
+                "goal": str(plan_row.get("goal") or ""),
+                "status": str(plan_row.get("status") or pmeta.get("status") or "draft"),
+                "version": int(plan_row.get("version") or 1),
+                "external_ref": plan_row.get("external_ref") or pmeta.get("external_ref"),
+                "constraints": list(plan_row.get("constraints") or pmeta.get("constraints") or []),
+                "linked_files": linked_files,
+                "steps": steps,
+                "step_count": len(steps),
+                "updated_at": str(plan_row.get("updated_at") or plan_row.get("created_at") or utc_now()),
+                "origin": origin,
+            }
+
+        if entity_kind == "task":
+            if "source_paths" in raw_snap and "metadata" not in raw_snap:
+                return dict(raw_snap)
+            meta = _as_dict(raw_snap.get("metadata"))
+            return {
+                "id": str(raw_snap.get("id") or ""),
+                "step_key": str(meta.get("step_key") or raw_snap.get("key") or raw_snap.get("id") or ""),
+                "title": str(raw_snap.get("content") or raw_snap.get("title") or "")[:160],
+                "plan_id": str(meta.get("plan_ref") or "standalone-drafts"),
+                "status": str(raw_snap.get("status") or "proposed"),
+                "state": str(meta.get("state") or "todo"),
+                "version": int(raw_snap.get("version") or 1),
+                "updated_at": str(raw_snap.get("updated_at") or raw_snap.get("created_at") or utc_now()),
+                "source_paths": list(meta.get("scope") or []),
+                "depends_on": list(meta.get("depends_on") or []),
+                "acceptance_criteria": list(meta.get("acceptance_criteria") or []),
+                "origin": origin,
+                "external_ref": meta.get("external_ref"),
+            }
+
+        if "verbatim_quote" in raw_snap and "metadata" not in raw_snap:
+            return dict(raw_snap)
+        meta = _as_dict(raw_snap.get("metadata"))
+        rel_path, line_start, line_end, recorded_sha, _ = resolve_claim_source_location(
+            self.store,
+            pid,
+            raw_snap,
+            sources_by_id,
+            root_path,
+            bindings=bindings,
+            ignore_matcher=ignore_matcher,
+        )
+        return {
+            "id": str(raw_snap.get("id") or ""),
+            "kind": str(raw_snap.get("kind") or "fact"),
+            "key": str(raw_snap.get("key") or raw_snap.get("id") or ""),
+            "title": _project_claim_title(raw_snap, meta),
+            "content": str(raw_snap.get("content") or ""),
+            "status": str(raw_snap.get("status") or "proposed"),
+            "source_path": rel_path,
+            "line_start": line_start,
+            "line_end": line_end,
+            "verbatim_quote": str(meta.get("evidence") or ""),
+            "recorded_sha256": recorded_sha,
+            "updated_at": str(raw_snap.get("updated_at") or raw_snap.get("created_at") or utc_now()),
+            "version": int(raw_snap.get("version") or 1),
+            "origin": origin,
+        }
+
     def get_versions(
         self,
         entity_kind: str,
@@ -276,6 +551,9 @@ class _LivePlansMixin:
     ) -> dict[str, Any]:
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
+        root_path = canonical_disk_path(proj["root"])
+        ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
+        bindings = memory_bindings(self.store, pid)
         versions: list[dict[str, Any]] = []
         if entity_kind == "plan":
             rev_rows = db_find(
@@ -285,8 +563,19 @@ class _LivePlansMixin:
                 order_by=[asc("version")],
             )
             for r in rev_rows:
-                snap = (r.get("snapshot") or {}).get("plan") or r.get("snapshot") or {}
-                origin = classify_record_origin(snap)
+                raw_wrapper = _as_dict(r.get("snapshot"))
+                plan_snap = _as_dict(raw_wrapper.get("plan")) or raw_wrapper
+                origin = classify_record_origin(plan_snap)
+                projected = self._project_version_snapshot(
+                    "plan",
+                    raw_wrapper,
+                    pid=pid,
+                    origin=origin,
+                    root_path=root_path,
+                    sources_by_id={},
+                    bindings=bindings,
+                    ignore_matcher=ignore_matcher,
+                )
                 versions.append({
                     "version": int(r.get("version") or 1),
                     "timestamp": str(r.get("recorded_at") or utc_now()),
@@ -296,7 +585,7 @@ class _LivePlansMixin:
                     "origin": origin,
                     "audit_entry_id": None,
                     "summary": f"Plan revision v{r.get('version', 1)} ({r.get('reason', 'save')}).",
-                    "snapshot": snap,
+                    "snapshot": projected,
                 })
         else:
             rev_rows = db_find(
@@ -305,19 +594,46 @@ class _LivePlansMixin:
                 {"project_id": pid, "record_id": entity_id},
                 order_by=[asc("version")],
             )
+            source_ids = sorted({
+                sid
+                for r in rev_rows
+                for sid in (_as_dict(r.get("snapshot")).get("source_ids") or [])
+                if isinstance(sid, str)
+            })
+            source_rows = (
+                db_find(
+                    self.store,
+                    "sources",
+                    [is_in("id", source_ids)],
+                    columns=["id", "uri", "kind", "sha256", "is_current", "metadata"],
+                )
+                if source_ids
+                else []
+            )
+            sources_by_id = {row["id"]: row for row in source_rows}
             for r in rev_rows:
-                snap = r.get("snapshot") or {}
-                origin = classify_record_origin(snap)
+                raw_snap = _as_dict(r.get("snapshot"))
+                origin = classify_record_origin(raw_snap)
+                projected = self._project_version_snapshot(
+                    entity_kind,
+                    raw_snap,
+                    pid=pid,
+                    origin=origin,
+                    root_path=root_path,
+                    sources_by_id=sources_by_id,
+                    bindings=bindings,
+                    ignore_matcher=ignore_matcher,
+                )
                 versions.append({
                     "version": int(r.get("version") or 1),
-                    "timestamp": str(r.get("recorded_at") or snap.get("updated_at") or utc_now()),
+                    "timestamp": str(r.get("recorded_at") or raw_snap.get("updated_at") or utc_now()),
                     "reason": "record_revision",
                     "actor_type": "human" if origin["category"] == "HUMAN_REPO" else "agent",
                     "actor_label": origin["source_label"],
                     "origin": origin,
                     "audit_entry_id": None,
                     "summary": f"Revision v{r.get('version', 1)}",
-                    "snapshot": snap,
+                    "snapshot": projected,
                 })
 
         if not versions:
@@ -363,45 +679,28 @@ class _LivePlansMixin:
         project_arg: str | None = None,
     ) -> dict[str, Any]:
         self._require_writable()
+        if entity_kind == "plan":
+            raise person_act_refused()
         history = self.get_versions(entity_kind, entity_id, project_arg=project_arg)
         chosen = next((v for v in history["versions"] if v["version"] == req.source_version), None)
         if chosen is None:
             raise HTTPException(404, f"Version v{req.source_version} not found")
         snap = chosen["snapshot"]
+        meta = snap.get("metadata") if isinstance(snap.get("metadata"), dict) else {}
         suffix = req.title_suffix or f"(restored from v{req.source_version})"
-        if entity_kind == "plan":
-            meta = snap.get("metadata") if isinstance(snap.get("metadata"), dict) else {}
-            raw_steps = snap.get("steps") or meta.get("steps") or []
-            steps = [
-                PlanStepInput(
-                    key=str(s.get("key") or f"step-{i}"),
-                    title=str(s.get("title") or s.get("content") or f"Step {i}"),
-                    depends_on=list(s.get("depends_on") or []),
-                    scope=list(s.get("scope") or []),
-                    acceptance_criteria=list(s.get("acceptance_criteria") or []),
-                )
-                for i, s in enumerate(raw_steps, start=1)
-                if isinstance(s, dict)
-            ]
-            created = self.create_plan(
-                CreatePlanRequest(
-                    title=f"{snap.get('title', entity_id)} {suffix}",
-                    goal=str(snap.get("goal") or ""),
-                    status="draft",
-                    external_ref=snap.get("external_ref") or meta.get("external_ref"),
-                    constraints=list(snap.get("constraints") or []),
-                    linked_files=list(snap.get("linked_files") or meta.get("linked_files") or []),
-                    steps=steps,
-                ),
-                project_arg=project_arg,
-            )
-            return {
-                "ok": True,
-                "source_version": req.source_version,
-                "draft_plan": created["plan"],
-                "state_rev": created["state_rev"],
-            }
         if entity_kind == "claim":
+            raw_key = str(snap.get("key") or entity_id).strip() or entity_id
+            key_suffix = f".v{req.source_version}-draft"
+            draft_key = f"{raw_key[:max(1, 160 - len(key_suffix))]}{key_suffix}"
+            title_base = str(snap.get("title") or meta.get("title") or snap.get("content") or entity_id)
+            content_val = str(snap.get("content") or title_base or entity_id).strip() or entity_id
+            raw_source_path = snap.get("source_path") if "source_path" in snap else meta.get("source_path")
+            source_path = str(raw_source_path).strip()[:1024] if isinstance(raw_source_path, str) and raw_source_path.strip() else None
+            quote_val = str(snap.get("verbatim_quote") if "verbatim_quote" in snap else (meta.get("evidence") or ""))[:4000]
+            line_start, line_end = normalized_line_bounds({
+                "line_start": snap.get("line_start", meta.get("line_start")),
+                "line_end": snap.get("line_end", meta.get("line_end")),
+            })
             created = self.create_fact(
                 CreateFactRequest(
                     kind=(
@@ -411,11 +710,13 @@ class _LivePlansMixin:
                         if snap.get("kind") == "constraint"
                         else "fact"
                     ),
-                    key=f"{snap.get('key', entity_id)}.v{req.source_version}-draft",
-                    title=f"{snap.get('title', entity_id)} {suffix}",
-                    content=str(snap.get("content") or ""),
-                    source_path=snap.get("source_path") or None,
-                    verbatim_quote=str(snap.get("verbatim_quote") or ""),
+                    key=draft_key,
+                    title=_clamp_with_suffix(title_base, suffix, 300),
+                    content=content_val[:4000],
+                    source_path=source_path,
+                    line_start=line_start,
+                    line_end=line_end,
+                    verbatim_quote=quote_val,
                 ),
                 project_arg=project_arg,
             )
@@ -425,11 +726,17 @@ class _LivePlansMixin:
                 "draft_claim": created["claim"],
                 "state_rev": created["state_rev"],
             }
+        title_base = str(snap.get("title") or snap.get("content") or meta.get("title") or entity_id)
+        raw_scope = snap.get("source_paths") if "source_paths" in snap else meta.get("scope")
+        raw_criteria = snap.get("acceptance_criteria") if "acceptance_criteria" in snap else meta.get("acceptance_criteria")
+        raw_ext_ref = snap.get("external_ref") if "external_ref" in snap else meta.get("external_ref")
+        ext_ref = str(raw_ext_ref).strip()[:256] if isinstance(raw_ext_ref, str) and raw_ext_ref.strip() else None
         created = self.create_task(
             CreateTaskRequest(
-                title=f"{snap.get('title', entity_id)} {suffix}",
-                scope=list(snap.get("source_paths") or []),
-                acceptance_criteria=list(snap.get("acceptance_criteria") or []),
+                title=_clamp_with_suffix(title_base, suffix, 500),
+                external_ref=ext_ref,
+                scope=[str(p) for p in (raw_scope or []) if isinstance(p, str)],
+                acceptance_criteria=[str(c) for c in (raw_criteria or []) if isinstance(c, str)],
                 status="draft",
             ),
             project_arg=project_arg,

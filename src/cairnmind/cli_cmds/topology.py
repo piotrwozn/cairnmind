@@ -22,6 +22,7 @@ STORAGE_NATIVE = "Storage: ArcadeDB on this machine at {url}, started and stoppe
 STORAGE_DOCKER = "Storage: ArcadeDB on this machine at {url}, started and stopped by Cairnmind (engine in Docker)."
 STORAGE_ENGINE_UNKNOWN = ("Storage: ArcadeDB on this machine at {url}, managed by Cairnmind, but its engine mode "
                           "cannot be used: {problem}")
+STORAGE_SQLITE = "Storage: embedded SQLite database at {path}."
 STORAGE_CONNECT_HERE = ("Storage: ArcadeDB at {url} on this machine, which this installation only connects to; it is "
                         "not installed, started or stopped here.")
 STORAGE_CONNECT_REMOTE = ("Storage: ArcadeDB at {url} on {host}, which this installation only connects to; it is not "
@@ -72,6 +73,7 @@ STATUS_MODELS = "Models"
 WORD_LOCAL = "local"
 WORD_LOCAL_DOCKER = "local (Docker)"
 WORD_CONNECT_HERE = "local (connect-only)"
+WORD_SQLITE = "local (SQLite)"
 WORD_REMOTE = "remote"
 WORD_MIXED = "mixed"
 WORD_OFF = "off"
@@ -82,6 +84,7 @@ MESSAGES = {
     STORAGE_NATIVE: "Baza: ArcadeDB na tym komputerze pod adresem {url}, uruchamiana i zatrzymywana przez Cairnmind (silnik natywny, {java}).",
     STORAGE_DOCKER: "Baza: ArcadeDB na tym komputerze pod adresem {url}, uruchamiana i zatrzymywana przez Cairnmind (silnik w Dockerze).",
     STORAGE_ENGINE_UNKNOWN: "Baza: ArcadeDB na tym komputerze pod adresem {url}, zarządzana przez Cairnmind, ale jej trybu silnika nie można użyć: {problem}",
+    STORAGE_SQLITE: "Baza: wbudowana baza SQLite w pliku {path}.",
     STORAGE_CONNECT_HERE: "Baza: ArcadeDB pod adresem {url} na tym komputerze; ta instalacja tylko się z nią łączy, nie instaluje jej, nie uruchamia ani nie zatrzymuje.",
     STORAGE_CONNECT_REMOTE: "Baza: ArcadeDB pod adresem {url} na {host}; ta instalacja tylko się z nią łączy, nie instaluje jej, nie uruchamia ani nie zatrzymuje.",
     FROM_VARIABLE: "Adres ustawia zmienna środowiskowa {variable}, tylko dla tego procesu.",
@@ -120,6 +123,7 @@ MESSAGES = {
     WORD_LOCAL: "lokalnie",
     WORD_LOCAL_DOCKER: "lokalnie (Docker)",
     WORD_CONNECT_HERE: "lokalnie (tylko połączenie)",
+    WORD_SQLITE: "lokalna (SQLite)",
     WORD_REMOTE: "zdalnie",
     WORD_MIXED: "mieszane",
     WORD_OFF: "wyłączone",
@@ -181,19 +185,40 @@ def topology(settings, *, models: dict | None = None, writer: dict | None = None
     """The topology of ``settings``. ``models``: memory_models.doctor_models' result; ``writer``: the writer role;
     ``java_major``: the major version doctor read from the Java the engine runs, when it read one."""
     from cairnmind.agents import knowledge_mode
+    from cairnmind.config import resolved_backend, sqlite_db_path
     from cairnmind.memory.memory_models import ROLES
     from cairnmind.storage import database_credentials, database_mode
     environment = (getattr(settings, "_origin", None) or {}).get("environment", {})
 
-    named = database_mode.CONNECT_SETTING if settings.arcade_connect_url else "arcade_url"
-    storage = {**database_mode.describe(settings), "url": database_mode.address(settings),
-               "on_this_machine": database_mode.on_this_machine(settings), "setting": named,
-               "source": "environment" if named in environment else "config.json"}
-    if named in environment:
-        storage["variable"] = environment[named]
-    reason = database_credentials.problem(settings)
-    if reason:
-        storage["problem"] = reason
+    if resolved_backend(settings) == "sqlite":
+        db_file = str(sqlite_db_path(settings))
+        named = (
+            "db_path"
+            if ("db_path" in environment or (getattr(settings, "db_path", "") and "storage_backend" not in environment))
+            else "storage_backend"
+        )
+        storage = {
+            "mode": "sqlite",
+            "backend": "sqlite",
+            "engine": "sqlite",
+            "path": db_file,
+            "url": db_file,
+            "on_this_machine": True,
+            "setting": named,
+            "source": "environment" if named in environment else "config.json",
+        }
+        if named in environment:
+            storage["variable"] = environment[named]
+    else:
+        named = database_mode.CONNECT_SETTING if settings.arcade_connect_url else "arcade_url"
+        storage = {**database_mode.describe(settings), "url": database_mode.address(settings),
+                   "on_this_machine": database_mode.on_this_machine(settings), "setting": named,
+                   "source": "environment" if named in environment else "config.json"}
+        if named in environment:
+            storage["variable"] = environment[named]
+        reason = database_credentials.problem(settings)
+        if reason:
+            storage["problem"] = reason
     if writer is not None:
         storage["writer"] = {key: writer[key] for key in ("role", "reason", "problem") if key in writer}
 
@@ -226,7 +251,7 @@ def topology(settings, *, models: dict | None = None, writer: dict | None = None
         items.append({"kind": "engine", "engine": storage["engine"]})
         if java_major and storage["engine"] == "native":
             storage["java_major"] = items[-1]["java_major"] = java_major
-    elif storage["on_this_machine"]:
+    elif storage["mode"] == "connect" and storage["on_this_machine"]:
         items.append({"kind": "database", "url": storage["url"]})
     if chosen["knowledge_agent"] == "enabled" and "problem" not in chosen:
         servers: dict = {}
@@ -274,7 +299,9 @@ def _java(block: dict, language: str) -> str:
 def _storage_line(place: dict, language: str) -> str:
     storage = place["storage"]
     url = _safe(storage["url"])
-    if storage["mode"] == "managed":
+    if storage["mode"] == "sqlite":
+        parts = [_say(STORAGE_SQLITE, language, path=_safe(storage.get("path") or storage["url"]))]
+    elif storage["mode"] == "managed":
         if storage["engine"] == "native":
             parts = [_say(STORAGE_NATIVE, language, url=url, java=_java(storage, language))]
         elif storage["engine"] == "docker":
@@ -376,7 +403,9 @@ def lines(place: dict, language: str = "en") -> list[str]:
 def status_words(place: dict) -> tuple[tuple[str, bool], tuple[str, bool]]:
     """The two chips of the workspace status row: (word, is a problem) for storage, then for models."""
     storage = place["storage"]
-    if storage["mode"] == "managed":
+    if storage["mode"] == "sqlite":
+        word = WORD_SQLITE
+    elif storage["mode"] == "managed":
         word = {"native": WORD_LOCAL, "docker": WORD_LOCAL_DOCKER}.get(storage["engine"], WORD_INVALID)
     else:
         word = WORD_CONNECT_HERE if storage["on_this_machine"] else storage["host"]  # a host is not translated

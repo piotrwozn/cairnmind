@@ -82,11 +82,12 @@ def initialized(command):
     """Initialize only when an operational leaf runs, after argument/help parsing."""
     @wraps(command)
     def invoke(ctx, *args, **kwargs):
-        ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
-        if _INVOCATION.get("backend"):
-            ctx.obj.storage_backend = _INVOCATION["backend"]
-        if _INVOCATION.get("db_path"):
-            ctx.obj.db_path = _INVOCATION["db_path"]
+        ctx.obj = Settings.load(
+            ctx.obj.data_dir,
+            create=True,
+            backend=_INVOCATION.get("backend"),
+            db_path=_INVOCATION.get("db_path"),
+        )
         if ctx.obj._origin.get("connect_saved"):
             from cairnmind.storage.database_mode import saved_note
             typer.echo(f"Cairnmind: {said(saved_note(ctx.obj), ctx.obj)}", err=True)

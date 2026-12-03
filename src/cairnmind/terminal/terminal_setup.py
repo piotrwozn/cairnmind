@@ -179,7 +179,7 @@ def describe(status, language: str) -> str:
     )
     place = status.get("topology") if isinstance(status, dict) else None
     try:
-        if not isinstance(place, dict) or place["storage"]["mode"] not in ("managed", "connect"):
+        if not isinstance(place, dict) or place["storage"]["mode"] not in ("managed", "connect", "sqlite"):
             raise ValueError
         three = topology.lines(place, language)
         # the status row is computed without the writer role, so its Storage mark never carries that problem

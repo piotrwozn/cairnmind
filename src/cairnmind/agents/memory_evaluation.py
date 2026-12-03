@@ -24,7 +24,7 @@ from cairnmind.config import Settings
 from cairnmind.memory.memory_models import from_settings, inference_report
 from cairnmind.memory.plans import PlanManager
 from cairnmind.scip.ingest import index_pending_sources
-from cairnmind.storage.arcade import ArcadeClient, ArcadeError
+from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import asc, db_find, db_find_one
 from cairnmind.store import EXTRACTION_MARK, Store
 
@@ -282,6 +282,7 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
 
     from contextlib import nullcontext
 
+    from cairnmind.agents.evaluation import close_fixture_store, drop_fixture_database
     from cairnmind.agents.vcr import CassetteMissError, VcrOllama, deterministic_uuid4
 
     try:
@@ -300,13 +301,17 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
                 _git(root, "-c", "user.name=Cairnmind Evaluation", "-c", "user.email=eval@localhost",
                      "commit", "--quiet", "-m", "Portable memory fixture")
             stores = []
-            for index in range(2):
-                isolated = _fixture_settings(settings, temporary / f"data-{index}")
-                owned_settings.append(isolated)
-                stores.append(Store(isolated.data_dir, settings=isolated))
-            seed_ctx = deterministic_uuid4("cairnmind-eval-memory-v1") if isinstance(ollama, VcrOllama) else nullcontext()
-            with seed_ctx:
-                asyncio.run(_evaluate(stores, roots, owned_settings, measured, report))
+            try:
+                for index in range(2):
+                    isolated = _fixture_settings(settings, temporary / f"data-{index}")
+                    owned_settings.append(isolated)
+                    stores.append(Store(isolated.data_dir, settings=isolated))
+                seed_ctx = deterministic_uuid4("cairnmind-eval-memory-v1") if isinstance(ollama, VcrOllama) else nullcontext()
+                with seed_ctx:
+                    asyncio.run(_evaluate(stores, roots, owned_settings, measured, report))
+            finally:
+                for store in stores:
+                    close_fixture_store(store)
     except CassetteMissError:
         raise
     except OllamaUnavailable as exc:
@@ -317,11 +322,10 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
         report.update(status="failed", failure_stage=report.get("failure_stage", report.get("stage", "evaluation")),
                       error=measured._error(exc))
     finally:
-        from cairnmind.storage.database_credentials import require_safe_database
         cleanup_errors = []
         for isolated in owned_settings:
             try:
-                ArcadeClient(isolated).server_command("drop database " + require_safe_database(isolated.arcade_database))
+                drop_fixture_database(isolated)
             except ArcadeError as exc:
                 cleanup_errors.append(measured._error(exc))
         report["isolation"]["databases_cleaned"] = not cleanup_errors

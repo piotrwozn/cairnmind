@@ -286,8 +286,8 @@ def _disk(settings) -> dict:
         if journals["exists"] else 0
     journals = {"path": journals["path"], "exists": journals["exists"], "sessions": sessions,
                 "files": journals["files"], "bytes": journals["bytes"]}
-    from cairnmind.storage.database_mode import address, describe
-    return {"storage": {**describe(settings), "url": address(settings)},
+    from cairnmind.storage.database_mode import storage_summary
+    return {"storage": storage_summary(settings),
             "data_dir": _tree(data), "databases": _tree(data / "arcade" / "databases"),
             "database": _tree(data / "arcade" / "databases" / settings.arcade_database),
             "engine_log": _tree(data / "arcade" / "engine.log"),

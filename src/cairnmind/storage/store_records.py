@@ -554,10 +554,22 @@ class _StoreRecordsMixin:
                 if k not in CONFLICT_REVIEW_METADATA and not (old and k == "possible_conflicts")
             }
         metadata.update({k: v for k, v in updates.items() if k not in DERIVED_RECORD_METADATA})
+        old_meta = (old.get("metadata") or {}) if old else {}
+        old_sources = list(dict.fromkeys(old.get("source_ids") or [])) if old else []
+        dedup_sources = list(dict.fromkeys(sources))
+        sources_removed = bool(old) and any(sid not in dedup_sources for sid in old_sources)
+        evidence_changed = bool(old) and "evidence" in updates and updates["evidence"] != old_meta.get("evidence")
+        evidence_lines_changed = (
+            bool(old) and "evidence_lines" in updates and updates["evidence_lines"] != old_meta.get("evidence_lines")
+        )
+        symbol_changed = bool(old) and "symbol" in updates and updates["symbol"] != old_meta.get("symbol")
         if quote_ref is not None:
             metadata["quote_ref"] = quote_ref
-        elif old and "evidence" in updates and updates["evidence"] != (old.get("metadata") or {}).get("evidence"):
-            metadata.pop("quote_ref", None)
+        elif old:
+            cur_qref = metadata.get("quote_ref")
+            qref_sid = cur_qref.get("source_id") if isinstance(cur_qref, dict) else None
+            if evidence_changed or evidence_lines_changed or (sources_removed and qref_sid not in dedup_sources):
+                metadata.pop("quote_ref", None)
         if "depends_on" in metadata and metadata["depends_on"] is None:
             # A model's metadata may say depends_on: null; that is no dependencies, not a failed write (#238).
             del metadata["depends_on"]
@@ -587,22 +599,31 @@ class _StoreRecordsMixin:
             if validated_anchor is None:
                 raise ValueError("Invalid symbol_anchor")
             metadata["symbol_anchor"] = validated_anchor
-        elif "symbol_anchor" not in metadata or any(field in updates for field in ("symbol", "evidence")):
+        elif "symbol_anchor" not in metadata or symbol_changed or evidence_changed or evidence_lines_changed or sources_removed:
             derived_anchor = self._derive_symbol_anchor(tx, project_id, sources, metadata, source_rows=source_rows)
             if derived_anchor is not None:
                 metadata["symbol_anchor"] = derived_anchor
+            elif symbol_changed or evidence_changed or evidence_lines_changed or sources_removed:
+                metadata.pop("symbol_anchor", None)
+        grounding_changed = sources_removed or evidence_changed or evidence_lines_changed
         if comment_anchor is not None:
             if not isinstance(comment_anchor, dict) or not comment_anchor.get("tag") or not comment_anchor.get("text_sha256"):
                 raise ValueError("Invalid comment_anchor")
             metadata["comment_anchor"] = dict(comment_anchor)
+        elif grounding_changed:
+            metadata.pop("comment_anchor", None)
         if adr_anchor is not None:
             if not isinstance(adr_anchor, dict) or not adr_anchor.get("path") or not adr_anchor.get("text_sha256"):
                 raise ValueError("Invalid adr_anchor")
             metadata["adr_anchor"] = dict(adr_anchor)
+        elif grounding_changed:
+            metadata.pop("adr_anchor", None)
         if trailer_anchor is not None:
             if not isinstance(trailer_anchor, dict) or not trailer_anchor.get("commit") or not trailer_anchor.get("text_sha256"):
                 raise ValueError("Invalid trailer_anchor")
             metadata["trailer_anchor"] = dict(trailer_anchor)
+        elif grounding_changed:
+            metadata.pop("trailer_anchor", None)
         # Set after the client's metadata, which can neither forge nor clear it; kept from the old version,
         # except when a checkpoint replaces the checkpoint record: it replaces its content and its only source,
         # so there the mark follows the writer of the current checkpoint.
