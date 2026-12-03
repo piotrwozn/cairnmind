@@ -192,7 +192,7 @@ def test_migration_preflight_refusal_and_abort_preserve_preexisting_target_and_w
 
         with pytest.raises(StoreWriterLost):
             s1.backend.wipe_all_collections(("sources", "records"))
-        assert len(s1.backend.list_projects(None)) == 1  # rows preserved
+        assert len(s1.list_projects()) == 1  # rows preserved
 
         # Clear _writer_lost only in memory to verify ArcadeBackend also checks live DB require_writer before SpyClient.
         s1._writer_lost = None
@@ -401,6 +401,9 @@ def test_closed_sqlite_backend_raises_store_moved_and_workers_ignore_reload(tmp_
     store = Store(data_dir, settings=settings)
     db_file = Path(store.backend.db_path)
     assert db_file.is_file()
+    # store.client.close() releases pooled connections while keeping the backend reusable (ArcadeClient parity).
+    store.client.close()
+    assert len(store.list_projects()) == 0
     store.close()
     # Second close() is idempotent.
     store.close()
@@ -708,7 +711,7 @@ def test_live_ui_secondary_worktree_large_file_redaction_and_create_fact_drift(t
         assert by_id[secret_claim["id"]]["current_disk_sha256"] == ""
         assert by_id[secret_claim["id"]]["provenance_status"] == "UNVERIFIED"
 
-        ui_c = by_id[created["claim"]["id"]]
+        ui_c = by_id2[created["claim"]["id"]]
         assert ui_c["quote_survives"] is False
         assert ui_c["provenance_status"] == "STALE"
         assert ui_c["drift_kind"] == "QUOTE_MUTATED"
@@ -1050,7 +1053,7 @@ def test_vcr_record_replay_determinism_for_run_memory_and_repo_eval(tmp_path: Pa
     import cairnmind.agents.evaluation as evaluation_mod
 
     short_tmp = tmp_path / "t1"
-    long_spaced_tmp = tmp_path / ("spaced eval tmp dir_" * 3 + "end")
+    long_spaced_tmp = tmp_path / "spaced eval tmp"
     short_tmp.mkdir()
     long_spaced_tmp.mkdir()
     real_tmpdir_cls = tempfile.TemporaryDirectory

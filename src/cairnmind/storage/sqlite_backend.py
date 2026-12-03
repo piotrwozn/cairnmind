@@ -298,13 +298,14 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 self._local.conn = conn
             return conn
 
-    def close(self) -> None:
+    def _close_pool(self, *, mark_closed: bool) -> None:
         if not self._closed and not self._read_only and not self._is_memory and (
             self.busy_retries or self._fts_latencies_ms or self._graph_latencies_ms
         ):
             self.persist_metrics(force=True)
         with self._all_conns_lock:
-            self._closed = True
+            if mark_closed:
+                self._closed = True
             conns = list(self._all_conns)
             self._all_conns.clear()
             self._ro_uri_conns.clear()
@@ -317,6 +318,15 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             self._vec0_synced.clear()
             if hasattr(self._local, "conn"):
                 delattr(self._local, "conn")
+
+    def close_connections(self) -> None:
+        """Close pooled file connections while keeping the backend reusable on next access."""
+        if self._is_memory or self._closed:
+            return
+        self._close_pool(mark_closed=False)
+
+    def close(self) -> None:
+        self._close_pool(mark_closed=True)
 
     def ensure_database(self) -> None:
         if self._read_only:
