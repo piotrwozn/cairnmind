@@ -197,7 +197,35 @@ class PublishedImporter:
         plans = {i: m for i, m in tree["plans"].items()}
         written, diverged, foreign = {}, [], []
         heads, kept, replaced = {}, {}, []
-        from cairnmind.memory.confirmation import MARK, local_verdict, said
+        context_replaced_unchanged = {}
+        from cairnmind.memory.confirmation import MARK, import_mark, kept_verdict, local_verdict, said
+
+        redefined_plan_contexts, removed_plan_steps = set(), set()
+        for plan_id, pmodel in plans.items():
+            local_plan = db_find_one(tx, "plans", {"id": plan_id})
+            if local_plan is None:
+                continue
+            last_def = pmodel["definitions"][-1]
+            if (local_plan["title"], local_plan["goal"], local_plan["constraints"]) != (
+                last_def["title"], last_def["goal"], last_def["constraints"]
+            ):
+                redefined_plan_contexts.add(plan_id)
+            next_steps = {step[0] for step in last_def["steps"]}
+            for tid in local_plan.get("step_ids") or []:
+                if tid not in next_steps:
+                    removed_plan_steps.add(tid)
+
+        def plan_verdict_replaced(head_row):
+            if not head_row or head_row.get("kind") != "task":
+                return False
+            meta = head_row.get("metadata") or {}
+            if head_row["id"] in removed_plan_steps and local_verdict(head_row):
+                return True
+            return (
+                meta.get("plan_ref") in redefined_plan_contexts
+                and kept_verdict(head_row)
+                and (meta.get(MARK) or {}).get("route") == "confirm_plan"
+            )
 
         def statement(model, index):
             row = record_row(project_id, model, model["revisions"][index], 0)
@@ -223,6 +251,11 @@ class PublishedImporter:
             if not versions:
                 plan, start = list(range(len(published))), "inserted"
             elif any(same(published[-1], value) for value in local):
+                if plan_verdict_replaced(versions[-1]):
+                    replaced.append(path)
+                    context_replaced_unchanged[record_id] = model
+                    heads[record_id] = versions[-1]
+                    continue
                 result["unchanged"] += 1
                 heads[record_id] = versions[-1]
                 continue
@@ -233,9 +266,11 @@ class PublishedImporter:
                     head, last = versions[-1], model["revisions"][-1]
                     if local_verdict(head):
                         # The files move on a record that was confirmed or disputed here (#177). When they leave
-                        # it confirmed and saying the same (progress on a task), the confirmation given here is
-                        # kept. Anything else replaces that verdict, which only a person chooses.
-                        if (head["status"] == "confirmed" == last["status"]
+                        # it confirmed and saying the same (progress on a task), without redefining a confirm_plan
+                        # context or dropping the step, the confirmation given here is kept. Anything else replaces
+                        # that verdict, which only a person chooses.
+                        if (not plan_verdict_replaced(head)
+                                and head["status"] == "confirmed" == last["status"]
                                 and statement(model, matches[-1]) == statement(model, len(published) - 1)):
                             kept[record_id] = (head.get("metadata") or {}).get(MARK)
                         else:
@@ -267,6 +302,8 @@ class PublishedImporter:
         # reviewed it; the preview and the result both say how many, and that none is this machine's own.
         brought = [model for record_id, (model, _, _, numbers) in written.items()
                    if numbers and model["revisions"][numbers[-1]]["status"] == "confirmed" and record_id not in kept]
+        brought += [model for model in context_replaced_unchanged.values()
+                    if model["revisions"][-1]["status"] == "confirmed"]
         claimed = [(reviewed_by(model, model["revisions"]) or [{}])[-1].get("name") for model in brought]
         result["confirmed_records"] = {
             "total": len(brought), "confirmed_by": sorted({str(name) for name in claimed if name})[:50],
@@ -275,6 +312,8 @@ class PublishedImporter:
         for record_id, (_, _, old, _) in written.items():
             if old is not None:
                 db_update_where(tx, "records", set_fields={"active_key": None}, where={"id": record_id})
+        for record_id in context_replaced_unchanged:
+            db_update_where(tx, "records", set_fields={"active_key": None}, where={"id": record_id})
         now = utc_now()
         # A record that ends superseded goes first: its earlier versions hold their key, which the record that
         # replaced it (same kind and key, #222) takes once this one lets it go.
@@ -291,11 +330,21 @@ class PublishedImporter:
         touched_plans = self._plans(tx, project_id, tree, written, heads, result, now)
         for task_id, model in tree["records"].items():
             head = heads.get(task_id)
-            if model["kind"] != "task" or head is None or head["metadata"].get("plan_ref") not in touched_plans:
+            if model["kind"] != "task" or head is None:
                 continue
-            wanted = self._placement(plans, head["metadata"]["plan_ref"], task_id)
-            if any(head["metadata"].get(k) != v for k, v in wanted.items()):
-                row = {**head, "metadata": {**head["metadata"], **wanted}, "version": head["version"] + 1, "updated_at": now}
+            context_replaced = task_id in context_replaced_unchanged
+            in_touched_plan = head["metadata"].get("plan_ref") in touched_plans
+            if not context_replaced and not in_touched_plan:
+                continue
+            wanted = self._placement(plans, head["metadata"]["plan_ref"], task_id) if head["metadata"].get("plan_ref") else {}
+            if context_replaced or any(head["metadata"].get(k) != v for k, v in wanted.items()):
+                meta = {**head["metadata"], **wanted}
+                if context_replaced:
+                    meta.pop(MARK, None)
+                    if head["status"] == "confirmed":
+                        meta[MARK] = import_mark("published", tree["paths"][task_id],
+                                                 reviewed_by(model, model["revisions"]), now, head["version"] + 1)
+                row = {**head, "metadata": meta, "version": head["version"] + 1, "updated_at": now}
                 heads[task_id] = self._store(tx, row, tree["paths"][task_id])
                 written.setdefault(task_id, None)
         # The second pass adds the dependency and supersedes edges to records written after the record naming them.

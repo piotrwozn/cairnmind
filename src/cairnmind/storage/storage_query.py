@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -726,4 +727,10 @@ def db_upsert_document(
         params,
     )
     return data
+
+
+def folded_nfc(text: str) -> str:
+    """Normalize to NFC and apply Unicode casefolding for literal substring matching."""
+    return unicodedata.normalize("NFC", text).casefold()
+
 

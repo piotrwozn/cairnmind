@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import unicodedata
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage.arcade import ArcadeError
-from cairnmind.storage.sql import IDENTIFIER, json_text, quote_name
+from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text, quote_name
+from cairnmind.storage.storage_query import folded_nfc
 
 GRAPH_ROWS_PER_REQUEST = 250
+WORDS_PER_FTS_BATCH = 200
 
 
 def vector_type_name(project_id: str, namespace: str, dimension: int) -> str:
@@ -87,15 +89,29 @@ class _ArcadeGraphMixin:
         words = list(dict.fromkeys(str(word) for word in words if str(word).strip()))
         if not words:
             return []
-        lets = ", ".join(
-            f"$w{index} = (SELECT id FROM chunks WHERE SEARCH_INDEX('chunks[text]', :w{index})=true "
-            "AND project_id=:project AND is_current=true LIMIT 1)" for index in range(len(words)))
-        shown = ", ".join(f"$w{index} AS w{index}" for index in range(len(words)))
-        rows = self._store.query(
-            f"SELECT {shown} FROM projects LET {lets} WHERE id=:project LIMIT 1",
-            {"project": project_id, **{f"w{index}": '"' + word.replace('"', "") + '"' for index, word in enumerate(words)}},
-        )
-        return [word for index, word in enumerate(words) if rows and rows[0].get(f"w{index}")]
+        pairs = [
+            (word, f'"{clean}"')
+            for word in words
+            if (clean := word.replace("\\", " ").replace('"', " ").strip())
+        ]
+        if not pairs:
+            return []
+        matched: set[str] = set()
+        for start in range(0, len(pairs), WORDS_PER_FTS_BATCH):
+            batch = pairs[start:start + WORDS_PER_FTS_BATCH]
+            lets = ", ".join(
+                f"$w{i} = (SELECT id FROM chunks WHERE SEARCH_INDEX('chunks[text]', :w{i})=true "
+                "AND project_id=:project AND is_current=true LIMIT 1)"
+                for i in range(len(batch))
+            )
+            shown = ", ".join(f"$w{i} AS w{i}" for i in range(len(batch)))
+            rows = self._store.query(
+                f"SELECT {shown} FROM projects LET {lets} WHERE id=:project LIMIT 1",
+                {"project": project_id, **{f"w{i}": phrase for i, (_, phrase) in enumerate(batch)}},
+            )
+            if rows:
+                matched.update(word for i, (word, _) in enumerate(batch) if rows[0].get(f"w{i}"))
+        return [word for word in words if word in matched]
 
     # --- Vectors ---
 
@@ -352,25 +368,28 @@ class _ArcadeGraphMixin:
         eligible_nodes: list[str],
         limit: int = 7,
     ) -> list[dict[str, Any]]:
-        if not eligible_nodes:
+        cap = int(limit)
+        if not eligible_nodes or cap <= 0:
             return []
-        conditions = ["id=:exact", "source_id IN :sources"]
-        params: dict[str, Any] = {
-            "project": project_id,
-            "exact": exact_query,
-            "sources": seed_sources,
-            "eligible_nodes": eligible_nodes,
-        }
-        for index, word in enumerate(words):
-            conditions.append(f"label.toLowerCase() LIKE :term{index}")
-            params[f"term{index}"] = f"%{word}%"
-        return self._store.query(
-            "SELECT id FROM nodes WHERE project_id=:project AND is_current=true "
+        seed_source_set = set(seed_sources)
+        folded_words = [folded_nfc(str(w)) for w in words if str(w)]
+
+        def matches(row: dict[str, Any]) -> bool:
+            if row.get("id") == exact_query or row.get("source_id") in seed_source_set:
+                return True
+            if not folded_words:
+                return False
+            folded_label = folded_nfc(str(row.get("label") or ""))
+            return any(term in folded_label for term in folded_words)
+
+        rows = self._store.query(
+            "SELECT id, source_id, label FROM nodes WHERE project_id=:project AND is_current=true "
             "AND id IN :eligible_nodes "
             "AND (metadata.status IS NULL OR metadata.status<>'superseded') "
-            "AND (" + " OR ".join(conditions) + f") LIMIT {int(limit)}",
-            params,
+            "ORDER BY id ASC",
+            {"project": project_id, "eligible_nodes": eligible_nodes},
         )
+        return [{"id": row["id"]} for row in islice((r for r in rows if matches(r)), cap)]
 
     def traverse_graph(
         self,
@@ -382,24 +401,67 @@ class _ArcadeGraphMixin:
         max_depth: int = 4,
         limit: int = 30,
     ) -> list[dict[str, Any]]:
-        if not seed_ids or not eligible_nodes:
+        cap, max_d = int(limit), int(max_depth)
+        if not seed_ids or not eligible_nodes or cap <= 0 or max_d < 0:
             return []
-        return self._store.query(
-            "SELECT *, $depth AS distance FROM ("
-            "TRAVERSE bothE('edges')[project_id=:project AND is_current=true AND status<>'superseded' "
-            "AND id IN :eligible_edges].bothV() "
-            "FROM (SELECT FROM nodes WHERE id IN :ids AND project_id=:project AND id IN :eligible_nodes) "
-            f"WHILE $depth<={int(max_depth)} AND project_id=:project AND is_current=true "
-            "AND id IN :eligible_nodes "
+        eligible_node_set = {s for s in eligible_nodes if isinstance(s, str)}
+        seed_cands = sorted({s for s in seed_ids if isinstance(s, str) and s in eligible_node_set})
+        if not seed_cands:
+            return []
+        seed_rows = self._store.query(
+            "SELECT id FROM nodes WHERE project_id=:project AND is_current=true "
+            "AND id IN :cands "
             "AND (metadata.status IS NULL OR metadata.status<>'superseded') "
-            f"LIMIT {int(limit)} STRATEGY BREADTH_FIRST)",
-            {
-                "project": project_id,
-                "ids": seed_ids,
-                "eligible_nodes": eligible_nodes,
-                "eligible_edges": eligible_edges,
-            },
+            f"ORDER BY id ASC LIMIT {cap}",
+            {"project": project_id, "cands": seed_cands},
         )
+        visited: dict[str, int] = {str(r["id"]): 0 for r in seed_rows if isinstance(r.get("id"), str)}
+        frontier: list[str] = list(visited)
+        eligible_edge_set = {e for e in eligible_edges if isinstance(e, str)}
+        if frontier and eligible_edge_set and len(visited) < cap:
+            for depth in range(1, max_d + 1):
+                if not frontier or len(visited) >= cap:
+                    break
+                frontier_set = set(frontier)
+                edge_rows = self._store.query(
+                    "SELECT id, from_id, to_id FROM edges WHERE project_id=:project AND is_current=true "
+                    "AND status<>'superseded' AND (from_id IN :frontier OR to_id IN :frontier)",
+                    {"project": project_id, "frontier": frontier},
+                )
+                cand_ids = sorted({
+                    dst
+                    for r in edge_rows
+                    if r.get("id") in eligible_edge_set
+                    for src, dst in ((r.get("from_id"), r.get("to_id")), (r.get("to_id"), r.get("from_id")))
+                    if src in frontier_set and isinstance(dst, str) and dst not in visited and dst in eligible_node_set
+                })
+                if not cand_ids:
+                    break
+                valid_rows = self._store.query(
+                    "SELECT id FROM nodes WHERE project_id=:project AND is_current=true "
+                    "AND id IN :cands "
+                    "AND (metadata.status IS NULL OR metadata.status<>'superseded') "
+                    "ORDER BY id ASC",
+                    {"project": project_id, "cands": cand_ids},
+                )
+                next_frontier: list[str] = []
+                for row in valid_rows:
+                    nid = row.get("id")
+                    if isinstance(nid, str) and nid not in visited:
+                        visited[nid] = depth
+                        next_frontier.append(nid)
+                        if len(visited) >= cap:
+                            break
+                frontier = next_frontier
+        selected = list(visited.items())[:cap]
+        if not selected:
+            return []
+        doc_rows = self._store.query(
+            "SELECT * FROM nodes WHERE project_id=:project AND id IN :selected_ids",
+            {"project": project_id, "selected_ids": [nid for nid, _ in selected]},
+        )
+        docs = {str(r["id"]): clean_row(r) for r in doc_rows if isinstance(r.get("id"), str)}
+        return [{**docs[nid], "distance": dist} for nid, dist in selected if nid in docs]
 
     # --- Symbol & URI Search ---
 
@@ -472,16 +534,19 @@ class _ArcadeGraphMixin:
         substring: str,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        nfc = unicodedata.normalize("NFC", substring).casefold()
-        nfd = unicodedata.normalize("NFD", substring).casefold()
-        if nfc == nfd:
-            return self._store.query(
-                "SELECT uri FROM sources WHERE project_id=:project AND is_current=true "
-                f"AND uri.toLowerCase() LIKE :part LIMIT {int(limit)}",
-                {"project": project_id, "part": f"%{nfc}%"},
-            )
-        return self._store.query(
-            "SELECT uri FROM sources WHERE project_id=:project AND is_current=true "
-            f"AND (uri.toLowerCase() LIKE :part_nfc OR uri.toLowerCase() LIKE :part_nfd) LIMIT {int(limit)}",
-            {"project": project_id, "part_nfc": f"%{nfc}%", "part_nfd": f"%{nfd}%"},
+        cap = int(limit)
+        if cap <= 0:
+            return []
+        folded = folded_nfc(substring)
+        rows = self._store.query(
+            "SELECT uri FROM sources WHERE project_id=:project AND is_current=true ORDER BY id ASC",
+            {"project": project_id},
         )
+        matched: list[dict[str, Any]] = []
+        for row in rows:
+            uri = str(row.get("uri") or "")
+            if folded in folded_nfc(uri):
+                matched.append({"uri": uri})
+                if len(matched) >= cap:
+                    break
+        return matched

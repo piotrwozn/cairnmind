@@ -399,12 +399,22 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
         for record in records:
             metadata = bound_metadata(self.store, project_id, record.get("metadata"), bindings=bindings)
             kind = record["kind"]
-            record_root = metadata.get("worktree") or metadata.get("worktree_root")
+            out_of_scope = False
             # Check each distinct root string once: filesystem canonicalization reads disk, and in a transaction
             # time spent between two requests counts towards its expiry (#255).
-            if record_root and record_root not in matched_roots:
-                matched_roots[record_root] = isinstance(record_root, str) and same_path(record_root, canon_root)
-            if record_root and not matched_roots[record_root]:
+            for scope_key in ("root", "worktree", "worktree_root"):
+                record_root = metadata.get(scope_key)
+                if record_root is None:
+                    continue
+                if not isinstance(record_root, str) or not record_root:
+                    out_of_scope = True
+                    break
+                if record_root not in matched_roots:
+                    matched_roots[record_root] = same_path(record_root, canon_root)
+                if not matched_roots[record_root]:
+                    out_of_scope = True
+                    break
+            if out_of_scope:
                 continue
             if kind in {"decision", "constraint", "preference", "checkpoint"} or kind == "task" and ((plan and metadata.get("plan_ref") == plan["id"])
                                      or not metadata.get("plan_ref")):

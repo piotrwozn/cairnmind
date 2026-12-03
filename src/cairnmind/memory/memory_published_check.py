@@ -158,13 +158,18 @@ def _cross_file(records, plans, paths):
         if len(found) > 1:
             errors += [(path, f"two active {kind} records share the key {key!r}: {', '.join(found)}") for path in found]
     for plan in plans.values():
+        for definition in plan["definitions"]:
+            for task_id, _ in definition["steps"]:
+                task = records.get(task_id)
+                if task is None or task["kind"] != "task":
+                    errors.append((paths[plan["id"]], f"step {task_id} does not match task/{task_id}.md"))
         steps = plan["definitions"][-1]["steps"]
         if len({s[1] for s in steps}) != len(steps):
             errors.append((paths[plan["id"]], "two steps share a step key"))
         for task_id, step_key in steps:
             task = records.get(task_id)
             head = task["revisions"][-1] if task and task["kind"] == "task" else None
-            if head is None or head["plan"] != plan["id"] or head["step_key"] != step_key:
+            if head is None or head["status"] == "superseded" or head["plan"] != plan["id"] or head["step_key"] != step_key:
                 errors.append((paths[plan["id"]], f"step {task_id} does not match task/{task_id}.md"))
     return errors, {source_id: value[0] for source_id, value in sources.items()}
 
