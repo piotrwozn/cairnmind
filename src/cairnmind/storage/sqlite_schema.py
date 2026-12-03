@@ -583,4 +583,4 @@ class _SQLiteClientProxy:
         return self._backend.raw_transaction(commit_timeout=commit_timeout, commit=commit)
 
     def close(self) -> None:
-        self._backend.close()
+        self._backend.close_connections()

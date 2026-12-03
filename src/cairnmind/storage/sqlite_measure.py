@@ -132,6 +132,11 @@ class _SQLiteMeasureMixin:
                     _vec.ensure_vec0_table(conn, name, dimension)
 
     def wipe_all_collections(self, collections: tuple[str, ...]) -> None:
+        from cairnmind.storage.store_writer import StoreNotWriter, require_wipe_writer
+
+        if self._read_only:
+            raise StoreNotWriter("Store is opened in read-only mode.")
+        require_wipe_writer(getattr(self, "_store", None))
         wipe_order = list(reversed(collections))
         with self.raw_transaction() as tx:
             for col in wipe_order:

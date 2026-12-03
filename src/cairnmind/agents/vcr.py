@@ -16,6 +16,7 @@ import re
 import tempfile
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -24,8 +25,15 @@ CASSETTE_FORMAT = "cairnmind-vcr-cassette"
 CASSETTE_VERSION = 1
 
 _ISO_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
-_TEMP_PATH = re.compile(r"(?:/[A-Za-z0-9._-]+)*/cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+")
-_WIN_TEMP_PATH = re.compile(r"[A-Za-z]:\\(?:[^\\\s\"']+\\)*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+")
+_POSIX_SEG = r"[^\s/:\"'`<>()\[\]{}](?:[^/:\"'`<>()\[\]{}\r\n\t]*[^\s/:\"'`<>()\[\]{}])?"
+_TEMP_PATH = re.compile(
+    rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:[A-Za-z]:)?(?:/{_POSIX_SEG})*/cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
+)
+_WIN_SEG = r"[^\s\\/:*?\"<>|](?:[^\\/:*?\"<>|\r\n\t]*[^\s\\/:*?\"<>|])?"
+_WIN_SEP = r"\\{1,4}"
+_WIN_TEMP_PATH = re.compile(
+    rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:\\{{2,8}}\?{_WIN_SEP})?[A-Za-z]:{_WIN_SEP}(?:{_WIN_SEG}{_WIN_SEP})*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
+)
 
 
 class CassetteMissError(RuntimeError):
@@ -38,6 +46,7 @@ class DeterministicIdGenerator:
     def __init__(self, seed: str = "cairnmind-vcr-seed-v1"):
         self._seed = seed
         self._counter = 0
+        self._ts_counter = 0
 
     def next_uuid(self) -> str:
         self._counter += 1
@@ -52,33 +61,83 @@ class DeterministicIdGenerator:
         digest = hashlib.sha256(f"{self._seed}:hex:{self._counter}".encode()).hexdigest()
         return digest[:length]
 
+    def next_timestamp(self) -> str:
+        self._ts_counter += 1
+        dt = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(microseconds=self._ts_counter)
+        return dt.isoformat(timespec="microseconds")
+
 
 @contextmanager
 def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
-    """Temporarily replace `uuid4` across `uuid` and Cairnmind fixture modules for repeatable VCR evals."""
+    """Temporarily replace `uuid4` and `sql.utc_now` across Cairnmind modules for repeatable VCR evals."""
+    import importlib
     import sys
     import uuid as _uuid
+    from contextlib import suppress
 
+    for preload_name in (
+        "cairnmind.storage.sql",
+        "cairnmind.store",
+        "cairnmind.storage.store_records",
+        "cairnmind.storage.journal",
+        "cairnmind.storage.sqlite_backend",
+        "cairnmind.storage.store_writer",
+        "cairnmind.memory.plans",
+        "cairnmind.memory.memory",
+        "cairnmind.memory.confirmation",
+        "cairnmind.memory.sessions",
+        "cairnmind.agents.agent",
+        "cairnmind.agents.retrieval",
+        "cairnmind.agents.evaluation",
+        "cairnmind.agents.memory_evaluation",
+        "cairnmind.agents.repository_evaluation",
+    ):
+        with suppress(ImportError):
+            importlib.import_module(preload_name)
+
+    sql_mod: Any = importlib.import_module("cairnmind.storage.sql")
+    orig_uuid4 = _uuid.uuid4
+    orig_utc_now = sql_mod.utc_now
     gen = DeterministicIdGenerator(seed)
 
     def fake_uuid4() -> UUID:
         return UUID(gen.next_uuid())
 
-    patched: list[tuple[Any, str, Any]] = [(_uuid, "uuid4", _uuid.uuid4)]
+    def fake_utc_now() -> str:
+        return gen.next_timestamp()
+
+    patched: list[tuple[Any, str, Any]] = [
+        (_uuid, "uuid4", orig_uuid4),
+        (sql_mod, "utc_now", orig_utc_now),
+    ]
     _uuid.uuid4 = fake_uuid4
-    for mod_name in (
-        "cairnmind.agents.evaluation", "cairnmind.agents.memory_evaluation", "cairnmind.store",
-        "cairnmind.memory.plans", "cairnmind.memory.confirmation", "cairnmind.memory.memory",
-    ):
-        mod: Any = sys.modules.get(mod_name)
-        if mod is not None and hasattr(mod, "uuid4"):
-            patched.append((mod, "uuid4", mod.uuid4))
-            mod.uuid4 = fake_uuid4
+    sql_mod.utc_now = fake_utc_now
+    for mod_name, mod in sorted(list(sys.modules.items())):
+        if mod is None or (mod_name != "cairnmind" and not mod_name.startswith("cairnmind.")):
+            continue
+        mod_any: Any = mod
+        current = getattr(mod_any, "uuid4", None)
+        if callable(current) and current is not fake_uuid4:
+            patched.append((mod_any, "uuid4", current))
+            mod_any.uuid4 = fake_uuid4
+        current_utc = getattr(mod_any, "utc_now", None)
+        if current_utc is orig_utc_now and current_utc is not fake_utc_now:
+            patched.append((mod_any, "utc_now", current_utc))
+            mod_any.utc_now = fake_utc_now
     try:
         yield gen
     finally:
         for obj, attr, original in reversed(patched):
             setattr(obj, attr, original)
+        # Also restore any Cairnmind modules lazily imported while fake_uuid4 / fake_utc_now were active.
+        for mod_name, mod in list(sys.modules.items()):
+            if mod is None or (mod_name != "cairnmind" and not mod_name.startswith("cairnmind.")):
+                continue
+            mod_any = mod
+            if getattr(mod_any, "uuid4", None) is fake_uuid4:
+                mod_any.uuid4 = orig_uuid4
+            if getattr(mod_any, "utc_now", None) is fake_utc_now:
+                mod_any.utc_now = orig_utc_now
 
 
 def normalize_for_key(value: Any) -> Any:
@@ -100,7 +159,39 @@ def normalize_for_key(value: Any) -> Any:
     if isinstance(value, list):
         return [normalize_for_key(item) for item in value]
     if isinstance(value, dict):
-        return {str(k): normalize_for_key(v) for k, v in sorted(value.items())}
+        out: dict[str, Any] = {}
+        raw_truncated = value.get("state_truncated") is True
+        for k, v in sorted(value.items()):
+            key_str = str(k)
+            norm_v = normalize_for_key(v)
+            if (
+                key_str == "project_state_excerpt"
+                and raw_truncated
+                and isinstance(v, str)
+                and isinstance(norm_v, str)
+                and "<EVAL_TMP>" in norm_v
+            ):
+                budget = max(0, len(v) - 360)
+                w = 0
+                i = 0
+                best = 0
+                n = len(norm_v)
+                while i < n:
+                    if norm_v.startswith("<EVAL_TMP>", i):
+                        step_w, step_i = 360, len("<EVAL_TMP>")
+                    elif norm_v.startswith("<TIMESTAMP>", i):
+                        step_w, step_i = 36, len("<TIMESTAMP>")
+                    else:
+                        step_w, step_i = 1, 1
+                    if w + step_w > budget:
+                        break
+                    w += step_w
+                    i += step_i
+                    best = i
+                if best < n:
+                    norm_v = norm_v[:best]
+            out[key_str] = norm_v
+        return out
     return value
 
 

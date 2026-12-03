@@ -155,16 +155,21 @@ def _bind_cockpit_routes(
     ):
         use_mock = _use_mock(mock)
         selected_project = _pick_project(project_id, project)
+        target_pid: str | None = None
+        adapter: LiveUiAdapter | None = None
+        if not use_mock:
+            adapter = _require_live()
+            resolved_proj = await asyncio.to_thread(adapter._resolve_project, selected_project)
+            target_pid = str(resolved_proj["id"])
 
         async def stream():
-            token = event_bus.subscribe()
+            token = event_bus.subscribe(project_id=target_pid)
             _, queue = token
             try:
-                if use_mock:
+                if use_mock or adapter is None:
                     snap = _mock().snapshot()
                 else:
-                    adapter = _require_live()
-                    snap = await asyncio.to_thread(adapter.snapshot, selected_project)
+                    snap = await asyncio.to_thread(adapter.snapshot, target_pid)
                 init_payload = {
                     "id": "ui-init",
                     "type": "state.updated",
