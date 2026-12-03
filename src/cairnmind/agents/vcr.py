@@ -35,8 +35,27 @@ _WIN_TEMP_PATH = re.compile(
     rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:\\{{2,8}}\?{_WIN_SEP})?[A-Za-z]:{_WIN_SEP}(?:{_WIN_SEG}{_WIN_SEP})*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
 )
 _DEF_ID = re.compile(r"\bdefinition:[0-9a-f]{64}\b")
+_DEF_ID_CAPTURE = re.compile(r"\bdefinition:([0-9a-f]{64})\b")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _EVAL_TMP_MARKER = "<EVAL_TMP>"
+
+
+def _norm_scalar_str(text: str) -> str:
+    """Normalize transient paths, timestamps, and definition IDs inside scalar strings."""
+    out = _TEMP_PATH.sub(_EVAL_TMP_MARKER, text)
+    out = _WIN_TEMP_PATH.sub(_EVAL_TMP_MARKER, out)
+    out = _ISO_TS.sub("<TIMESTAMP>", out)
+    return _DEF_ID.sub("definition:<NODE_ID>", out)
+
+
+def _is_graph_payload(obj: Any) -> bool:
+    return (
+        isinstance(obj, dict)
+        and isinstance(obj.get("nodes"), list)
+        and isinstance(obj.get("edges"), list)
+        and "node_budget" in obj
+        and "max_depth" in obj
+    )
 
 
 def eval_norm_text(text: str) -> str:
@@ -205,42 +224,44 @@ def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
                 mod_any.utc_now = orig_utc_now
 
 
-def _normalize_graph_payload(out: dict[str, Any]) -> None:
-    """Replace temp-path-hashed 64-hex graph node/edge IDs deterministically inside graph tool outputs."""
+def _ordered_graph_elements(
+    out: dict[str, Any], *, norm_text: bool = False
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
+    """Return deterministically sorted nodes, edges, and raw-hex-to-placeholder map."""
     nodes = out.get("nodes")
     edges = out.get("edges")
     if not (isinstance(nodes, list) and isinstance(edges, list)):
-        return
+        return [], [], {}
     dict_nodes: list[dict[str, Any]] = [n for n in nodes if isinstance(n, dict)]
     if len(dict_nodes) != len(nodes):
-        return
+        return [], [], {}
+
+    def _s(value: Any) -> str:
+        text = str(value or "")
+        return _norm_scalar_str(text) if norm_text else text
 
     raw_by_id: dict[str, tuple[str, str, str]] = {}
     for node in dict_nodes:
         nid = str(node.get("id") or "")
         if nid:
-            raw_by_id[nid] = (
-                str(node.get("kind") or ""),
-                str(node.get("label") or ""),
-                str(node.get("source_id") or ""),
-            )
+            raw_by_id[nid] = (_s(node.get("kind")), _s(node.get("label")), _s(node.get("source_id")))
 
     neighbor_sigs: dict[str, list[str]] = {}
     for edge in edges:
         if not isinstance(edge, dict):
             continue
-        ekind = str(edge.get("kind") or "")
-        estatus = str(edge.get("status") or "")
-        esrc = str(edge.get("source_id") or "")
+        ekind = _s(edge.get("kind"))
+        estatus = _s(edge.get("status"))
+        esrc = _s(edge.get("source_id"))
         fid = str(edge.get("from_id") or "")
         tid = str(edge.get("to_id") or "")
         if fid:
-            peer_to = raw_by_id.get(tid, ("", "", "<EXT>" if _HEX64.match(tid) else tid))
+            peer_to = raw_by_id.get(tid, ("", "", "<EXT>" if _HEX64.match(tid) else _s(tid)))
             neighbor_sigs.setdefault(fid, []).append(
                 f"out:{ekind}:{estatus}:{esrc}:{peer_to[0]}:{peer_to[1]}:{peer_to[2]}"
             )
         if tid:
-            peer_from = raw_by_id.get(fid, ("", "", "<EXT>" if _HEX64.match(fid) else fid))
+            peer_from = raw_by_id.get(fid, ("", "", "<EXT>" if _HEX64.match(fid) else _s(fid)))
             neighbor_sigs.setdefault(tid, []).append(
                 f"in:{ekind}:{estatus}:{esrc}:{peer_from[0]}:{peer_from[1]}:{peer_from[2]}"
             )
@@ -251,14 +272,14 @@ def _normalize_graph_payload(out: dict[str, Any]) -> None:
         nid = str(node.get("id") or "")
         return (
             int(node.get("distance") or 0),
-            str(node.get("kind") or ""),
-            str(node.get("label") or ""),
-            str(node.get("source_id") or ""),
+            _s(node.get("kind")),
+            _s(node.get("label")),
+            _s(node.get("source_id")),
             bool(node.get("provenance_outside_worktree")),
-            str(meta.get("status") or ""),
-            str(meta.get("source_kind") or ""),
-            str(meta.get("record_id") or ""),
-            str(meta.get("reason") or ""),
+            _s(meta.get("status")),
+            _s(meta.get("source_kind")),
+            _s(meta.get("record_id")),
+            _s(meta.get("reason")),
             bool(meta.get("unresolved")),
             int(meta.get("line_start") or meta.get("line") or 0),
             int(meta.get("line_end") or 0),
@@ -269,6 +290,41 @@ def _normalize_graph_payload(out: dict[str, Any]) -> None:
     dict_nodes.sort(key=_node_sort_key)
     node_id_map: dict[str, str] = {}
     for idx, node in enumerate(dict_nodes, start=1):
+        nid = str(node.get("id") or "")
+        if _HEX64.match(nid):
+            node_id_map[nid] = f"<GRAPH_NODE_{idx}>"
+
+    dict_edges: list[dict[str, Any]] = [e for e in edges if isinstance(e, dict)]
+
+    def _mapped_peer(val: str) -> str:
+        if _HEX64.match(val):
+            return node_id_map.get(val, "<GRAPH_EXT_NODE>")
+        return _s(val)
+
+    dict_edges.sort(
+        key=lambda e: (
+            _s(e.get("kind")),
+            _mapped_peer(str(e.get("from_id") or "")),
+            _mapped_peer(str(e.get("to_id") or "")),
+            _s(e.get("source_id")),
+            _s(e.get("status")),
+            bool(e.get("provenance_outside_worktree")),
+        )
+    )
+    return dict_nodes, dict_edges, node_id_map
+
+
+def _normalize_graph_payload(out: dict[str, Any]) -> None:
+    """Replace temp-path-hashed 64-hex graph node/edge IDs deterministically inside graph tool outputs."""
+    nodes = out.get("nodes")
+    edges = out.get("edges")
+    if not (isinstance(nodes, list) and isinstance(edges, list)):
+        return
+    dict_nodes, normalized_edges, node_id_map = _ordered_graph_elements(out, norm_text=False)
+    if len(dict_nodes) != len(nodes):
+        return
+
+    for node in dict_nodes:
         raw_meta = node.get("metadata")
         if isinstance(raw_meta, dict):
             # public_metadata() varies path truncation / omitted_fields / truncated flags with TMPDIR length.
@@ -278,32 +334,14 @@ def _normalize_graph_payload(out: dict[str, Any]) -> None:
             raw_meta.pop("truncated", None)
             raw_meta.pop("omitted_fields", None)
         nid = str(node.get("id") or "")
-        if _HEX64.match(nid):
-            placeholder = f"<GRAPH_NODE_{idx}>"
-            node_id_map[nid] = placeholder
-            node["id"] = placeholder
+        if nid in node_id_map:
+            node["id"] = node_id_map[nid]
 
-    normalized_edges: list[dict[str, Any]] = []
-    for edge in edges:
-        if not isinstance(edge, dict):
-            continue
+    for idx, edge in enumerate(normalized_edges, start=1):
         for field in ("from_id", "to_id"):
             val = str(edge.get(field) or "")
             if _HEX64.match(val):
                 edge[field] = node_id_map.get(val, "<GRAPH_EXT_NODE>")
-        normalized_edges.append(edge)
-
-    normalized_edges.sort(
-        key=lambda e: (
-            str(e.get("kind") or ""),
-            str(e.get("from_id") or ""),
-            str(e.get("to_id") or ""),
-            str(e.get("source_id") or ""),
-            str(e.get("status") or ""),
-            bool(e.get("provenance_outside_worktree")),
-        )
-    )
-    for idx, edge in enumerate(normalized_edges, start=1):
         eid = str(edge.get("id") or "")
         if _HEX64.match(eid):
             edge["id"] = f"<GRAPH_EDGE_{idx}>"
@@ -327,6 +365,110 @@ def _normalize_graph_payload(out: dict[str, Any]) -> None:
             out["sources"] = dict_sources
 
 
+def _extract_context_id_bindings(
+    messages: list[dict[str, Any]],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """Derive reversible ephemeral ID bindings for `definition:<64-hex>` and graph IDs seen in messages."""
+    raw_to_ph: dict[str, str] = {}
+    ph_to_raw: dict[str, str] = {}
+    bare_raw_to_ph: dict[str, str] = {}
+    def_idx = 0
+    gnode_idx = 0
+    gedge_idx = 0
+
+    def _bind_def(hex_id: str) -> None:
+        nonlocal def_idx
+        def_key = f"definition:{hex_id}"
+        if def_key not in raw_to_ph:
+            def_idx += 1
+            def_ph = f"definition:<VCR_DEF_{def_idx}>"
+            raw_to_ph[def_key] = def_ph
+            ph_to_raw[def_ph] = def_key
+            if hex_id not in bare_raw_to_ph:
+                hex_ph = f"<VCR_DEF_HEX_{def_idx}>"
+                bare_raw_to_ph[hex_id] = hex_ph
+                raw_to_ph[hex_id] = hex_ph
+                ph_to_raw[hex_ph] = hex_id
+
+    def _bind_graph_ids(obj: dict[str, Any]) -> None:
+        nonlocal gnode_idx, gedge_idx
+        dict_nodes, dict_edges, _ = _ordered_graph_elements(obj, norm_text=True)
+        for node in dict_nodes:
+            nid = str(node.get("id") or "")
+            if not _HEX64.match(nid) or nid in bare_raw_to_ph:
+                continue
+            gnode_idx += 1
+            ph = f"<VCR_GNODE_{gnode_idx}>"
+            bare_raw_to_ph[nid] = ph
+            raw_to_ph[nid] = ph
+            ph_to_raw[ph] = nid
+            def_key = f"definition:{nid}"
+            if def_key not in raw_to_ph:
+                def_ph = f"definition:{ph}"
+                raw_to_ph[def_key] = def_ph
+                ph_to_raw[def_ph] = def_key
+        for edge in dict_edges:
+            eid = str(edge.get("id") or "")
+            if not _HEX64.match(eid) or eid in bare_raw_to_ph:
+                continue
+            gedge_idx += 1
+            ph = f"<VCR_GEDGE_{gedge_idx}>"
+            bare_raw_to_ph[eid] = ph
+            raw_to_ph[eid] = ph
+            ph_to_raw[ph] = eid
+
+    def _walk(val: Any) -> None:
+        if isinstance(val, str):
+            stripped = val.strip()
+            if len(stripped) >= 2 and stripped[0] in "{[" and stripped[-1] in "}]":
+                try:
+                    parsed = json.loads(val)
+                except (ValueError, TypeError, RecursionError):
+                    parsed = None
+                if isinstance(parsed, (dict, list)):
+                    _walk(parsed)
+                    return
+            for match in _DEF_ID_CAPTURE.finditer(val):
+                _bind_def(match.group(1))
+        elif isinstance(val, list):
+            for item in val:
+                _walk(item)
+        elif isinstance(val, dict):
+            if _is_graph_payload(val):
+                _bind_graph_ids(val)
+            for _, subval in sorted(val.items()):
+                _walk(subval)
+
+    _walk(messages)
+    return raw_to_ph, ph_to_raw, bare_raw_to_ph
+
+
+def _substitute_id_tokens(value: Any, mapping: dict[str, str]) -> Any:
+    """Substitute mapped ID tokens cleanly across dicts, lists, and strings without altering JSON shape."""
+    if not mapping:
+        return value
+    parts: list[str] = []
+    for key in sorted(mapping, key=lambda item: (-len(item), item)):
+        if _HEX64.match(key):
+            parts.append(rf"(?<![0-9a-fA-F]){re.escape(key)}(?![0-9a-fA-F])")
+        elif key.startswith("definition:") and _HEX64.match(key[len("definition:"):]):
+            parts.append(rf"\b{re.escape(key)}(?![0-9a-fA-F])")
+        else:
+            parts.append(re.escape(key))
+    pattern = re.compile("|".join(parts))
+
+    def _replace(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return pattern.sub(lambda m: mapping[m.group(0)], obj)
+        if isinstance(obj, list):
+            return [_replace(item) for item in obj]
+        if isinstance(obj, dict):
+            return {k: _replace(v) for k, v in obj.items()}
+        return obj
+
+    return _replace(value)
+
+
 def normalize_for_key(value: Any) -> Any:
     """Normalize transient fields (temp paths, timestamps, JSON strings) before hashing a VCR key."""
     if isinstance(value, str):
@@ -339,11 +481,7 @@ def normalize_for_key(value: Any) -> Any:
                 parsed = None
             if isinstance(parsed, (dict, list)):
                 return json.dumps(normalize_for_key(parsed), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        text = _TEMP_PATH.sub("<EVAL_TMP>", value)
-        text = _WIN_TEMP_PATH.sub("<EVAL_TMP>", text)
-        text = _ISO_TS.sub("<TIMESTAMP>", text)
-        text = _DEF_ID.sub("definition:<NODE_ID>", text)
-        return text
+        return _norm_scalar_str(value)
     if isinstance(value, list):
         return [normalize_for_key(item) for item in value]
     if isinstance(value, dict):
@@ -380,7 +518,7 @@ def normalize_for_key(value: Any) -> Any:
                 if best < n:
                     norm_v = norm_v[:best]
             out[key_str] = norm_v
-        if isinstance(out.get("nodes"), list) and isinstance(out.get("edges"), list) and "node_budget" in out and "max_depth" in out:
+        if _is_graph_payload(out):
             _normalize_graph_payload(out)
         return out
     return value
@@ -388,6 +526,10 @@ def normalize_for_key(value: Any) -> Any:
 
 def request_key(op: str, payload: dict[str, Any]) -> str:
     normalized = normalize_for_key({"op": op, "payload": payload})
+    if op == "chat" and isinstance(payload, dict) and isinstance(payload.get("messages"), list):
+        _, _, bare_raw_to_ph = _extract_context_id_bindings(payload["messages"])
+        if bare_raw_to_ph:
+            normalized = _substitute_id_tokens(normalized, bare_raw_to_ph)
     encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -551,6 +693,7 @@ class VcrOllama:
             **({"format": kwargs["format"]} if "format" in kwargs and kwargs["format"] is not None else {}),
             **({"options": kwargs["options"]} if kwargs.get("options") else {}),
         }
+        raw_to_ph, ph_to_raw, _ = _extract_context_id_bindings(messages)
         base_key = request_key("chat", key_payload)
         slot = self._lookup_key(base_key)
         if self.mode == "replay":
@@ -562,9 +705,10 @@ class VcrOllama:
                     f"Re-record cassette with --record. Last message preview: {preview!r}"
                 )
             self.replay_hits += 1
-            return deepcopy(entry["response"])
+            return _substitute_id_tokens(deepcopy(entry["response"]), ph_to_raw)
         response = await self._require_inner().chat(messages, tools=tools, **kwargs)
-        self.entries[slot] = {"op": "chat", "key": slot, "response": deepcopy(response)}
+        recorded = _substitute_id_tokens(deepcopy(response), raw_to_ph)
+        self.entries[slot] = {"op": "chat", "key": slot, "response": recorded}
         self.recorded_count += 1
         return response
 

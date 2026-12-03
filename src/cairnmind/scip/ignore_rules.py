@@ -122,17 +122,24 @@ def load_spec_file(
         return None
     if normalize_nfc:
         lines = [unicodedata.normalize("NFC", line) for line in lines]
-    if not ignore_case:
-        return pathspec.GitIgnoreSpec.from_lines(lines)
     patterns: list[GitWildMatchPattern] = []
     for line in lines:
         compiled = GitWildMatchPattern(line)
         if compiled.regex is not None:
-            # Recompile compiled regexes with IGNORECASE after parsing negations, escapes, and ranges.
-            compiled = GitWildMatchPattern(
-                re.compile(compiled.regex.pattern, compiled.regex.flags | re.IGNORECASE),
-                compiled.include,
-            )
+            raw_pattern = compiled.regex.pattern
+            pattern = raw_pattern
+            # Git treats `dir/**` as matching strictly inside `dir/`, never `dir/` itself, so `!dir/file` can re-include.
+            if pattern.endswith("/.*$") and not pattern.endswith("(?P<ps_d>/).*$"):
+                pattern = f"{pattern.removesuffix('/.*$')}/.+$"
+            # Allow `!dir/` / `!dir` directory negations to reopen directories blocked by `dir/**` without un-ignoring files inside.
+            if compiled.include is False:
+                if pattern.endswith("(?P<ps_d>/).*$"):
+                    pattern = pattern.removesuffix("(?P<ps_d>/).*$") + "(?:/$|(?P<ps_d>/).+$)"
+                elif pattern.endswith("(?:(?P<ps_d>/).*)?$"):
+                    pattern = pattern.removesuffix("(?:(?P<ps_d>/).*)?$") + "(?:/$|(?P<ps_d>/).+)?$"
+            flags = compiled.regex.flags | (re.IGNORECASE if ignore_case else 0)
+            if pattern != raw_pattern or ignore_case:
+                compiled = GitWildMatchPattern(re.compile(pattern, flags), compiled.include)
         patterns.append(compiled)
     return pathspec.GitIgnoreSpec(patterns)
 

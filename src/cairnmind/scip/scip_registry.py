@@ -16,13 +16,14 @@ from __future__ import annotations
 import os
 import platform
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pathspec
-
+from cairnmind.pal.path_spelling import ignores_case
 from cairnmind.pal.private_files import is_link, is_reparse_point
+from cairnmind.scip.ignore_rules import is_unicode_insensitive, load_spec_file
 
 # Directories skipped during fast language detection (matches ingest.py conventions).
 _SKIP_DIRS = frozenset({
@@ -291,14 +292,14 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
     if not root.is_dir():
         return []
     ignore_spec = None
+    norm_nfc = is_unicode_insensitive(root)
     gitignore = root / ".gitignore"
-    if gitignore.is_file() and not is_link(gitignore) and not is_reparse_point(gitignore):
-        try:
-            ignore_spec = pathspec.GitIgnoreSpec.from_lines(
-                gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
-            )
-        except OSError:
-            ignore_spec = None
+    if not is_reparse_point(gitignore):
+        ignore_spec = load_spec_file(
+            gitignore,
+            ignore_case=ignores_case(root),
+            normalize_nfc=norm_nfc,
+        )
 
     counts: dict[str, int] = {}
     manifests: dict[str, list[str]] = {}
@@ -318,6 +319,8 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
                 continue
             if ignore_spec is not None:
                 rel = child.relative_to(root).as_posix() + "/"
+                if norm_nfc:
+                    rel = unicodedata.normalize("NFC", rel)
                 if ignore_spec.match_file(rel):
                     continue
             kept_dirs.append(dname)
@@ -328,7 +331,8 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             if is_link(child) or is_reparse_point(child):
                 continue
             rel = child.relative_to(root).as_posix()
-            if ignore_spec is not None and ignore_spec.match_file(rel):
+            norm_rel = unicodedata.normalize("NFC", rel) if norm_nfc else rel
+            if ignore_spec is not None and ignore_spec.match_file(norm_rel):
                 continue
             scanned += 1
             if scanned > max_files:
