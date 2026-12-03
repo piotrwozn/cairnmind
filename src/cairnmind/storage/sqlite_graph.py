@@ -10,7 +10,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage.sqlite_schema import fts_text, quote_fts5_query
-from cairnmind.storage.storage_query import folded_nfc, sqlite_id_filter_sql
+from cairnmind.storage.storage_query import folded_nfc, graph_node_order_key, sqlite_id_filter_sql
 
 
 class _SQLiteGraphMixin:
@@ -217,14 +217,16 @@ class _SQLiteGraphMixin:
             return any(term in folded_label for term in folded_words)
 
         rows = conn.execute(
-            f"SELECT id, source_id, label FROM nodes WHERE project_id = ? AND is_current = 1 "
+            f"SELECT id, kind, source_id, label, json_extract(doc, '$.metadata') FROM nodes "
+            f"WHERE project_id = ? AND is_current = 1 "
             f"AND {elig_clause} "
             f"AND (json_extract(doc, '$.metadata.status') IS NULL "
-            f"     OR json_extract(doc, '$.metadata.status') <> 'superseded') "
-            f"ORDER BY id ASC",
+            f"     OR json_extract(doc, '$.metadata.status') <> 'superseded')",
             [project_id, *elig_params],
-        )
-        return [{"id": row[0]} for row in islice((r for r in rows if matches(r[0], r[1], r[2])), cap)]
+        ).fetchall()
+        matched = [r for r in rows if matches(r[0], r[2], r[3])]
+        matched.sort(key=lambda r: graph_node_order_key(r[1], r[2], r[3], r[4], r[0]))
+        return [{"id": row[0]} for row in matched[:cap]]
 
     def traverse_graph(
         self,
@@ -245,14 +247,15 @@ class _SQLiteGraphMixin:
         seed_clause, seed_params = sqlite_id_filter_sql(conn, "id", seed_ids, slot=0)
         node_clause, node_params = sqlite_id_filter_sql(conn, "id", eligible_nodes, slot=1)
         seed_rows = conn.execute(
-            f"SELECT id FROM nodes "
+            f"SELECT id, kind, source_id, label, json_extract(doc, '$.metadata') FROM nodes "
             f"WHERE project_id = ? AND is_current = 1 "
             f"AND {seed_clause} AND {node_clause} "
             f"AND (json_extract(doc, '$.metadata.status') IS NULL "
-            f"     OR json_extract(doc, '$.metadata.status') <> 'superseded') "
-            f"ORDER BY id ASC LIMIT ?",
-            [project_id, *seed_params, *node_params, cap],
+            f"     OR json_extract(doc, '$.metadata.status') <> 'superseded')",
+            [project_id, *seed_params, *node_params],
         ).fetchall()
+        seed_rows.sort(key=lambda r: graph_node_order_key(r[1], r[2], r[3], r[4], r[0]))
+        seed_rows = seed_rows[:cap]
         visited: dict[str, int] = {row[0]: 0 for row in seed_rows}
         frontier: list[str] = [row[0] for row in seed_rows]
         if frontier and eligible_edges and len(visited) < cap:
@@ -265,7 +268,7 @@ class _SQLiteGraphMixin:
                 to_clause, to_params = sqlite_id_filter_sql(conn, "e.to_id", frontier, slot=4)
                 neighbor_rows = conn.execute(
                     f"""
-                    SELECT DISTINCT step.dst
+                    SELECT DISTINCT n.id, n.kind, n.source_id, n.label, json_extract(n.doc, '$.metadata')
                     FROM (
                         SELECT e.to_id AS dst FROM edges e
                         WHERE e.project_id = ? AND e.is_current = 1 AND e.status <> 'superseded'
@@ -280,7 +283,6 @@ class _SQLiteGraphMixin:
                       AND {vn_clause}
                       AND (json_extract(n.doc, '$.metadata.status') IS NULL
                            OR json_extract(n.doc, '$.metadata.status') <> 'superseded')
-                    ORDER BY step.dst ASC
                     """,
                     [
                         project_id, *edge_params, *from_params,
@@ -288,8 +290,9 @@ class _SQLiteGraphMixin:
                         project_id, *vn_params,
                     ],
                 ).fetchall()
+                neighbor_rows.sort(key=lambda r: graph_node_order_key(r[1], r[2], r[3], r[4], r[0]))
                 next_frontier: list[str] = []
-                for (nid,) in neighbor_rows:
+                for nid, *_ in neighbor_rows:
                     if nid not in visited:
                         visited[nid] = depth
                         next_frontier.append(nid)

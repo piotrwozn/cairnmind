@@ -121,6 +121,7 @@ from cairnmind.agents.extraction_input import (
 )
 from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.agents.retrieval import Retriever
+from cairnmind.agents.vcr import eval_json_len, eval_slice
 from cairnmind.config import Settings
 from cairnmind.memory.memory_egress import (
     ASK,
@@ -331,12 +332,12 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 # We retain complete tool exchanges, but stop before the local context is flooded.
                 context_chars = max(12000, context_tokens(self.settings) * 2)
                 if whole:
-                    room = (context_chars - len(json.dumps(system, ensure_ascii=False))
-                            - len(json.dumps(context, ensure_ascii=False)) - WHOLE_RESERVE_CHARS)
+                    room = (context_chars - eval_json_len(system)
+                            - eval_json_len(context) - WHOLE_RESERVE_CHARS)
                     initial = []
                     for item in await asyncio.to_thread(self._hits, in_part, project_id, evidence, worktree,
                                                         question, False, WHOLE_PASSAGE_CHARS, scope=scope):
-                        room -= len(json.dumps(json.dumps(item, ensure_ascii=False), ensure_ascii=False))
+                        room -= eval_json_len(json.dumps(item, ensure_ascii=False))
                         if room < 0:
                             break  # in the order of the hits: the best chunks that fit
                         initial.append(item)
@@ -368,7 +369,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 gone = None  # set when the last refresh of the scope failed: the repair then has no catalog
                 # The only failed ask of the guard (#604): even the first prompt, with no tool result, does not
                 # fit. A later result that does not fit is left out below and the model answers from what it has.
-                if sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) > context_chars:
+                if sum(eval_json_len(m) for m in messages) > context_chars:
                     return self._result("partial", "The analysis reached the context budget; narrow the question.",
                                         evidence, ["The budget for read sources was exceeded."], started,
                                         code="context_budget")
@@ -476,10 +477,10 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                                 raise gone
                             result = await self._tool(name, arguments, project_id, evidence, worktree, scope)
                         except (ValueError, KeyError, TypeError, OSError) as exc:
-                            result = {"error": str(exc)[:250]}
+                            result = {"error": eval_slice(str(exc), 250)[0]}
                         row = {"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False)}
-                        if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
-                                + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                        if (sum(eval_json_len(m) for m in messages)
+                                + eval_json_len(row)) > context_chars:
                             # #604: the result does not fit. The model never receives it, so what it found cannot be
                             # cited or support an answer, and it answers (or refuses) from what it already holds.
                             _restore(evidence, saved)
@@ -492,8 +493,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             row["content"] = LEFT_OUT_BY_BUDGET
                             # The final call stays under the guard too: the model's own text of this turn goes first.
                             assistant["content"] = ""
-                            if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
-                                    + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                            if (sum(eval_json_len(m) for m in messages)
+                                    + eval_json_len(row)) > context_chars:
                                 return self._result("partial", "The analysis reached the context budget; narrow the question.",
                                                     evidence, ["The budget for read sources was exceeded."], started,
                                                     code="context_budget")

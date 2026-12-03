@@ -99,12 +99,24 @@ def find_quote_lines_in_text(text: str, quote: str) -> tuple[int, int]:
     """Locate 1-based line bounds of `quote` inside already-validated decoded text."""
     if not quote:
         return 1, 25
-    norm_text = text.replace("\r\n", "\n")
-    idx = norm_text.find(quote.replace("\r\n", "\n"))
-    if idx < 0:
+    norm_text = text.replace("\r\n", "\n").replace("\r", "\n")
+    norm_quote = quote.replace("\r\n", "\n").replace("\r", "\n")
+    idx = norm_text.find(norm_quote)
+    span: tuple[int, int] | None = (idx, idx + len(norm_quote)) if idx >= 0 else None
+    stripped = norm_quote.strip()
+    if span is None and stripped:
+        s_idx = norm_text.find(stripped)
+        if s_idx >= 0:
+            span = (s_idx, s_idx + len(stripped))
+        else:
+            from cairnmind.agents.citation_match import locate_quote
+
+            span = locate_quote(stripped, norm_text)
+    if span is None:
         return 1, min(30, max(1, norm_text.count("\n") + 1))
-    start = norm_text[:idx].count("\n") + 1
-    end = start + quote.replace("\r\n", "\n").count("\n")
+    span_start, span_end = span
+    start = norm_text[:span_start].count("\n") + 1
+    end = start + norm_text[span_start:span_end].rstrip("\n").count("\n")
     return start, max(start, end)
 
 

@@ -11,6 +11,7 @@ from typing import Any
 
 from cairnmind.agents.context_selection import context_place, select_entries
 from cairnmind.agents.ollama import OllamaUnavailable
+from cairnmind.agents.vcr import eval_json_len, eval_norm_text, eval_slice
 from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmation_text
 from cairnmind.memory.confirmation import confirmed_by as _confirmed_by
@@ -159,18 +160,30 @@ def public_metadata(value: Any, keys: tuple[str, ...], budget: int = 900) -> dic
         counts = {}
         if isinstance(original, list):
             counts = {f"{key}_total": len(original)}
-            candidate = [item[:180] if isinstance(item, str) else item
-                         for item in original[:5] if item is None or type(item) in (str, int, float, bool)]
+            candidate: Any = []
+            for item in original[:5]:
+                if isinstance(item, str):
+                    shown_item, item_trunc = eval_slice(item, 180)
+                    truncated |= item_trunc
+                    candidate.append(shown_item)
+                elif item is None or type(item) in (int, float, bool):
+                    candidate.append(item)
             truncated |= candidate != original
         elif isinstance(original, str):
-            candidate = original[:180]
-            truncated |= candidate != original
+            candidate, str_trunc = eval_slice(original, 180)
+            truncated |= str_trunc
         elif original is None or type(original) in (int, float, bool):
             candidate = original
         elif key in _FLAT_OBJECT_FIELDS and isinstance(original, dict):
-            candidate = {field: value[:180] if isinstance(value, str) else value
-                         for field, value in original.items()
-                         if field in _FLAT_OBJECT_FIELDS[key] and type(value) in (str, int)}
+            candidate = {}
+            for field, value in original.items():
+                if field in _FLAT_OBJECT_FIELDS[key] and type(value) in (str, int):
+                    if isinstance(value, str):
+                        shown_val, val_trunc = eval_slice(value, 180)
+                        truncated |= val_trunc
+                        candidate[field] = shown_val
+                    else:
+                        candidate[field] = value
             truncated |= candidate != original
         else:
             omitted += 1
@@ -178,15 +191,16 @@ def public_metadata(value: Any, keys: tuple[str, ...], budget: int = 900) -> dic
             continue
         proposed = {**result, key: candidate, **counts}
         # Reserve room for the truthful truncation markers below.
-        while len(json.dumps(proposed, ensure_ascii=False)) > budget - 80:
+        while eval_json_len(proposed) > budget - 80:
             truncated = True
             if isinstance(candidate, list) and candidate:
                 candidate = candidate[:-1]
-            elif isinstance(candidate, str) and len(candidate) > 24:
-                candidate = candidate[:max(24, len(candidate) // 2)]
+            elif isinstance(candidate, str) and len(eval_norm_text(candidate)) > 24:
+                norm_len = len(eval_norm_text(candidate))
+                candidate, _ = eval_slice(candidate, max(24, norm_len // 2))
             else:
                 proposed = {**result, **counts}
-                if len(json.dumps(proposed, ensure_ascii=False)) > budget - 80:
+                if eval_json_len(proposed) > budget - 80:
                     proposed = result
                 omitted += 1
                 break
@@ -738,6 +752,7 @@ class Retriever:
             )
             nodes.append(node)
         ids = [node["id"] for node in nodes]
+        node_rank = {node["id"]: idx for idx, node in enumerate(nodes)}
         edge_rows = (
             db_find(
                 self.store,
@@ -751,10 +766,19 @@ class Retriever:
                     is_in("to_id", ids),
                 ],
                 order_by=(asc("kind"), asc("source_id"), asc("id")),
-                limit=limit * 3 + 1,
             )
             if ids and eligible_edges
             else []
+        )
+        edge_rows.sort(
+            key=lambda row: (
+                str(row.get("kind") or ""),
+                str(row.get("source_id") or ""),
+                node_rank.get(row.get("from_id"), 0),
+                node_rank.get(row.get("to_id"), 0),
+                str(row.get("status") or ""),
+                str(row.get("id") or ""),
+            )
         )
         truncated |= len(edge_rows) > limit * 3
         edges = []
@@ -847,7 +871,7 @@ class Retriever:
                    for record in records]
         # 7000 since #177: a confirmed record says who confirmed it and cites that note, about 60 characters
         # each, and the same number of records as before must fit.
-        budget = max(2500, 7000 - len(json.dumps(workflow, ensure_ascii=False)))
+        budget = max(2500, 7000 - eval_json_len(workflow))
         # The stored conflict marks in full, not the bounded view's first five, each resolved to the record
         # that stands for the marked one now: a replaced rule's successor has a new id (#241).
         stored = [json_value(record.get("metadata"), {}) for record in records]

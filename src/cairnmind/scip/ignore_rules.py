@@ -226,7 +226,13 @@ class IgnoreMatcher:
                 specs[self.root] = spec
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
             folder = Path(dirpath)
-            dirs[:] = [d for d in dirs if d != ".git" and not is_link(folder / d)]
+            dirs[:] = [
+                d
+                for d in dirs
+                if d != ".git"
+                and not is_link(folder / d)
+                and not self._matches_specs(self.root, specs, (folder / d).relative_to(self.root).as_posix(), is_dir=True)
+            ]
             if folder == self.root:
                 continue
             if filename in names:
@@ -243,6 +249,16 @@ class IgnoreMatcher:
             root, specs, rel_posix,
             is_dir=is_dir, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc,
         )
+
+    def _path_or_ancestor_matches(self, specs: dict[Path, pathspec.GitIgnoreSpec], disk_rel: str) -> bool:
+        """Honor directory-pruning semantics when any ancestor directory is ignored before checking the file."""
+        if not specs:
+            return False
+        parts = PurePosixPath(disk_rel).parts
+        for depth in range(1, len(parts)):
+            if self._matches_specs(self.root, specs, "/".join(parts[:depth]), is_dir=True):
+                return True
+        return self._matches_specs(self.root, specs, disk_rel, is_dir=False)
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:
         """Return the subset of `rel_paths` (POSIX relative to root) ignored by `.cairnmindignore` or `.gitignore`."""
@@ -266,7 +282,7 @@ class IgnoreMatcher:
             if (
                 any(part.casefold() == ".git" for part in PurePosixPath(rel).parts)
                 or any(part.casefold() == ".git" for part in PurePosixPath(disk_rel).parts)
-                or self._matches_specs(self.root, self._cairnmind_specs, disk_rel)
+                or self._path_or_ancestor_matches(self._cairnmind_specs, disk_rel)
             ):
                 ignored_norms.add(rel)
             else:
@@ -282,7 +298,7 @@ class IgnoreMatcher:
                 elif not self._git_specs:
                     self._git_specs = self._collect_specs(GITIGNORE)
             for rel in fallback:
-                if self._matches_specs(self.root, self._git_specs, disk_by_rel[rel]):
+                if self._path_or_ancestor_matches(self._git_specs, disk_by_rel[rel]):
                     ignored_norms.add(rel)
         return {raw for raw, norm in pairs if norm in ignored_norms}
 

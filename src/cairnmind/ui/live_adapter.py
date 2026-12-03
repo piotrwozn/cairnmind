@@ -395,13 +395,14 @@ class LiveUiAdapter(LiveCockpitMixin):
                 fp_val = str(latest_check.get("profile_hash") or latest_check.get("task_definition_hash") or "")
                 sha_short = fp_val[:7] if fp_val else None
                 ver_status = ver.get("status") if isinstance(ver, dict) else None
-                is_stale = bool(
+                is_fresh = bool(
                     isinstance(ver, dict)
-                    and (ver.get("stale") is True or ver_status in {"stale", "reported"})
+                    and ver.get("stale") is not True
+                    and (ver_status == "fresh" if ver_status is not None else ver.get("stale") is False)
                 )
                 if latest_check.get("passed") is not True:
                     gate_status = "FAIL"
-                elif is_stale:
+                elif not is_fresh:
                     gate_status = "STALE_CODE"
                 else:
                     gate_status = "PASS"

@@ -734,3 +734,40 @@ def folded_nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
 
 
+def graph_node_order_key(
+    kind: Any,
+    source_id: Any,
+    label: Any,
+    metadata: Any,
+    node_id: Any,
+) -> tuple[Any, ...]:
+    """Return a path-independent total sort key for graph nodes before applying SQL/BFS caps."""
+    import json
+
+    meta: dict[str, Any] = {}
+    if isinstance(metadata, dict):
+        meta = metadata
+    elif isinstance(metadata, str) and metadata.strip():
+        try:
+            parsed = json.loads(metadata)
+            if isinstance(parsed, dict):
+                meta = parsed
+        except (ValueError, TypeError):
+            meta = {}
+    raw_start = meta.get("line_start") if "line_start" in meta else meta.get("line")
+    raw_end = meta.get("line_end")
+    line_start = raw_start if isinstance(raw_start, int) and not isinstance(raw_start, bool) else 0
+    line_end = raw_end if isinstance(raw_end, int) and not isinstance(raw_end, bool) else 0
+    return (
+        str(kind or ""),
+        str(source_id or ""),
+        line_start,
+        line_end,
+        str(label or ""),
+        str(meta.get("kind") or ""),
+        str(meta.get("record_id") or ""),
+        str(meta.get("reason") or ""),
+        str(node_id or ""),
+    )
+
+

@@ -341,7 +341,24 @@ def _resolve_claim_source_details_with_root(
             text = raw_bytes.decode("utf-8", errors="replace")
             if quote.strip():
                 disk_quote_survives = _quote_present_in_text(quote, text)
-            line_start, line_end = find_quote_lines_in_text(text, quote)
+                if disk_quote_survives:
+                    line_start, line_end = find_quote_lines_in_text(text, quote)
+                elif "line_start" not in meta and "line_end" not in meta and store is not None:
+                    arch_text = file_src.get("content")
+                    src_id = file_src.get("id")
+                    if not isinstance(arch_text, str) and isinstance(src_id, str) and src_id:
+                        try:
+                            full_src = db_find_one(
+                                store,
+                                "sources",
+                                {"id": src_id, "project_id": pid},
+                                columns=["content"],
+                            )
+                            arch_text = full_src.get("content") if isinstance(full_src, dict) else None
+                        except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+                            arch_text = None
+                    if isinstance(arch_text, str) and arch_text and _quote_present_in_text(quote, arch_text):
+                        line_start, line_end = find_quote_lines_in_text(arch_text, quote)
     else:
         meta_path = meta.get("source_path")
         if isinstance(meta_path, str) and meta_path.strip():
@@ -659,8 +676,23 @@ class _LivePlansMixin:
         matched_root: Path | None = None
         if path:
             roots = collect_project_roots(self.store, pid, root_path)
+            pref_canon = (
+                canonical_disk_path(preferred_root)
+                if isinstance(preferred_root, str) and preferred_root.strip()
+                else None
+            )
+            registered_roots = {r for r, _ in roots}
             target_status, rel_path, raw_bytes, found_root = _inspect_claim_target_with_root(
                 roots, path, preferred_root=preferred_root
+            )
+            explicit_anchor = (
+                (pref_canon is not None and pref_canon in registered_roots)
+                or (
+                    found_root is not None
+                    and Path(path).is_absolute()
+                    and found_root.is_dir()
+                    and relative_path_within(Path(path), found_root) not in (None, ".")
+                )
             )
             if target_status == "ok" and raw_bytes is not None:
                 stored_path = rel_path
@@ -668,7 +700,9 @@ class _LivePlansMixin:
                 matched_root = found_root
             elif target_status != "blocked" and rel_path:
                 stored_path = rel_path
-                if target_status in {"too_large", "io_error"}:
+                if target_status in {"too_large", "io_error"} or (
+                    target_status == "not_found" and explicit_anchor
+                ):
                     matched_root = found_root
         quote = req.verbatim_quote.strip()
         line_end = max(req.line_start, req.line_end)

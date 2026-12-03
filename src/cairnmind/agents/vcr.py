@@ -36,6 +36,69 @@ _WIN_TEMP_PATH = re.compile(
 )
 _DEF_ID = re.compile(r"\bdefinition:[0-9a-f]{64}\b")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_EVAL_TMP_MARKER = "<EVAL_TMP>"
+
+
+def eval_norm_text(text: str) -> str:
+    """Normalize ephemeral eval root paths to `<EVAL_TMP>` with O(1) fast path for non-eval strings."""
+    if "cairnmind-" not in text:
+        return text
+    out = _TEMP_PATH.sub(_EVAL_TMP_MARKER, text)
+    return _WIN_TEMP_PATH.sub(_EVAL_TMP_MARKER, out)
+
+
+def _eval_temp_spans(text: str) -> list[tuple[int, int]]:
+    if "cairnmind-" not in text:
+        return []
+    raw_spans = [
+        (m.start(), m.end())
+        for pattern in (_TEMP_PATH, _WIN_TEMP_PATH)
+        for m in pattern.finditer(text)
+    ]
+    if not raw_spans:
+        return []
+    raw_spans.sort(key=lambda s: (s[0], -(s[1] - s[0])))
+    merged: list[tuple[int, int]] = []
+    cur_end = 0
+    for start, end in raw_spans:
+        if start < cur_end:
+            continue
+        merged.append((start, end))
+        cur_end = end
+    return merged
+
+
+def eval_slice(text: str, limit: int) -> tuple[str, bool]:
+    """Slice `text` by normalized eval-path width (`<EVAL_TMP>` = 10) without clipping temp-path tokens."""
+    if limit <= 0:
+        return "", bool(text)
+    spans = _eval_temp_spans(text)
+    if not spans:
+        return text[:limit], len(text) > limit
+    norm_w = 0
+    pos = 0
+    marker_len = len(_EVAL_TMP_MARKER)
+    for start, end in spans:
+        plain_len = start - pos
+        if norm_w + plain_len > limit:
+            cut = pos + (limit - norm_w)
+            return text[:cut], True
+        norm_w += plain_len
+        if norm_w + marker_len > limit:
+            return text[:start], True
+        norm_w += marker_len
+        pos = end
+    tail_len = len(text) - pos
+    if norm_w + tail_len > limit:
+        cut = pos + (limit - norm_w)
+        return text[:cut], True
+    return text, False
+
+
+def eval_json_len(value: Any) -> int:
+    """Measure JSON-serialized character length with ephemeral eval roots normalized to `<EVAL_TMP>`."""
+    raw = json.dumps(value, ensure_ascii=False)
+    return len(eval_norm_text(raw))
 
 
 class CassetteMissError(RuntimeError):
@@ -210,6 +273,8 @@ def _normalize_graph_payload(out: dict[str, Any]) -> None:
         if isinstance(raw_meta, dict):
             # public_metadata() varies path truncation / omitted_fields / truncated flags with TMPDIR length.
             raw_meta.pop("path", None)
+            raw_meta.pop("root", None)
+            raw_meta.pop("worktree", None)
             raw_meta.pop("truncated", None)
             raw_meta.pop("omitted_fields", None)
         nid = str(node.get("id") or "")
@@ -293,6 +358,7 @@ def normalize_for_key(value: Any) -> Any:
                 and isinstance(v, str)
                 and isinstance(norm_v, str)
                 and "<EVAL_TMP>" in norm_v
+                and (_TEMP_PATH.search(v) is not None or _WIN_TEMP_PATH.search(v) is not None)
             ):
                 budget = max(0, len(v) - 360)
                 w = 0

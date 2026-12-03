@@ -650,6 +650,8 @@ def migrate(
         raise MigrationRefused(Said(messages.IN_SESSION), code="in_session")
     if batch_size < 1:
         raise MigrationRefused(Said(messages.INVALID_BATCH_SIZE), code="invalid_batch_size")
+    if (getattr(settings, "db_path", "") or "").strip() == ":memory:":
+        raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
 
     data_dir = settings.data_dir
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -711,6 +713,13 @@ def migrate(
         completed_collections = set()
         rows_copied = {}
 
+    if (
+        resumed_source_db == ":memory:"
+        or resumed_target_db == ":memory:"
+        or ((source_backend == "sqlite" or target_backend == "sqlite") and str(sqlite_db_path(settings)) == ":memory:")
+    ):
+        raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
+
     if target_namespace and not target_namespace.replace("_", "").replace("-", "").isalnum():
         raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=target_namespace), code="invalid_namespace")
 
@@ -762,8 +771,10 @@ def migrate(
             # --- Step 1: Preflight ---
             if source_backend == "sqlite":
                 raw_src = resumed_source_db if (resume and resumed_source_db) else sqlite_db_path(settings)
-                source_db_path: Path | str | None = raw_src if str(raw_src) == ":memory:" else Path(raw_src)
-                if source_db_path is None or (str(source_db_path) != ":memory:" and not Path(source_db_path).is_file()):
+                if str(raw_src) == ":memory:":
+                    raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
+                source_db_path: Path | None = Path(raw_src)
+                if not source_db_path.is_file():
                     raise MigrationRefused(Said(messages.SOURCE_MISSING, path=source_db_path), code="source_missing")
             else:
                 source_db_path = None

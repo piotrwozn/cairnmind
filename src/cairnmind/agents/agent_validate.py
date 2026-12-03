@@ -47,6 +47,7 @@ from cairnmind.agents.support import (
     support_messages,
     support_verdict,
 )
+from cairnmind.agents.vcr import eval_json_len, eval_norm_text, eval_slice
 from cairnmind.storage.storage_query import db_find, eq, ne
 
 if TYPE_CHECKING:
@@ -118,10 +119,11 @@ class _KnowledgeValidationMixin:
         for *_, identifier, text in sorted(passages, key=lambda item: item[:4]):
             source = sources[identifier]
             shown = text if excerpt_chars is None else text[:excerpt_chars]
-            item = {"source_id": identifier, "uri": str(source["uri"])[:240],
+            uri_shown, _ = eval_slice(str(source["uri"]), 240)
+            item = {"source_id": identifier, "uri": uri_shown,
                     "quote_excerpt": shown, "excerpt_truncated": len(text) > len(shown),
                     "historical": bool(source.get("_historical_requested"))}
-            size = len(json.dumps(item, ensure_ascii=False)) + 2
+            size = eval_json_len(item) + 2
             if used + size > budget:
                 continue
             catalog.append(item)
@@ -546,7 +548,7 @@ class _KnowledgeValidationMixin:
                         catalog: list[dict], answer_schema: dict | None, context_chars: int,
                         *, truncated: bool = False) -> tuple[list, dict] | None:
         """Reuse inspected evidence without replaying an unbounded tool transcript."""
-        state_text = json.dumps(state, ensure_ascii=False)
+        state_text = eval_norm_text(json.dumps(state, ensure_ascii=False))
         prefix = (
             'The previous response was cut off at the output token limit; return a concise JSON answer '
             'with at most 2-3 short exact quotes (or answer "unknown" with empty citations if sources '
@@ -576,8 +578,8 @@ class _KnowledgeValidationMixin:
                 messages = [{"role": "system", "content": SYSTEM + (
                     TYPED_ANSWER_INSTRUCTION if answer_schema else "")},
                     {"role": "user", "content": json.dumps(content, ensure_ascii=False)}]
-                size = (sum(len(json.dumps(message, ensure_ascii=False)) for message in messages)
-                        + len(json.dumps(schema, ensure_ascii=False)))
+                size = (sum(eval_json_len(message) for message in messages)
+                        + eval_json_len(schema))
                 if size <= context_chars:
                     return messages, schema
             catalog = catalog[:-1]
