@@ -270,39 +270,47 @@ def _copy(root: Path, copy: Path, files: list[str]) -> None:
 
 
 async def _ask_all(settings: Settings, root: Path, cases: list[dict], measured, report: dict) -> None:
+    from contextlib import suppress
+
     from cairnmind.agents.agent import KnowledgeAgent
     from cairnmind.agents.retrieval import Retriever
+    from cairnmind.config import resolved_backend
     from cairnmind.scip.ingest import index_project
     from cairnmind.storage.engine import engine_status
     from cairnmind.store import Store
 
-    if not engine_status(settings)["available"]:
+    if resolved_backend(settings) == "arcade" and not engine_status(settings)["available"]:
         # Store would otherwise start an engine from the temporary data directory.
         raise ArcadeError("The database engine stopped during the evaluation")
     store = Store(settings.data_dir, settings=settings)
-    project = store.add_project("repository evaluation", root)
-    report["stage"] = "index"
-    started = time.monotonic()
-    indexed = await asyncio.to_thread(index_project, store, project["id"])
-    retriever = Retriever(store, settings, measured)
-    chunks = db_find(store, "chunks", {"project_id": project["id"], "is_current": True}, columns=("id",))
-    report["stage"] = "embed"
-    for row in chunks:
-        await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": row["id"]}})
-    report["index"] = {"files": indexed.get("files"), "chunks": len(chunks), "errors": indexed.get("errors", [])[:5],
-                       "seconds": round(time.monotonic() - started, 1)}
-    report["stage"] = "ask"
-    agent = KnowledgeAgent(store, settings, ollama=measured, retriever=retriever)
-    for case in cases:
-        before, asked = len(measured.calls), time.monotonic()
-        result = await agent.ask(project["id"], case["question"])
-        # MeasuredOllama records chat calls only (answer, repair, support check), not embeddings.
-        report["questions"].append(case_result(case, result, root, len(measured.calls) - before,
-                                               time.monotonic() - asked))
+    try:
+        project = store.add_project("repository evaluation", root)
+        report["stage"] = "index"
+        started = time.monotonic()
+        indexed = await asyncio.to_thread(index_project, store, project["id"])
+        retriever = Retriever(store, settings, measured)
+        chunks = db_find(store, "chunks", {"project_id": project["id"], "is_current": True}, columns=("id",))
+        report["stage"] = "embed"
+        for row in chunks:
+            await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": row["id"]}})
+        report["index"] = {"files": indexed.get("files"), "chunks": len(chunks), "errors": indexed.get("errors", [])[:5],
+                           "seconds": round(time.monotonic() - started, 1)}
+        report["stage"] = "ask"
+        agent = KnowledgeAgent(store, settings, ollama=measured, retriever=retriever)
+        for case in cases:
+            before, asked = len(measured.calls), time.monotonic()
+            result = await agent.ask(project["id"], case["question"])
+            # MeasuredOllama records chat calls only (answer, repair, support check), not embeddings.
+            report["questions"].append(case_result(case, result, root, len(measured.calls) - before,
+                                                   time.monotonic() - asked))
+    finally:
+        with suppress(OSError, ArcadeError):
+            store.close()
 
 
 def _preflight(settings: Settings, measured, report: dict) -> bool:
     """Models and engine are there; otherwise the report says why nothing was measured."""
+    from cairnmind.config import resolved_backend
     from cairnmind.storage.engine import engine_status
 
     try:
@@ -313,6 +321,8 @@ def _preflight(settings: Settings, measured, report: dict) -> bool:
     except OllamaUnavailable as exc:
         report.update(error=measured._error(exc), reason="The local model server or a configured model is not available")
         return False
+    if resolved_backend(settings) != "arcade":
+        return True
     status = engine_status(settings)
     if not status["available"] or not status.get("version_matches", True):
         report["reason"] = ("The database engine is not running; start it with `cairnmind engine start`"
@@ -322,9 +332,9 @@ def _preflight(settings: Settings, measured, report: dict) -> bool:
 
 
 def _drop(isolated: Settings, measured, report: dict) -> None:
-    from cairnmind.storage.database_credentials import require_safe_database
+    from cairnmind.agents.evaluation import drop_fixture_database
     try:
-        ArcadeClient(isolated).server_command("drop database " + require_safe_database(isolated.arcade_database))
+        drop_fixture_database(isolated, client_cls=ArcadeClient)
         report["isolation"]["database_dropped"] = True
     except (ArcadeError, OSError) as exc:
         report["isolation"]["database_dropped"] = False
@@ -361,9 +371,15 @@ def run_repository_evaluation(settings: Settings, root: Path, questions_path: Pa
         with tempfile.TemporaryDirectory(prefix="cairnmind-repo-eval-") as name:
             temporary = Path(name)
             try:
+                from cairnmind.config import resolved_backend, sqlite_db_path
+
                 _copy(root, temporary / "repository", files)
                 isolated = _fixture_settings(settings, temporary / "data")
-                report["isolation"]["database"] = isolated.arcade_database
+                report["isolation"]["database"] = (
+                    str(sqlite_db_path(isolated))
+                    if resolved_backend(isolated) == "sqlite"
+                    else isolated.arcade_database
+                )
                 asyncio.run(_ask_all(isolated, temporary / "repository", cases, measured, report))
                 report.update(summarize(report["questions"]), stage="complete")
             except KeyboardInterrupt:

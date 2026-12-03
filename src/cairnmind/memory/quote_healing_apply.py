@@ -27,8 +27,9 @@ from cairnmind.memory.quote_healing_git import (
     read_worktree_file,
     resolve_commit,
     scan_git_changes,
+    sha256_quote,
 )
-from cairnmind.memory.quote_healing_locate import locate_and_validate_quote
+from cairnmind.memory.quote_healing_locate import _find_exact_occurrences, locate_and_validate_quote
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
@@ -164,6 +165,54 @@ def _select_quote_source(
         old_commit = s_meta.get("git_commit")
         return (source, rel, norm_quote, pinned_start, pinned_end, old_commit if isinstance(old_commit, str) else None)
     return None
+
+
+def _restored_match_outcome(
+    *,
+    new_content: str,
+    quote_text: str,
+    old_start: int | None,
+    old_end: int | None,
+    old_path: str,
+    new_path: str,
+    old_commit: str | None,
+    target_sha: str,
+) -> HealOutcome | None:
+    """Build a healed outcome directly when disk matches the cited source after a prior failure."""
+    norm_new = normalize_newlines(new_content)
+    norm_quote = normalize_newlines(quote_text)
+    quote_sha = sha256_quote(norm_quote)
+    resolved_start: int | None = None
+    resolved_end: int | None = None
+    if isinstance(old_start, int) and isinstance(old_end, int) and 1 <= old_start <= old_end:
+        new_lines = norm_new.split("\n")
+        if old_end <= len(new_lines) and norm_quote in "\n".join(new_lines[old_start - 1 : old_end]):
+            resolved_start, resolved_end = old_start, old_end
+    else:
+        hits = _find_exact_occurrences(norm_new, norm_quote, full_lines=False)
+        if len(hits) == 1:
+            resolved_start, resolved_end, _ = hits[0]
+    if resolved_start is None or resolved_end is None:
+        return None
+    return HealOutcome(
+        status="healed",
+        ref_status="valid",
+        stale_ref=False,
+        validation_status="passed",
+        requires_intervention=False,
+        old_path=old_path,
+        new_path=new_path,
+        old_commit_sha=old_commit,
+        new_commit_sha=target_sha,
+        old_line_start=resolved_start,
+        old_line_end=resolved_end,
+        new_line_start=resolved_start,
+        new_line_end=resolved_end,
+        quote_sha256=quote_sha,
+        candidate_sha256=quote_sha,
+        strategy="restored_match",
+        reason="Working-tree file matches cited quote; cleared prior stale marker.",
+    )
 
 
 def _plan_records_healing(
@@ -319,22 +368,38 @@ def _plan_records_healing(
         if hunks is not None and new_path is not None and (new_content is None or new_content != read_blob(target_sha, new_path)):
             hunks = None  # the diff between commits does not describe an edited file
 
-        # If target file has identical content to the cited archived source, nothing drifted.
+        existing_ref = (record.get("metadata") or {}).get("quote_ref")
+        existing_status = existing_ref.get("status") if isinstance(existing_ref, dict) else None
+
+        # If target file has identical content to the cited archived source, nothing drifted
+        # (unless a prior failed heal marker needs to be cleared now that disk matches again).
         if new_content is not None and new_path == old_path:
             new_sha256 = hashlib.sha256(new_content.encode("utf-8")).hexdigest()
             if new_sha256 == old_sha256 or normalize_newlines(new_content) == old_norm:
-                unchanged.append(record["id"])
-                continue
-
-        # Also skip if record already has a quote_ref recorded for this exact target_commit_sha and path.
-        existing_ref = (record.get("metadata") or {}).get("quote_ref")
-        if (isinstance(existing_ref, dict)
-                and existing_ref.get("commit_sha") == target_sha
-                and existing_ref.get("checked_commit_sha", target_sha) == target_sha
-                and existing_ref.get("status") == "healed"
-                and existing_ref.get("path") == new_path):
-            unchanged.append(record["id"])
-            continue
+                if existing_status in (None, "healed", "unchanged"):
+                    unchanged.append(record["id"])
+                    continue
+                if existing_status != "ambiguous_context":
+                    restored = _restored_match_outcome(
+                        new_content=new_content,
+                        quote_text=quote_text,
+                        old_start=old_start,
+                        old_end=old_end,
+                        old_path=old_path,
+                        new_path=old_path,
+                        old_commit=old_commit,
+                        target_sha=target_sha,
+                    )
+                    if restored is not None:
+                        actions.append(PlannedHealAction(
+                            record_id=record["id"],
+                            expected_version=record["version"],
+                            old_source_id=source["id"],
+                            new_file_content=new_content,
+                            new_file_kind=source.get("kind") or "code",
+                            outcome=restored,
+                        ))
+                        continue
 
         outcome = locate_and_validate_quote(
             old_content=old_content,
@@ -350,8 +415,20 @@ def _plan_records_healing(
             trust_alignment=hunks is not None,
         )
         if outcome.status == "unchanged":
-            unchanged.append(record["id"])
-            continue
+            if existing_status not in (None, "healed", "unchanged"):
+                outcome = replace(
+                    outcome,
+                    status="healed",
+                    ref_status="valid",
+                    stale_ref=False,
+                    validation_status="passed",
+                    requires_intervention=False,
+                    strategy="restored_match",
+                    reason="Working-tree file matches cited quote; cleared prior stale marker.",
+                )
+            else:
+                unchanged.append(record["id"])
+                continue
         actions.append(PlannedHealAction(
             record_id=record["id"],
             expected_version=record["version"],

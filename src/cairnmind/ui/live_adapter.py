@@ -3,18 +3,15 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from cairnmind.memory.confirmation import kept_verdict
-from cairnmind.memory.memory_paths import bound_metadata, is_reserved_memory, memory_bindings
-from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
-from cairnmind.pal.private_files import is_link
+from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.scip.ignore_rules import IgnoreMatcher
-from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
@@ -33,17 +30,18 @@ from cairnmind.ui.event_bus import UiEventBus
 from cairnmind.ui.graph import (
     _build_graph_from_entities,
     _classify_reason_code,
-    _sha256_bytes,
     _utc_now,
-    find_quote_lines_in_text,
     safe_read_file_context,
 )
 from cairnmind.ui.live_cockpit_ops import _LiveOpsMixin
-from cairnmind.ui.live_cockpit_plans import _LivePlansMixin
+from cairnmind.ui.live_cockpit_plans import (
+    _LivePlansMixin,
+    _project_claim_title,
+    resolve_claim_source_location,
+)
 from cairnmind.ui.schemas import (
     classify_audit_origin,
     classify_record_origin,
-    safe_read_ui_file,
 )
 
 log = logging.getLogger(__name__)
@@ -281,80 +279,15 @@ class LiveUiAdapter(LiveCockpitMixin):
             raw_meta = rec.get("metadata")
             meta = raw_meta if isinstance(raw_meta, dict) else {}
             quote = str(meta.get("evidence") or "")
-            file_src = next(
-                (
-                    sources_by_id[sid]
-                    for sid in (rec.get("source_ids") or [])
-                    if sid in sources_by_id and sources_by_id[sid].get("kind") in {"code", "document", "file"}
-                ),
-                None,
+            rel_path, line_start, line_end, recorded_sha, disk_sha = resolve_claim_source_location(
+                self.store,
+                pid,
+                rec,
+                sources_by_id,
+                root_path,
+                bindings=bindings,
+                ignore_matcher=ignore_matcher,
             )
-            rel_path = ""
-            recorded_sha = ""
-            disk_sha = ""
-            line_start, line_end = 1, 20
-            if file_src:
-                raw_smeta = file_src.get("metadata")
-                smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
-                bound_src = bound_metadata(
-                    self.store,
-                    pid,
-                    {"path": smeta.get("path") or file_src.get("uri") or "", "root": smeta.get("root")},
-                    bindings=bindings,
-                )
-                recorded_sha = str(file_src.get("sha256") or "")
-                safe_loaded = safe_read_ui_file(
-                    root_path,
-                    bound_src.get("path") or "",
-                    ignore_matcher=ignore_matcher,
-                )
-                if safe_loaded is not None:
-                    rel_path, raw_bytes = safe_loaded
-                    disk_sha = _sha256_bytes(raw_bytes)
-                    line_start, line_end = find_quote_lines_in_text(
-                        raw_bytes.decode("utf-8", errors="replace"),
-                        quote,
-                    )
-                else:
-                    for cand_disp in (smeta.get("relative_path"), bound_src.get("path")):
-                        if not isinstance(cand_disp, str) or "\0" in cand_disp or not cand_disp.strip():
-                            continue
-                        raw_disp = cand_disp.strip()
-                        native_disp = Path(raw_disp)
-                        if native_disp.is_absolute():
-                            rel_cand = relative_path_within(native_disp, root_path) if root_path.is_dir() else None
-                            if not rel_cand or rel_cand == ".":
-                                continue
-                            disp_rel = PurePosixPath(rel_cand)
-                        else:
-                            win_disp = PureWindowsPath(raw_disp)
-                            if PurePosixPath(raw_disp).is_absolute() or win_disp.is_absolute() or win_disp.drive:
-                                continue
-                            disp_rel = PurePosixPath(raw_disp.replace("\\", "/"))
-                            if disp_rel.is_absolute() or not disp_rel.parts or disp_rel.as_posix() == ".":
-                                continue
-                        if (
-                            ".." in disp_rel.parts
-                            or any(part.casefold() == ".git" for part in disp_rel.parts)
-                            or _is_secret(Path(disp_rel.as_posix()))
-                            or is_reserved_memory(disp_rel.as_posix())
-                            or any(excluded_directory(part) for part in disp_rel.parts[:-1])
-                            or (ignore_matcher is not None and ignore_matcher.is_ignored(disp_rel.as_posix()))
-                        ):
-                            continue
-                        cur_disp = root_path
-                        linked = False
-                        for part in disp_rel.parts:
-                            cur_disp = cur_disp / part
-                            if is_link(cur_disp):
-                                linked = True
-                                break
-                        if linked or has_alias(root_path / Path(disp_rel.as_posix()), root_path):
-                            continue
-                        if root_path.is_dir() and (root_path / Path(disp_rel.as_posix())).exists():
-                            continue
-                        rel_path = disp_rel.as_posix()
-                        break
 
             quote_survives = st.get("quote_survives")
             if ev_state == "anchored" and (not disk_sha or not recorded_sha or disk_sha == recorded_sha):
@@ -377,7 +310,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 "id": rec["id"],
                 "kind": str(rec.get("kind") or "fact"),
                 "key": str(rec.get("key") or rec["id"]),
-                "title": str(rec.get("content") or "")[:120],
+                "title": _project_claim_title(rec, meta),
                 "content": str(rec.get("content") or ""),
                 "status": str(rec.get("status") or "proposed"),
                 "provenance_status": prov_status,

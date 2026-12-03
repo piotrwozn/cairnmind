@@ -8,7 +8,7 @@ import secrets
 import sys
 import unicodedata
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
@@ -307,7 +307,14 @@ class Settings:
         return f"http://{self.host}:{self.port}"
 
     @classmethod
-    def load(cls, data_dir: Path | None = None, *, create: bool = False) -> Settings:
+    def load(
+        cls,
+        data_dir: Path | None = None,
+        *,
+        create: bool = False,
+        backend: str | None = None,
+        db_path: str | None = None,
+    ) -> Settings:
         """Read settings without filesystem writes unless initialization is explicit."""
         raw_root = (data_dir or default_data_dir()).expanduser().resolve(strict=False)
         root = canonical_disk_path(raw_root)
@@ -327,25 +334,36 @@ class Settings:
                 # as before (#72). The password of a database this installation only connects to (#68) is
                 # set where that server runs, and comes from the environment or a file.
                 from cairnmind.storage.database_mode import connect_only, savable
+                effective = replace(
+                    obj,
+                    storage_backend=backend or obj.storage_backend,
+                    db_path=db_path or obj.db_path,
+                )
+                active_backend = resolved_backend(effective)
                 # The connect address is saved the first time it is seen in the environment (#68): a command
                 # started later without the variable (another shell, a terminal server started before the
                 # export) must not find a managed installation here and start an engine with an empty store.
                 # Only when config.json names none: a different address in the variable is used by that
                 # process, as for every other variable, and config.json keeps what it has.
                 seen = obj._origin["kept"].get("arcade_connect_url")
-                if (seen and not seen[0] and obj.arcade_connect_url == seen[1] and savable(seen[1])
+                if (active_backend == "arcade" and seen and not seen[0]
+                        and obj.arcade_connect_url == seen[1] and savable(seen[1])
                         and not obj._origin.get("connect_problem")):
                     del obj._origin["kept"]["arcade_connect_url"]
                     obj._origin["environment"].pop("arcade_connect_url", None)  # config.json holds it from now on
                     obj._origin["connect_saved"] = True
                     changed = True
-                if obj._origin.get("password") == "none" and not connect_only(obj):
+                if active_backend == "arcade" and obj._origin.get("password") == "none" and not connect_only(effective):
                     obj.arcade_password = secrets.token_urlsafe(32)
                     obj._origin["password"] = "config"  # noqa: S105 - origin label, not a secret
                     obj._origin["kept"].pop("arcade_password", None)
                     changed = True
                 if changed:
                     obj.save()
+                if backend:
+                    obj.storage_backend = backend
+                if db_path:
+                    obj.db_path = db_path
                 return obj
         values = json.loads(read_text_shared(path)) if path.exists() else {}
         values.pop("data_dir", None)
@@ -476,9 +494,12 @@ def resolved_backend(settings: Settings) -> str:
         raise ValueError(f"Unsupported storage_backend: {chosen!r} (expected 'sqlite' or 'arcade').")
     if getattr(settings, "db_path", ""):
         return "sqlite"
-    from cairnmind.storage.database_mode import connect_only
+    from cairnmind.storage.database_mode import connect_only_configured
 
-    data_dir = Path(settings.data_dir)
+    raw_dir = getattr(settings, "data_dir", None)
+    if not raw_dir:
+        return "arcade"
+    data_dir = Path(raw_dir)
     mig_path = data_dir / "runtime" / "migration-state.json"
     if mig_path.is_file():
         with suppress(OSError, ValueError):
@@ -489,7 +510,7 @@ def resolved_backend(settings: Settings) -> str:
                     return "sqlite"
                 if direction == "arcade_to_sqlite":
                     return "arcade"
-    if connect_only(settings):
+    if connect_only_configured(settings):
         return "arcade"
     arcade_dbs = data_dir / "arcade" / "databases"
     has_arcade_db = False

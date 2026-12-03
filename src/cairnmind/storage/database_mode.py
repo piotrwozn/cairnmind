@@ -39,8 +39,56 @@ def is_managed_url(url: str) -> bool:
         return False
 
 
-def connect_only(settings) -> bool:
+def connect_only_configured(settings) -> bool:
+    """Whether settings name a connect-only ArcadeDB target regardless of active storage_backend."""
     return bool(getattr(settings, CONNECT_SETTING, "")) or not is_managed_url(settings.arcade_url)
+
+
+def connect_only(settings) -> bool:
+    if not connect_only_configured(settings):
+        return False
+    from cairnmind.config import resolved_backend
+    return resolved_backend(settings) != "sqlite"
+
+
+def clear_connect_only_fields(settings) -> None:
+    """Clear connect-only ArcadeDB fields when an installation switches to embedded SQLite."""
+    from cairnmind.config import Settings, derived_database
+    origin = getattr(settings, "_origin", None)
+    raw_kept = origin.get("kept") if isinstance(origin, dict) else None
+    orig_kept: dict[str, Any] = raw_kept if isinstance(raw_kept, dict) else {}
+    stored_connect = (orig_kept.get("arcade_connect_url") or (None,))[0]
+    stored_url = (orig_kept.get("arcade_url") or (None,))[0]
+    url_was_remote = (
+        not is_managed_url(getattr(settings, "arcade_url", ""))
+        or (isinstance(stored_url, str) and bool(stored_url) and not is_managed_url(stored_url))
+    )
+    had_connect = connect_only_configured(settings) or bool(stored_connect) or url_was_remote
+    cleared_keys = ["arcade_connect_url", "arcade_password_file", "arcade_ca_file"]
+    settings.arcade_connect_url = ""
+    settings.arcade_password_file = ""
+    settings.arcade_ca_file = ""
+    if url_was_remote:
+        settings.arcade_url = str(Settings.__dataclass_fields__["arcade_url"].default)
+        cleared_keys.append("arcade_url")
+    if had_connect:
+        settings.arcade_user = "root"
+        settings.arcade_database = derived_database(settings.data_dir)
+        cleared_keys.extend(["arcade_user", "arcade_database"])
+    cur_origin = getattr(settings, "_origin", None)
+    cur_kept = cur_origin.get("kept") if isinstance(cur_origin, dict) and isinstance(cur_origin.get("kept"), dict) else None
+    if cur_kept is not None:
+        for key in cleared_keys:
+            cur_kept.pop(key, None)
+
+
+def storage_summary(settings) -> dict[str, Any]:
+    """Summary of the active storage target for status and disk-size reports."""
+    from cairnmind.config import resolved_backend, sqlite_db_path
+    if resolved_backend(settings) == "sqlite":
+        path = str(sqlite_db_path(settings))
+        return {"mode": "sqlite", "backend": "sqlite", "path": path, "url": path, "on_this_machine": True}
+    return {**describe(settings), "url": address(settings)}
 
 
 def mode(settings) -> str:
