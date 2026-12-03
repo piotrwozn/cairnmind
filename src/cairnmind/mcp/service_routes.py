@@ -389,7 +389,7 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         from cairnmind.memory.project_folders import unavailable
         from cairnmind.storage.database_mode import storage_summary
 
-        pid = ctx.store.resolve_project(project)["id"] if project else None
+        pid = resolve_project(ctx, project)["id"] if project else None
         result = await asyncio.to_thread(ctx.store.status, pid)
         error_rows = await asyncio.to_thread(ctx.store.recent_job_errors, pid)
         pipeline = await asyncio.to_thread(ctx.store.job_summary, pid)
@@ -446,10 +446,7 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         limit: int = 50,
         session_id: str | None = None,
     ) -> dict[str, Any]:
-        try:
-            pid = ctx.store.resolve_project(project)["id"]
-        except ValueError:
-            raise HTTPException(status_code=404, detail="Unknown project") from None
+        pid = resolve_project(ctx, project)["id"]
         await asyncio.to_thread(read_scope, ctx, pid, None, session_id)
         rows = await asyncio.to_thread(ctx.store.list_jobs, pid, state, kind, limit)
         return {"jobs": rows, "summary": await asyncio.to_thread(ctx.store.job_summary, pid), "limit": limit}
@@ -458,10 +455,7 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
     async def job_show(job_id: str, project: str, session_id: str | None = None) -> dict[str, Any]:
         from cairnmind.store import JobNotFoundError
 
-        try:
-            pid = ctx.store.resolve_project(project)["id"]
-        except ValueError:
-            raise HTTPException(status_code=404, detail="Unknown project") from None
+        pid = resolve_project(ctx, project)["id"]
         await asyncio.to_thread(read_scope, ctx, pid, None, session_id)
         try:
             return await asyncio.to_thread(ctx.store.job_status, pid, job_id)
@@ -543,7 +537,7 @@ def register_project_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) 
 
     @app.get("/project-roots", dependencies=auth)
     async def project_roots(project: str) -> dict[str, Any]:
-        found = ctx.store.resolve_project(project)
+        found = cast(dict[str, Any], resolve_project(ctx, project))
         rows = await asyncio.to_thread(
             db_find,
             ctx.store,
@@ -821,7 +815,7 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
     ) -> dict[str, Any]:
         from cairnmind.memory.quote_healing import healing_audit_log
 
-        pid = ctx.store.resolve_project(project)["id"]
+        pid = resolve_project(ctx, project)["id"]
         await asyncio.to_thread(read_scope, ctx, pid, None, session_id)
         items = await asyncio.to_thread(healing_audit_log, ctx.store, pid, record_id=record_id, limit=limit)
         return {"project_id": pid, "items": items, "total": len(items)}
@@ -832,7 +826,7 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
         worktree: str | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]:
-        pid = ctx.store.resolve_project(project)["id"]
+        pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         result = await asyncio.to_thread(ctx.memory.status, pid, scope)
         from cairnmind.memory.memory_published import publication_status
@@ -861,11 +855,11 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
 def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> None:
     @app.get("/plans", dependencies=auth)
     async def list_plans(project: str) -> dict[str, Any]:
-        return {"plans": await asyncio.to_thread(ctx.plans.list, ctx.store.resolve_project(project)["id"])}
+        return {"plans": await asyncio.to_thread(ctx.plans.list, resolve_project(ctx, project)["id"])}
 
     @app.get("/plans/{plan_id}", dependencies=auth)
     async def get_plan(plan_id: str, project: str) -> dict[str, Any]:
-        return await asyncio.to_thread(ctx.plans.get, ctx.store.resolve_project(project)["id"], plan_id)
+        return await asyncio.to_thread(ctx.plans.get, resolve_project(ctx, project)["id"], plan_id)
 
     @app.post("/plans/save", dependencies=auth)
     async def save_plan(body: PlanSaveBody) -> dict[str, Any]:
@@ -1024,7 +1018,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         worktree: str | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]:
-        pid = ctx.store.resolve_project(project)["id"]
+        pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         return await asyncio.to_thread(ctx.retriever.context, pid, scope)
 
@@ -1037,7 +1031,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         # Built from stored rows and Git only; this route never reaches the model queue.
         from cairnmind.memory.brief import build_brief
 
-        pid = ctx.store.resolve_project(project)["id"]
+        pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         return await asyncio.to_thread(build_brief, ctx.store, pid, scope)
 
@@ -1051,7 +1045,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         from cairnmind.memory.memory_egress import Gate
         from cairnmind.memory.verification import recover_interrupted_runs, verification_status
 
-        pid = ctx.store.resolve_project(project)["id"]
+        pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         await asyncio.to_thread(recover_interrupted_runs, ctx.store, ctx.settings)
         check_where: dict[str, Any] = {"project_id": pid}

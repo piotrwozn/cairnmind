@@ -78,19 +78,33 @@ def _human_or_json(result, as_json: bool, sentences) -> None:
         typer.echo("\n".join(safe_text(line) for line in sentences()))
 
 
+def initialize_settings(
+    ctx: typer.Context,
+    *,
+    backend: str | None = None,
+    db_path: str | None = None,
+    emit_connect_note: bool = True,
+) -> Settings:
+    """Create config/settings lazily while preserving CLI --backend and --db-path overrides."""
+    effective_backend = backend if backend is not None else _INVOCATION.get("backend")
+    effective_db_path = db_path if db_path is not None else _INVOCATION.get("db_path")
+    ctx.obj = Settings.load(
+        ctx.obj.data_dir,
+        create=True,
+        backend=effective_backend,
+        db_path=effective_db_path,
+    )
+    if emit_connect_note and ctx.obj._origin.get("connect_saved"):
+        from cairnmind.storage.database_mode import saved_note
+        typer.echo(f"Cairnmind: {said(saved_note(ctx.obj), ctx.obj)}", err=True)
+    return ctx.obj
+
+
 def initialized(command):
     """Initialize only when an operational leaf runs, after argument/help parsing."""
     @wraps(command)
     def invoke(ctx, *args, **kwargs):
-        ctx.obj = Settings.load(
-            ctx.obj.data_dir,
-            create=True,
-            backend=_INVOCATION.get("backend"),
-            db_path=_INVOCATION.get("db_path"),
-        )
-        if ctx.obj._origin.get("connect_saved"):
-            from cairnmind.storage.database_mode import saved_note
-            typer.echo(f"Cairnmind: {said(saved_note(ctx.obj), ctx.obj)}", err=True)
+        initialize_settings(ctx)
         return command(ctx, *args, **kwargs)
     return invoke
 
@@ -409,7 +423,15 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
         # The service is a shared system worker, not a child actor of one coding session.
         drop_env(env, "SESSION_ID", "PACKET_ID")
         env["CAIRNMIND_STARTED_BY"] = starter = secrets.token_hex(8)  # /health says it: whose service answers
-        command = [sys.executable, "-m", "cairnmind", "--data-dir", str(settings.data_dir), "serve"]
+        command = [sys.executable, "-m", "cairnmind", "--data-dir", str(settings.data_dir)]
+        baseline = Settings.load(settings.data_dir, create=False)
+        chosen_backend = (settings.storage_backend or "").strip()
+        if chosen_backend and chosen_backend != (baseline.storage_backend or "").strip():
+            command.extend(["--backend", chosen_backend])
+        chosen_db_path = (settings.db_path or "").strip()
+        if chosen_db_path and chosen_db_path != (baseline.db_path or "").strip():
+            command.extend(["--db-path", chosen_db_path])
+        command.append("serve")
         if not background_inference:
             command.append("--defer-background-inference")
         process = subprocess.Popen(command,
@@ -760,7 +782,7 @@ def _launch_terminal_workspace(ctx: typer.Context, *, takeover: bool = False) ->
             "Run `cairnmind` in an interactive terminal. "
             "Available commands: `cairnmind --help`; status: `cairnmind workspace status`.")
     from cairnmind.terminal.workspace import launch_workspace
-    ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+    ctx.obj = initialize_settings(ctx)
     code = launch_workspace(ctx.obj, takeover=True) if takeover else launch_workspace(ctx.obj)
     if code:
         raise typer.Exit(code=code)
