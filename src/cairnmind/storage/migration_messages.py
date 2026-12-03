@@ -42,6 +42,10 @@ TARGET_NOT_WRITER = (
     "Target database belongs to another installation; choose another --target-namespace or run "
     "`cairnmind store takeover --yes` on the target first.")
 PARITY_FAILED = "Parity verification failed before cutover; config.json was not modified: {details}"
+CLEANUP_FAILED = (
+    "Could not remove the partial target store while aborting the migration; migration-state.json was kept so the "
+    "active backend stays pinned to the source."
+)
 PARITY_META_DIFFERS = "{collection}: the rows kept beside the collections differ"
 # What `cairnmind migrate` prints.
 ABORTED = "Aborted migration {migration_id}; source store and config.json were left untouched."
@@ -96,6 +100,10 @@ MESSAGES = {
         "Docelowa baza danych należy do innej instalacji; wybierz inne --target-namespace albo najpierw uruchom "
         "`cairnmind store takeover --yes` na docelowym magazynie."),
     PARITY_FAILED: "Weryfikacja zgodności nie powiodła się przed przełączeniem; config.json nie został zmieniony: {details}",
+    CLEANUP_FAILED: (
+        "Nie udało się usunąć częściowego celu podczas przerywania migracji; pozostawiono migration-state.json, aby "
+        "aktywny magazyn nadal wskazywał źródło."
+    ),
     PARITY_META_DIFFERS: "{collection}: wiersze trzymane obok kolekcji różnią się",
     ABORTED: "Anulowano migrację {migration_id}; magazyn źródłowy i config.json pozostały nietknięte.",
     MIGRATED: "Przeniesiono wiersze: {rows}, kolekcje: {collections} ({source} -> {target}), SHA-256 {sha}.",

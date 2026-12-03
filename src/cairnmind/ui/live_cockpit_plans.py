@@ -222,25 +222,42 @@ class _LivePlansMixin:
         tasks_out: list[dict[str, Any]],
         *,
         ignore_matcher: Any = None,
+        plan_rows: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        rows = db_find(
-            self.store,
-            "plans",
-            {"project_id": pid},
-            order_by=[desc("updated_at")],
-            limit=50,
+        rows = (
+            list(plan_rows)
+            if plan_rows is not None
+            else db_find(
+                self.store,
+                "plans",
+                {"project_id": pid},
+                order_by=[desc("updated_at")],
+                limit=50,
+            )
         )
         active_plan_id: str | None = None
         try:
             wt_rows = db_find(
                 self.store,
                 "worktree_states",
-                {"project_id": pid},
+                {"project_id": pid, "worktree": str(root_path)},
                 columns=["active_plan_id"],
-                limit=5,
+                limit=1,
             )
             if wt_rows:
                 active_plan_id = wt_rows[0].get("active_plan_id")
+            else:
+                all_wt = db_find(
+                    self.store,
+                    "worktree_states",
+                    {"project_id": pid},
+                    columns=["worktree", "active_plan_id"],
+                    limit=10,
+                )
+                for row in all_wt:
+                    if not row.get("worktree"):
+                        active_plan_id = row.get("active_plan_id")
+                        break
         except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError) as exc:
             log.debug("Failed to read active plan from worktree_states for %s: %s", pid, exc)
 
@@ -320,8 +337,17 @@ class _LivePlansMixin:
         except ValueError:
             raise HTTPException(503, "The saved secrets cannot be read, so nothing is stored.") from None
         record = {**record, "metadata": {**record["metadata"], "origin": "cockpit"}}
-        # One transaction: a refused record leaves no note behind.
-        with self.store.transaction() as tx:
+        # One transaction: a refused record leaves no note behind. Mark unreviewed cockpit drafts as degraded
+        # evidence so evidence_states() never upgrades unlinked/unscoped proposals to anchored/VERIFIED.
+        with (
+            self.store.write_origin({
+                "origin_client": "cockpit",
+                "origin_session_id": "",
+                "origin_history": "unarchived",
+                "origin_evidence": "degraded",
+            }),
+            self.store.transaction() as tx,
+        ):
             note = self.store.new_source(tx, pid, f"ui://record/{uuid4()}", record["content"], "manual", note_meta)
             return self.store._remember(tx, pid, record, [note["id"]])
 

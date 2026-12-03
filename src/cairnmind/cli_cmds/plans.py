@@ -19,7 +19,6 @@ from cairnmind.cli_cmds.cli_arguments import (
     TitleArg,
 )
 from cairnmind.cli_cmds.io import initialized
-from cairnmind.config import Settings
 
 
 def register(apps: dict[str, typer.Typer]) -> None:
@@ -224,7 +223,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.memory.contract import build_contract, write_contract
         if write:
             # Writing the profile file prepares the store as every writing command does.
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
         store = _io.store_for(ctx.obj) if write else _io.store_for_read(ctx.obj)
 
         def run_contract():

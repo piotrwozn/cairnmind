@@ -108,7 +108,6 @@ def register(memory_app, initialized):
                                     "on this machine; refused outside the workspace, where Team memory in the memory "
                                     "view does it. The dry run lists them.")] = False):
         """Import a merged published memory directory; nothing imported is shown as verified."""
-        from cairnmind.config import Settings
         from cairnmind.memory.memory_published import _listing
         from cairnmind.memory.memory_published_check import check_directory
         selected = path.expanduser().absolute()
@@ -116,7 +115,7 @@ def register(memory_app, initialized):
         if errors:
             _io.refuse("The published memory was refused: " + _listing(errors), 1)
         if not dry_run:
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
         _io.output(_io.request(ctx.obj, "POST", "/memory/import-published", start_service=not dry_run,
                                json={"path": str(selected), "project": project, "dry_run": dry_run, "bind": bind,
                                      "take_published": list(take_published or []),
@@ -135,11 +134,10 @@ def register(memory_app, initialized):
         """Import the published memory of a commit (the main branch after a merge) and re-check every quoted
         passage against that commit's code: still there anchors a record, gone leaves it orphaned. Nothing
         imported is verified. Reads Git only; writes nothing to the repository."""
-        from cairnmind.config import Settings
         if revision.startswith("-"):
             raise typer.BadParameter("REVISION must be a commit name such as HEAD, a branch or a commit ID")
         if not dry_run:
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
         _io.output(_io.request(ctx.obj, "POST", "/memory/import-commit", start_service=not dry_run,
                                json={"revision": revision, "project": project, "dry_run": dry_run, "bind": bind,
                                      **({"replace_confirmed": True} if replace_confirmed else {}),

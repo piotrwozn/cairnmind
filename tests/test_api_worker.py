@@ -60,9 +60,23 @@ def make_app(tmp_path):
     return AgentApp(Settings(data_dir=tmp_path / "data"), run, profile, key="fixture-key", engine_factory=Engine)
 
 
-async def settle(app, pilot):
-    await app.workers.wait_for_complete()
-    await pilot.pause()
+async def settle(app, pilot, timeout=30.0):
+    from textual.worker import WorkerCancelled
+
+    for _ in range(3):
+        # Pump queued messages/call_later callbacks (such as action_send -> _submit_prompt) BEFORE waiting.
+        await pilot.pause()
+        for _replaced in range(20):
+            try:
+                await asyncio.wait_for(app.workers.wait_for_complete(), timeout)
+                break
+            except WorkerCancelled:
+                await pilot.pause()
+        else:
+            raise AssertionError("The app's workers were cancelled twenty times in a row and never settled")
+        await pilot.pause()
+        if not getattr(app, "_queued", False) and not getattr(app, "_busy", False) and not list(app.workers):
+            break
 
 
 def test_usage_unknown_is_not_zero_cost_and_known_pricing_is_estimated():

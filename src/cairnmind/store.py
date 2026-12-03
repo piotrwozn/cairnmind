@@ -225,7 +225,16 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         self.data_dir = canonical_disk_path(self.data_dir)
         if settings is not None and not same_path(settings.data_dir, self.data_dir):
             raise ValueError("Provided settings must belong to this data directory")
-        self.settings = settings if settings is not None else Settings.load(self.data_dir, create=True)
+        self.settings = (
+            settings
+            if settings is not None
+            else Settings.load(
+                self.data_dir,
+                create=True,
+                backend=backend,
+                db_path=str(db_path) if db_path is not None else None,
+            )
+        )
         self._storage_at_open = _configured_storage(self.data_dir)
         from cairnmind.storage.store_writer import installation
         raw_hint = (

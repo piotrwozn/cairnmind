@@ -144,7 +144,6 @@ def register(apps: dict[str, typer.Typer]) -> None:
             _io.output(result)
 
     @app.command()
-    @initialized
     def init(
         ctx: typer.Context,
         backend: Annotated[str | None, typer.Option("--backend", help="Storage backend to initialize: sqlite or arcade.")] = None,
@@ -154,17 +153,23 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Downloads no models and changes no client configuration."""
         from cairnmind.config import resolved_backend
-        from cairnmind.storage.database_mode import connect_only, engine_mode
+        from cairnmind.storage.database_mode import clear_connect_only_fields, connect_only, engine_mode
         from cairnmind.storage.engine_docker import choose_engine_mode, start_docker_engine
 
         effective_backend = backend if backend is not None else _io._INVOCATION.get("backend")
+        chosen_backend: str | None = None
         if effective_backend is not None:
             chosen_backend = effective_backend.strip().lower()
             if chosen_backend not in {"sqlite", "arcade"}:
                 _io.refuse("Storage backend must be 'sqlite' or 'arcade'.")
+        _io.initialize_settings(
+            ctx,
+            backend=chosen_backend,
+            db_path="" if chosen_backend == "arcade" else _io._INVOCATION.get("db_path"),
+        )
+        if chosen_backend is not None:
             ctx.obj.storage_backend = chosen_backend
             if chosen_backend == "sqlite":
-                from cairnmind.storage.database_mode import clear_connect_only_fields
                 clear_connect_only_fields(ctx.obj)
             else:
                 ctx.obj.db_path = ""

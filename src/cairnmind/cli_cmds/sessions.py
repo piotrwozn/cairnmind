@@ -189,10 +189,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             raise typer.BadParameter("--client must be native or external")
         if client == "native" and (project is not None or worktree is not None):
             raise typer.BadParameter("--project and --worktree are only for --client external")
-        ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
-        if ctx.obj._origin.get("connect_saved"):
-            from cairnmind.storage.database_mode import saved_note
-            typer.echo(f"Cairnmind: {_io.said(saved_note(ctx.obj), ctx.obj)}", err=True)
+        ctx.obj = _io.initialize_settings(ctx)
         from cairnmind.mcp.mcp_server import run
         if client == "native":
             run(ctx.obj)

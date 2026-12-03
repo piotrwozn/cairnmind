@@ -44,12 +44,11 @@ def register(app: typer.Typer) -> None:
     ):
         """Register an out-of-process transcript converter command on this machine."""
         from cairnmind.cli_cmds import io as _io
-        from cairnmind.config import Settings
         from cairnmind.memory.importers import ImporterRefused, add_importer, require_outside_session
 
         try:
             require_outside_session()
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
             entry = add_importer(
                 ctx.obj.data_dir,
                 name,
@@ -83,12 +82,11 @@ def register(app: typer.Typer) -> None:
     ):
         """Remove a registered converter command; converted history already stored stays as degraded sources."""
         from cairnmind.cli_cmds import io as _io
-        from cairnmind.config import Settings
         from cairnmind.memory.importers import ImporterRefused, remove_importer, require_outside_session
 
         try:
             require_outside_session()
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
             result = remove_importer(ctx.obj.data_dir, name)
         except ImporterRefused as exc:
             _io.refuse(str(exc))
@@ -110,12 +108,11 @@ def register(app: typer.Typer) -> None:
     ):
         """List registered external transcript converters on this machine."""
         from cairnmind.cli_cmds import io as _io
-        from cairnmind.config import Settings
         from cairnmind.memory.importers import ImporterRefused, list_importers, require_outside_session
 
         try:
             require_outside_session()
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
             items = list_importers(ctx.obj.data_dir)
         except ImporterRefused as exc:
             _io.refuse(str(exc))

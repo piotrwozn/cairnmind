@@ -254,7 +254,7 @@ class LiveUiAdapter(LiveCockpitMixin):
             "plans",
             {"project_id": pid},
             order_by=[desc("updated_at")],
-            limit=20,
+            limit=50,
         )
         plans_by_id = {p["id"]: p for p in plans}
 
@@ -290,10 +290,7 @@ class LiveUiAdapter(LiveCockpitMixin):
             )
 
             quote_survives = st.get("quote_survives")
-            if ev_state == "anchored" and (not disk_sha or not recorded_sha or disk_sha == recorded_sha):
-                prov_status = "VERIFIED"
-                drift_kind = "MATCH"
-            elif not disk_sha and rel_path:
+            if not disk_sha and rel_path:
                 prov_status = "STALE"
                 drift_kind = "FILE_MISSING"
             elif quote_survives is False:
@@ -302,6 +299,9 @@ class LiveUiAdapter(LiveCockpitMixin):
             elif ev_state in {"evidence_replaced", "orphaned"} or (disk_sha and recorded_sha and disk_sha != recorded_sha):
                 prov_status = "STALE"
                 drift_kind = "FILE_DRIFT_QUOTE_INTACT" if quote_survives is not False else "QUOTE_MUTATED"
+            elif ev_state == "anchored" and (not rel_path or (disk_sha and (not recorded_sha or disk_sha == recorded_sha))):
+                prov_status = "VERIFIED"
+                drift_kind = "MATCH"
             else:
                 prov_status = "UNVERIFIED"
                 drift_kind = "MATCH"
@@ -380,16 +380,24 @@ class LiveUiAdapter(LiveCockpitMixin):
                     linked_claims.extend(cids)
             if not linked_claims:
                 st = states.get(task["id"], {})
+                task_ev_state = st.get("evidence_state")
                 ev_total = max(1, len(task.get("source_ids") or []))
-                ev_verified = ev_total if st.get("evidence_state") == "anchored" else 0
+                ev_verified = ev_total if task_ev_state == "anchored" else 0
+                has_stale = task_ev_state in {"evidence_replaced", "orphaned"}
             else:
                 ev_total = len(linked_claims)
                 claim_map = {c["id"]: c for c in claims_out}
                 ev_verified = sum(1 for cid in linked_claims if claim_map[cid]["provenance_status"] == "VERIFIED")
+                has_stale = any(claim_map[cid]["provenance_status"] == "STALE" for cid in linked_claims)
                 for cid in linked_claims:
                     claim_map[cid]["task_ids"].append(task["id"])
 
-            ev_status = "VERIFIED" if ev_total > 0 and ev_verified == ev_total else "STALE"
+            if ev_total > 0 and ev_verified == ev_total:
+                ev_status = "VERIFIED"
+            elif has_stale:
+                ev_status = "STALE"
+            else:
+                ev_status = "UNVERIFIED"
             tasks_out.append({
                 "id": task["id"],
                 "step_key": str(meta.get("step_key") or task.get("key") or task["id"]),
@@ -457,7 +465,7 @@ class LiveUiAdapter(LiveCockpitMixin):
             entry.setdefault("origin", classify_audit_origin(entry))
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
-        plans_out = self._project_plans(pid, root_path, tasks_out, ignore_matcher=ignore_matcher)
+        plans_out = self._project_plans(pid, root_path, tasks_out, ignore_matcher=ignore_matcher, plan_rows=plans)
         # Approved means a person confirmed every current step (confirm_plan); adding a new unconfirmed step
         # invalidates plan approval until re-confirmed, and step_ids guard against limit=300 truncation.
         tasks_by_plan_ref: dict[str, list[dict[str, Any]]] = {}

@@ -385,27 +385,26 @@ def _plan_records_healing(
                 if existing_status in (None, "healed", "unchanged"):
                     unchanged.append(record["id"])
                     continue
-                if existing_status != "ambiguous_context":
-                    restored = _restored_match_outcome(
-                        new_content=new_content,
-                        quote_text=quote_text,
-                        old_start=old_start,
-                        old_end=old_end,
-                        old_path=old_path,
-                        new_path=old_path,
-                        old_commit=old_commit,
-                        target_sha=target_sha,
-                    )
-                    if restored is not None:
-                        actions.append(PlannedHealAction(
-                            record_id=record["id"],
-                            expected_version=record["version"],
-                            old_source_id=source["id"],
-                            new_file_content=new_content,
-                            new_file_kind=source.get("kind") or "code",
-                            outcome=restored,
-                        ))
-                        continue
+                restored = _restored_match_outcome(
+                    new_content=new_content,
+                    quote_text=quote_text,
+                    old_start=old_start,
+                    old_end=old_end,
+                    old_path=old_path,
+                    new_path=old_path,
+                    old_commit=old_commit,
+                    target_sha=target_sha,
+                )
+                if restored is not None:
+                    actions.append(PlannedHealAction(
+                        record_id=record["id"],
+                        expected_version=record["version"],
+                        old_source_id=source["id"],
+                        new_file_content=new_content,
+                        new_file_kind=source.get("kind") or "code",
+                        outcome=restored,
+                    ))
+                    continue
 
         outcome = locate_and_validate_quote(
             old_content=old_content,
@@ -655,57 +654,159 @@ def _ensure_healed_file_source(
     return source
 
 
+def _reanchor_comment_anchor(
+    old_comment: dict[str, Any],
+    outcome: HealOutcome,
+    analysis: dict[str, Any] | None,
+    new_symbol_anchor: dict[str, Any] | None,
+    new_rel_path: str,
+) -> dict[str, Any]:
+    """Update `comment_anchor` path, span, and bound symbol after quote healing."""
+    updated = dict(old_comment)
+    updated["path"] = new_rel_path
+    tagged = (analysis.get("tagged_comments") or []) if isinstance(analysis, dict) else []
+    tag = old_comment.get("tag")
+    text_sha = old_comment.get("text_sha256")
+    candidates = [
+        item for item in tagged
+        if isinstance(item, dict) and item.get("tag") == tag and item.get("text_sha256") == text_sha
+    ]
+    chosen: dict[str, Any] | None = None
+    if (
+        isinstance(outcome.new_line_start, int)
+        and isinstance(outcome.new_line_end, int)
+        and candidates
+    ):
+        overlapping = [
+            item for item in candidates
+            if isinstance(item.get("line_start"), int)
+            and isinstance(item.get("line_end"), int)
+            and min(item["line_end"], outcome.new_line_end) >= max(item["line_start"], outcome.new_line_start)
+        ]
+        if overlapping:
+            chosen = overlapping[0]
+    if chosen is None and len(candidates) == 1:
+        chosen = candidates[0]
+    if chosen is not None:
+        if isinstance(chosen.get("line_start"), int):
+            updated["line_start"] = chosen["line_start"]
+        if isinstance(chosen.get("line_end"), int):
+            updated["line_end"] = chosen["line_end"]
+        updated["symbol"] = chosen.get("symbol")
+    else:
+        if isinstance(outcome.new_line_start, int):
+            updated["line_start"] = outcome.new_line_start
+        if isinstance(outcome.new_line_end, int):
+            updated["line_end"] = outcome.new_line_end
+        if new_symbol_anchor is not None:
+            updated["symbol"] = new_symbol_anchor.get("symbol")
+    return updated
+
+
+def _reanchor_healed_anchors(
+    old_metadata: Mapping[str, Any] | None,
+    outcome: HealOutcome,
+    new_file_content: str | None,
+) -> tuple[bool, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Recompute `symbol_anchor`, `comment_anchor`, and `adr_anchor` when healing moves or updates a quote."""
+    if outcome.status != "healed" or outcome.new_path is None:
+        return False, None, None, None
+    from cairnmind.memory.symbol_anchor import posix_path, resolve_symbol_anchor, validate_symbol_anchor
+    from cairnmind.scip.parsing import analyze_code
+
+    meta = old_metadata if isinstance(old_metadata, Mapping) else {}
+    old_pos = posix_path(outcome.old_path)
+    new_pos = posix_path(outcome.new_path)
+
+    old_anchor = validate_symbol_anchor(meta.get("symbol_anchor"))
+    need_symbol = old_anchor is not None and posix_path(old_anchor["path"]) == old_pos and new_file_content is not None
+
+    raw_comment = meta.get("comment_anchor")
+    need_comment = (
+        isinstance(raw_comment, dict)
+        and bool(raw_comment.get("tag"))
+        and bool(raw_comment.get("text_sha256"))
+        and posix_path(raw_comment.get("path") or "") == old_pos
+    )
+
+    raw_adr = meta.get("adr_anchor")
+    updated_adr: dict[str, Any] | None = None
+    if (
+        isinstance(raw_adr, dict)
+        and bool(raw_adr.get("path"))
+        and bool(raw_adr.get("text_sha256"))
+        and posix_path(raw_adr["path"]) == old_pos
+        and new_pos != old_pos
+    ):
+        updated_adr = {**raw_adr, "path": new_pos}
+
+    analysis = (
+        analyze_code(Path(outcome.new_path), new_file_content)
+        if (need_symbol or need_comment) and new_file_content is not None
+        else None
+    )
+
+    anchor_changed = False
+    new_symbol_anchor: dict[str, Any] | None = None
+    if need_symbol and new_file_content is not None and old_anchor is not None:
+        quote_text = ""
+        if (
+            isinstance(outcome.new_line_start, int)
+            and isinstance(outcome.new_line_end, int)
+            and 1 <= outcome.new_line_start <= outcome.new_line_end
+        ):
+            file_lines = new_file_content.splitlines()
+            if outcome.new_line_start <= len(file_lines):
+                quote_text = "\n".join(file_lines[outcome.new_line_start - 1 : outcome.new_line_end])
+        if not quote_text and isinstance(meta.get("evidence"), str):
+            quote_text = meta["evidence"]
+
+        explicit_symbol = meta.get("symbol")
+        preferred_symbol = (
+            explicit_symbol.strip()
+            if isinstance(explicit_symbol, str) and explicit_symbol.strip()
+            else None
+        )
+        new_symbol_anchor = resolve_symbol_anchor(
+            outcome.new_path,
+            new_file_content,
+            analysis,
+            quote=quote_text,
+            symbol_name=preferred_symbol or old_anchor.get("symbol"),
+        )
+        if new_symbol_anchor is None and preferred_symbol is None:
+            new_symbol_anchor = resolve_symbol_anchor(
+                outcome.new_path,
+                new_file_content,
+                analysis,
+                quote=quote_text,
+                symbol_name=None,
+            )
+        anchor_changed = True
+
+    updated_comment: dict[str, Any] | None = None
+    if need_comment and isinstance(raw_comment, dict):
+        updated_comment = _reanchor_comment_anchor(
+            raw_comment,
+            outcome,
+            analysis,
+            new_symbol_anchor if anchor_changed else old_anchor,
+            new_pos,
+        )
+
+    return anchor_changed, new_symbol_anchor, updated_comment, updated_adr
+
+
 def _reanchor_healed_symbol(
     old_metadata: Mapping[str, Any] | None,
     outcome: HealOutcome,
     new_file_content: str | None,
 ) -> tuple[bool, dict[str, Any] | None]:
     """Recompute or clear `symbol_anchor` when healing relocates an anchored quote."""
-    if outcome.status != "healed" or outcome.new_path is None or new_file_content is None:
-        return False, None
-    from cairnmind.memory.symbol_anchor import posix_path, resolve_symbol_anchor, validate_symbol_anchor
-    from cairnmind.scip.parsing import analyze_code
-
-    meta = old_metadata if isinstance(old_metadata, Mapping) else {}
-    old_anchor = validate_symbol_anchor(meta.get("symbol_anchor"))
-    if old_anchor is None or posix_path(old_anchor["path"]) != posix_path(outcome.old_path):
-        return False, None
-
-    quote_text = ""
-    if (
-        isinstance(outcome.new_line_start, int)
-        and isinstance(outcome.new_line_end, int)
-        and 1 <= outcome.new_line_start <= outcome.new_line_end
-    ):
-        file_lines = new_file_content.splitlines()
-        if outcome.new_line_start <= len(file_lines):
-            quote_text = "\n".join(file_lines[outcome.new_line_start - 1 : outcome.new_line_end])
-    if not quote_text and isinstance(meta.get("evidence"), str):
-        quote_text = meta["evidence"]
-
-    explicit_symbol = meta.get("symbol")
-    preferred_symbol = (
-        explicit_symbol.strip()
-        if isinstance(explicit_symbol, str) and explicit_symbol.strip()
-        else None
+    anchor_changed, new_symbol_anchor, _, _ = _reanchor_healed_anchors(
+        old_metadata, outcome, new_file_content
     )
-    analysis = analyze_code(Path(outcome.new_path), new_file_content)
-    resolved = resolve_symbol_anchor(
-        outcome.new_path,
-        new_file_content,
-        analysis,
-        quote=quote_text,
-        symbol_name=preferred_symbol or old_anchor.get("symbol"),
-    )
-    if resolved is None and preferred_symbol is None:
-        resolved = resolve_symbol_anchor(
-            outcome.new_path,
-            new_file_content,
-            analysis,
-            quote=quote_text,
-            symbol_name=None,
-        )
-    return True, resolved
+    return anchor_changed, new_symbol_anchor
 
 
 def apply_healing_plan(
@@ -805,7 +906,7 @@ def apply_healing_plan(
             if plan_row:
                 update_payload["expected_plan_version"] = plan_row["version"]
 
-        anchor_changed, new_symbol_anchor = _reanchor_healed_symbol(
+        anchor_changed, new_symbol_anchor, new_comment_anchor, new_adr_anchor = _reanchor_healed_anchors(
             old.get("metadata"), outcome, action.new_file_content
         )
         try:
@@ -817,6 +918,8 @@ def apply_healing_plan(
                 quote_ref=quote_ref,
                 symbol_anchor=new_symbol_anchor if anchor_changed and new_symbol_anchor is not None else None,
                 clear_symbol_anchor=bool(anchor_changed and new_symbol_anchor is None),
+                comment_anchor=new_comment_anchor,
+                adr_anchor=new_adr_anchor,
             )
         except ValueError as exc:
             if "version conflict" in str(exc).lower():
@@ -989,7 +1092,7 @@ def heal_snapshot_package_impl(
 
         rec["version"] = new_version
         rec["updated_at"] = now
-        anchor_changed, new_symbol_anchor = _reanchor_healed_symbol(
+        anchor_changed, new_symbol_anchor, new_comment_anchor, new_adr_anchor = _reanchor_healed_anchors(
             rec.get("metadata"), outcome, action.new_file_content
         )
         new_meta = {**(rec.get("metadata") or {}), "quote_ref": quote_ref}
@@ -998,6 +1101,10 @@ def heal_snapshot_package_impl(
                 new_meta["symbol_anchor"] = new_symbol_anchor
             else:
                 new_meta.pop("symbol_anchor", None)
+        if new_comment_anchor is not None:
+            new_meta["comment_anchor"] = new_comment_anchor
+        if new_adr_anchor is not None:
+            new_meta["adr_anchor"] = new_adr_anchor
         rec["metadata"] = new_meta
         updated_payload["record_revisions"].append({
             "id": f"{rec['id']}:{new_version}",

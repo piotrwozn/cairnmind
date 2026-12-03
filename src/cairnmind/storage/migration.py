@@ -427,10 +427,48 @@ def _configured_backend(settings: Settings) -> str | None:
     return None
 
 
+def _configured_matches_target(settings: Settings, state: Mapping[str, Any], target_backend: str) -> bool:
+    if _configured_backend(settings) != target_backend:
+        return False
+    if target_backend == "arcade":
+        recorded_ns = state.get("target_namespace")
+        if isinstance(recorded_ns, str) and recorded_ns.strip():
+            return recorded_ns.strip() == (getattr(settings, "arcade_database", "") or "").strip()
+    elif target_backend == "sqlite":
+        recorded_db = state.get("target_db_path")
+        if isinstance(recorded_db, str) and recorded_db.strip() and recorded_db.strip() != ":memory:":
+            return str(sqlite_db_path(settings)) == str(Path(recorded_db.strip()).expanduser().resolve())
+    return True
+
+
 def _cutover_done(settings: Settings, state: Mapping[str, Any] | None, target_backend: str) -> bool:
-    if state is not None and state.get("cutover_done") is True:
-        return True
+    if state is not None:
+        if state.get("cutover_done") is True:
+            return True
+        if state.get("cutover_done") is False:
+            return state.get("status") == "cutting_over" and _configured_matches_target(settings, state, target_backend)
     return _configured_backend(settings) == target_backend
+
+
+def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bool:
+    """Return True if unlinking migration-state.json on an unpinned config would silently switch resolved_backend."""
+    data_dir = Path(settings.data_dir)
+    if _configured_backend(settings) is not None or _persisted_sqlite_configured(data_dir):
+        return False
+    if direction == "sqlite_to_arcade":
+        arcade_dbs = data_dir / "arcade" / "databases"
+        with suppress(OSError):
+            has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
+            if has_arcade_db and (data_dir / "state.db").is_file():
+                return True
+    elif direction == "arcade_to_sqlite":
+        if (data_dir / "state.db").is_file():
+            arcade_dbs = data_dir / "arcade" / "databases"
+            with suppress(OSError):
+                has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
+                if not has_arcade_db and not bool((getattr(settings, "arcade_connect_url", "") or "").strip()):
+                    return True
+    return False
 
 
 def _drop_created_arcade_database(settings: Settings, namespace: str) -> bool:
@@ -484,8 +522,14 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
                 target_db = state.get("target_db_path")
                 if target_db and target_db != ":memory:":
                     p = Path(target_db)
-                    for candidate in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
-                        candidate.unlink(missing_ok=True)
+                    try:
+                        for candidate in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
+                            candidate.unlink(missing_ok=True)
+                        cleaned_target = not p.exists()
+                    except OSError as exc:
+                        log.debug("Failed to unlink target SQLite file during migration abort: %s", exc)
+                        cleaned_target = False
+                else:
                     cleaned_target = True
             elif direction == "sqlite_to_arcade":
                 target_ns = state.get("target_namespace") or settings.arcade_database
@@ -502,6 +546,10 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
                 except (OSError, ValueError, RuntimeError, httpx.HTTPError) as exc:
                     log.debug("Failed to wipe target ArcadeDB database during migration abort: %s", exc)
                     cleaned_target = False
+
+            if not cleaned_target or _unpinned_backend_flip_risk(settings, str(direction or "")):
+                marker.unlink(missing_ok=True)
+                raise MigrationRefused(Said(messages.CLEANUP_FAILED), code="cleanup_failed")
 
         migration_state_path(data_dir).unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
@@ -635,16 +683,20 @@ def migrate(
         try:
             if resume and existing_state is not None and _cutover_done(settings, existing_state, target_backend):
                 # The process stopped after the configuration was saved (verified copy, cutover done) and before the
-                # cleanup: the target is live, so only the cleanup is left (#495).
+                # cleanup: the target is live. Unlink quiesce marker (and checkpoint when no SQLite archiving remains)
+                # before reloading any running service, while reloading before archiving SQLite handles on Windows (#495).
                 cutover_committed = True
+                marker_path.unlink(missing_ok=True)
+                if target_backend != "arcade":
+                    migration_state_path(data_dir).unlink(missing_ok=True)
+                service_reload = _notify_service_reload(settings)
                 archived = None
                 if target_backend == "arcade":
                     # The file the configuration named before the cutover (saved in the state), under the writer lock.
                     with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
                         lock_exclusive(writers)
                         archived = _archive_sqlite_file(Path(existing_state.get("source_db_path") or data_dir / "state.db"))
-                migration_state_path(data_dir).unlink(missing_ok=True)
-                marker_path.unlink(missing_ok=True)
+                    migration_state_path(data_dir).unlink(missing_ok=True)
                 return {"migrated": True, "migration_id": migration_id, "direction": direction, "resumed_cleanup": True,
                         "source_backend": source_backend, "target_backend": target_backend,
                         "collections": len(MIGRATION_COLLECTIONS), "total_rows": existing_state.get("total_rows", 0),
@@ -652,7 +704,7 @@ def migrate(
                         "source_role": existing_state.get("source_role", "writer"),
                         "person_confirmations": existing_state.get("person_confirmations", "kept"),
                         "archived_sqlite": str(archived) if archived else None,
-                        "service_reload": _notify_service_reload(settings)}
+                        "service_reload": service_reload}
             # --- Step 1: Preflight ---
             if source_backend == "sqlite":
                 raw_src = resumed_source_db if (resume and resumed_source_db) else sqlite_db_path(settings)
@@ -959,21 +1011,28 @@ def migrate(
                     updated.db_path = target_db_path_str
                 else:
                     updated.db_path = ""
+            state["status"] = "cutting_over"
+            _atomic_write_json(migration_state_path(data_dir), state)
             updated.save()
             cutover_committed = True
             state["cutover_done"] = True
+            state["status"] = "cutover_done"
             _atomic_write_json(migration_state_path(data_dir), state)
+
+            # Release migration writer hold & clear quiesce marker (and checkpoint when no SQLite archiving remains),
+            # then reload the live service BEFORE archiving SQLite so Windows service handles close first.
+            hold.close()
+            marker_path.unlink(missing_ok=True)
+            if not (target_backend == "arcade" and source_db_path is not None):
+                migration_state_path(data_dir).unlink(missing_ok=True)
+            service_reload = _notify_service_reload(updated)
 
             archived_sqlite: Path | None = None
             if target_backend == "arcade" and source_db_path is not None:
-                archived_sqlite = _archive_sqlite_file(Path(source_db_path))
-
-            # Clear markers & checkpoint before notifying service reload.
-            migration_state_path(data_dir).unlink(missing_ok=True)
-            marker_path.unlink(missing_ok=True)
-
-            hold.close()  # the service reopens the store on this lock
-            service_reload = _notify_service_reload(updated)
+                with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
+                    lock_exclusive(writers)
+                    archived_sqlite = _archive_sqlite_file(Path(source_db_path))
+                migration_state_path(data_dir).unlink(missing_ok=True)
 
             result: dict[str, Any] = {
                 "migrated": True,
@@ -1014,15 +1073,23 @@ def migrate(
                     with suppress(OSError, RuntimeError, sqlite3.Error):
                         target_store.close()
                     target_store = None
+                cleanup_ok = True
                 if created_target_sqlite and target_db_path_str and target_db_path_str != ":memory:":
                     p = Path(target_db_path_str)
                     for candidate in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
                         with suppress(OSError):
                             candidate.unlink(missing_ok=True)
+                    if p.exists():
+                        cleanup_ok = False
                 elif created_target_arcade_db:
+                    dropped = False
                     with suppress(OSError, ValueError, RuntimeError, httpx.HTTPError):
-                        _drop_created_arcade_database(settings, effective_ns)
-                if started_fresh_without_checkpoint and not entered_transfer:
+                        dropped = _drop_created_arcade_database(settings, effective_ns)
+                    if not dropped:
+                        cleanup_ok = False
+                if cleanup_ok and _unpinned_backend_flip_risk(settings, direction):
+                    cleanup_ok = False
+                if cleanup_ok and started_fresh_without_checkpoint and not entered_transfer:
                     migration_state_path(data_dir).unlink(missing_ok=True)
                 marker_path.unlink(missing_ok=True)
             raise
