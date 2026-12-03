@@ -85,7 +85,11 @@ def create_app(
     if not settings.token:
         raise ValueError("Run cairnmind init to create a local authentication token")
     models_on = knowledge_mode.enabled(settings)  # read once, here; an invalid value stops the start (#274)
-    store = store or Store(settings.data_dir, settings=settings)  # a caller that holds the store (the evaluation) keeps its own database
+    store = store or Store(
+        settings.data_dir,
+        backend=(settings.storage_backend or "").strip() or None,
+        db_path=(settings.db_path or "").strip() or None,
+    )  # a caller that holds the store (the evaluation) keeps its own database
     # A caller sends a path as an absolute one; a relative one would be read from the service's directory (#238).
     store.relative_paths = False
     if store.not_writer:

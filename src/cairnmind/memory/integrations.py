@@ -871,7 +871,11 @@ def _prepare_session(settings: Settings, project: dict[str, Any], client: str,
     ensure_no_upgrade()
     ensure_service(settings)
     reason = "resume" if args and (args[0] == "resume" or "--resume" in args or "--continue" in args) else "startup"
-    selected_store = Store(settings.data_dir, settings=settings)
+    selected_store = Store(
+        settings.data_dir,
+        backend=(settings.storage_backend or "").strip() or None,
+        db_path=(settings.db_path or "").strip() or None,
+    )
     try:
         return SessionManager(selected_store, settings).prepare(
             project["id"], client, worktree=str(root), reason=reason)
@@ -1014,7 +1018,11 @@ def run_client(settings: Settings, project: dict[str, Any], client: str,
         # growth and crash recovery.
         from cairnmind.scip.ingest import register_default_histories
         from cairnmind.store import Store
-        reg_store = Store(settings.data_dir, settings=settings)
+        reg_store = Store(
+            settings.data_dir,
+            backend=(settings.storage_backend or "").strip() or None,
+            db_path=(settings.db_path or "").strip() or None,
+        )
         try:
             register_default_histories(reg_store, project["id"], root)
         except (OSError, ValueError, RuntimeError) as exc:

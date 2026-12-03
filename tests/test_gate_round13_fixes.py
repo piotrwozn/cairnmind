@@ -203,6 +203,18 @@ def test_ensure_service_forwards_overridden_backend_and_db_path(
     finally:
         svc_app.state.store.close()
 
+    # Bare Settings(data_dir=..., token=...) (arcade_database=="") must hydrate from config.json/env cleanly.
+    bare_dir = tmp_path / "bare-svc"
+    bare_cfg = Settings.load(bare_dir, create=True, backend="sqlite")
+    bare_cfg.save()
+    bare_settings = Settings(data_dir=bare_dir, token=bare_cfg.token)
+    assert bare_settings.arcade_database == ""
+    bare_app = create_app(bare_settings, start_worker=False, ollama=_NoInference())
+    try:
+        assert bare_app.state.store.settings.arcade_database != ""
+    finally:
+        bare_app.state.store.close()
+
 
 # ---------------------------------------------------------------------------
 # #724 — Migration _cutover_done, reload-before-archive ordering, failed cleanup
