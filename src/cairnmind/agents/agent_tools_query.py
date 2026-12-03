@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from cairnmind.agents.extraction_input import source_text
 from cairnmind.agents.question_scope import check_scope
 from cairnmind.agents.retrieval import (
+    Retriever,
     json_value,
     last_warnings,
     public_metadata,
@@ -20,7 +21,7 @@ from cairnmind.agents.retrieval import (
     with_source_origin,
 )
 from cairnmind.memory.memory_egress import ASK, HELD_BACK_SOURCE
-from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+from cairnmind.memory.memory_paths import bound_metadata
 from cairnmind.scip.definitions import (
     MAX_DEFINITION_ATTEMPTS,
     MAX_DEFINITIONS,
@@ -476,12 +477,9 @@ class _KnowledgeQueryMixin:
         gate = ASK.get()
         if gate and gate.record_held(task):
             raise ValueError("Task does not exist in this project")
-        if scope is not None:
-            root_scope, roots_scope, bindings = scope.root, scope.roots, scope.bindings
-        else:
-            _, root_scope, roots_scope = self.retriever._scope(project_id, worktree)
-            bindings = memory_bindings(self.store, project_id)
-        if not self.retriever._matches_scope(
+        resolved_scope = scope if scope is not None else check_scope(self.store, project_id, worktree)
+        root_scope, roots_scope, bindings = resolved_scope.root, resolved_scope.roots, resolved_scope.bindings
+        if not Retriever._matches_scope(
             bound_metadata(self.store, project_id, task.get("metadata"), bindings=bindings),
             root_scope,
             roots_scope,
@@ -603,29 +601,22 @@ class _KnowledgeQueryMixin:
             record_id = arguments.get("record_id")
             if not isinstance(record_id, str):
                 raise ValueError("record_id must be a string")
-            if scope is not None:
-                root_scope, roots_scope, bindings = scope.root, scope.roots, scope.bindings
-            else:
-                _, root_scope, roots_scope = self.retriever._scope(project_id, worktree)
-                bindings = memory_bindings(self.store, project_id)
+            resolved_scope = scope if scope is not None else check_scope(self.store, project_id, worktree)
+            root_scope, roots_scope, bindings = resolved_scope.root, resolved_scope.roots, resolved_scope.bindings
             scoped = db_find(self.store, "records", {"id": record_id, "project_id": project_id})
-            gate = ASK.get()
-            if (
-                not scoped
-                or (gate and gate.record_held(scoped[0]))
-                or not self.retriever._matches_scope(
-                    bound_metadata(self.store, project_id, scoped[0].get("metadata"), bindings=bindings),
-                    root_scope,
-                    roots_scope,
-                )
+            if not scoped or not Retriever._matches_scope(
+                bound_metadata(self.store, project_id, scoped[0].get("metadata"), bindings=bindings),
+                root_scope,
+                roots_scope,
             ):
                 raise ValueError("Record does not exist in this project")
             revisions = await asyncio.to_thread(self.store.record_history, record_id)
+            gate = ASK.get()
             revisions = [
                 revision
                 for revision in revisions
                 if not (gate and gate.record_held(revision))
-                and self.retriever._matches_scope(
+                and Retriever._matches_scope(
                     bound_metadata(self.store, project_id, revision.get("metadata"), bindings=bindings),
                     root_scope,
                     roots_scope,

@@ -30,6 +30,7 @@ from cairnmind.memory.quote_healing_git import (
 )
 from cairnmind.memory.quote_healing_locate import locate_and_validate_quote
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import json_text, utc_now
 from cairnmind.storage.storage_query import db_find_one, desc
@@ -45,7 +46,7 @@ def _rel_lexists_within_root(root: Path, rel: str) -> bool:
         cur = cur / part
         if not os.path.lexists(cur):
             return False
-        if idx + 1 < len(parts) and cur.is_symlink():
+        if idx + 1 < len(parts) and is_link(cur):
             return True
     return True
 
