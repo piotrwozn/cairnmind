@@ -184,9 +184,9 @@ def test_service_routes_never_resolve_against_the_services_directory(store, proj
     with TestClient(create_app(store.settings, start_worker=False, ollama=NoInference())) as client:
         for value in ("zzz-typo", "nope-xyz", ".", "./src", ""):
             preview = client.post("/memory/preview", json={"project": value}, headers=headers)
-            assert preview.status_code in {400, 404, 422}, (value, preview.text)
+            assert preview.status_code == 404, (value, preview.text)
             roots = client.get("/project-roots", params={"project": value}, headers=headers)
-            assert roots.status_code in {400, 404, 422}, (value, roots.text)
+            assert roots.status_code == 404, (value, roots.text)
         named = client.get("/project-roots", params={"project": "nope-xyz"}, headers=headers)
         assert "Unknown project: nope-xyz" in named.json()["detail"]
         absolute = client.get("/project-roots", params={"project": str(Path(project["root"]) / "src")},

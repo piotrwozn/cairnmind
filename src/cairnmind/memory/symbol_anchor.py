@@ -422,6 +422,53 @@ def validate_symbol_anchor(value: Any) -> dict[str, Any] | None:
     return make_symbol_anchor(path, symbol.strip(), kind, body_hash)
 
 
+def _match_tagged_comment_symbol(
+    analysis: dict[str, Any],
+    spans: list[tuple[int, int]],
+    target: str | None = None,
+) -> dict[str, Any] | None:
+    """Resolve bound symbol metadata from a tagged comment overlapping `spans`."""
+    if not spans:
+        return None
+    tagged = analysis.get("tagged_comments") or []
+    matches: list[dict[str, Any]] = []
+    for item in tagged:
+        if not isinstance(item, dict):
+            continue
+        tc_start = item.get("line_start")
+        tc_end = item.get("line_end")
+        if not isinstance(tc_start, int) or not isinstance(tc_end, int):
+            continue
+        if not any(min(tc_end, span_end) >= max(tc_start, span_start) for span_start, span_end in spans):
+            continue
+        sym_name = item.get("symbol")
+        sym_kind = item.get("symbol_kind")
+        sym_hash = item.get("symbol_body_hash")
+        if (
+            isinstance(sym_name, str)
+            and sym_name.strip()
+            and sym_kind in SYMBOL_ANCHOR_KINDS
+            and isinstance(sym_hash, str)
+            and len(sym_hash) == 64
+        ):
+            matches.append({
+                "symbol": sym_name.strip(),
+                "kind": sym_kind,
+                "body_hash": sym_hash,
+                "line_start": tc_start,
+                "line_end": tc_end,
+            })
+    if not matches:
+        return None
+    if target is not None:
+        exact = [m for m in matches if m["symbol"] == target]
+        if len(exact) == 1:
+            return exact[0]
+        bare = [m for m in matches if m["symbol"].rsplit(".", 1)[-1] == target]
+        return bare[0] if len(bare) == 1 else None
+    return min(matches, key=lambda m: (m["line_end"] - m["line_start"], m["line_start"]))
+
+
 def resolve_symbol_anchor(
     relative_path: str | Path,
     source_text: str,
@@ -462,7 +509,8 @@ def resolve_symbol_anchor(
         exact = [sym for sym in candidates if (sym.get("qualified_name") or sym.get("name")) == target]
         bare = [sym for sym in candidates if sym.get("name") == target]
         chosen = exact[0] if len(exact) == 1 else bare[0] if len(bare) == 1 else None
-        # A symbol is extra evidence only for a quote it contains: a name that does not hold the quote anchors nothing.
+        # A symbol is extra evidence only for a quote it contains (or a tagged comment bound to it
+        # directly above its declaration): a name that holds neither anchors nothing.
         if chosen is not None and (quote is None or not quote.strip() or any(
                 chosen.get("decorator_line_start", chosen["line_start"]) <= candidate_span[0]
                 and chosen["line_end"] >= candidate_span[1]
@@ -473,9 +521,25 @@ def resolve_symbol_anchor(
                 chosen["kind"],
                 chosen["body_hash"],
             )
+        tagged_match = _match_tagged_comment_symbol(analysis, spans, target=target)
+        if tagged_match is not None:
+            return make_symbol_anchor(
+                relative_path,
+                tagged_match["symbol"],
+                tagged_match["kind"],
+                tagged_match["body_hash"],
+            )
         return None
 
     if span is not None:
+        tagged_match = _match_tagged_comment_symbol(analysis, spans)
+        if tagged_match is not None:
+            return make_symbol_anchor(
+                relative_path,
+                tagged_match["symbol"],
+                tagged_match["kind"],
+                tagged_match["body_hash"],
+            )
         line_start, line_end = span
         enclosing = [
             sym for sym in candidates

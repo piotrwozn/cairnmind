@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.ui.schemas import (
@@ -137,7 +139,8 @@ class _LiveOpsMixin:
     ) -> dict[str, Any]:
         snap = self.snapshot(project_arg)
         plans = snap.get("plans") or []
-        approved_plan = next((p for p in plans if p["status"] == "active"), plans[0] if plans else None)
+        approved_id = (snap.get("drift_summary") or {}).get("last_approved_plan_id")
+        approved_plan = next((p for p in plans if p["id"] == approved_id), None) if approved_id else None
 
         drift_items: list[dict[str, Any]] = []
         for claim in snap["claims"]:
@@ -423,7 +426,10 @@ class _LiveOpsMixin:
         }
         from cairnmind.memory.secret_mask import Masker, ingest_masker
 
-        masker = ingest_masker(self.settings) if getattr(self.settings, "data_dir", None) else Masker()
+        try:
+            masker = ingest_masker(self.settings) if getattr(self.settings, "data_dir", None) else Masker()
+        except ValueError:
+            raise HTTPException(503, "The saved secrets cannot be read, so no snapshot is exported.") from None
         clean_payload, gate = scan_and_redact_payload(raw_payload, masker=masker)
         digest = sha256_text(str(clean_payload))
         return {

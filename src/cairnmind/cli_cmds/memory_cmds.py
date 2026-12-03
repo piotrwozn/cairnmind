@@ -13,7 +13,6 @@ from cairnmind.cli_cmds.cli_arguments import (
     SnapshotArg,
 )
 from cairnmind.cli_cmds.io import initialized
-from cairnmind.config import Settings
 
 
 def register(apps: dict[str, typer.Typer]) -> None:
@@ -139,7 +138,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             result = store.read_consistently(read, _io.READ_KINDS["memory decisions"])
         else:
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
             store = _io.store_for(ctx.obj)
             result = {**set_decision_source(store, project, source), "allowed_sources": list(DECISION_SOURCES)}
         if as_json:
@@ -232,7 +231,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         selected = str(path.expanduser().absolute())
         inspect_snapshot(selected)  # Validate the transfer before initializing anything.
         if not dry_run:
-            ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+            ctx.obj = _io.initialize_settings(ctx)
         payload = {"path": selected, "root": str(root.expanduser().resolve()), "dry_run": dry_run}
         if replace_confirmed:
             payload["replace_confirmed"] = True
@@ -273,7 +272,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Enable or disable the local schedule of one project; no commits and nothing is sent to GitHub."""
         if enable == disable:
             raise typer.BadParameter("Choose exactly one: --enable or --disable.")
-        ctx.obj = Settings.load(ctx.obj.data_dir, create=True)
+        ctx.obj = _io.initialize_settings(ctx)
         payload = {"project": project, "enabled": enable, "interval_minutes": interval_minutes,
                    "worktree": str(worktree.expanduser().resolve()) if worktree else None}
         _io.output(_io.request(ctx.obj, "PATCH", "/memory/settings", json=payload))

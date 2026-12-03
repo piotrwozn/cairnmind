@@ -65,7 +65,7 @@ def prepared(project):
 def native_backend(monkeypatch):
     from cairnmind import store
     from cairnmind.scip import ingest
-    monkeypatch.setattr(store, "Store", lambda *a: object())
+    monkeypatch.setattr(store, "Store", lambda *a, **_kw: object())
     monkeypatch.setattr(ingest, "register_default_histories", lambda *a: {})
 
 
@@ -641,7 +641,7 @@ def test_prepare_session_ensures_service_and_preserves_selected_worktree(setting
     root = Path(project["root"])
     sentinel = object()
     monkeypatch.setattr(cli, "ensure_service", lambda value: calls.append(("service", value)))
-    monkeypatch.setattr(store, "Store", lambda *a: sentinel)
+    monkeypatch.setattr(store, "Store", lambda *a, **_kw: sentinel)
 
     class Manager:
         def __init__(self, selected_store, selected_settings):

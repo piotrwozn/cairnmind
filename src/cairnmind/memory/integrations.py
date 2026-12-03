@@ -871,8 +871,14 @@ def _prepare_session(settings: Settings, project: dict[str, Any], client: str,
     ensure_no_upgrade()
     ensure_service(settings)
     reason = "resume" if args and (args[0] == "resume" or "--resume" in args or "--continue" in args) else "startup"
-    return SessionManager(Store(settings.data_dir), settings).prepare(
-        project["id"], client, worktree=str(root), reason=reason)
+    selected_store = Store(settings.data_dir, settings=settings)
+    try:
+        return SessionManager(selected_store, settings).prepare(
+            project["id"], client, worktree=str(root), reason=reason)
+    finally:
+        close_fn = getattr(selected_store, "close", None)
+        if callable(close_fn):
+            close_fn()
 
 
 def _packet_file(settings: Settings, prepared: dict[str, Any], project: dict[str, Any],
@@ -1008,10 +1014,15 @@ def run_client(settings: Settings, project: dict[str, Any], client: str,
         # growth and crash recovery.
         from cairnmind.scip.ingest import register_default_histories
         from cairnmind.store import Store
+        reg_store = Store(settings.data_dir, settings=settings)
         try:
-            register_default_histories(Store(settings.data_dir), project["id"], root)
+            register_default_histories(reg_store, project["id"], root)
         except (OSError, ValueError, RuntimeError) as exc:
             log.debug("Post-exit history registration skipped for %s: %s", project["id"], exc)
+        finally:
+            close_fn = getattr(reg_store, "close", None)
+            if callable(close_fn):
+                close_fn()
 
 
 def hook(settings: Settings, payload: dict[str, Any], client: str) -> dict[str, Any]:
