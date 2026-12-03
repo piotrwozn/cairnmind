@@ -18,7 +18,7 @@ import pathspec
 from pathspec.patterns.gitwildmatch import GitWildMatchPattern
 
 from cairnmind.pal.path_spelling import ignores_case, relative_on_disk
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, is_reparse_point
 
 CAIRNMINDIGNORE = ".cairnmindignore"
 GITIGNORE = ".gitignore"
@@ -108,14 +108,70 @@ def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = T
     }
 
 
+def _has_unclosed_bracket(line: str) -> bool:
+    """Return True when a gitignore line contains an unclosed `[` class that Git rejects."""
+    if not line or line.startswith("#"):
+        return False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            j = i + 1
+            if j < n and line[j] in "!^":
+                j += 1
+            if j < n and line[j] == "]":
+                j += 1
+            closed = False
+            while j < n:
+                cur = line[j]
+                if cur == "\\":
+                    j += 2
+                    continue
+                if cur == "/":
+                    return True
+                if cur == "]":
+                    closed = True
+                    i = j + 1
+                    break
+                j += 1
+            if not closed:
+                return True
+            continue
+        i += 1
+    return False
+
+
+def find_ignore_entry(
+    folder: Path,
+    names: Sequence[str],
+    filename: str,
+    *,
+    ignore_case: bool,
+) -> Path | None:
+    """Locate `filename` inside `folder` using `names`, matching case-insensitively when requested."""
+    if filename in names:
+        return folder / filename
+    if not ignore_case:
+        return None
+    want = filename.casefold()
+    for name in sorted(names):
+        if name.casefold() == want:
+            return folder / name
+    return None
+
+
 def load_spec_file(
     path: Path,
     *,
     ignore_case: bool = False,
     normalize_nfc: bool = False,
 ) -> pathspec.GitIgnoreSpec | None:
-    """Load one ignore file without following symlinks."""
-    if is_link(path) or not path.is_file():
+    """Load one ignore file without following symlinks or reparse points."""
+    if is_link(path) or is_reparse_point(path) or not path.is_file():
         return None
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -125,6 +181,8 @@ def load_spec_file(
         lines = [unicodedata.normalize("NFC", line) for line in lines]
     patterns: list[GitWildMatchPattern] = []
     for line in lines:
+        if _has_unclosed_bracket(line):
+            continue
         try:
             compiled = GitWildMatchPattern(line)
         except ValueError:
@@ -252,17 +310,20 @@ class IgnoreMatcher:
         specs: dict[Path, pathspec.GitIgnoreSpec] = {}
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
             folder = Path(dirpath)
-            if filename in names and not is_link(folder / filename):
-                spec = load_spec_file(
-                    folder / filename, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc
-                )
+            if folder != self.root and (is_link(folder) or is_reparse_point(folder)):
+                dirs[:] = []
+                continue
+            entry = find_ignore_entry(folder, names, filename, ignore_case=self._ignores_case)
+            if entry is not None:
+                spec = load_spec_file(entry, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc)
                 if spec is not None:
                     specs[folder] = spec
             dirs[:] = [
                 d
-                for d in dirs
-                if d != ".git"
+                for d in sorted(dirs)
+                if d.casefold() != ".git"
                 and not is_link(folder / d)
+                and not is_reparse_point(folder / d)
                 and not self._matches_specs(
                     self.root, specs, (folder / d).relative_to(self.root).as_posix(), is_dir=True
                 )

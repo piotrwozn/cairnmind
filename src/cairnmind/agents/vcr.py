@@ -365,22 +365,33 @@ def _normalize_graph_payload(out: dict[str, Any]) -> None:
             out["sources"] = dict_sources
 
 
+def _new_id_binding_state() -> dict[str, Any]:
+    return {
+        "raw_to_ph": {},
+        "ph_to_raw": {},
+        "bare_raw_to_ph": {},
+        "def_idx": 0,
+        "gnode_idx": 0,
+        "gedge_idx": 0,
+    }
+
+
 def _extract_context_id_bindings(
     messages: list[dict[str, Any]],
+    *,
+    state: dict[str, Any] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     """Derive reversible ephemeral ID bindings for `definition:<64-hex>` and graph IDs seen in messages."""
-    raw_to_ph: dict[str, str] = {}
-    ph_to_raw: dict[str, str] = {}
-    bare_raw_to_ph: dict[str, str] = {}
-    def_idx = 0
-    gnode_idx = 0
-    gedge_idx = 0
+    active = _new_id_binding_state() if state is None else state
+    raw_to_ph: dict[str, str] = active["raw_to_ph"]
+    ph_to_raw: dict[str, str] = active["ph_to_raw"]
+    bare_raw_to_ph: dict[str, str] = active["bare_raw_to_ph"]
 
     def _bind_def(hex_id: str) -> None:
-        nonlocal def_idx
         def_key = f"definition:{hex_id}"
         if def_key not in raw_to_ph:
-            def_idx += 1
+            active["def_idx"] += 1
+            def_idx = active["def_idx"]
             def_ph = f"definition:<VCR_DEF_{def_idx}>"
             raw_to_ph[def_key] = def_ph
             ph_to_raw[def_ph] = def_key
@@ -391,14 +402,13 @@ def _extract_context_id_bindings(
                 ph_to_raw[hex_ph] = hex_id
 
     def _bind_graph_ids(obj: dict[str, Any]) -> None:
-        nonlocal gnode_idx, gedge_idx
         dict_nodes, dict_edges, _ = _ordered_graph_elements(obj, norm_text=True)
         for node in dict_nodes:
             nid = str(node.get("id") or "")
             if not _HEX64.match(nid) or nid in bare_raw_to_ph:
                 continue
-            gnode_idx += 1
-            ph = f"<VCR_GNODE_{gnode_idx}>"
+            active["gnode_idx"] += 1
+            ph = f"<VCR_GNODE_{active['gnode_idx']}>"
             bare_raw_to_ph[nid] = ph
             raw_to_ph[nid] = ph
             ph_to_raw[ph] = nid
@@ -411,8 +421,8 @@ def _extract_context_id_bindings(
             eid = str(edge.get("id") or "")
             if not _HEX64.match(eid) or eid in bare_raw_to_ph:
                 continue
-            gedge_idx += 1
-            ph = f"<VCR_GEDGE_{gedge_idx}>"
+            active["gedge_idx"] += 1
+            ph = f"<VCR_GEDGE_{active['gedge_idx']}>"
             bare_raw_to_ph[eid] = ph
             raw_to_ph[eid] = ph
             ph_to_raw[ph] = eid
@@ -524,12 +534,18 @@ def normalize_for_key(value: Any) -> Any:
     return value
 
 
-def request_key(op: str, payload: dict[str, Any]) -> str:
+def request_key(
+    op: str,
+    payload: dict[str, Any],
+    *,
+    extra_bare_map: dict[str, str] | None = None,
+) -> str:
     normalized = normalize_for_key({"op": op, "payload": payload})
-    if op == "chat" and isinstance(payload, dict) and isinstance(payload.get("messages"), list):
-        _, _, bare_raw_to_ph = _extract_context_id_bindings(payload["messages"])
-        if bare_raw_to_ph:
-            normalized = _substitute_id_tokens(normalized, bare_raw_to_ph)
+    bare_map = extra_bare_map
+    if bare_map is None and op == "chat" and isinstance(payload, dict) and isinstance(payload.get("messages"), list):
+        _, _, bare_map = _extract_context_id_bindings(payload["messages"])
+    if bare_map:
+        normalized = _substitute_id_tokens(normalized, bare_map)
     encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -564,6 +580,7 @@ class VcrOllama:
         self.models_payload: dict[str, Any] | None = None
         self.entries: dict[str, dict[str, Any]] = {}
         self._seen_counts: dict[str, int] = {}
+        self._id_state: dict[str, Any] = _new_id_binding_state()
         self.replay_hits = 0
         self.recorded_count = 0
         if mode == "replay":
@@ -693,8 +710,8 @@ class VcrOllama:
             **({"format": kwargs["format"]} if "format" in kwargs and kwargs["format"] is not None else {}),
             **({"options": kwargs["options"]} if kwargs.get("options") else {}),
         }
-        raw_to_ph, ph_to_raw, _ = _extract_context_id_bindings(messages)
-        base_key = request_key("chat", key_payload)
+        raw_to_ph, ph_to_raw, bare_raw_to_ph = _extract_context_id_bindings(messages, state=self._id_state)
+        base_key = request_key("chat", key_payload, extra_bare_map=bare_raw_to_ph or None)
         slot = self._lookup_key(base_key)
         if self.mode == "replay":
             entry = self.entries.get(slot)
@@ -715,7 +732,8 @@ class VcrOllama:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        base_key = request_key("embed", {"texts": texts})
+        bare_map = self._id_state["bare_raw_to_ph"] or None
+        base_key = request_key("embed", {"texts": texts}, extra_bare_map=bare_map)
         slot = self._lookup_key(base_key)
         if self.mode == "replay":
             entry = self.entries.get(slot)

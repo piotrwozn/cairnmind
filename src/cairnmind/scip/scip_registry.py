@@ -26,6 +26,7 @@ from cairnmind.scip.ignore_rules import (
     CAIRNMINDIGNORE,
     GITIGNORE,
     escapes_root,
+    find_ignore_entry,
     git_check_ignore,
     is_git_worktree,
     is_unicode_insensitive,
@@ -305,7 +306,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
     points and common build directories, and returns deduplicated detected languages ordered deterministically.
     """
     root = Path(root).resolve()
-    if not root.is_dir():
+    if max_files <= 0 or not root.is_dir():
         return []
     icase = ignores_case(root)
     norm_nfc = is_unicode_insensitive(root)
@@ -313,20 +314,46 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
     git_specs: dict[Path, Any] = {}
     cm_specs: dict[Path, Any] = {}
     accepted_files: list[tuple[str, str]] = []
-    scanned = 0
+    pending_git: list[tuple[str, str]] = []
+    limit_reached = False
+    batch_size = max(256, min(max_files, 2000))
+
+    def _flush_git_candidates() -> None:
+        nonlocal limit_reached, use_git
+        if not pending_git:
+            return
+        if limit_reached:
+            pending_git.clear()
+            return
+        git_hits = git_check_ignore(root, [r for r, _ in pending_git], no_index=True)
+        if git_hits is None:
+            use_git = False
+            kept = [
+                (r, f)
+                for r, f in pending_git
+                if not match_specs(root, git_specs, r, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc)
+            ]
+        else:
+            kept = [(r, f) for r, f in pending_git if r not in git_hits]
+        pending_git.clear()
+        for item in kept:
+            if len(accepted_files) >= max_files:
+                limit_reached = True
+                break
+            accepted_files.append(item)
 
     for current, dirs, names in os.walk(root, followlinks=False):
         folder = Path(current)
         if folder != root and (is_link(folder) or is_reparse_point(folder)):
             dirs[:] = []
             continue
-        gi = folder / GITIGNORE
-        if not is_reparse_point(gi):
+        gi = find_ignore_entry(folder, names, GITIGNORE, ignore_case=icase)
+        if gi is not None and not is_reparse_point(gi):
             loaded_gi = load_spec_file(gi, ignore_case=icase, normalize_nfc=norm_nfc)
             if loaded_gi is not None:
                 git_specs[folder] = loaded_gi
-        ci = folder / CAIRNMINDIGNORE
-        if not is_reparse_point(ci):
+        ci = find_ignore_entry(folder, names, CAIRNMINDIGNORE, ignore_case=icase)
+        if ci is not None and not is_reparse_point(ci):
             loaded_ci = load_spec_file(ci, ignore_case=icase, normalize_nfc=norm_nfc)
             if loaded_ci is not None:
                 cm_specs[folder] = loaded_ci
@@ -356,21 +383,25 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             if is_link(child) or is_reparse_point(child):
                 continue
             rel = child.relative_to(root).as_posix()
-            if (
-                match_specs(root, cm_specs, rel, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc)
-                or match_specs(root, git_specs, rel, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc)
-            ):
+            if match_specs(root, cm_specs, rel, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc):
                 continue
-            scanned += 1
-            if scanned > max_files:
-                dirs[:] = []
-                break
-            accepted_files.append((rel, fname))
+            if use_git:
+                pending_git.append((rel, fname))
+                if len(pending_git) >= batch_size:
+                    _flush_git_candidates()
+                    if limit_reached:
+                        dirs[:] = []
+                        break
+            else:
+                if match_specs(root, git_specs, rel, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc):
+                    continue
+                if len(accepted_files) >= max_files:
+                    limit_reached = True
+                    dirs[:] = []
+                    break
+                accepted_files.append((rel, fname))
 
-    if accepted_files and use_git:
-        git_hits = git_check_ignore(root, [rel for rel, _ in accepted_files], no_index=True)
-        if git_hits is not None:
-            accepted_files = [(rel, fname) for rel, fname in accepted_files if rel not in git_hits]
+    _flush_git_candidates()
 
     counts: dict[str, int] = {}
     manifests: dict[str, list[str]] = {}

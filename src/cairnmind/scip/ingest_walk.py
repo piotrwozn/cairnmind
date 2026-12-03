@@ -203,6 +203,8 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
     """
     from cairnmind.scip.ignore_rules import (
         CAIRNMINDIGNORE,
+        GITIGNORE,
+        find_ignore_entry,
         git_check_ignore,
         is_git_worktree,
         is_unicode_insensitive,
@@ -251,14 +253,16 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
         if is_memory_path(folder, root) or left_out(folder):
             dirs[:] = []
             continue
-        ignore = folder / ".gitignore"
-        loaded_git = load_spec_file(ignore, ignore_case=icase, normalize_nfc=norm_nfc)
-        if loaded_git is not None:
-            git_rules[folder] = loaded_git
-        cm_ignore = folder / CAIRNMINDIGNORE
-        loaded_cm = load_spec_file(cm_ignore, ignore_case=icase, normalize_nfc=norm_nfc)
-        if loaded_cm is not None:
-            cm_rules[folder] = loaded_cm
+        ignore = find_ignore_entry(folder, names, GITIGNORE, ignore_case=icase)
+        if ignore is not None:
+            loaded_git = load_spec_file(ignore, ignore_case=icase, normalize_nfc=norm_nfc)
+            if loaded_git is not None:
+                git_rules[folder] = loaded_git
+        cm_ignore = find_ignore_entry(folder, names, CAIRNMINDIGNORE, ignore_case=icase)
+        if cm_ignore is not None:
+            loaded_cm = load_spec_file(cm_ignore, ignore_case=icase, normalize_nfc=norm_nfc)
+            if loaded_cm is not None:
+                cm_rules[folder] = loaded_cm
 
         dirs[:] = sorted(
             name for name in sorted(dirs)  # sorted before the links are noted: the same order every round
