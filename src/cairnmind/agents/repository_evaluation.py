@@ -270,9 +270,8 @@ def _copy(root: Path, copy: Path, files: list[str]) -> None:
 
 
 async def _ask_all(settings: Settings, root: Path, cases: list[dict], measured, report: dict) -> None:
-    from contextlib import suppress
-
     from cairnmind.agents.agent import KnowledgeAgent
+    from cairnmind.agents.evaluation import close_fixture_store
     from cairnmind.agents.retrieval import Retriever
     from cairnmind.config import resolved_backend
     from cairnmind.scip.ingest import index_project
@@ -304,8 +303,7 @@ async def _ask_all(settings: Settings, root: Path, cases: list[dict], measured, 
             report["questions"].append(case_result(case, result, root, len(measured.calls) - before,
                                                    time.monotonic() - asked))
     finally:
-        with suppress(OSError, ArcadeError):
-            store.close()
+        close_fixture_store(store)
 
 
 def _preflight(settings: Settings, measured, report: dict) -> bool:

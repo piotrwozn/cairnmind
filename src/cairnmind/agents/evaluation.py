@@ -228,6 +228,14 @@ def _fixture_settings(settings: Settings, data_dir: Path) -> Settings:
     return fixture
 
 
+def close_fixture_store(store: Any) -> None:
+    """Safely close a fixture `Store` (or test stand-in) without assuming `.close()` exists."""
+    close = getattr(store, "close", None)
+    if callable(close):
+        with suppress(OSError, ArcadeError):
+            close()
+
+
 def drop_fixture_database(isolated: Settings, *, store: Any = None, client_cls: Any = None) -> None:
     """Drop an evaluation's throwaway database when it runs on ArcadeDB."""
     from cairnmind.storage.database_credentials import require_safe_database
@@ -761,8 +769,7 @@ def run_evaluation(settings: Settings, *, clients: bool = False, skip_claude: bo
             try:
                 drop_fixture_database(isolated, store=store)
             finally:
-                with suppress(OSError, ArcadeError):
-                    store.close()
+                close_fixture_store(store)
     path = output / ("recall-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid4().hex[:8] + ".json")
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     make_private(path)

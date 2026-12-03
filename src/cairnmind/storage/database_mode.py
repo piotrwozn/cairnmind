@@ -87,7 +87,7 @@ def storage_summary(settings) -> dict[str, Any]:
     from cairnmind.config import resolved_backend, sqlite_db_path
     if resolved_backend(settings) == "sqlite":
         path = str(sqlite_db_path(settings))
-        return {"mode": "sqlite", "backend": "sqlite", "path": path, "url": path, "on_this_machine": True}
+        return {"mode": "sqlite", "backend": "sqlite", "engine": "sqlite", "path": path, "url": path, "on_this_machine": True}
     return {**describe(settings), "url": address(settings)}
 
 

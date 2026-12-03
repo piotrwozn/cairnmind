@@ -200,6 +200,7 @@ def topology(settings, *, models: dict | None = None, writer: dict | None = None
         storage = {
             "mode": "sqlite",
             "backend": "sqlite",
+            "engine": "sqlite",
             "path": db_file,
             "url": db_file,
             "on_this_machine": True,

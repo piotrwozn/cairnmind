@@ -10,9 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 from fastapi import HTTPException
 from typer.testing import CliRunner
 
+import cairnmind.agents.evaluation as evaluation_mod
 from cairnmind import cli
 from cairnmind.agents.evaluation import _fixture_settings, _native_client, drop_fixture_database
 from cairnmind.agents.injection_evaluation import run_injection_evaluation
@@ -888,7 +890,7 @@ def test_fixture_settings_and_native_client_isolate_db_path_and_backend(tmp_path
     captured_envs: list[dict[str, str]] = []
     captured_argvs: list[list[str]] = []
 
-    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/codex" if name == "codex" else None)
+    own_module(monkeypatch, evaluation_mod, "shutil", which=lambda name: "/usr/bin/codex" if name == "codex" else None)
 
     def fake_run(argv, **kwargs):
         env = kwargs.get("env") or {}
@@ -903,7 +905,7 @@ def test_fixture_settings_and_native_client_isolate_db_path_and_backend(tmp_path
             "",
         )
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    own_module(monkeypatch, evaluation_mod, "subprocess", run=fake_run)
     iso_for_client = _fixture_settings(
         Settings(data_dir=tmp_path / "cli-user", storage_backend="sqlite", chat_model="m1", embedding_model="e1"),
         tmp_path / "cli-iso",

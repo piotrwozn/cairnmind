@@ -280,9 +280,9 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
         for field, model in (("chat", settings.chat_model), ("embedding", settings.embedding_model)):
             report["model_identities"][field] = await measured.model_identity(model)
 
-    from contextlib import nullcontext, suppress
+    from contextlib import nullcontext
 
-    from cairnmind.agents.evaluation import drop_fixture_database
+    from cairnmind.agents.evaluation import close_fixture_store, drop_fixture_database
     from cairnmind.agents.vcr import CassetteMissError, VcrOllama, deterministic_uuid4
 
     try:
@@ -311,8 +311,7 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
                     asyncio.run(_evaluate(stores, roots, owned_settings, measured, report))
             finally:
                 for store in stores:
-                    with suppress(OSError, ArcadeError):
-                        store.close()
+                    close_fixture_store(store)
     except CassetteMissError:
         raise
     except OllamaUnavailable as exc:

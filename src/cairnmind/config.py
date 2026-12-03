@@ -353,7 +353,7 @@ class Settings:
                     obj._origin["environment"].pop("arcade_connect_url", None)  # config.json holds it from now on
                     obj._origin["connect_saved"] = True
                     changed = True
-                if active_backend == "arcade" and obj._origin.get("password") == "none" and not connect_only(effective):
+                if obj._origin.get("password") == "none" and not connect_only(effective):
                     obj.arcade_password = secrets.token_urlsafe(32)
                     obj._origin["password"] = "config"  # noqa: S105 - origin label, not a secret
                     obj._origin["kept"].pop("arcade_password", None)

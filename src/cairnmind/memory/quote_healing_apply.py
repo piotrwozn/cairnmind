@@ -365,8 +365,14 @@ def _plan_records_healing(
                     hunks = read_hunks(old_commit, old_path, new_path)
         # The file as it is on disk, never the committed text: an evidence state is a statement about the file.
         new_content = read_worktree_file(resolved_root, new_path, ignore_matcher=ignore_matcher) if new_path is not None else None
-        if hunks is not None and new_path is not None and (new_content is None or new_content != read_blob(target_sha, new_path)):
-            hunks = None  # the diff between commits does not describe an edited file
+        if hunks is not None and new_path is not None:
+            committed_new = read_blob(target_sha, new_path)
+            if (
+                new_content is None
+                or committed_new is None
+                or normalize_newlines(new_content) != normalize_newlines(committed_new)
+            ):
+                hunks = None  # the diff between commits does not describe an edited file
 
         existing_ref = (record.get("metadata") or {}).get("quote_ref")
         existing_status = existing_ref.get("status") if isinstance(existing_ref, dict) else None

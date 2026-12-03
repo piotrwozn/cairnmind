@@ -381,12 +381,11 @@ class _Watched:
 
 async def _store_paths(isolated: Settings, temporary: Path, fixture: dict, tokens: dict, runs: int, measured, provider,
                        report: dict) -> None:
-    from contextlib import suppress
-
     import httpx
 
     from cairnmind.agents.agent import KnowledgeAgent
     from cairnmind.agents.agent_memory import AgentMemoryClient
+    from cairnmind.agents.evaluation import close_fixture_store
     from cairnmind.agents.retrieval import Retriever
     from cairnmind.config import resolved_backend
     from cairnmind.memory.sessions import SessionManager
@@ -435,8 +434,7 @@ async def _store_paths(isolated: Settings, temporary: Path, fixture: dict, token
         report["details"] = {"agent_runs": agent_report.pop("details")}
         report["agent"] = agent_report
     finally:
-        with suppress(OSError, ArcadeError):
-            store.close()
+        close_fixture_store(store)
 
 
 def run_injection_evaluation(settings: Settings, fixture_path: Path, *, runs: int = 3, report_dir: Path | None = None,
