@@ -273,7 +273,7 @@ async def _ask_all(settings: Settings, root: Path, cases: list[dict], measured, 
     from cairnmind.agents.agent import KnowledgeAgent
     from cairnmind.agents.evaluation import close_fixture_store
     from cairnmind.agents.retrieval import Retriever
-    from cairnmind.agents.vcr import deterministic_uuid4
+    from cairnmind.agents.vcr import VcrOllama, deterministic_uuid4
     from cairnmind.config import resolved_backend
     from cairnmind.scip.ingest import index_project
     from cairnmind.storage.engine import engine_status
@@ -283,7 +283,12 @@ async def _ask_all(settings: Settings, root: Path, cases: list[dict], measured, 
     if resolved_backend(settings) == "arcade" and not engine_status(settings)["available"]:
         # Store would otherwise start an engine from the temporary data directory.
         raise ArcadeError("The database engine stopped during the evaluation")
-    with deterministic_uuid4("cairnmind-repo-eval-v1"):
+    seed_ctx = (
+        deterministic_uuid4("cairnmind-repo-eval-v1")
+        if isinstance(getattr(measured, "inner", None), VcrOllama)
+        else contextlib.nullcontext()
+    )
+    with seed_ctx:
         store = Store(settings.data_dir, settings=settings)
         try:
             project = store.add_project("repository evaluation", root)

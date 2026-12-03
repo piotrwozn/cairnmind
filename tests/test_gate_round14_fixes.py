@@ -18,7 +18,7 @@ from cairnmind.agents.evaluation import run_evaluation
 from cairnmind.agents.extraction_input import source_text
 from cairnmind.agents.memory_evaluation import run_memory_evaluation
 from cairnmind.agents.repository_evaluation import run_repository_evaluation
-from cairnmind.agents.vcr import VcrOllama, deterministic_uuid4, normalize_for_key
+from cairnmind.agents.vcr import VcrOllama, deterministic_uuid4, normalize_for_key, request_key
 from cairnmind.config import Settings
 from cairnmind.mcp import service_workers
 from cairnmind.memory.code_decisions import set_decision_source
@@ -1149,7 +1149,7 @@ def test_vcr_record_replay_determinism_for_run_memory_and_repo_eval(tmp_path: Pa
     run_repository_evaluation(s2, eval_repo, eval_repo / "q.json", ollama=rep_repo)
     assert rep_repo.replay_hits > 0
 
-    # 4. Windows/POSIX temp paths containing spaces must scrub to <EVAL_TMP> without bridging preceding paths.
+    # 4. Windows/POSIX temp paths containing spaces (raw and truncated JSON-escaped) must scrub to <EVAL_TMP>.
     assert normalize_for_key(
         r"Compare C:\repo\a and C:\Users\John Doe\AppData\Local\Temp\cairnmind-eval-abc123\worktree\README.md"
     ) == r"Compare C:\repo\a and <EVAL_TMP>\worktree\README.md"
@@ -1157,21 +1157,137 @@ def test_vcr_record_replay_determinism_for_run_memory_and_repo_eval(tmp_path: Pa
         "Check /api/v1/health inside /tmp/my eval dir/cairnmind-memory-eval-xyz_9/worktree/README.md"
     ) == "Check /api/v1/health inside <EVAL_TMP>/worktree/README.md"
 
+    win_short_state = json.dumps(
+        {
+            "project": {"root": r"C:\Users\runneradmin\AppData\Local\Temp\t1\cairnmind-eval-11111111\worktree"},
+            "pad": "x" * 3000,
+        },
+        ensure_ascii=False,
+    )[:2500]
+    win_long_state = json.dumps(
+        {
+            "project": {
+                "root": r"C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\popen-gw2\test_vcr_record_replay_determi0\spaced eval tmp\cairnmind-eval-22222222\worktree"
+            },
+            "pad": "x" * 3000,
+        },
+        ensure_ascii=False,
+    )[:2500]
+    for st_short, st_long in (
+        (win_short_state, win_long_state),
+        (
+            json.dumps(
+                {
+                    "project": {"root": r"C:\Temp\t1\cairnmind-eval-11111111\worktree"},
+                    "records": [
+                        {
+                            "created_at": "2026-12-03T18:58:14.289642+00:00",
+                            "updated_at": "2026-12-03T18:58:15.123456+00:00",
+                            "evidence_earliest": "2026-12-03T18:58:16.654321Z",
+                            "evidence_latest": "2026-12-03T18:58:17+02:00",
+                        }
+                        for _ in range(12)
+                    ],
+                    "workflow": {"worktree": r"C:\Temp\t1\cairnmind-eval-11111111\worktree"},
+                },
+                ensure_ascii=False,
+            )[:2500],
+            json.dumps(
+                {
+                    "project": {
+                        "root": r"C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\popen-gw2\test_vcr_record_replay_determi0\spaced eval tmp\cairnmind-eval-22222222\worktree"
+                    },
+                    "records": [
+                        {
+                            "created_at": "2026-12-03T18:58:14.289642+00:00",
+                            "updated_at": "2026-12-03T18:58:15.123456+00:00",
+                            "evidence_earliest": "2026-12-03T18:58:16.654321Z",
+                            "evidence_latest": "2026-12-03T18:58:17+02:00",
+                        }
+                        for _ in range(12)
+                    ],
+                    "workflow": {
+                        "worktree": r"C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\popen-gw2\test_vcr_record_replay_determi0\spaced eval tmp\cairnmind-eval-22222222\worktree"
+                    },
+                },
+                ensure_ascii=False,
+            )[:2500],
+        ),
+        (
+            json.dumps(
+                {
+                    "project": {"root": r"C:\Temp\t1\cairnmind-eval-11111111\worktree"},
+                    "records": [
+                        {"created_at": "2026-12-03T18:58:14.289642+00:00", "updated_at": "2026-12-03T18:58:15.123456+00:00"}
+                        for _ in range(12)
+                    ],
+                },
+                ensure_ascii=False,
+            )[:1000],
+            json.dumps(
+                {
+                    "project": {
+                        "root": r"C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\popen-gw2\test_vcr_record_replay_determi0\spaced eval tmp\cairnmind-eval-22222222\worktree"
+                    },
+                    "records": [
+                        {"created_at": "2026-12-03T18:58:14.289642+00:00", "updated_at": "2026-12-03T18:58:15.123456+00:00"}
+                        for _ in range(12)
+                    ],
+                },
+                ensure_ascii=False,
+            )[:1000],
+        ),
+    ):
+        assert request_key(
+            "chat",
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {"question": "q", "project_state_excerpt": st_short, "state_truncated": True},
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            },
+        ) == request_key(
+            "chat",
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {"question": "q", "project_state_excerpt": st_long, "state_truncated": True},
+                            ensure_ascii=False,
+                        ),
+                    }
+                ]
+            },
+        )
+
     # 5. deterministic_uuid4 supplies strictly monotonic sql.utc_now timestamps and restores lazily imported modules.
     import sys
+    import types
 
     from cairnmind.storage import sql as storage_sql
 
-    sys.modules.pop("cairnmind.memory.project_removal", None)
-    with deterministic_uuid4("vcr-clock-seed"):
-        import cairnmind.memory.project_removal as lazy_mod
-
-        ts_a = storage_sql.utc_now()
-        ts_b = lazy_mod.utc_now()
-    assert lazy_mod.utc_now is storage_sql.utc_now
-    assert not lazy_mod.utc_now().startswith("2026-01-01T00:00:00.")
-    with deterministic_uuid4("vcr-clock-seed"):
-        ts_a2 = storage_sql.utc_now()
-        ts_b2 = lazy_mod.utc_now()
-    assert ts_a == ts_a2 and ts_b == ts_b2 and ts_b > ts_a
-    assert lazy_mod.utc_now is storage_sql.utc_now
+    probe_name = "cairnmind._vcr_lazy_test_probe"
+    sys.modules.pop(probe_name, None)
+    probe_mod = types.ModuleType(probe_name)
+    probe_mod.utc_now = storage_sql.utc_now  # type: ignore[attr-defined]
+    try:
+        with deterministic_uuid4("vcr-clock-seed"):
+            sys.modules[probe_name] = probe_mod
+            probe_mod.utc_now = storage_sql.utc_now  # type: ignore[attr-defined]
+            ts_a = storage_sql.utc_now()
+            ts_b = probe_mod.utc_now()  # type: ignore[attr-defined]
+        assert probe_mod.utc_now is storage_sql.utc_now  # type: ignore[attr-defined]
+        assert not probe_mod.utc_now().startswith("2026-01-01T00:00:00.")  # type: ignore[attr-defined]
+        with deterministic_uuid4("vcr-clock-seed"):
+            ts_a2 = storage_sql.utc_now()
+            ts_b2 = probe_mod.utc_now()  # type: ignore[attr-defined]
+        assert ts_a == ts_a2 and ts_b == ts_b2 and ts_b > ts_a
+        assert probe_mod.utc_now is storage_sql.utc_now  # type: ignore[attr-defined]
+    finally:
+        sys.modules.pop(probe_name, None)

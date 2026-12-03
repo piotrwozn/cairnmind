@@ -30,8 +30,9 @@ _TEMP_PATH = re.compile(
     rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:[A-Za-z]:)?(?:/{_POSIX_SEG})*/cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
 )
 _WIN_SEG = r"[^\s\\/:*?\"<>|](?:[^\\/:*?\"<>|\r\n\t]*[^\s\\/:*?\"<>|])?"
+_WIN_SEP = r"\\{1,4}"
 _WIN_TEMP_PATH = re.compile(
-    rf"(?:(?<=^)|(?<=[\s\"'`=(]))[A-Za-z]:\\(?:{_WIN_SEG}\\)*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
+    rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:\\{{2,8}}\?{_WIN_SEP})?[A-Za-z]:{_WIN_SEP}(?:{_WIN_SEG}{_WIN_SEP})*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
 )
 
 
@@ -170,9 +171,25 @@ def normalize_for_key(value: Any) -> Any:
                 and isinstance(norm_v, str)
                 and "<EVAL_TMP>" in norm_v
             ):
-                safe_len = max(0, len(v) - 600) if len(v) >= 1500 else max(0, len(v) - 350)
-                if len(norm_v) > safe_len:
-                    norm_v = norm_v[:safe_len]
+                budget = max(0, len(v) - 360)
+                w = 0
+                i = 0
+                best = 0
+                n = len(norm_v)
+                while i < n:
+                    if norm_v.startswith("<EVAL_TMP>", i):
+                        step_w, step_i = 360, len("<EVAL_TMP>")
+                    elif norm_v.startswith("<TIMESTAMP>", i):
+                        step_w, step_i = 36, len("<TIMESTAMP>")
+                    else:
+                        step_w, step_i = 1, 1
+                    if w + step_w > budget:
+                        break
+                    w += step_w
+                    i += step_i
+                    best = i
+                if best < n:
+                    norm_v = norm_v[:best]
             out[key_str] = norm_v
         return out
     return value
