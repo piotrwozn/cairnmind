@@ -157,7 +157,7 @@ async def _evaluate(stores: list[Store], roots: list[Path], settings: list[Setti
         {"title": "Portable fixture plan", "goal": "Preserve shared project progress", "constraints": []},
         [{"key": "first", "content": "Preserve evidence identities"},
          {"key": "second", "content": "Review restored evidence", "depends_on": ["first"]}],
-        idempotency_key="portable-evaluation-plan", worktree=source_root, activate=True)
+        idempotency_key="portable-evaluation-plan", activate=True)
     original_plan = managed["plan"]
     original_revisions = _portable_revisions(_project_rows(source_store, project["id"], "record_revisions"))
     original_plan_revisions = _revision_value(_project_rows(source_store, project["id"], "plan_revisions"))
@@ -211,7 +211,7 @@ async def _evaluate(stores: list[Store], roots: list[Path], settings: list[Setti
     report["stage"] = "recall"
     index_pending_sources(destination, limit=1000)
     retriever = Retriever(destination, settings[1], ollama=measured)
-    for chunk in db_find(destination, "chunks", {"project_id": imported_project["id"]}, columns=("id",)):
+    for chunk in db_find(destination, "chunks", {"project_id": imported_project["id"]}, columns=("id",), order_by=(asc("id"),)):
         await retriever.embed_pending({"project_id": imported_project["id"], "payload": {"chunk_id": chunk["id"]}})
     # This agent has no messages, model state or retriever cache from extraction.
     recall = KnowledgeAgent(destination, settings[1], ollama=measured,
@@ -302,12 +302,12 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
                      "commit", "--quiet", "-m", "Portable memory fixture")
             stores = []
             try:
-                for index in range(2):
-                    isolated = _fixture_settings(settings, temporary / f"data-{index}")
-                    owned_settings.append(isolated)
-                    stores.append(Store(isolated.data_dir, settings=isolated))
                 seed_ctx = deterministic_uuid4("cairnmind-eval-memory-v1") if isinstance(ollama, VcrOllama) else nullcontext()
                 with seed_ctx:
+                    for index in range(2):
+                        isolated = _fixture_settings(settings, temporary / f"data-{index}")
+                        owned_settings.append(isolated)
+                        stores.append(Store(isolated.data_dir, settings=isolated))
                     asyncio.run(_evaluate(stores, roots, owned_settings, measured, report))
             finally:
                 for store in stores:

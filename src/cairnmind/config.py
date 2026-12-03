@@ -337,7 +337,7 @@ class Settings:
                 effective = replace(
                     obj,
                     storage_backend=backend or obj.storage_backend,
-                    db_path=db_path or obj.db_path,
+                    db_path=db_path.strip() if db_path is not None else obj.db_path,
                 )
                 active_backend = resolved_backend(effective)
                 # The connect address is saved the first time it is seen in the environment (#68): a command
@@ -362,8 +362,8 @@ class Settings:
                     obj.save()
                 if backend:
                     obj.storage_backend = backend
-                if db_path:
-                    obj.db_path = db_path
+                if db_path is not None:
+                    obj.db_path = db_path.strip()
                 return obj
         values = json.loads(read_text_shared(path)) if path.exists() else {}
         values.pop("data_dir", None)

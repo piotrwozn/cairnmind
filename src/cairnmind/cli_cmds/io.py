@@ -429,7 +429,9 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
         if chosen_backend and chosen_backend != (baseline.storage_backend or "").strip():
             command.extend(["--backend", chosen_backend])
         chosen_db_path = (settings.db_path or "").strip()
-        if chosen_db_path and chosen_db_path != (baseline.db_path or "").strip():
+        baseline_db_path = (baseline.db_path or "").strip()
+        has_hydrated_origin = bool(getattr(settings, "_origin", None))
+        if chosen_db_path != baseline_db_path and (chosen_db_path or has_hydrated_origin):
             command.extend(["--db-path", chosen_db_path])
         command.append("serve")
         if not background_inference:

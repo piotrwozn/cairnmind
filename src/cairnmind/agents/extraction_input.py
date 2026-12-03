@@ -183,7 +183,10 @@ def source_text(source: dict) -> str:
     masked raw view, ``metadata.indexed_text``: the chunks, the ask agent, citations and a snapshot's
     rebuilt chunks never see the raw secret."""
     metadata = json_value(source.get("metadata"), {})
-    readable = isinstance(metadata, dict) and not metadata.get("path") and source["kind"] not in {"code", "file"}
+    is_repo_file = source.get("kind") in {"code", "file"} or (
+        source.get("kind") == "document" and isinstance(metadata, dict) and bool(metadata.get("path"))
+    )
+    readable = isinstance(metadata, dict) and not is_repo_file
     normalized = metadata.get("normalized_text") if readable else None
     if readable and not (isinstance(normalized, str) and normalized) and metadata.get("masked"):
         normalized = metadata.get("indexed_text")

@@ -273,37 +273,51 @@ async def _ask_all(settings: Settings, root: Path, cases: list[dict], measured, 
     from cairnmind.agents.agent import KnowledgeAgent
     from cairnmind.agents.evaluation import close_fixture_store
     from cairnmind.agents.retrieval import Retriever
+    from cairnmind.agents.vcr import VcrOllama, deterministic_uuid4
     from cairnmind.config import resolved_backend
     from cairnmind.scip.ingest import index_project
     from cairnmind.storage.engine import engine_status
+    from cairnmind.storage.storage_query import asc
     from cairnmind.store import Store
 
     if resolved_backend(settings) == "arcade" and not engine_status(settings)["available"]:
         # Store would otherwise start an engine from the temporary data directory.
         raise ArcadeError("The database engine stopped during the evaluation")
-    store = Store(settings.data_dir, settings=settings)
-    try:
-        project = store.add_project("repository evaluation", root)
-        report["stage"] = "index"
-        started = time.monotonic()
-        indexed = await asyncio.to_thread(index_project, store, project["id"])
-        retriever = Retriever(store, settings, measured)
-        chunks = db_find(store, "chunks", {"project_id": project["id"], "is_current": True}, columns=("id",))
-        report["stage"] = "embed"
-        for row in chunks:
-            await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": row["id"]}})
-        report["index"] = {"files": indexed.get("files"), "chunks": len(chunks), "errors": indexed.get("errors", [])[:5],
-                           "seconds": round(time.monotonic() - started, 1)}
-        report["stage"] = "ask"
-        agent = KnowledgeAgent(store, settings, ollama=measured, retriever=retriever)
-        for case in cases:
-            before, asked = len(measured.calls), time.monotonic()
-            result = await agent.ask(project["id"], case["question"])
-            # MeasuredOllama records chat calls only (answer, repair, support check), not embeddings.
-            report["questions"].append(case_result(case, result, root, len(measured.calls) - before,
-                                                   time.monotonic() - asked))
-    finally:
-        close_fixture_store(store)
+    seed_ctx = (
+        deterministic_uuid4("cairnmind-repo-eval-v1")
+        if isinstance(getattr(measured, "inner", None), VcrOllama)
+        else contextlib.nullcontext()
+    )
+    with seed_ctx:
+        store = Store(settings.data_dir, settings=settings)
+        try:
+            project = store.add_project("repository evaluation", root)
+            report["stage"] = "index"
+            started = time.monotonic()
+            indexed = await asyncio.to_thread(index_project, store, project["id"])
+            retriever = Retriever(store, settings, measured)
+            chunks = db_find(
+                store,
+                "chunks",
+                {"project_id": project["id"], "is_current": True},
+                columns=("id",),
+                order_by=(asc("id"),),
+            )
+            report["stage"] = "embed"
+            for row in chunks:
+                await retriever.embed_pending({"project_id": project["id"], "payload": {"chunk_id": row["id"]}})
+            report["index"] = {"files": indexed.get("files"), "chunks": len(chunks), "errors": indexed.get("errors", [])[:5],
+                               "seconds": round(time.monotonic() - started, 1)}
+            report["stage"] = "ask"
+            agent = KnowledgeAgent(store, settings, ollama=measured, retriever=retriever)
+            for case in cases:
+                before, asked = len(measured.calls), time.monotonic()
+                result = await agent.ask(project["id"], case["question"])
+                # MeasuredOllama records chat calls only (answer, repair, support check), not embeddings.
+                report["questions"].append(case_result(case, result, root, len(measured.calls) - before,
+                                                       time.monotonic() - asked))
+        finally:
+            close_fixture_store(store)
 
 
 def _preflight(settings: Settings, measured, report: dict) -> bool:

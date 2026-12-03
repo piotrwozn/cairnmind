@@ -264,6 +264,14 @@ def _bind_comment_to_symbol(
     return innermost
 
 
+def _comment_row_bounds(node: Any) -> tuple[int, int]:
+    start_row = node.start_point.row + 1
+    end_row = node.end_point.row + 1
+    if node.end_point.column == 0 and node.end_point.row > node.start_point.row:
+        end_row -= 1
+    return start_row, max(start_row, end_row)
+
+
 def extract_tagged_comments(
     root: Any,
     language: str,
@@ -289,10 +297,9 @@ def extract_tagged_comments(
     index = 0
     while index < len(raw_comments):
         node = raw_comments[index]
-        start_row = node.start_point.row + 1
-        end_row = node.end_point.row + 1
+        start_row, end_row = _comment_row_bounds(node)
         start_col = node.start_point.column
-        raw_text = _node_text(node)
+        raw_text = _node_text(node).rstrip("\n")
         lines = _strip_comment_syntax(raw_text, language)
         if not lines:
             index += 1
@@ -345,10 +352,10 @@ def extract_tagged_comments(
         next_idx = index + 1
         while next_idx < len(raw_comments):
             nxt = raw_comments[next_idx]
-            nxt_raw = _node_text(nxt)
+            nxt_raw = _node_text(nxt).rstrip("\n")
             if nxt_raw.lstrip().startswith("/*"):
                 break
-            nxt_row = nxt.start_point.row + 1
+            nxt_row, nxt_end = _comment_row_bounds(nxt)
             if nxt_row != last_row + 1 or nxt.start_point.column != start_col:
                 break
             nxt_lines = _strip_comment_syntax(nxt_raw, language)
@@ -356,7 +363,7 @@ def extract_tagged_comments(
                 break
             parts.append(nxt_lines[0])
             raw_parts.append(nxt_raw)
-            last_row = nxt.end_point.row + 1
+            last_row = nxt_end
             next_idx += 1
 
         body = _normalize_comment_text(" ".join(parts))

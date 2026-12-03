@@ -1419,6 +1419,10 @@ class MemoryManager:
                                                  "note": REPLACES_NOTE}
             if dry_run:
                 if healing_plan is not None:
+                    if healing_plan.actions:
+                        from cairnmind.memory.quote_healing_apply import hold_moves_behind_store
+
+                        hold_moves_behind_store(tx, project_id, healing_plan)
                     result["quote_healing"] = healing_plan.preview()
                 return result
             if expected_replaced is not None and sorted(expected_replaced) != sorted(replaced):

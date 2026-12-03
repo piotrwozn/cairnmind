@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -33,10 +33,10 @@ from cairnmind.ui.schemas import (
     UpdatePlanRequest,
     classify_record_origin,
     compute_snapshot_diff,
+    inspect_ui_file,
     make_origin,
     person_act_refused,
     safe_file_fingerprint,
-    safe_read_ui_file,
     utc_now,
 )
 
@@ -103,7 +103,130 @@ def safe_display_rel_path(
     return ""
 
 
-def resolve_claim_source_location(
+def collect_project_roots(
+    store: Any,
+    pid: str,
+    primary_root: Path,
+    primary_ignore: Any = None,
+) -> list[tuple[Path, Any]]:
+    """Collect deduplicated `(root_path, IgnoreMatcher)` pairs across primary and secondary worktree roots."""
+    roots: list[tuple[Path, Any]] = [(primary_root, primary_ignore)]
+    seen = {primary_root}
+    try:
+        rows = db_find(store, "project_roots", {"project_id": pid}, columns=["path"])
+    except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+        return roots
+    for row in rows:
+        raw = row.get("path")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        cand = canonical_disk_path(raw)
+        if cand in seen:
+            continue
+        seen.add(cand)
+        matcher = IgnoreMatcher(cand) if cand.is_dir() else None
+        roots.append((cand, matcher))
+    return roots
+
+
+def _roots_for_target(
+    roots: Sequence[tuple[Path, Any]],
+    target_path: str,
+    preferred_root: str | None = None,
+) -> list[tuple[Path, Any]]:
+    pref_canon = (
+        canonical_disk_path(preferred_root)
+        if isinstance(preferred_root, str) and preferred_root.strip()
+        else None
+    )
+    ordered = list(roots)
+    if pref_canon is not None:
+        matched_pref = [item for item in ordered if item[0] == pref_canon]
+        if matched_pref:
+            ordered = matched_pref
+    raw = target_path.strip()
+    if raw and Path(raw).is_absolute():
+        nat = Path(raw)
+        in_roots = [
+            item
+            for item in ordered
+            if item[0].is_dir() and relative_path_within(nat, item[0]) not in (None, ".")
+        ]
+        return in_roots or ordered[:1]
+    return ordered
+
+
+def _quote_present_in_text(quote: str, text: str) -> bool:
+    norm_quote = quote.strip().replace("\r\n", "\n").replace("\r", "\n")
+    if not norm_quote:
+        return True
+    norm_text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm_quote in norm_text:
+        return True
+    from cairnmind.agents.citation_match import locate_quote
+
+    return locate_quote(norm_quote, norm_text) is not None
+
+
+def _inspect_claim_target_with_root(
+    roots: Sequence[tuple[Path, Any]],
+    target_path: str,
+    *,
+    preferred_root: str | None = None,
+    fallback_candidates: Iterable[Any] = (),
+) -> tuple[str, str, bytes | None, Path | None]:
+    """Inspect a claim file reference across matching roots and return `(status, rel_path, raw_bytes, matched_root)`."""
+    raw = target_path.strip()
+    if not raw:
+        return "no_file", "", None, None
+    candidates = _roots_for_target(roots, raw, preferred_root=preferred_root)
+    last_missing: tuple[Path, Any] | None = None
+    last_missing_rel: str | None = None
+    for cand_root, cand_ignore in candidates:
+        status, rel_posix, raw_bytes = inspect_ui_file(
+            cand_root,
+            raw,
+            ignore_matcher=cand_ignore,
+            allow_in_root_absolute=True,
+        )
+        if status == "ok" and rel_posix is not None and raw_bytes is not None:
+            return "ok", rel_posix, raw_bytes, cand_root
+        if status in {"too_large", "io_error"} and rel_posix is not None:
+            return status, rel_posix, None, cand_root
+        if status == "forbidden":
+            return "blocked", "", None, None
+        if status in {"not_found", "missing_root"}:
+            last_missing = (cand_root, cand_ignore)
+            last_missing_rel = rel_posix
+    if last_missing is not None:
+        cand_root, cand_ignore = last_missing
+        rel_path = last_missing_rel or safe_display_rel_path(
+            (*fallback_candidates, raw),
+            cand_root,
+            ignore_matcher=cand_ignore,
+        )
+        return ("not_found", rel_path, None, cand_root) if rel_path else ("blocked", "", None, None)
+    return "blocked", "", None, None
+
+
+def _inspect_claim_target(
+    roots: Sequence[tuple[Path, Any]],
+    target_path: str,
+    *,
+    preferred_root: str | None = None,
+    fallback_candidates: Iterable[Any] = (),
+) -> tuple[str, str, bytes | None]:
+    """Inspect a claim file reference across matching roots without leaking forbidden paths."""
+    status, rel_path, raw_bytes, _ = _inspect_claim_target_with_root(
+        roots,
+        target_path,
+        preferred_root=preferred_root,
+        fallback_candidates=fallback_candidates,
+    )
+    return status, rel_path, raw_bytes
+
+
+def resolve_claim_source_details(
     store: Any,
     pid: str,
     rec: dict[str, Any],
@@ -112,8 +235,9 @@ def resolve_claim_source_location(
     *,
     bindings: Any = None,
     ignore_matcher: Any = None,
-) -> tuple[str, int, int, str, str]:
-    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256)` for a claim."""
+    project_roots: Sequence[tuple[Path, Any]] | None = None,
+) -> tuple[str, int, int, str, str, str, bool | None]:
+    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256, disk_status, disk_quote_survives)`."""
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     quote = str(meta.get("evidence") or "")
@@ -125,9 +249,16 @@ def resolve_claim_source_location(
         ),
         None,
     )
+    roots = (
+        list(project_roots)
+        if project_roots is not None
+        else collect_project_roots(store, pid, root_path, ignore_matcher)
+    )
     rel_path = ""
     recorded_sha = str(meta.get("recorded_sha256") or "")
     disk_sha = ""
+    disk_status = "no_file"
+    disk_quote_survives: bool | None = None
     line_start, line_end = normalized_line_bounds(meta)
     if file_src:
         raw_smeta = file_src.get("metadata")
@@ -139,45 +270,60 @@ def resolve_claim_source_location(
             bindings=bindings,
         )
         recorded_sha = str(file_src.get("sha256") or "")
-        safe_loaded = safe_read_ui_file(
-            root_path,
-            bound_src.get("path") or "",
-            ignore_matcher=ignore_matcher,
+        pref_root = bound_src.get("root") or smeta.get("root")
+        disk_status, rel_path, raw_bytes = _inspect_claim_target(
+            roots,
+            str(bound_src.get("path") or ""),
+            preferred_root=pref_root if isinstance(pref_root, str) else None,
+            fallback_candidates=(smeta.get("relative_path"),),
         )
-        if safe_loaded is not None:
-            rel_path, raw_bytes = safe_loaded
+        if disk_status == "ok" and raw_bytes is not None:
             disk_sha = _sha256_bytes(raw_bytes)
-            line_start, line_end = find_quote_lines_in_text(
-                raw_bytes.decode("utf-8", errors="replace"),
-                quote,
-            )
-        else:
-            rel_path = safe_display_rel_path(
-                (smeta.get("relative_path"), bound_src.get("path")),
-                root_path,
-                ignore_matcher=ignore_matcher,
-            )
+            text = raw_bytes.decode("utf-8", errors="replace")
+            if quote.strip():
+                disk_quote_survives = _quote_present_in_text(quote, text)
+            line_start, line_end = find_quote_lines_in_text(text, quote)
     else:
         meta_path = meta.get("source_path")
         if isinstance(meta_path, str) and meta_path.strip():
-            safe_loaded = safe_read_ui_file(
-                root_path,
+            pref_root = meta.get("root") or meta.get("worktree")
+            disk_status, rel_path, raw_bytes = _inspect_claim_target(
+                roots,
                 meta_path.strip(),
-                ignore_matcher=ignore_matcher,
+                preferred_root=pref_root if isinstance(pref_root, str) else None,
             )
-            if safe_loaded is not None:
-                rel_path, raw_bytes = safe_loaded
+            if disk_status == "ok" and raw_bytes is not None:
                 disk_sha = _sha256_bytes(raw_bytes)
                 if quote.strip():
                     text = raw_bytes.decode("utf-8", errors="replace")
-                    if quote.strip() in text:
+                    disk_quote_survives = _quote_present_in_text(quote, text)
+                    if disk_quote_survives:
                         line_start, line_end = find_quote_lines_in_text(text, quote)
-            else:
-                rel_path = safe_display_rel_path(
-                    (meta_path.strip(),),
-                    root_path,
-                    ignore_matcher=ignore_matcher,
-                )
+    return rel_path, line_start, line_end, recorded_sha, disk_sha, disk_status, disk_quote_survives
+
+
+def resolve_claim_source_location(
+    store: Any,
+    pid: str,
+    rec: dict[str, Any],
+    sources_by_id: dict[str, dict[str, Any]],
+    root_path: Path,
+    *,
+    bindings: Any = None,
+    ignore_matcher: Any = None,
+    project_roots: Sequence[tuple[Path, Any]] | None = None,
+) -> tuple[str, int, int, str, str]:
+    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256)` for a claim."""
+    rel_path, line_start, line_end, recorded_sha, disk_sha, _, _ = resolve_claim_source_details(
+        store,
+        pid,
+        rec,
+        sources_by_id,
+        root_path,
+        bindings=bindings,
+        ignore_matcher=ignore_matcher,
+        project_roots=project_roots,
+    )
     return rel_path, line_start, line_end, recorded_sha, disk_sha
 
 
@@ -373,7 +519,11 @@ class _LivePlansMixin:
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         rev = self._state_rev(pid)
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "task_created", "task_id": saved["id"]})
+        self.bus.publish(
+            "state.updated",
+            {"state_rev": rev, "reason": "task_created", "task_id": saved["id"]},
+            project_id=pid,
+        )
         return {
             "ok": True,
             "task": {
@@ -407,21 +557,32 @@ class _LivePlansMixin:
         root_path = canonical_disk_path(proj["root"])
         path = (req.source_path or "").strip()
         disk_sha = ""
+        stored_path = ""
+        matched_root: Path | None = None
         if path:
-            ok, sha = safe_file_fingerprint(root_path, path)
-            if ok and sha:
-                disk_sha = sha
+            roots = collect_project_roots(self.store, pid, root_path)
+            target_status, rel_path, raw_bytes, found_root = _inspect_claim_target_with_root(roots, path)
+            if target_status == "ok" and raw_bytes is not None:
+                stored_path = rel_path
+                disk_sha = _sha256_bytes(raw_bytes)
+                matched_root = found_root
+            elif target_status != "blocked" and rel_path:
+                stored_path = rel_path
+                if target_status in {"too_large", "io_error"}:
+                    matched_root = found_root
         quote = req.verbatim_quote.strip()
         line_end = max(req.line_start, req.line_end)
-        metadata = {
+        metadata: dict[str, Any] = {
             "title": req.title.strip(),
-            "source_path": path,
+            "source_path": stored_path,
             "line_start": req.line_start,
             "line_end": line_end,
             "evidence": quote,
             "recorded_sha256": disk_sha,
             "requires_person_confirmation": True,
         }
+        if matched_root is not None and matched_root != root_path:
+            metadata["root"] = str(matched_root)
         try:
             saved = self._remember_proposed(
                 pid, {"kind": req.kind, "key": req.key.strip(), "content": req.content.strip(), "metadata": metadata},
@@ -429,7 +590,11 @@ class _LivePlansMixin:
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         rev = self._state_rev(pid)
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "fact_created", "claim_id": saved["id"]})
+        self.bus.publish(
+            "state.updated",
+            {"state_rev": rev, "reason": "fact_created", "claim_id": saved["id"]},
+            project_id=pid,
+        )
         return {
             "ok": True,
             "claim": {
@@ -440,7 +605,7 @@ class _LivePlansMixin:
                 "content": saved["content"],
                 "status": saved["status"],
                 "provenance_status": "UNVERIFIED",
-                "source_path": path,
+                "source_path": stored_path,
                 "line_start": req.line_start,
                 "line_end": line_end,
                 "verbatim_quote": quote,
@@ -467,6 +632,7 @@ class _LivePlansMixin:
         sources_by_id: dict[str, dict[str, Any]],
         bindings: Any,
         ignore_matcher: Any,
+        project_roots: Sequence[tuple[Path, Any]] | None = None,
     ) -> dict[str, Any]:
         """Project a stored `plan_revisions` / `record_revisions` snapshot into a uniform UI DTO shape."""
         if entity_kind == "plan":
@@ -548,6 +714,7 @@ class _LivePlansMixin:
             root_path,
             bindings=bindings,
             ignore_matcher=ignore_matcher,
+            project_roots=project_roots,
         )
         return {
             "id": str(raw_snap.get("id") or ""),
@@ -579,6 +746,7 @@ class _LivePlansMixin:
         pid = proj["id"]
         root_path = canonical_disk_path(proj["root"])
         ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
+        project_roots = collect_project_roots(self.store, pid, root_path, ignore_matcher)
         bindings = memory_bindings(self.store, pid)
         versions: list[dict[str, Any]] = []
         if entity_kind == "plan":
@@ -649,6 +817,7 @@ class _LivePlansMixin:
                     sources_by_id=sources_by_id,
                     bindings=bindings,
                     ignore_matcher=ignore_matcher,
+                    project_roots=project_roots,
                 )
                 versions.append({
                     "version": int(r.get("version") or 1),

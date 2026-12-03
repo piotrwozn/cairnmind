@@ -452,9 +452,13 @@ def _cutover_done(settings: Settings, state: Mapping[str, Any] | None, target_ba
 
 def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bool:
     """Return True if unlinking migration-state.json on an unpinned config would silently switch resolved_backend."""
+    from cairnmind.storage.database_mode import connect_only_configured
+
     data_dir = Path(settings.data_dir)
     if _configured_backend(settings) is not None or _persisted_sqlite_configured(data_dir):
         return False
+    persisted = Settings.load(data_dir, create=False)
+    is_connect_only = connect_only_configured(persisted) or connect_only_configured(settings)
     if direction == "sqlite_to_arcade":
         arcade_dbs = data_dir / "arcade" / "databases"
         with suppress(OSError):
@@ -466,7 +470,7 @@ def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bo
             arcade_dbs = data_dir / "arcade" / "databases"
             with suppress(OSError):
                 has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
-                if not has_arcade_db and not bool((getattr(settings, "arcade_connect_url", "") or "").strip()):
+                if not has_arcade_db and not is_connect_only:
                     return True
     return False
 
@@ -491,6 +495,20 @@ def _drop_created_arcade_database(settings: Settings, namespace: str) -> bool:
         client.close()
 
 
+def _wipe_existing_target(settings: Settings, backend: str, **open_kwargs: Any) -> None:
+    """Open an existing migration target as writer, wipe collections, and close it cleanly."""
+    try:
+        t_store, _ = _open_store_for_backend(settings, backend=backend, **open_kwargs)
+    except (StoreNotReady, SchemaTooNew):
+        raise MigrationRefused(Said(messages.TARGET_NOT_WRITER), code="target_not_writer") from None
+    try:
+        if getattr(t_store, "not_writer", None) or getattr(t_store, "_writer_lost", None):
+            raise MigrationRefused(Said(messages.TARGET_NOT_WRITER), code="target_not_writer")
+        _wipe_target_collections(t_store, backend)
+    finally:
+        t_store.close()
+
+
 def abort_migration(settings: Settings) -> dict[str, Any]:
     """Abort an interrupted migration, cleaning partial target state while keeping source & config untouched."""
     if session_value("SESSION_ID", strict=False):
@@ -510,8 +528,14 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
         except BlockingIOError as exc:
             raise MigrationRefused(Said(messages.LOCK_HELD_BY_ANOTHER_PROCESS), code="lock_held") from exc
 
+        created_target_in_preflight = True
         if state is not None:
             direction = state.get("direction")
+            status = str(state.get("status") or "")
+            is_preflight = status == "preflight"
+            created_target_in_preflight = bool(state.get("created_target_database")) or bool(
+                state.get("created_target_sqlite")
+            )
             target_backend = "arcade" if direction == "sqlite_to_arcade" else "sqlite"
             if _cutover_done(settings, state, target_backend):
                 # The configuration is saved only after the copy was verified, so a configuration that names the
@@ -520,7 +544,18 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
                 raise MigrationRefused(Said(messages.CUTOVER_DONE), code="cutover_done")
             if direction == "arcade_to_sqlite":
                 target_db = state.get("target_db_path")
-                if target_db and target_db != ":memory:":
+                if "created_target_sqlite" in state:
+                    may_remove_sqlite = bool(state.get("created_target_sqlite")) or (
+                        not is_preflight and bool(state.get("overwrite"))
+                    )
+                else:
+                    may_remove_sqlite = not is_preflight
+                may_wipe_sqlite = not is_preflight and (
+                    bool(state.get("completed_collections"))
+                    or bool(state.get("rows_copied"))
+                    or ("status" not in state)
+                )
+                if target_db and target_db != ":memory:" and may_remove_sqlite:
                     p = Path(target_db)
                     try:
                         for candidate in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
@@ -529,25 +564,44 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
                     except OSError as exc:
                         log.debug("Failed to unlink target SQLite file during migration abort: %s", exc)
                         cleaned_target = False
+                elif target_db and target_db != ":memory:" and may_wipe_sqlite and Path(target_db).exists():
+                    try:
+                        _wipe_existing_target(settings, "sqlite", db_path=target_db)
+                        cleaned_target = True
+                    except MigrationRefused:
+                        raise
+                    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                        log.debug("Failed to wipe target SQLite database during migration abort: %s", exc)
+                        cleaned_target = False
                 else:
                     cleaned_target = True
             elif direction == "sqlite_to_arcade":
                 target_ns = state.get("target_namespace") or settings.arcade_database
+                may_wipe_arcade = not is_preflight and (
+                    bool(state.get("overwrite"))
+                    or bool(state.get("completed_collections"))
+                    or bool(state.get("rows_copied"))
+                    or ("status" not in state)
+                )
                 try:
-                    if state.get("created_target_database") is True and _drop_created_arcade_database(settings, target_ns):
+                    dropped_created = False
+                    if state.get("created_target_database") is True:
+                        dropped_created = _drop_created_arcade_database(settings, target_ns)
+                    if dropped_created or (not state.get("created_target_database") and not may_wipe_arcade):
                         cleaned_target = True
+                    elif is_preflight and state.get("created_target_database") is True:
+                        cleaned_target = False
                     else:
-                        t_store, _ = _open_store_for_backend(settings, backend="arcade", database=target_ns)
-                        try:
-                            _wipe_target_collections(t_store, "arcade")
-                            cleaned_target = True
-                        finally:
-                            t_store.close()
+                        _wipe_existing_target(settings, "arcade", database=target_ns)
+                        cleaned_target = True
+                except MigrationRefused:
+                    raise
                 except (OSError, ValueError, RuntimeError, httpx.HTTPError) as exc:
                     log.debug("Failed to wipe target ArcadeDB database during migration abort: %s", exc)
                     cleaned_target = False
 
-            if not cleaned_target or _unpinned_backend_flip_risk(settings, str(direction or "")):
+            preflight_untouched = is_preflight and not created_target_in_preflight
+            if not cleaned_target or (not preflight_untouched and _unpinned_backend_flip_risk(settings, str(direction or ""))):
                 marker.unlink(missing_ok=True)
                 raise MigrationRefused(Said(messages.CLEANUP_FAILED), code="cleanup_failed")
 
@@ -667,7 +721,7 @@ def migrate(
     target_store = None
     target_db_path_str = ""
     effective_ns = target_namespace or settings.arcade_database
-    created_target_sqlite = False
+    created_target_sqlite = bool(existing_state.get("created_target_sqlite")) if existing_state else False
     created_target_arcade_db = bool(existing_state.get("created_target_database")) if existing_state else False
     started_fresh_without_checkpoint = not resume
     entered_transfer = False
@@ -789,6 +843,7 @@ def migrate(
                             "target_namespace": effective_ns if target_backend == "arcade" else None,
                             "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
                             "created_target_database": created_target_arcade_db,
+                            "created_target_sqlite": created_target_sqlite,
                             "cutover_done": False,
                             "include_cache": include_cache,
                             "overwrite": overwrite,
@@ -856,6 +911,7 @@ def migrate(
                 "target_namespace": effective_ns if target_backend == "arcade" else None,
                 "target_db_path": target_db_path_str if target_backend == "sqlite" else None,
                 "created_target_database": created_target_arcade_db,
+                "created_target_sqlite": created_target_sqlite,
                 "cutover_done": False,
                 "include_cache": include_cache,
                 "overwrite": overwrite,
@@ -1087,7 +1143,8 @@ def migrate(
                         dropped = _drop_created_arcade_database(settings, effective_ns)
                     if not dropped:
                         cleanup_ok = False
-                if cleanup_ok and _unpinned_backend_flip_risk(settings, direction):
+                created_anything = bool(created_target_sqlite or created_target_arcade_db)
+                if cleanup_ok and created_anything and _unpinned_backend_flip_risk(settings, direction):
                     cleanup_ok = False
                 if cleanup_ok and started_fresh_without_checkpoint and not entered_transfer:
                     migration_state_path(data_dir).unlink(missing_ok=True)

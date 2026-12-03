@@ -37,7 +37,8 @@ from cairnmind.ui.live_cockpit_ops import _LiveOpsMixin
 from cairnmind.ui.live_cockpit_plans import (
     _LivePlansMixin,
     _project_claim_title,
-    resolve_claim_source_location,
+    collect_project_roots,
+    resolve_claim_source_details,
 )
 from cairnmind.ui.schemas import (
     classify_audit_origin,
@@ -154,6 +155,7 @@ class LiveUiAdapter(LiveCockpitMixin):
         pid = proj["id"]
         root_path = canonical_disk_path(proj["root"])
         ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
+        project_roots = collect_project_roots(self.store, pid, root_path, ignore_matcher)
         bindings = memory_bindings(self.store, pid)
         state_rev = self._state_rev(pid)
         now = _utc_now()
@@ -279,7 +281,15 @@ class LiveUiAdapter(LiveCockpitMixin):
             raw_meta = rec.get("metadata")
             meta = raw_meta if isinstance(raw_meta, dict) else {}
             quote = str(meta.get("evidence") or "")
-            rel_path, line_start, line_end, recorded_sha, disk_sha = resolve_claim_source_location(
+            (
+                rel_path,
+                line_start,
+                line_end,
+                recorded_sha,
+                disk_sha,
+                disk_status,
+                disk_quote_survives,
+            ) = resolve_claim_source_details(
                 self.store,
                 pid,
                 rec,
@@ -287,19 +297,27 @@ class LiveUiAdapter(LiveCockpitMixin):
                 root_path,
                 bindings=bindings,
                 ignore_matcher=ignore_matcher,
+                project_roots=project_roots,
             )
 
-            quote_survives = st.get("quote_survives")
-            if not disk_sha and rel_path:
+            raw_quote_survives = st.get("quote_survives")
+            quote_survives = disk_quote_survives if disk_quote_survives is not None else raw_quote_survives
+            if disk_status == "not_found":
                 prov_status = "STALE"
                 drift_kind = "FILE_MISSING"
+            elif disk_status in {"too_large", "io_error", "blocked"}:
+                prov_status = "UNVERIFIED"
+                drift_kind = "MATCH"
             elif quote_survives is False:
                 prov_status = "STALE"
                 drift_kind = "QUOTE_MUTATED"
             elif ev_state in {"evidence_replaced", "orphaned"} or (disk_sha and recorded_sha and disk_sha != recorded_sha):
                 prov_status = "STALE"
                 drift_kind = "FILE_DRIFT_QUOTE_INTACT" if quote_survives is not False else "QUOTE_MUTATED"
-            elif ev_state == "anchored" and (not rel_path or (disk_sha and (not recorded_sha or disk_sha == recorded_sha))):
+            elif ev_state == "anchored" and (
+                disk_status == "no_file"
+                or (disk_status == "ok" and disk_sha and (not recorded_sha or disk_sha == recorded_sha))
+            ):
                 prov_status = "VERIFIED"
                 drift_kind = "MATCH"
             else:
@@ -430,7 +448,7 @@ class LiveUiAdapter(LiveCockpitMixin):
         graph = _build_graph_from_entities(claims_out, tasks_out)
 
         # 5. Audit log (in-memory MCP bus + stored session_events)
-        audit_entries = list(self.bus.recent_audit(100))
+        audit_entries = list(self.bus.recent_audit(100, project_id=pid))
         if len(audit_entries) < 50:
             sess_events = db_find(
                 self.store,
@@ -558,16 +576,24 @@ class LiveUiAdapter(LiveCockpitMixin):
         verified = [c["id"] for c in snap["claims"] if c["provenance_status"] == "VERIFIED"]
         now = _utc_now()
         if stale:
-            self.bus.publish("evidence.stale", {
+            self.bus.publish(
+                "evidence.stale",
+                {
+                    "state_rev": snap["state_rev"],
+                    "claim_ids": stale,
+                    "message": f"{len(stale)} stale claims detected during fingerprint re-verification.",
+                },
+                project_id=pid,
+            )
+        self.bus.publish(
+            "state.updated",
+            {
                 "state_rev": snap["state_rev"],
-                "claim_ids": stale,
-                "message": f"{len(stale)} stale claims detected during fingerprint re-verification.",
-            })
-        self.bus.publish("state.updated", {
-            "state_rev": snap["state_rev"],
-            "reason": "reverify",
-            "stale_claims": len(stale),
-        })
+                "reason": "reverify",
+                "stale_claims": len(stale),
+            },
+            project_id=pid,
+        )
         return {
             "ok": True,
             "state_rev": snap["state_rev"],
@@ -606,16 +632,23 @@ class LiveUiAdapter(LiveCockpitMixin):
                 "recorded_at": now,
             })
         rev = self._state_rev(pid)
-        self.bus.record_audit({
-            "session_id": session_id,
-            "client": str(row.get("client") or "mcp"),
-            "mcp_tool": "session.drop",
-            "verdict": "ACCEPTED",
-            "reason_code": "OK",
-            "message": f"Dropped session lock {session_id} via UI.",
-            "target_id": session_id,
-            "arguments": {"session_id": session_id},
-            "violation_detail": {"rule": "OK", "state_rev": rev},
-        })
-        self.bus.publish("state.updated", {"state_rev": rev, "reason": "session_dropped", "session_id": session_id})
+        self.bus.record_audit(
+            {
+                "session_id": session_id,
+                "client": str(row.get("client") or "mcp"),
+                "mcp_tool": "session.drop",
+                "verdict": "ACCEPTED",
+                "reason_code": "OK",
+                "message": f"Dropped session lock {session_id} via UI.",
+                "target_id": session_id,
+                "arguments": {"session_id": session_id},
+                "violation_detail": {"rule": "OK", "state_rev": rev},
+            },
+            project_id=pid,
+        )
+        self.bus.publish(
+            "state.updated",
+            {"state_rev": rev, "reason": "session_dropped", "session_id": session_id},
+            project_id=pid,
+        )
         return {"ok": True, "session_id": session_id, "dropped": True, "state_rev": rev, "timestamp": now}

@@ -300,9 +300,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result["graphs_stored_twice"] = []  # the projects that hold such rows, each with its counts
         result["scip_stale"] = None  # files edited since an indexer described them, by project; None likewise
         store = None
+        opened_store = None
         try:
             # What a person accepted as technical, per project, and how to withdraw it (#210).
-            store = _io.store_for_read(ctx.obj)
+            opened_store = store = _io.store_for_read(ctx.obj)
             result["accepted_record_kinds"] = doctor_view(store)
             result["projects"] = len(store.list_projects())
             from cairnmind.memory.project_folders import unavailable
@@ -327,10 +328,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
             result["restore_unfinished"] = exc.mark or {"unreadable": True}
             blockers.append(str(exc))
             result.setdefault("accepted_record_kinds", {"unavailable": "RestoreUnfinished"})
+            store = None
         except Exception as exc:  # noqa: BLE001 - doctor reports a store it cannot read, it does not stop
             _log.debug("Doctor read-only store inspection failed: %s", exc)
             result["restore_unfinished"] = {"unavailable": type(exc).__name__}
             result.setdefault("accepted_record_kinds", {"unavailable": type(exc).__name__})
+            store = None
         from cairnmind.cli_cmds.doctor_preflight import (
             doctor_mcp_handshake,
             doctor_mcp_presets,
@@ -341,9 +344,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
         try:
             pulse_report, project_root = doctor_pulse_block(ctx.obj, store, project=project)
         finally:
-            if store is not None and hasattr(store, "client") and hasattr(store.client, "close"):
+            if opened_store is not None and hasattr(opened_store, "client") and hasattr(opened_store.client, "close"):
                 try:
-                    store.client.close()
+                    opened_store.client.close()
                 except Exception as exc:  # noqa: BLE001 - best-effort close of diagnostic client
                     _log.debug("Failed to close doctor read-only store client: %s", exc)
         result["pulse"] = pulse_report

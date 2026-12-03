@@ -93,8 +93,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 _io.refuse("The evidence file must contain a non-empty check result")
         with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
             if evidence_text is not None and evidence is not None:
-                src = store.snapshot(pid, f"verification://{uuid.uuid4()}", evidence_text, "verification",
-                                     {"path": str(evidence.resolve()), "role": "user", "reported": True})
+                from cairnmind.memory.secret_mask import note_metadata
+
+                try:
+                    ev_meta = note_metadata(
+                        store.settings,
+                        evidence_text,
+                        {"path": str(evidence.resolve()), "role": "user", "reported": True},
+                    )
+                except ValueError as exc:
+                    _io.refuse(str(exc), 1)
+                src = store.snapshot(pid, f"verification://{uuid.uuid4()}", evidence_text, "verification", ev_meta)
                 sources = [*sources, src["id"]]
                 for key, passed in (("test", test_passed), ("review", review_passed), ("acceptance", acceptance_passed)):
                     if passed:

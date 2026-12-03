@@ -196,7 +196,12 @@ class MeasuredOllama:
 
 
 def _git(path: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, timeout=30)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+    }
+    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, timeout=30, env=env)
 
 
 def _fixture_settings(settings: Settings, data_dir: Path) -> Settings:
@@ -272,7 +277,7 @@ def _seed(store: Store, root: Path, other: Path) -> tuple[dict, list[GoldenCase]
         {"title": "Recall handoff", "goal": "Resume exact shared task state", "constraints": ["Local inference only"]},
         [{"key": "todo", "content": "Fixture task todo",
           "metadata": {"acceptance_criteria": ["Exact result is visible"]}}],
-        idempotency_key="fixture-plan", worktree=str(root), activate=True)
+        idempotency_key="fixture-plan", activate=True)
     tasks["todo"] = managed["tasks"][0]
     dependent = _seeded(store, project["id"], {"kind": "task", "status": "confirmed",
         "content": "Dependent fixture task", "metadata": {"depends_on": [tasks["todo"]["id"]]}},
@@ -722,8 +727,8 @@ def run_evaluation(settings: Settings, *, clients: bool = False, skip_claude: bo
             seed_ctx = deterministic_uuid4("cairnmind-eval-recall-v1") if isinstance(ollama, VcrOllama) else nullcontext()
             with seed_ctx:
                 project, cases, canonical = _seed(store, worktree, other)
-            results = asyncio.run(_local_cases(store, isolated, project, cases, canonical,
-                                                ollama or from_settings(isolated, credentials=settings)))
+                results = asyncio.run(_local_cases(store, isolated, project, cases, canonical,
+                                                    ollama or from_settings(isolated, credentials=settings)))
             # Deterministic checks are scored independently of model availability.
             stored = {r["id"]: r for r in store.list_records(project["id"])}
             provenance_source = store.get_source(canonical["source_id"])

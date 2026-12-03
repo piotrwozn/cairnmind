@@ -246,6 +246,9 @@ class _ArcadeMeasureMixin:
             )
 
     def wipe_all_collections(self, collections: tuple[str, ...]) -> None:
+        from cairnmind.storage.store_writer import require_wipe_writer
+
+        require_wipe_writer(getattr(self, "_store", None))
         wipe_order = list(reversed(collections))
         existing_types = self.list_collections(self._client)
         with self._client.transaction() as tx:

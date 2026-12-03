@@ -66,8 +66,19 @@ interface AskPanelProps {
   compact?: boolean;
 }
 
-function storageKeyFor(projectId: string | undefined): string {
-  return `cairnmind:ask-history:${projectId ?? 'default'}`;
+function storageKeyFor(projectId: string | undefined): string | null {
+  return projectId ? `cairnmind:ask-history:${projectId}` : null;
+}
+
+function readAskHistory(key: string | null): AskResponse[] {
+  if (!key) return [];
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as AskResponse[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function AskPanel({
@@ -81,22 +92,28 @@ export function AskPanel({
   compact = false,
 }: AskPanelProps) {
   const storageKey = storageKeyFor(snapshot?.project.id);
+  const projectId = snapshot?.project.id;
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState('');
   const [verifierMode, setVerifierMode] = useState<AskVerifierMode>('auto');
-  const [history, setHistory] = useState<AskResponse[]>(() => {
-    try {
-      const raw = window.sessionStorage.getItem(storageKey);
-      return raw ? (JSON.parse(raw) as AskResponse[]) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [activeAnswerId, setActiveAnswerId] = useState<string | null>(null);
+  const [rawHistory, setHistory] = useState<AskResponse[]>(() => readAskHistory(storageKey));
+  const [hydratedKey, setHydratedKey] = useState<string | null>(() => storageKey);
+  const [rawActiveAnswerId, setActiveAnswerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [rawErrorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
   const abortRef = useRef<AbortController | null>(null);
+  const currentProjectIdRef = useRef<string | undefined>(projectId);
+  const prevStorageKeyRef = useRef<string | null>(storageKey);
+  currentProjectIdRef.current = projectId;
+
+  const isSynced = hydratedKey === storageKey;
+  const history = useMemo(
+    () => (isSynced ? rawHistory : readAskHistory(storageKey)),
+    [isSynced, rawHistory, storageKey],
+  );
+  const activeAnswerId = isSynced ? rawActiveAnswerId : null;
+  const errorMsg = isSynced ? rawErrorMsg : null;
 
   const writable = snapshot?.capabilities?.writable ?? true;
   const readOnlyReason = snapshot?.capabilities?.read_only_reason;
@@ -105,12 +122,48 @@ export function AskPanel({
   const isMock = adapter.mode === 'mock';
 
   useEffect(() => {
+    const prevKey = prevStorageKeyRef.current;
+    prevStorageKeyRef.current = storageKey;
+    if (prevKey !== null && prevKey !== storageKey && abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+      setLoading(false);
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!storageKey) {
+      return;
+    }
+    if (hydratedKey === storageKey) {
+      return;
+    }
+    const loaded = readAskHistory(storageKey);
+    const wasUnbound = hydratedKey === null;
+    setHistory((prev) => {
+      if (wasUnbound && prev.length > 0) {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...loaded.filter((item) => !seen.has(item.id))].slice(0, 20);
+      }
+      return loaded;
+    });
+    if (!wasUnbound) {
+      setActiveAnswerId(loaded[0]?.id ?? null);
+      setErrorMsg(null);
+    }
+    setHydratedKey(storageKey);
+  }, [hydratedKey, storageKey]);
+
+  useEffect(() => {
+    if (!storageKey || !isSynced) {
+      return;
+    }
     try {
-      window.sessionStorage.setItem(storageKey, JSON.stringify(history.slice(0, 20)));
+      window.sessionStorage.setItem(storageKey, JSON.stringify(rawHistory.slice(0, 20)));
     } catch {
       // ignore storage quota errors
     }
-  }, [history, storageKey]);
+  }, [isSynced, rawHistory, storageKey]);
 
   const activeAnswer = useMemo(() => {
     if (activeAnswerId) {
@@ -126,6 +179,7 @@ export function AskPanel({
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const requestProjectId = currentProjectIdRef.current;
       setLoading(true);
       setErrorMsg(null);
 
@@ -138,11 +192,20 @@ export function AskPanel({
           },
           controller.signal,
         );
+        if (
+          controller.signal.aborted ||
+          (requestProjectId !== undefined && currentProjectIdRef.current !== requestProjectId)
+        ) {
+          return;
+        }
         setHistory((prev) => [res, ...prev].slice(0, 20));
         setActiveAnswerId(res.id);
         setExpandedCitations((prev) => ({ ...prev, [res.id]: true }));
         setQuery('');
       } catch (err) {
+        if (requestProjectId !== undefined && currentProjectIdRef.current !== requestProjectId) {
+          return;
+        }
         if (err instanceof DOMException && err.name === 'AbortError') {
           setErrorMsg('Zapytanie zostało anulowane (AbortController).');
         } else {

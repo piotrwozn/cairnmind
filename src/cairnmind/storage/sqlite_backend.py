@@ -103,9 +103,10 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         self._is_memory = str(db_path) == ":memory:"
         self.db_path = Path(":memory:") if self._is_memory else Path(db_path).expanduser().resolve()
         self._local = threading.local()
-        self._all_conns_lock = threading.Lock()
+        self._all_conns_lock = threading.RLock()
         self._all_conns: list[sqlite3.Connection] = []
         self._ro_uri_conns: set[int] = set()
+        self._closed = False
         self._memory_conn: sqlite3.Connection | None = None
         self._memory_lock = threading.RLock()
         self._sqlite_vec_available = False
@@ -223,90 +224,109 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             "vec_fallback_queries": self._vec_fallback_queries,
         }
 
+    def _raise_if_closed(self) -> None:
+        if self._closed:
+            from cairnmind.store import StoreMoved
+            raise StoreMoved("SQLite store handle has been closed")
+
     def _open_connection(self) -> sqlite3.Connection:
-        opened_ro_uri = False
-        if self._is_memory:
-            conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-        elif self._read_only:
-            uri = self.db_path.as_uri() + "?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
-            opened_ro_uri = True
-        else:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-        conn.execute("PRAGMA foreign_keys=ON")
-        try:
-            refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
-        except BaseException:
-            conn.close()
-            raise
-        if self._read_only:
-            conn.execute("PRAGMA query_only=ON")
-        else:
-            if not self._is_memory:
-                # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
-                # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
-                # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
-                # of a database file drops the POSIX locks this process holds on it, and writes are lost.
-                with suppress(OSError):
-                    make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
-                conn.execute("PRAGMA journal_mode=WAL")
-                for suffix in ("", "-wal", "-shm"):
-                    with suppress(OSError):
-                        make_private(str(self.db_path) + suffix)
-            conn.execute("PRAGMA synchronous=NORMAL")
-        # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
-        try:
-            import sqlite_vec  # type: ignore[import-not-found]
-            conn.enable_load_extension(True)
-            sqlite_vec.load(conn)
-            conn.enable_load_extension(False)
-            self._sqlite_vec_available = True
-        except (ImportError, OSError, sqlite3.Error, AttributeError) as exc:
-            log.debug("Optional sqlite-vec extension unavailable: %s", exc)
         with self._all_conns_lock:
+            self._raise_if_closed()
+            opened_ro_uri = False
+            if self._is_memory:
+                conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+            elif self._read_only:
+                uri = self.db_path.as_uri() + "?mode=ro"
+                conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+                opened_ro_uri = True
+            else:
+                self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
+            except BaseException:
+                conn.close()
+                raise
+            if self._read_only:
+                conn.execute("PRAGMA query_only=ON")
+            else:
+                if not self._is_memory:
+                    # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
+                    # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
+                    # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
+                    # of a database file drops the POSIX locks this process holds on it, and writes are lost.
+                    with suppress(OSError):
+                        make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    for suffix in ("", "-wal", "-shm"):
+                        with suppress(OSError):
+                            make_private(str(self.db_path) + suffix)
+                conn.execute("PRAGMA synchronous=NORMAL")
+            # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
+            try:
+                import sqlite_vec  # type: ignore[import-not-found]
+                conn.enable_load_extension(True)
+                sqlite_vec.load(conn)
+                conn.enable_load_extension(False)
+                self._sqlite_vec_available = True
+            except (ImportError, OSError, sqlite3.Error, AttributeError) as exc:
+                log.debug("Optional sqlite-vec extension unavailable: %s", exc)
             self._all_conns.append(conn)
             if opened_ro_uri:
                 self._ro_uri_conns.add(id(conn))
-        return conn
+            return conn
 
     def _conn(self) -> sqlite3.Connection:
+        self._raise_if_closed()
         if self._is_memory:
             with self._memory_lock:
+                self._raise_if_closed()
                 if self._memory_conn is None:
                     self._memory_conn = self._open_connection()
                 return self._memory_conn
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            with self._all_conns_lock:
-                if conn not in self._all_conns:
-                    conn = None
-                    self._local.conn = None
-        if conn is None:
-            conn = self._open_connection()
-            self._local.conn = conn
-        return conn
+        with self._all_conns_lock:
+            self._raise_if_closed()
+            conn = getattr(self._local, "conn", None)
+            if conn is not None and conn not in self._all_conns:
+                conn = None
+                self._local.conn = None
+            if conn is None:
+                conn = self._open_connection()
+                self._local.conn = conn
+            return conn
 
-    def close(self) -> None:
-        if not self._read_only and not self._is_memory and (
+    def _close_pool(self, *, mark_closed: bool) -> None:
+        if not self._closed and not self._read_only and not self._is_memory and (
             self.busy_retries or self._fts_latencies_ms or self._graph_latencies_ms
         ):
             self.persist_metrics(force=True)
         with self._all_conns_lock:
+            if mark_closed:
+                self._closed = True
             conns = list(self._all_conns)
             self._all_conns.clear()
             self._ro_uri_conns.clear()
-        for conn in conns:
-            try:
-                conn.close()
-            except (sqlite3.Error, OSError) as exc:
-                log.debug("Failed to close SQLite connection: %s", exc)
-        self._memory_conn = None
-        self._vec0_synced.clear()
-        if hasattr(self._local, "conn"):
-            delattr(self._local, "conn")
+            for conn in conns:
+                try:
+                    conn.close()
+                except (sqlite3.Error, OSError) as exc:
+                    log.debug("Failed to close SQLite connection: %s", exc)
+            self._memory_conn = None
+            self._vec0_synced.clear()
+            if hasattr(self._local, "conn"):
+                delattr(self._local, "conn")
+
+    def close_connections(self) -> None:
+        """Close pooled file connections while keeping the backend reusable on next access."""
+        if self._is_memory or self._closed:
+            return
+        self._close_pool(mark_closed=False)
+
+    def close(self) -> None:
+        self._close_pool(mark_closed=True)
 
     def ensure_database(self) -> None:
         if self._read_only:
