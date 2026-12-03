@@ -67,6 +67,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from cairnmind.pal.file_locks import lock_exclusive
@@ -484,6 +485,26 @@ def require_writer(store) -> None:
         raise StoreWriterLost(store._writer_lost)
 
 
+def require_wipe_writer(store) -> None:
+    """Enforce read-only mode, cached fence state, and live writer ownership before wiping collections."""
+    from contextlib import nullcontext
+
+    if store is None:
+        return
+    writer_lost = getattr(store, "_writer_lost", None)
+    if writer_lost:
+        raise StoreWriterLost(writer_lost)
+    not_writer = getattr(store, "not_writer", None)
+    if not_writer:
+        raise StoreNotWriter(not_writer)
+    if getattr(store, "read_only", False):
+        raise StoreNotWriter("Store is opened in read-only mode.")
+    if getattr(store, "installation", None) is not None and getattr(store, "client", None) is not None:
+        lock_ctx = store._lock() if hasattr(store, "_lock") else nullcontext()
+        with lock_ctx:
+            require_writer(store)
+
+
 def valid_note(note) -> str | None:
     if note is None:
         return None
@@ -578,27 +599,66 @@ def release_running_jobs(tx, now: str) -> int:
     return released
 
 
-def take_over_at(data_dir: Path, note: str | None = None) -> dict:
+def take_over_at(
+    data_dir: Path,
+    note: str | None = None,
+    *,
+    settings: Any = None,
+    backend: str | None = None,
+    db_path: Path | str | None = None,
+) -> dict:
     """`cairnmind store takeover --yes`: also for a store this release cannot read as a reader."""
     from cairnmind.storage.arcade import ArcadeError
     from cairnmind.storage.restore_staged import RestoreUnfinished
     from cairnmind.store import Store
+
     note = valid_note(note)
-    store = Store(data_dir, for_takeover=True)
+    has_origin = bool(getattr(settings, "_origin", None)) if settings is not None else False
+    effective_backend = (
+        backend
+        if backend is not None
+        else ((getattr(settings, "storage_backend", "") or "").strip() or None if settings is not None else None)
+    )
+    if db_path is not None:
+        effective_db_path: Path | str | None = db_path
+    elif settings is not None and (has_origin or bool((getattr(settings, "db_path", "") or "").strip())):
+        effective_db_path = settings.db_path
+    else:
+        effective_db_path = None
+    hydrated_settings = settings if has_origin else None
+
+    store = Store(
+        data_dir,
+        settings=hydrated_settings,
+        for_takeover=True,
+        backend=effective_backend,
+        db_path=effective_db_path,
+    )
     try:
-        result = take_over(store, note)
-    except ArcadeError as exc:
-        if "ConcurrentModification" not in exc.exception_name:
-            raise
-        raise StoreNotWriter(REFUSED_TAKEOVER) from None
-    if not store.not_ready or not result["taken_over"]:
-        return result
+        try:
+            result = take_over(store, note)
+        except ArcadeError as exc:
+            if "ConcurrentModification" not in exc.exception_name:
+                raise
+            raise StoreNotWriter(REFUSED_TAKEOVER) from None
+        if not store.not_ready or not result["taken_over"]:
+            return result
+    finally:
+        store.close()
     # Now that this installation is the writer, open the store as the writer: that upgrades the schema it can
     # upgrade and recreates a missing journal head at the first write.
     try:
-        writer = Store(data_dir)
-        with writer.transaction() as tx:
-            result["released_jobs"] = release_running_jobs(tx, utc_now())
+        writer = Store(
+            data_dir,
+            settings=hydrated_settings,
+            backend=effective_backend,
+            db_path=effective_db_path,
+        )
+        try:
+            with writer.transaction() as tx:
+                result["released_jobs"] = release_running_jobs(tx, utc_now())
+        finally:
+            writer.close()
     except RestoreUnfinished as exc:  # no takeover again: the way on is the restore the sentence names
         result["next"] = f"This installation now writes the store, and the store is refused until a restore finishes. {exc}"
     except (ValueError, ArcadeError) as exc:

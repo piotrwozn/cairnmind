@@ -253,6 +253,7 @@ def enable_background(ctx: ServiceContext, pid: str) -> dict[str, Any]:
 async def run_memory_snapshots(ctx: ServiceContext) -> None:
     """Filesystem snapshots have their own clock and never enter the GPU queue."""
     from cairnmind.storage.store_writer import StoreNotWriter
+    from cairnmind.store import StoreMoved
 
     # tick() coalesces missed intervals and preserves each last good manifest.
     while True:
@@ -262,6 +263,10 @@ async def run_memory_snapshots(ctx: ServiceContext) -> None:
             ctx.background_status["memory_error"] = result.get("errors") or None
         except asyncio.CancelledError:
             raise
+        except StoreMoved:
+            log.debug("Memory snapshot scheduler observed store reload; retrying with updated store")
+            await asyncio.sleep(0.05)
+            continue
         except StoreNotWriter as exc:
             await ctx.writer_lost(exc)
             continue
@@ -282,6 +287,7 @@ async def run_scanner(ctx: ServiceContext) -> None:
     )
     from cairnmind.storage.arcade import ArcadeError
     from cairnmind.storage.store_writer import StoreNotWriter
+    from cairnmind.store import StoreMoved
 
     while True:
         try:
@@ -316,6 +322,8 @@ async def run_scanner(ctx: ServiceContext) -> None:
                         worker=job["worker"],
                         expected_attempts=job["attempts"],
                     )
+                except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
+                    raise
                 except Exception as exc:
                     log.warning("Import job %s failed: %s", job["id"], exc)
                     await asyncio.to_thread(
@@ -335,7 +343,7 @@ async def run_scanner(ctx: ServiceContext) -> None:
                 # itself being down is one error of the round, not one traceback per project.
                 try:
                     indexed = await asyncio.to_thread(index_project_if_changed, ctx.store, project["id"])
-                except (asyncio.CancelledError, StoreNotWriter):
+                except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
                     raise
                 except Exception as exc:
                     if isinstance(exc, ArcadeError) and exc.status_code is None:
@@ -358,7 +366,7 @@ async def run_scanner(ctx: ServiceContext) -> None:
                             Path(project["root"]),
                             dedupe_suffix=f"tree:{sig[:16]}",
                         )
-                    except (asyncio.CancelledError, StoreNotWriter):
+                    except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
                         raise
                     except Exception as exc:
                         log.warning("Failed to enqueue SCIP refresh for %s: %s", project["name"], exc)
@@ -386,6 +394,10 @@ async def run_scanner(ctx: ServiceContext) -> None:
             ctx.writer_back()
         except asyncio.CancelledError:
             raise
+        except StoreMoved:
+            log.debug("Scanner loop observed store reload; continuing with updated store")
+            await asyncio.sleep(0.05)
+            continue
         except StoreNotWriter as exc:
             await ctx.writer_lost(exc)
             continue
@@ -401,6 +413,7 @@ async def run_scip_worker(ctx: ServiceContext) -> None:
         return
     from cairnmind.scip.scip_ingest import index_project_scip
     from cairnmind.storage.store_writer import StoreNotWriter
+    from cairnmind.store import StoreMoved
 
     lease_seconds = max(120, int(ctx.settings.scip_timeout) + 60)
     while True:
@@ -433,6 +446,8 @@ async def run_scip_worker(ctx: ServiceContext) -> None:
                     worker=job["worker"],
                     expected_attempts=job["attempts"],
                 )
+            except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
+                raise
             except Exception as exc:
                 log.warning("SCIP job %s failed: %s", job["id"], exc)
                 ctx.background_status["scip_error"] = str(exc) or type(exc).__name__
@@ -446,6 +461,10 @@ async def run_scip_worker(ctx: ServiceContext) -> None:
                 )
         except asyncio.CancelledError:
             raise
+        except StoreMoved:
+            log.debug("SCIP worker observed store reload; continuing with updated store")
+            await asyncio.sleep(0.05)
+            continue
         except StoreNotWriter as exc:
             await ctx.writer_lost(exc)
             continue
@@ -494,6 +513,7 @@ async def run_model_worker(ctx: ServiceContext) -> None:
     from cairnmind.memory import memory_fingerprint
     from cairnmind.memory.memory_models import ready_kinds
     from cairnmind.storage.store_writer import StoreNotWriter
+    from cairnmind.store import StoreMoved
 
     last_namespace, last_repair, last_projects = None, 0.0, None
     released, known_held = False, {}
@@ -568,6 +588,8 @@ async def run_model_worker(ctx: ServiceContext) -> None:
                         worker=job["worker"],
                         expected_attempts=job["attempts"],
                     )
+                except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
+                    raise
                 except Exception as exc:
                     log.warning("Model job %s (%s) failed: %s", job["id"], job["kind"], exc)
                     await asyncio.to_thread(
@@ -582,6 +604,10 @@ async def run_model_worker(ctx: ServiceContext) -> None:
                 await asyncio.sleep(2)
         except asyncio.CancelledError:
             raise
+        except StoreMoved:
+            log.debug("Model worker observed store reload; continuing with updated store")
+            await asyncio.sleep(0.05)
+            continue
         except StoreNotWriter as exc:
             await ctx.writer_lost(exc)
             continue

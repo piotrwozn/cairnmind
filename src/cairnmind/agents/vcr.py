@@ -24,8 +24,14 @@ CASSETTE_FORMAT = "cairnmind-vcr-cassette"
 CASSETTE_VERSION = 1
 
 _ISO_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
-_TEMP_PATH = re.compile(r"(?:/[A-Za-z0-9._-]+)*/cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+")
-_WIN_TEMP_PATH = re.compile(r"[A-Za-z]:\\(?:[^\\\s\"']+\\)*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+")
+_POSIX_SEG = r"[^\s/:\"'`<>()\[\]{}](?:[^/:\"'`<>()\[\]{}\r\n\t]*[^\s/:\"'`<>()\[\]{}])?"
+_TEMP_PATH = re.compile(
+    rf"(?:(?<=^)|(?<=[\s\"'`=(]))(?:[A-Za-z]:)?(?:/{_POSIX_SEG})*/cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
+)
+_WIN_SEG = r"[^\s\\/:*?\"<>|](?:[^\\/:*?\"<>|\r\n\t]*[^\s\\/:*?\"<>|])?"
+_WIN_TEMP_PATH = re.compile(
+    rf"(?:(?<=^)|(?<=[\s\"'`=(]))[A-Za-z]:\\(?:{_WIN_SEG}\\)*cairnmind-(?:eval|memory-eval|repo-eval)-[A-Za-z0-9_-]+"
+)
 
 
 class CassetteMissError(RuntimeError):
@@ -55,9 +61,30 @@ class DeterministicIdGenerator:
 
 @contextmanager
 def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
-    """Temporarily replace `uuid4` across `uuid` and Cairnmind fixture modules for repeatable VCR evals."""
+    """Temporarily replace `uuid4` across `uuid` and Cairnmind modules for repeatable VCR evals."""
+    import importlib
     import sys
     import uuid as _uuid
+    from contextlib import suppress
+
+    for preload_name in (
+        "cairnmind.store",
+        "cairnmind.storage.store_records",
+        "cairnmind.storage.journal",
+        "cairnmind.storage.sqlite_backend",
+        "cairnmind.storage.store_writer",
+        "cairnmind.memory.plans",
+        "cairnmind.memory.memory",
+        "cairnmind.memory.confirmation",
+        "cairnmind.memory.sessions",
+        "cairnmind.agents.agent",
+        "cairnmind.agents.retrieval",
+        "cairnmind.agents.evaluation",
+        "cairnmind.agents.memory_evaluation",
+        "cairnmind.agents.repository_evaluation",
+    ):
+        with suppress(ImportError):
+            importlib.import_module(preload_name)
 
     gen = DeterministicIdGenerator(seed)
 
@@ -66,14 +93,14 @@ def deterministic_uuid4(seed: str = "cairnmind-vcr-seed-v1"):
 
     patched: list[tuple[Any, str, Any]] = [(_uuid, "uuid4", _uuid.uuid4)]
     _uuid.uuid4 = fake_uuid4
-    for mod_name in (
-        "cairnmind.agents.evaluation", "cairnmind.agents.memory_evaluation", "cairnmind.store",
-        "cairnmind.memory.plans", "cairnmind.memory.confirmation", "cairnmind.memory.memory",
-    ):
-        mod: Any = sys.modules.get(mod_name)
-        if mod is not None and hasattr(mod, "uuid4"):
-            patched.append((mod, "uuid4", mod.uuid4))
-            mod.uuid4 = fake_uuid4
+    for mod_name, mod in sorted(list(sys.modules.items())):
+        if mod is None or (mod_name != "cairnmind" and not mod_name.startswith("cairnmind.")):
+            continue
+        mod_any: Any = mod
+        current = getattr(mod_any, "uuid4", None)
+        if callable(current) and current is not fake_uuid4:
+            patched.append((mod_any, "uuid4", current))
+            mod_any.uuid4 = fake_uuid4
     try:
         yield gen
     finally:
@@ -100,7 +127,23 @@ def normalize_for_key(value: Any) -> Any:
     if isinstance(value, list):
         return [normalize_for_key(item) for item in value]
     if isinstance(value, dict):
-        return {str(k): normalize_for_key(v) for k, v in sorted(value.items())}
+        out: dict[str, Any] = {}
+        raw_truncated = value.get("state_truncated") is True
+        for k, v in sorted(value.items()):
+            key_str = str(k)
+            norm_v = normalize_for_key(v)
+            if (
+                key_str == "project_state_excerpt"
+                and raw_truncated
+                and isinstance(v, str)
+                and isinstance(norm_v, str)
+                and "<EVAL_TMP>" in norm_v
+            ):
+                safe_len = max(0, len(v) - 600) if len(v) >= 1500 else max(0, len(v) - 350)
+                if len(norm_v) > safe_len:
+                    norm_v = norm_v[:safe_len]
+            out[key_str] = norm_v
+        return out
     return value
 
 

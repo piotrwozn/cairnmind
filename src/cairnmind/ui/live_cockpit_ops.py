@@ -284,6 +284,7 @@ class _LiveOpsMixin:
         self.bus.publish(
             "reindex.progress",
             {"job_id": job_id, "percent": 20, "stage": "scanning", "message": "Scanning repository tree"},
+            project_id=pid,
         )
         changed = 0
         try:
@@ -303,15 +304,18 @@ class _LiveOpsMixin:
         self.bus.publish(
             "reindex.progress",
             {"job_id": job_id, "percent": 75, "stage": "indexing", "message": "Refreshing claims and fingerprints"},
+            project_id=pid,
         )
         snap = self.snapshot(pid)
         self.bus.publish(
             "reindex.progress",
             {"job_id": job_id, "percent": 100, "stage": "complete", "message": "Repository re-index completed"},
+            project_id=pid,
         )
         self.bus.publish(
             "state.updated",
             {"state_rev": snap["state_rev"], "reason": "reindex_complete", "changed_files": changed},
+            project_id=pid,
         )
         return {
             "ok": True,

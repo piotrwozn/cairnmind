@@ -246,8 +246,13 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         self.installation = installation(self.data_dir, original_dir=effective_original)
         chosen = (backend or "").strip().lower() or resolved_backend(self.settings)
         if chosen == "sqlite":
+            from dataclasses import replace
+
             from cairnmind.storage.sqlite_backend import SQLiteBackend
-            target_db = db_path if db_path is not None else sqlite_db_path(self.settings)
+            if db_path is not None:
+                target_db: Path | str = sqlite_db_path(replace(self.settings, db_path=str(db_path)))
+            else:
+                target_db = sqlite_db_path(self.settings)
             self.backend = SQLiteBackend(target_db, store=self)
             self.client: Any = self.backend.as_client_proxy()
             self.backend.ensure_database()

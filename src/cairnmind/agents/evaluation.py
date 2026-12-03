@@ -196,7 +196,12 @@ class MeasuredOllama:
 
 
 def _git(path: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, timeout=30)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+    }
+    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, timeout=30, env=env)
 
 
 def _fixture_settings(settings: Settings, data_dir: Path) -> Settings:
@@ -272,7 +277,7 @@ def _seed(store: Store, root: Path, other: Path) -> tuple[dict, list[GoldenCase]
         {"title": "Recall handoff", "goal": "Resume exact shared task state", "constraints": ["Local inference only"]},
         [{"key": "todo", "content": "Fixture task todo",
           "metadata": {"acceptance_criteria": ["Exact result is visible"]}}],
-        idempotency_key="fixture-plan", worktree=str(root), activate=True)
+        idempotency_key="fixture-plan", activate=True)
     tasks["todo"] = managed["tasks"][0]
     dependent = _seeded(store, project["id"], {"kind": "task", "status": "confirmed",
         "content": "Dependent fixture task", "metadata": {"depends_on": [tasks["todo"]["id"]]}},

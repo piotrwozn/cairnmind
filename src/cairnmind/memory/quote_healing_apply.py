@@ -605,6 +605,39 @@ def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
     ]
 
 
+def hold_moves_behind_store(tx, project_id: str, plan: HealingPlan) -> None:
+    """Align dry-run preview with `apply_healing_plan` when existing destination sources or chunk budgets block moves."""
+    from cairnmind.scip.ingest_walk import _chunks
+
+    budget = MAX_HEALED_FILE_CHUNKS
+    walked: dict = {}
+    created_shas: dict[Path, str] = {}
+    updated_actions: list[PlannedHealAction] = []
+    for action in plan.actions:
+        outcome = action.outcome
+        if outcome.status == "healed" and action.new_file_content is not None and outcome.new_path is not None:
+            abs_path = canonical_disk_path(plan.root / outcome.new_path)
+            digest = hashlib.sha256(action.new_file_content.encode("utf-8")).hexdigest()
+            if abs_path in created_shas:
+                if created_shas[abs_path] != digest:
+                    outcome = _store_differs(outcome)
+            else:
+                existing, allowed = _file_source(tx, project_id, plan.root, action, walked)
+                if not allowed:
+                    outcome = _store_differs(outcome)
+                elif existing is None:
+                    pieces = list(_chunks(action.new_file_content, str(abs_path)))
+                    if len(pieces) > budget:
+                        outcome = _store_differs(outcome)
+                    else:
+                        budget -= len(pieces)
+                        created_shas[abs_path] = digest
+            if outcome is not action.outcome:
+                action = replace(action, outcome=outcome)
+        updated_actions.append(action)
+    plan.actions = updated_actions
+
+
 def _ensure_healed_file_source(
     store, tx, project_id: str, root: Path, action: PlannedHealAction, budget: list[int], walked: dict
 ) -> dict[str, Any] | None:
@@ -654,16 +687,11 @@ def _ensure_healed_file_source(
     return source
 
 
-def _reanchor_comment_anchor(
+def _select_tagged_comment(
     old_comment: dict[str, Any],
     outcome: HealOutcome,
     analysis: dict[str, Any] | None,
-    new_symbol_anchor: dict[str, Any] | None,
-    new_rel_path: str,
-) -> dict[str, Any]:
-    """Update `comment_anchor` path, span, and bound symbol after quote healing."""
-    updated = dict(old_comment)
-    updated["path"] = new_rel_path
+) -> dict[str, Any] | None:
     tagged = (analysis.get("tagged_comments") or []) if isinstance(analysis, dict) else []
     tag = old_comment.get("tag")
     text_sha = old_comment.get("text_sha256")
@@ -671,7 +699,6 @@ def _reanchor_comment_anchor(
         item for item in tagged
         if isinstance(item, dict) and item.get("tag") == tag and item.get("text_sha256") == text_sha
     ]
-    chosen: dict[str, Any] | None = None
     if (
         isinstance(outcome.new_line_start, int)
         and isinstance(outcome.new_line_end, int)
@@ -684,9 +711,25 @@ def _reanchor_comment_anchor(
             and min(item["line_end"], outcome.new_line_end) >= max(item["line_start"], outcome.new_line_start)
         ]
         if overlapping:
-            chosen = overlapping[0]
-    if chosen is None and len(candidates) == 1:
-        chosen = candidates[0]
+            return overlapping[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
+def _reanchor_comment_anchor(
+    old_comment: dict[str, Any],
+    outcome: HealOutcome,
+    analysis: dict[str, Any] | None,
+    new_symbol_anchor: dict[str, Any] | None,
+    new_rel_path: str,
+    chosen: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Update `comment_anchor` path, span, and bound symbol after quote healing."""
+    updated = dict(old_comment)
+    updated["path"] = new_rel_path
+    if chosen is None:
+        chosen = _select_tagged_comment(old_comment, outcome, analysis)
     if chosen is not None:
         if isinstance(chosen.get("line_start"), int):
             updated["line_start"] = chosen["line_start"]
@@ -745,6 +788,11 @@ def _reanchor_healed_anchors(
         if (need_symbol or need_comment) and new_file_content is not None
         else None
     )
+    chosen_comment = (
+        _select_tagged_comment(raw_comment, outcome, analysis)
+        if need_comment and isinstance(raw_comment, dict)
+        else None
+    )
 
     anchor_changed = False
     new_symbol_anchor: dict[str, Any] | None = None
@@ -767,21 +815,59 @@ def _reanchor_healed_anchors(
             if isinstance(explicit_symbol, str) and explicit_symbol.strip()
             else None
         )
-        new_symbol_anchor = resolve_symbol_anchor(
-            outcome.new_path,
-            new_file_content,
-            analysis,
-            quote=quote_text,
-            symbol_name=preferred_symbol or old_anchor.get("symbol"),
-        )
-        if new_symbol_anchor is None and preferred_symbol is None:
+        if need_comment:
+            if chosen_comment is not None:
+                comment_sym = chosen_comment.get("symbol")
+                if isinstance(comment_sym, str) and comment_sym.strip():
+                    new_symbol_anchor = resolve_symbol_anchor(
+                        outcome.new_path,
+                        new_file_content,
+                        analysis,
+                        quote=quote_text,
+                        symbol_name=comment_sym.strip(),
+                    )
+                    if new_symbol_anchor is None:
+                        new_symbol_anchor = resolve_symbol_anchor(
+                            outcome.new_path,
+                            new_file_content,
+                            analysis,
+                            quote=quote_text,
+                            symbol_name=None,
+                        )
+                else:
+                    new_symbol_anchor = None
+            else:
+                new_symbol_anchor = resolve_symbol_anchor(
+                    outcome.new_path,
+                    new_file_content,
+                    analysis,
+                    quote=quote_text,
+                    symbol_name=preferred_symbol or old_anchor.get("symbol"),
+                )
+                if new_symbol_anchor is None:
+                    new_symbol_anchor = resolve_symbol_anchor(
+                        outcome.new_path,
+                        new_file_content,
+                        analysis,
+                        quote=quote_text,
+                        symbol_name=None,
+                    )
+        else:
             new_symbol_anchor = resolve_symbol_anchor(
                 outcome.new_path,
                 new_file_content,
                 analysis,
                 quote=quote_text,
-                symbol_name=None,
+                symbol_name=preferred_symbol or old_anchor.get("symbol"),
             )
+            if new_symbol_anchor is None and preferred_symbol is None:
+                new_symbol_anchor = resolve_symbol_anchor(
+                    outcome.new_path,
+                    new_file_content,
+                    analysis,
+                    quote=quote_text,
+                    symbol_name=None,
+                )
         anchor_changed = True
 
     updated_comment: dict[str, Any] | None = None
@@ -792,6 +878,7 @@ def _reanchor_healed_anchors(
             analysis,
             new_symbol_anchor if anchor_changed else old_anchor,
             new_pos,
+            chosen=chosen_comment,
         )
 
     return anchor_changed, new_symbol_anchor, updated_comment, updated_adr

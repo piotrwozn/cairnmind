@@ -154,7 +154,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             current = inspect(ctx.obj)
             _io.output({"taken_over": False, **current, "next": TAKEOVER_NEXT.get(current.get("role"), TAKEOVER_NEXT[None])})
             raise typer.Exit(1)
-        _io.output(take_over_at(ctx.obj.data_dir, note))
+        _io.output(take_over_at(ctx.obj.data_dir, note, settings=ctx.obj))
 
     @store_app.command("drop-replaced-chunks")
     @initialized

@@ -157,7 +157,7 @@ async def _evaluate(stores: list[Store], roots: list[Path], settings: list[Setti
         {"title": "Portable fixture plan", "goal": "Preserve shared project progress", "constraints": []},
         [{"key": "first", "content": "Preserve evidence identities"},
          {"key": "second", "content": "Review restored evidence", "depends_on": ["first"]}],
-        idempotency_key="portable-evaluation-plan", worktree=source_root, activate=True)
+        idempotency_key="portable-evaluation-plan", activate=True)
     original_plan = managed["plan"]
     original_revisions = _portable_revisions(_project_rows(source_store, project["id"], "record_revisions"))
     original_plan_revisions = _revision_value(_project_rows(source_store, project["id"], "plan_revisions"))
