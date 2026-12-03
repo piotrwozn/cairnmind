@@ -651,9 +651,24 @@ class Retriever:
             record_hits, seen, gate = [], set(), ASK.get()
             if gate:
                 gate.prime([*records, *keyed])
-            sources.update(self.store.get_sources(
-                [ids[0] for record in [*records, *keyed]
-                 if (ids := json_value(record.get("source_ids"), [])) and ids[0] not in sources]))
+            wanted_source_ids: set[str] = set()
+            for record in [*records, *keyed]:
+                for sid in json_value(record.get("source_ids"), []):
+                    if isinstance(sid, str) and sid not in sources:
+                        wanted_source_ids.add(sid)
+                rmeta = json_value(record.get("metadata"), {})
+                if isinstance(rmeta, dict):
+                    qref = rmeta.get("quote_ref")
+                    if (
+                        isinstance(qref, dict)
+                        and isinstance(qref.get("source_id"), str)
+                        and qref["source_id"]
+                        and qref["source_id"] not in sources
+                    ):
+                        wanted_source_ids.add(qref["source_id"])
+            if wanted_source_ids:
+                sources.update(self.store.get_sources(sorted(wanted_source_ids)))
+            file_kinds = {"code", "document", "file"}
             for record in [*records, *keyed]:
                 ids = json_value(record.get("source_ids"), [])
                 if record["id"] in seen or not ids:
@@ -661,7 +676,26 @@ class Retriever:
                 seen.add(record["id"])
                 if gate and gate.record_held(record):
                     continue
-                source = sources.get(ids[0]) or self.store.get_source(ids[0])  # raises for a source that does not exist
+                rmeta = json_value(record.get("metadata"), {})
+                qref = rmeta.get("quote_ref") if isinstance(rmeta, dict) else None
+                qsid = qref.get("source_id") if isinstance(qref, dict) else None
+                source = None
+                if isinstance(qsid, str) and qsid in sources and sources[qsid].get("kind") in file_kinds:
+                    source = sources[qsid]
+                if source is None:
+                    fsrcs = [
+                        sources[sid]
+                        for sid in ids
+                        if isinstance(sid, str) and sid in sources and sources[sid].get("kind") in file_kinds
+                    ]
+                    for cand in reversed(fsrcs):
+                        if cand.get("is_current"):
+                            source = cand
+                            break
+                    if source is None and fsrcs:
+                        source = fsrcs[-1]
+                if source is None:
+                    source = sources.get(ids[0]) or self.store.get_source(ids[0])  # raises for a source that does not exist
                 if source["project_id"] != project_id:
                     continue
                 record_hits.append({

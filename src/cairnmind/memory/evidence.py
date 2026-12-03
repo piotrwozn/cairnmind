@@ -290,12 +290,33 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         return None
 
     def cited_commit_for(record) -> str | None:
+        own = _metadata(record)
+        qref = own.get("quote_ref")
+        if isinstance(qref, dict):
+            qcommit = qref.get("commit_sha")
+            if isinstance(qcommit, str) and qcommit:
+                return qcommit
+            qsid = qref.get("source_id")
+            if isinstance(qsid, str):
+                qsrc = cited_sources.get(qsid)
+                if qsrc is not None and qsrc.get("kind") in _FILE_KINDS:
+                    commit = _metadata(qsrc).get("git_commit")
+                    if isinstance(commit, str) and commit:
+                        return commit
+        file_srcs: list[dict] = []
         for source_id in record.get("source_ids") or []:
             src = cited_sources.get(source_id)
             if src is not None and src.get("kind") in _FILE_KINDS:
+                file_srcs.append(src)
+        for src in reversed(file_srcs):
+            if src.get("is_current"):
                 commit = _metadata(src).get("git_commit")
                 if isinstance(commit, str) and commit:
                     return commit
+        for src in reversed(file_srcs):
+            commit = _metadata(src).get("git_commit")
+            if isinstance(commit, str) and commit:
+                return commit
         return None
 
     derived: dict[str, dict] = {}
@@ -371,8 +392,17 @@ def evidence_states(store, project_id, records, *, quotes=True):
     callers that only need the state use it.
     """
     records = list(records)
-    source_ids = sorted({source_id for record in records for source_id in record.get("source_ids") or []
-                         if isinstance(source_id, str)})
+    source_ids_set: set[str] = set()
+    for record in records:
+        for source_id in record.get("source_ids") or []:
+            if isinstance(source_id, str) and source_id:
+                source_ids_set.add(source_id)
+        qref = _metadata(record).get("quote_ref")
+        if isinstance(qref, dict):
+            qsid = qref.get("source_id")
+            if isinstance(qsid, str) and qsid:
+                source_ids_set.add(qsid)
+    source_ids = sorted(source_ids_set)
     rows = db_find(
         store, "sources", [is_in("id", source_ids)],
         columns=("id", "project_id", "uri", "kind", "sha256", "is_current", "created_at", "metadata"),

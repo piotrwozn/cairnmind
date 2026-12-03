@@ -185,13 +185,13 @@ def load_spec_file(
             continue
         try:
             compiled = GitWildMatchPattern(line)
-        except ValueError:
+        except (ValueError, re.error):
             fallback_line = re.sub(r"(?<!\\)((?:\\\\)*)\\/", r"\1/", line)
             if fallback_line == line:
                 continue
             try:
                 compiled = GitWildMatchPattern(fallback_line)
-            except ValueError:
+            except (ValueError, re.error):
                 continue
         if compiled.regex is not None:
             raw_pattern = compiled.regex.pattern
@@ -211,7 +211,10 @@ def load_spec_file(
                     pattern = pattern.removesuffix("(?:(?P<ps_d>/).*)?$") + "(?:/$|(?P<ps_d>/).+)?$"
             flags = compiled.regex.flags | (re.IGNORECASE if ignore_case else 0)
             if pattern != raw_pattern or ignore_case:
-                compiled = GitWildMatchPattern(re.compile(pattern, flags), compiled.include)
+                try:
+                    compiled = GitWildMatchPattern(re.compile(pattern, flags), compiled.include)
+                except (ValueError, re.error):
+                    continue
         patterns.append(compiled)
     return pathspec.GitIgnoreSpec(patterns)
 

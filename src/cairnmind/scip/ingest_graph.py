@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 import time
+import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
+from cairnmind.pal.path_spelling import ignores_case, path_identity
 from cairnmind.scip.code_graph import code_graph_pending
 from cairnmind.scip.ingest_walk import _identifier, _json, _metadata
 from cairnmind.scip.parsing import parser_identity
@@ -50,7 +54,72 @@ def _graph_markers(store, project_id: str) -> dict:
             "edges": int((marker.get("graph_edges") if marker else 0) or 0), "graph_unchanged": True}
 
 
-def _resolve_import(path: Path, root: Path, module: str, indexed: dict[Path, dict]) -> Path | None:
+def _make_indexed_resolver(indexed: dict[Path, dict]) -> Callable[[Path | None], Path | None]:
+    """Build a canonical path resolver handling macOS NFC/NFD spelling and case-insensitive filesystems."""
+    is_darwin = sys.platform == "darwin"
+    nfc_map: dict[str, Path | None] = {}
+    case_map: dict[str, Path | None] = {}
+    icase_cache: dict[Path, bool] = {}
+
+    for key, entry in indexed.items():
+        s_key = str(key)
+        if is_darwin:
+            nfc = unicodedata.normalize("NFC", s_key)
+            nfc_map[nfc] = None if nfc in nfc_map and nfc_map[nfc] != key else key
+        root = entry.get("root")
+        root_icase = False
+        if isinstance(root, Path):
+            if root not in icase_cache:
+                icase_cache[root] = is_darwin or ignores_case(root)
+            root_icase = icase_cache[root]
+        elif is_darwin:
+            root_icase = True
+        if root_icase:
+            folded = (unicodedata.normalize("NFC", s_key) if is_darwin else s_key).casefold()
+            case_map[folded] = None if folded in case_map and case_map[folded] != key else key
+
+    identity_map: dict[tuple[int, int], Path | None] | None = None
+
+    def _resolve(candidate: Path | None) -> Path | None:
+        nonlocal identity_map
+        if candidate is None:
+            return None
+        if candidate in indexed:
+            return candidate
+        s_cand = str(candidate)
+        if is_darwin:
+            hit = nfc_map.get(unicodedata.normalize("NFC", s_cand))
+            if hit is not None:
+                return hit
+        if case_map:
+            folded = (unicodedata.normalize("NFC", s_cand) if is_darwin else s_cand).casefold()
+            hit = case_map.get(folded)
+            if hit is not None:
+                return hit
+        ident = path_identity(candidate)
+        if ident is not None:
+            if identity_map is None:
+                identity_map = {}
+                for key in indexed:
+                    k_id = path_identity(key)
+                    if k_id is not None:
+                        identity_map[k_id] = None if k_id in identity_map and identity_map[k_id] != key else key
+            hit = identity_map.get(ident)
+            if hit is not None:
+                return hit
+        return None
+
+    return _resolve
+
+
+def _resolve_import(
+    path: Path,
+    root: Path,
+    module: str,
+    indexed: dict[Path, dict],
+    *,
+    lookup_indexed: Callable[[Path | None], Path | None] | None = None,
+) -> Path | None:
     if not module:
         return None
     if path.suffix in {".py", ".pyi"}:
@@ -74,13 +143,19 @@ def _resolve_import(path: Path, root: Path, module: str, indexed: dict[Path, dic
         if target.suffix == ".js":
             candidates.extend([target.with_suffix(".ts"), target.with_suffix(".tsx")])
 
+    resolve_entry = lookup_indexed if lookup_indexed is not None else _make_indexed_resolver(indexed)
+
     def reached(candidate: Path) -> Path | None:
         try:
             return candidate.resolve()
         except (RuntimeError, OSError):  # a loop of symlinks leads nowhere: the import stays unresolved (#451)
             return None
 
-    return next((found for found in map(reached, candidates) if found in indexed), None)
+    for raw in map(reached, candidates):
+        matched = resolve_entry(raw)
+        if matched is not None:
+            return matched
+    return None
 
 
 def _node_digest(item: dict) -> bytes:
@@ -188,32 +263,36 @@ def _graph_parts(
         return firsts[path]
 
     resolved: dict[tuple, Path | None] = {}
+    lookup_indexed = _make_indexed_resolver(indexed)
 
     def lead(path: Path, root: Path, module: str) -> Path | None:
         # What an import leads to depends on the kind of file, the folder it starts from and the module only; a
         # standard module is looked for by many files.
         key = path.suffix in {".py", ".pyi"}, path.parent if module.startswith(".") else root, module
         if key not in resolved:
-            resolved[key] = _resolve_import(path, root, module, indexed)
+            resolved[key] = _resolve_import(path, root, module, indexed, lookup_indexed=lookup_indexed)
         return resolved[key]
 
     def leads_to(path: Path) -> tuple:
         entry = indexed[path]
         if entry["analysis"].get("source") == "scip":
-            return tuple(
-                Path(item["target_path"]) for item in entry["analysis"].get("resolved_imports", ())
-                if Path(item["target_path"]) in indexed
-            )
+            out: list[Path] = []
+            for item in entry["analysis"].get("resolved_imports", ()):
+                matched = lookup_indexed(Path(item["target_path"]))
+                if matched is not None:
+                    out.append(matched)
+            return tuple(out)
         return tuple(lead(path, entry["root"], item["module"]) for item in entry["analysis"]["imports"])
 
-    def _scip_symbol_id(target_path: Path, name: str, line_start: int) -> str | None:
-        if target_path not in indexed:
-            return None
-        first(target_path)
-        for cand in tables[target_path].get(name, ()):
+    def _scip_symbol_id(target_path: Path, name: str, line_start: int) -> tuple[Path | None, str | None]:
+        resolved_target = lookup_indexed(target_path)
+        if resolved_target is None:
+            return None, None
+        first(resolved_target)
+        for cand in tables[resolved_target].get(name, ()):
             if cand.get("line_start") == line_start:
-                return cand["id"]
-        return None
+                return resolved_target, cand["id"]
+        return resolved_target, None
 
     def second(path: Path) -> tuple[dict, dict, set[Path]]:
         entry = indexed[path]
@@ -231,8 +310,8 @@ def _graph_parts(
         )
         if entry["analysis"].get("source") == "scip":
             for item in entry["analysis"].get("resolved_imports", ()):
-                target = Path(item["target_path"])
-                if target not in indexed:
+                target = lookup_indexed(Path(item["target_path"]))
+                if target is None:
                     continue
                 targets.add(target)
                 target_id = file_node(target)
@@ -244,15 +323,16 @@ def _graph_parts(
                 edge(file_node(path), target_id, "imports", source_id, item["line"])
             for edge_kind, key_name in (("calls", "resolved_calls"), ("references", "resolved_references")):
                 for item in entry["analysis"].get(key_name, ()):
-                    target_path = Path(item["target_path"])
-                    target_sym = _scip_symbol_id(target_path, item["target_name"], item["target_line"])
-                    if target_sym is None:
+                    resolved_target, target_sym = _scip_symbol_id(
+                        Path(item["target_path"]), item["target_name"], item["target_line"]
+                    )
+                    if resolved_target is None or target_sym is None:
                         continue
-                    if target_path != path:
-                        targets.add(target_path)
+                    if resolved_target != path:
+                        targets.add(resolved_target)
                     owner_id = file_node(path)
                     if item.get("owner_name") and item.get("owner_line"):
-                        resolved_owner = _scip_symbol_id(path, item["owner_name"], item["owner_line"])
+                        _, resolved_owner = _scip_symbol_id(path, item["owner_name"], item["owner_line"])
                         if resolved_owner is not None:
                             owner_id = resolved_owner
                     edge(owner_id, target_sym, edge_kind, source_id, item["line"])

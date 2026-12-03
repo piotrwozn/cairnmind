@@ -44,16 +44,87 @@ from cairnmind.ui.schemas import (
 log = logging.getLogger(__name__)
 
 
+def _has_explicit_line_bounds(meta: Mapping[str, Any]) -> bool:
+    """Return True if metadata or quote_ref carries explicit positive integer line bounds."""
+    qref = meta.get("quote_ref")
+    if isinstance(qref, dict):
+        qstart = qref.get("line_start")
+        qend = qref.get("line_end")
+        if (type(qstart) is int and qstart >= 1) or (type(qend) is int and qend >= 1):
+            return True
+    if (
+        (type(meta.get("line_start")) is int and meta["line_start"] >= 1)
+        or (type(meta.get("line_end")) is int and meta["line_end"] >= 1)
+    ):
+        return True
+    pinned = meta.get("evidence_lines")
+    return (
+        isinstance(pinned, list)
+        and len(pinned) == 2
+        and all(type(x) is int and x >= 1 for x in pinned)
+    )
+
+
 def normalized_line_bounds(meta: dict[str, Any]) -> tuple[int, int]:
-    """Return validated 1-based inclusive line bounds from record metadata."""
-    raw_start = meta.get("line_start")
-    raw_end = meta.get("line_end")
-    line_start = raw_start if isinstance(raw_start, int) and not isinstance(raw_start, bool) and raw_start >= 1 else 1
-    if isinstance(raw_end, int) and not isinstance(raw_end, bool) and raw_end >= 1:
-        line_end = max(line_start, raw_end)
+    """Return validated 1-based inclusive line bounds from record metadata or healed `quote_ref`."""
+    qref = meta.get("quote_ref")
+    if isinstance(qref, dict) and type(qref.get("line_start")) is int and qref["line_start"] >= 1:
+        raw_start: Any = qref.get("line_start")
+        raw_end: Any = qref.get("line_end")
     else:
-        line_end = max(line_start, 20)
+        raw_start = meta.get("line_start")
+        raw_end = meta.get("line_end")
+        if not (type(raw_start) is int and raw_start >= 1):
+            pinned = meta.get("evidence_lines")
+            if isinstance(pinned, list) and len(pinned) == 2 and all(type(x) is int and x >= 1 for x in pinned):
+                raw_start, raw_end = pinned[0], pinned[1]
+    line_start = raw_start if type(raw_start) is int and raw_start >= 1 else 1
+    line_end = max(line_start, raw_end) if type(raw_end) is int and raw_end >= 1 else max(line_start, 20)
     return line_start, line_end
+
+
+def select_record_file_source(
+    store: Any,
+    pid: str,
+    rec: Mapping[str, Any],
+    sources_by_id: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Pick the authoritative file source for `rec`: pinned `quote_ref` -> latest `is_current` -> latest file source."""
+    file_kinds = {"code", "document", "file"}
+
+    def _get_src(sid: Any) -> dict[str, Any] | None:
+        if not isinstance(sid, str) or not sid:
+            return None
+        src = sources_by_id.get(sid) if sources_by_id is not None else None
+        if src is None and store is not None:
+            try:
+                src = db_find_one(
+                    store,
+                    "sources",
+                    {"id": sid, "project_id": pid},
+                    columns=["id", "uri", "kind", "sha256", "is_current", "metadata"],
+                )
+            except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+                src = None
+        return src if isinstance(src, dict) and src.get("kind") in file_kinds else None
+
+    raw_meta = rec.get("metadata")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    qref = meta.get("quote_ref")
+    if isinstance(qref, dict):
+        pinned = _get_src(qref.get("source_id"))
+        if pinned is not None:
+            return pinned
+
+    file_srcs: list[dict[str, Any]] = []
+    for sid in rec.get("source_ids") or ():
+        src = _get_src(sid)
+        if src is not None:
+            file_srcs.append(src)
+    for src in reversed(file_srcs):
+        if src.get("is_current"):
+            return src
+    return file_srcs[-1] if file_srcs else None
 
 
 def safe_display_rel_path(
@@ -238,20 +309,8 @@ def preferred_claim_root(
     """Resolve the preferred registered root string associated with a claim record, if any."""
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
-    for sid in rec.get("source_ids") or ():
-        src = sources_by_id.get(sid) if sources_by_id is not None else None
-        if src is None and isinstance(sid, str) and sid and store is not None:
-            try:
-                src = db_find_one(
-                    store,
-                    "sources",
-                    {"id": sid, "project_id": pid},
-                    columns=["id", "uri", "kind", "metadata"],
-                )
-            except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
-                src = None
-        if src is None or src.get("kind") not in {"code", "document", "file"}:
-            continue
+    src = select_record_file_source(store, pid, rec, sources_by_id)
+    if src is not None:
         raw_smeta = src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
         bound_src = bound_metadata(
@@ -263,7 +322,6 @@ def preferred_claim_root(
         pref_root = bound_src.get("root") or smeta.get("root")
         if isinstance(pref_root, str) and pref_root.strip():
             return pref_root.strip()
-        break
     pref_meta = meta.get("root") or meta.get("worktree")
     if isinstance(pref_meta, str) and pref_meta.strip():
         return pref_meta.strip()
@@ -299,14 +357,7 @@ def _resolve_claim_source_details_with_root(
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     quote = str(meta.get("evidence") or "")
-    file_src = next(
-        (
-            sources_by_id[sid]
-            for sid in (rec.get("source_ids") or [])
-            if sid in sources_by_id and sources_by_id[sid].get("kind") in {"code", "document", "file"}
-        ),
-        None,
-    )
+    file_src = select_record_file_source(store, pid, rec, sources_by_id)
     roots = (
         list(project_roots)
         if project_roots is not None
@@ -343,7 +394,7 @@ def _resolve_claim_source_details_with_root(
                 disk_quote_survives = _quote_present_in_text(quote, text)
                 if disk_quote_survives:
                     line_start, line_end = find_quote_lines_in_text(text, quote)
-                elif "line_start" not in meta and "line_end" not in meta and store is not None:
+                elif not _has_explicit_line_bounds(meta) and store is not None:
                     arch_text = file_src.get("content")
                     src_id = file_src.get("id")
                     if not isinstance(arch_text, str) and isinstance(src_id, str) and src_id:
@@ -923,12 +974,17 @@ class _LivePlansMixin:
                 {"project_id": pid, "record_id": entity_id},
                 order_by=[asc("version")],
             )
-            source_ids = sorted({
-                sid
-                for r in rev_rows
-                for sid in (_as_dict(r.get("snapshot")).get("source_ids") or [])
-                if isinstance(sid, str)
-            })
+            source_ids_set: set[str] = set()
+            for r in rev_rows:
+                snap_obj = _as_dict(r.get("snapshot"))
+                for sid in snap_obj.get("source_ids") or []:
+                    if isinstance(sid, str):
+                        source_ids_set.add(sid)
+                qref = _as_dict(_as_dict(snap_obj.get("metadata")).get("quote_ref"))
+                qsid = qref.get("source_id")
+                if isinstance(qsid, str) and qsid:
+                    source_ids_set.add(qsid)
+            source_ids = sorted(source_ids_set)
             source_rows = (
                 db_find(
                     self.store,

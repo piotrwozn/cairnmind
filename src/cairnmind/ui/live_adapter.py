@@ -240,9 +240,17 @@ class LiveUiAdapter(LiveCockpitMixin):
         claim_records = [r for r in all_records if r.get("kind") != "task"]
         states = evidence_states(self.store, pid, all_records, quotes=True) if all_records else {}
 
-        source_ids = sorted({
-            sid for r in all_records for sid in (r.get("source_ids") or []) if isinstance(sid, str)
-        })
+        source_ids_set: set[str] = set()
+        for r in all_records:
+            for sid in r.get("source_ids") or []:
+                if isinstance(sid, str):
+                    source_ids_set.add(sid)
+            rmeta = r.get("metadata")
+            if isinstance(rmeta, dict):
+                qref = rmeta.get("quote_ref")
+                if isinstance(qref, dict) and isinstance(qref.get("source_id"), str) and qref["source_id"]:
+                    source_ids_set.add(qref["source_id"])
+        source_ids = sorted(source_ids_set)
         source_rows = (
             db_find(
                 self.store,

@@ -568,6 +568,11 @@ def _check_file_drift(
         for sid in record.get("source_ids") or []:
             if isinstance(sid, str):
                 cited_ids.add(sid)
+        rmeta = record.get("metadata")
+        if isinstance(rmeta, dict):
+            qref = rmeta.get("quote_ref")
+            if isinstance(qref, dict) and isinstance(qref.get("source_id"), str) and qref["source_id"]:
+                cited_ids.add(qref["source_id"])
     if active_plan:
         for sid in active_plan.get("source_ids") or []:
             if isinstance(sid, str):
@@ -588,16 +593,41 @@ def _check_file_drift(
         for sid in record.get("source_ids") or []:
             if isinstance(sid, str) and sid not in sources_by_id:
                 broken_refs.append(f"record:{record['id']} -> missing source:{sid}")
+        rmeta = record.get("metadata")
+        if isinstance(rmeta, dict):
+            qref = rmeta.get("quote_ref")
+            qsid = qref.get("source_id") if isinstance(qref, dict) else None
+            if isinstance(qsid, str) and qsid and qsid not in sources_by_id:
+                broken_refs.append(f"record:{record['id']} -> missing source:{qsid}")
     if active_plan:
         for sid in active_plan.get("source_ids") or []:
             if isinstance(sid, str) and sid not in sources_by_id:
                 broken_refs.append(f"plan:{active_plan['id']} -> missing source:{sid}")
 
-    # Check cited file sources against current disk state.
-    checked_paths: set[str] = set()
-    for source in sources_by_id.values():
-        if source.get("kind") not in _FILE_KINDS:
+    # Check authoritative cited file sources (pinned quote_ref -> current -> latest fallback) against disk state.
+    effective_sources: dict[str, dict[str, Any]] = {}
+    items = [*active_records, *([active_plan] if active_plan else ())]
+    for item in items:
+        imeta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        qref = imeta.get("quote_ref") if isinstance(imeta, dict) else None
+        qsid = qref.get("source_id") if isinstance(qref, dict) else None
+        if isinstance(qsid, str) and qsid in sources_by_id and sources_by_id[qsid].get("kind") in _FILE_KINDS:
+            effective_sources[qsid] = sources_by_id[qsid]
             continue
+        fsrcs = [
+            sources_by_id[sid]
+            for sid in (item.get("source_ids") or ())
+            if isinstance(sid, str) and sid in sources_by_id and sources_by_id[sid].get("kind") in _FILE_KINDS
+        ]
+        if not fsrcs:
+            continue
+        current_fsrcs = [s for s in fsrcs if s.get("is_current")]
+        chosen = current_fsrcs if current_fsrcs else [fsrcs[-1]]
+        for src in chosen:
+            effective_sources[src["id"]] = src
+
+    checked_paths: set[str] = set()
+    for source in effective_sources.values():
         rel = _source_relative_path(source, root)
         if not rel:
             continue
