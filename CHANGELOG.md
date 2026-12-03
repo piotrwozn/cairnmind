@@ -4,6 +4,15 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Release-gate hardening (Round 11)
+
+- Normalized query terms with `fts_text`, skipped empty/punctuation-only tokens cleanly, and replaced bounded `UNION ALL` compound queries with a single `json_each` query in `SQLiteBackend.words_in_current_chunks` (plus backslash/quote sanitization and bounded 200-word batching in `ArcadeBackend.words_in_current_chunks`) (#711).
+- Unified NFC Unicode `.casefold()` literal substring matching across `search_sources_by_uri_substring` and `search_graph_seeds` on both SQLite and ArcadeDB backends (`storage/sqlite_graph.py`, `storage/arcade_graph.py`, `storage/storage_query.py`), avoiding SQL `LIKE` wildcards, casefold-to-ASCII misses (`ß`/`Straße`), and expression-tree depth caps (#712).
+- Replaced recursive simple-path CTE enumeration and pipe-delimited path tracking in `SQLiteBackend.traverse_graph` with level-by-level vertex-deduplicated bounded BFS, clamped non-positive `limit` and negative `max_depth` to `[]`, stripped raw `@` engine fields in `ArcadeBackend.traverse_graph`, and aligned deterministic `(distance, id)` ordering (#713).
+- Enforced person-confirmation replacement tracking, consent gates, and `by: "import"` provenance when published or snapshot imports redefine confirmed plan contexts or remove confirmed steps; validated step presence across all published definitions and active snapshot head tasks; lapsed non-person `confirm_plan` confirmations on unconfirmed local plan edits; and verified `plan_context_hash` in legacy confirmation upgrades and archive claims (#714).
+- Scoped secondary-worktree comment and git-trailer decision keys (and secondary trailer source URIs) by canonical owning `worktree_root` while keeping primary keys/URIs unchanged; unified `root`/`worktree`/`worktree_root` filtering across `Retriever`, `Inspector`, and `SessionManager`; enforced worktree scope in `record_history`, `check_status`, and `GET /checks`; and attached external MCP `worktree` on `SCOPED_READS` before `resume_context` without opening a session (#715).
+- Enforced a unified path and Git tree-entry exclusion gate covering `.gitignore`, `.cairnmindignore` (`IgnoreMatcher`), linked-worktree/submodule `.git` regular files, secret filenames, excluded directories, reserved `.memory` paths, managed MCP configs, and symlinks/aliases across `_files`, `read_worktree_file`, `git_read_file`, `_plan_records_healing`, and `resolve_snapshot_refs` (#716).
+
 ### Release-gate hardening (Round 10)
 
 - Preserved migrated target databases in `storage/migration.py` once backend cutover commits (including resumed-cleanup paths), checked persisted `config.json` / pre-override backend state in `_cutover_done`, contained post-cutover SQLite health check failures cleanly, and persisted effective ArcadeDB namespace overrides unconditionally (#704).

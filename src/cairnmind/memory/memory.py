@@ -348,9 +348,12 @@ def _validate(payload, project_id, active_plan_id=None, *, graph=True):
             return  # Checkpoint/fact metadata is arbitrary data, not a task contract.
         if metadata.get("state", "todo") not in TASK_STATES:
             raise ValueError("Invalid memory task state")
-        for flag in ("requires_test", "requires_review", "test_passed", "review_passed", "acceptance_passed"):
+        for flag in ("requires_test", "requires_review", "test_passed", "review_passed", "acceptance_passed",
+                     "plan_archived"):
             if flag in metadata and type(metadata[flag]) is not bool:
                 raise ValueError("Invalid memory task boolean")
+        if metadata.get("plan_archived") is True and row.get("status") != "superseded":
+            raise ValueError("Archived memory plan step must be superseded")
         criteria = metadata.get("acceptance_criteria", [])
         if not isinstance(criteria, list) or not all(isinstance(c, str) and c.strip() for c in criteria):
             raise ValueError("Invalid memory acceptance criteria")
@@ -440,6 +443,11 @@ def _validate(payload, project_id, active_plan_id=None, *, graph=True):
         raise ValueError("Memory task dependencies contain a cycle")
     for row in maps["plans"].values():
         plan(row)
+    for row in maps["records"].values():
+        if row["kind"] == "task" and row.get("status") != "superseded":
+            plan_ref = (row.get("metadata") or {}).get("plan_ref")
+            if plan_ref is not None and row["id"] not in maps["plans"][plan_ref]["step_ids"]:
+                raise ValueError("Active memory plan step missing from plan")
     for table, owner, validator in (("record_revisions", "records", record), ("plan_revisions", "plans", plan)):
         revisions = {}
         for row in maps[table].values():
@@ -1335,11 +1343,28 @@ class MemoryManager:
                 REPLACES_NOTE,
                 archive_claims,
                 import_mark,
+                kept_verdict,
                 local_verdict,
                 replaces_refusal,
                 said,
             )
             package_sources = {row["id"]: row for row in payload["sources"]}
+            plan_revisions_by_id = {row["id"]: row for row in payload["plan_revisions"]}
+            incoming_plans = {row["id"]: row for row in payload["plans"]}
+            redefined_plan_contexts = {
+                pid
+                for pid, old_p in existing["plans"].items()
+                if pid in incoming_plans
+                and (old_p["title"], old_p["goal"], old_p["constraints"])
+                != (incoming_plans[pid]["title"], incoming_plans[pid]["goal"], incoming_plans[pid]["constraints"])
+            }
+            removed_plan_steps = {
+                tid
+                for pid, old_p in existing["plans"].items()
+                if pid in incoming_plans
+                for tid in (old_p.get("step_ids") or [])
+                if tid not in set(incoming_plans[pid].get("step_ids") or [])
+            }
             # Read from the rows: the captured state above leaves local marks out, as a package does.
             local_marks = {
                 row["id"]: row.get("mark")
@@ -1352,13 +1377,25 @@ class MemoryManager:
                 old = existing["records"].get(row["id"])
                 mine = local_marks.get(row["id"]) if isinstance(local_marks.get(row["id"]), dict) else None
                 head = {**old, "metadata": {**(old.get("metadata") or {}), "confirmation": mine}} if old else None
-                if old and old["version"] == row["version"]:
+                plan_verdict_replaced = bool(
+                    old is not None
+                    and (
+                        (row["id"] in removed_plan_steps and local_verdict(head))
+                        or (
+                            (old.get("metadata") or {}).get("plan_ref") in redefined_plan_contexts
+                            and kept_verdict(head)
+                            and (mine or {}).get("route") == "confirm_plan"
+                        )
+                    )
+                )
+                if old and old["version"] == row["version"] and not plan_verdict_replaced:
                     if mine:
                         marks[row["id"]] = mine
                     continue
-                if (old is not None and local_verdict(head) and old["status"] == "confirmed" == row["status"] and said(
-                        old["kind"], old["content"], old["key"], old.get("supersedes"), old.get("metadata")) == said(
-                        row["kind"], row["content"], row["key"], row.get("supersedes"), row.get("metadata"))):
+                if (not plan_verdict_replaced and old is not None and local_verdict(head)
+                        and old["status"] == "confirmed" == row["status"]
+                        and said(old["kind"], old["content"], old["key"], old.get("supersedes"), old.get("metadata"))
+                        == said(row["kind"], row["content"], row["key"], row.get("supersedes"), row.get("metadata"))):
                     # The package moves on a record confirmed here and leaves it confirmed and saying the
                     # same (progress on a task): the confirmation given here is kept.
                     if mine:
@@ -1367,7 +1404,7 @@ class MemoryManager:
                 if local_verdict(head):
                     replaced.append(row["id"])
                 if row["status"] == "confirmed":
-                    claims = archive_claims(row, package_sources)
+                    claims = archive_claims(row, package_sources, plan_revisions=plan_revisions_by_id)
                     marks[row["id"]] = {**import_mark("archive", manifest["origin_root"], claims, imported_at,
                                                       row["version"]), "snapshot_id": snapshot_id}
                     names.update(str(claim["name"]) for claim in claims[-1:] if claim.get("name"))

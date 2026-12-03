@@ -23,7 +23,7 @@ from cairnmind.cli_cmds.index_mark import BRIDGE_INDEX
 from cairnmind.cli_cmds.service_version import refusal as other_version
 from cairnmind.cli_cmds.upgrade_mark import BRIDGE_UPGRADE, CODE_REPLACED, CODE_UNREADABLE
 from cairnmind.config import Settings, env_names, session_value, tls_verify
-from cairnmind.pal.path_spelling import canonical_disk_path, path_within
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.pal.service_token import foreign_service_text, refused_token
 
 if TYPE_CHECKING:
@@ -432,8 +432,18 @@ class ServiceClient:
             return await self._start_external()
         if endpoint in self.WRITES | self.BOOTSTRAP:
             body["session_id"] = self.require_session()
-        elif endpoint in self.SCOPED_READS and self.session_id:
-            (query if method == "GET" else body)["session_id"] = self.session_id
+        elif endpoint in self.SCOPED_READS:
+            target = query if method == "GET" else body
+            if self.session_id:
+                target["session_id"] = self.session_id
+            elif self.external is not None:
+                ext_wt = self.external.get("worktree")
+                if ext_wt:
+                    req_wt = target.get("worktree")
+                    if req_wt is None:
+                        target["worktree"] = ext_wt
+                    elif not same_path(str(req_wt), ext_wt):
+                        raise ValueError("Requested read worktree differs from session scope")
         if endpoint == "/sessions/ack" and (not self.packet_id or body.get("packet_id") != self.packet_id):
             raise RuntimeError("resume_required: read resume_context before acknowledging its exact packet")
         return await self._send(method, endpoint, body, query, adopt=endpoint == "/sessions/context")

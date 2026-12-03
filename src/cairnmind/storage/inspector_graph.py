@@ -38,19 +38,19 @@ from cairnmind.storage.storage_query import (
 TRANSCRIPT =("transcript", "transcript_unknown", "converted_transcript")
 FILE_KINDS = ("code", "document", "file")
 FIELDS = {
-    "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
-    "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path",
+    "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
+    "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
     "plans": "id,title,version",
-    "record_revisions": "id,record_id,version,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree",
+    "record_revisions": "id,record_id,version,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
     "plan_revisions": "id,plan_id,version",
-    "nodes": "id,kind,label,source_id,is_current,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path",
+    "nodes": "id,kind,label,source_id,is_current,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
     "edges": "id,from_id,to_id,kind,source_id,is_current,status",
 }
 KEEP_FIELDS = {  # what Held.keeps reads of a row
-    "sources": "id,kind,metadata.root AS root,metadata.worktree AS worktree,metadata.path AS path",
-    "records": "id,metadata.root AS root,metadata.worktree AS worktree",
-    "nodes": "id,source_id,metadata.root AS root,metadata.worktree AS worktree",
-    "record_revisions": "id,record_id,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree",
+    "sources": "id,kind,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
+    "records": "id,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root",
+    "nodes": "id,source_id,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root",
+    "record_revisions": "id,record_id,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
     "plans": "id", "plan_revisions": "id"}
 PREFIXES = {"sources": "source:", "records": "record:", "plans": "plan:",
             "record_revisions": "revision:record:", "plan_revisions": "revision:plan:"}
@@ -142,7 +142,7 @@ class Held:
         if self._sets is None:
             self._sets = {key: set(values) for key, values in self.bad.items()}, set(self.sources), set(self.records)
         bad, sources, records = self._sets
-        if any(row.get(name) in bad.get((table, name), ()) for name in ("root", "worktree")):
+        if any(row.get(name) in bad.get((table, name), ()) for name in ("root", "worktree", "worktree_root")):
             return False
         if table == "sources" and row["kind"] in FILE_KINDS and row.get("path") in bad.get(("sources", "path"), ()):
             return False
@@ -158,7 +158,7 @@ def _checks(held, table):
     A field a row does not have names nothing (`NULL` is not in a list, and not out of it either), so each `keep` says so.
     """
     out, keep = [], []
-    for name in ("root", "worktree"):
+    for name in ("root", "worktree", "worktree_root"):
         if (table, name) in held.bad:
             field = f"{SCOPED[table]}.{name}"
             out.append(is_in(field, held.bad[(table, name)]))
@@ -202,9 +202,22 @@ def held(inspector, scope, watermark=None):
         return inspector._held[key]
     project = eq("project_id", scope[0]["id"])
     for table, field in SCOPED.items():
-        pairs = db_find(store, table, [project, any_of(is_not_null(f"{field}.root"), is_not_null(f"{field}.worktree"))],
-                        columns=[col(f"{field}.root", "root"), col(f"{field}.worktree", "worktree")], distinct=True)
-        for name in ("root", "worktree"):
+        pairs = db_find(
+            store,
+            table,
+            [project, any_of(
+                is_not_null(f"{field}.root"),
+                is_not_null(f"{field}.worktree"),
+                is_not_null(f"{field}.worktree_root"),
+            )],
+            columns=[
+                col(f"{field}.root", "root"),
+                col(f"{field}.worktree", "worktree"),
+                col(f"{field}.worktree_root", "worktree_root"),
+            ],
+            distinct=True,
+        )
+        for name in ("root", "worktree", "worktree_root"):
             values = [pair[name] for pair in pairs if pair.get(name) is not None]
             out = [value for value in values if not inspector._matches(scope, {"metadata": {name: value}})]
             out = [value for number, value in enumerate(out) if value not in out[:number]]  # each value once, whatever it is

@@ -13,11 +13,11 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from cairnmind.memory.memory import MemoryConflict
-from cairnmind.memory.memory_paths import git_pathspec, is_reserved_memory
+from cairnmind.memory.memory_paths import git_pathspec
 
 HEAL_AUDIT_PREFIX = "heal://"
 HEAL_AUDIT_ORIGIN = "quote_self_healing"
@@ -330,11 +330,23 @@ def compute_line_hunks(old_lines: list[str], new_lines: list[str]) -> list[DiffH
 
 def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
     """Read a UTF-8 regular file from a Git commit (never touches working tree)."""
-    if not relative_path or relative_path.startswith("/") or ".." in PurePosixPath(relative_path).parts:
+    from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
+
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{4,64}", commit):
         return None
-    if is_reserved_memory(relative_path):
+    norm_rel = normalize_safe_rel_path(relative_path)
+    if norm_rel is None or is_excluded_rel_path(root.resolve(), norm_rel, check_ignore=False):
         return None
-    spec = f"{commit}:./{relative_path}"
+    tree_raw = _git_run(root, "ls-tree", "-z", commit, "--", f"./{norm_rel}")
+    if tree_raw is None:
+        return None
+    tree_entries = [entry for entry in tree_raw.split(b"\0") if entry]
+    if len(tree_entries) != 1:
+        return None
+    meta = tree_entries[0].partition(b"\t")[0].decode("ascii", "replace").split()
+    if len(meta) < 3 or meta[1] != "blob" or meta[0] == "120000" or meta[0] not in ("100644", "100755"):
+        return None
+    spec = f"{commit}:./{norm_rel}"
     size_raw = _git_run(root, "cat-file", "-s", spec)
     if size_raw is None:
         return None
@@ -350,35 +362,42 @@ def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
         return None
 
 
-def read_worktree_file(root: Path, relative_path: str) -> str | None:
-    """Read a UTF-8 regular file as it is on disk under `root`, or None (never secret/excluded/symlinked)."""
-    from cairnmind.pal.path_spelling import lies_in, relative_on_disk
+def read_worktree_file(root: Path, relative_path: str, *, ignore_matcher: Any = None) -> str | None:
+    """Read a UTF-8 regular file as it is on disk under `root`, or None (never secret/excluded/ignored/symlinked)."""
+    from cairnmind.pal.path_spelling import has_alias, lies_in, relative_on_disk
     from cairnmind.pal.private_files import is_link
-    from cairnmind.scip.ingest_walk import _is_secret, excluded_directory
+    from cairnmind.scip.ingest_walk import _is_secret, is_excluded_rel_path, normalize_safe_rel_path
 
-    if not relative_path or relative_path.startswith("/") or ".." in PurePosixPath(relative_path).parts:
-        return None
-    if is_reserved_memory(relative_path):
-        return None
     resolved_root = root.resolve()
-    path = root / relative_path
+    norm_rel = normalize_safe_rel_path(relative_path)
+    if norm_rel is None or is_excluded_rel_path(resolved_root, norm_rel, ignore_matcher=ignore_matcher, check_ignore=True):
+        return None
+    path = resolved_root / norm_rel
     try:
+        if has_alias(path, resolved_root):
+            return None
         resolved = path.resolve()
-        if not lies_in(resolved, resolved_root) or not path.is_file() or path.stat().st_size > MAX_HEAL_FILE_BYTES:
+        if (
+            not lies_in(resolved, resolved_root)
+            or has_alias(resolved, resolved_root)
+            or not path.is_file()
+            or path.stat().st_size > MAX_HEAL_FILE_BYTES
+        ):
             return None
         cur = path
-        while cur != root and cur.is_relative_to(root):
+        while cur != resolved_root and cur.is_relative_to(resolved_root):
             if is_link(cur):
                 return None
             if cur.parent == cur:
                 break
             cur = cur.parent
         on_disk = relative_on_disk(resolved, resolved_root)
-        if _is_secret(path) or _is_secret(resolved):
-            return None
-        if any(excluded_directory(part) for part in PurePosixPath(relative_path).parts[:-1]):
-            return None
-        if on_disk is not None and any(excluded_directory(part) for part in on_disk.parts[:-1]):
+        if (
+            on_disk is None
+            or _is_secret(path)
+            or _is_secret(resolved)
+            or is_excluded_rel_path(resolved_root, on_disk.as_posix(), ignore_matcher=ignore_matcher, check_ignore=True)
+        ):
             return None
         raw = path.read_bytes()
         return None if b"\0" in raw else raw.decode("utf-8")

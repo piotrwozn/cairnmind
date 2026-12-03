@@ -6,13 +6,18 @@ import json
 import os
 import subprocess
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import pathspec
 
 from cairnmind.memory import project_folders
-from cairnmind.memory.memory_paths import is_memory_path, is_reserved_below, nested_reserved
+from cairnmind.memory.memory_paths import (
+    is_memory_path,
+    is_reserved_below,
+    is_reserved_memory,
+    nested_reserved,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case, path_identity
 from cairnmind.pal.private_files import is_link
 from cairnmind.scip.parsing import parser_identity
@@ -100,6 +105,51 @@ def _is_managed_mcp_config(path: Path, root: Path) -> bool:
     except ValueError:
         return False
     return rel in _MANAGED_MCP_FILES
+
+
+def normalize_safe_rel_path(relative_path: str) -> str | None:
+    """Normalize a strict repo-relative POSIX path without '.', '..', drive, root, NUL, or '.git'."""
+    if (
+        not isinstance(relative_path, str)
+        or not relative_path
+        or "\x00" in relative_path
+        or relative_path.startswith(("/", "\\"))
+    ):
+        return None
+    win = PureWindowsPath(relative_path)
+    if win.drive or win.root:
+        return None
+    parts = PurePosixPath(relative_path.replace("\\", "/")).parts
+    if not parts or any(part in ("", ".", "..") or part.casefold() == ".git" for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def is_excluded_rel_path(
+    root: Path,
+    relative_path: str,
+    *,
+    ignore_matcher: Any = None,
+    check_ignore: bool = True,
+) -> bool:
+    """Unified exclusion gate for reserved memory, excluded dirs, secrets, managed MCP configs, `.git`, and ignore rules."""
+    norm_rel = normalize_safe_rel_path(relative_path)
+    if norm_rel is None:
+        return True
+    parts = norm_rel.split("/")
+    if is_reserved_memory(norm_rel):
+        return True
+    if any(excluded_directory(part) for part in parts[:-1]):
+        return True
+    if _is_secret(Path(norm_rel)) or _is_managed_mcp_config(root / norm_rel, root):
+        return True
+    if check_ignore:
+        from cairnmind.scip.ignore_rules import IgnoreMatcher
+
+        matcher = ignore_matcher if ignore_matcher is not None else IgnoreMatcher(root)
+        if matcher.is_ignored(norm_rel):
+            return True
+    return False
 
 
 def _roots(store, project: dict) -> list[Path]:
@@ -222,7 +272,13 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
         )
         for name in sorted(names):
             path = folder / name
-            if link(path) or _is_secret(path) or _is_managed_mcp_config(path, root) or matches(cm_rules, path):
+            if (
+                name.casefold() == ".git"
+                or link(path)
+                or _is_secret(path)
+                or _is_managed_mcp_config(path, root)
+                or matches(cm_rules, path)
+            ):
                 continue
             if use_git:
                 candidates.append(path)

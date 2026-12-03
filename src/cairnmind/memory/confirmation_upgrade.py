@@ -97,6 +97,8 @@ def _review(tx, record, source):
     revision = _act_revision(tx, record, source["id"])
     if revision is None or _statement(revision) != _statement(record):
         return None
+    if route == "confirm_plan" and (revision.get("metadata") or {}).get("plan_context_hash") != metadata.get("plan_context_hash"):
+        return None
     at = audit.get("at")
     return (at if isinstance(at, str) else str(source.get("created_at") or "")), route
 

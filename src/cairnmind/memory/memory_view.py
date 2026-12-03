@@ -98,13 +98,13 @@ def _published_line(metadata):
             "(claimed by the file); not verified here")
 
 
-def _confirmed_line(row, sources):
+def _confirmed_line(row, sources, plan_revisions=None):
     """Who the package says confirmed a confirmed record (#177). A package carries no store's own mark:
     the claim is read from the review or form note it carries, and it is a claim wherever it is imported."""
     if row.get("status") != "confirmed" or _published_line(row.get("metadata")):
         return None
     from cairnmind.memory.confirmation import archive_claims
-    claims = archive_claims(row, sources)
+    claims = archive_claims(row, sources, plan_revisions=plan_revisions)
     if not claims:
         return "  confirmed: who confirmed it is not recorded in the package; an import keeps it as confirmed elsewhere"
     last = claims[-1]
@@ -310,6 +310,7 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
 
     if kind != "plan":
         out += ["", f"Records ({len(shown_records)} shown of {len(records)})"]
+    plan_revisions = {r["id"]: r for r in payload.get("plan_revisions") or [] if isinstance(r, dict) and r.get("id")}
     for row in shown_records:
         metadata = row["metadata"]
         out += ["", f"[{row['kind']}] {row['status']}, version {row['version']}, "
@@ -320,7 +321,7 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
             out.append(origin_line)
         if published_line := _published_line(metadata):
             out.append(published_line)
-        if confirmed_line := _confirmed_line(row, sources):
+        if confirmed_line := _confirmed_line(row, sources, plan_revisions=plan_revisions):
             out.append(confirmed_line)
         out.append(f"  sensitivity: {record_sensitivity(row, sources)}")
         if _replaced(row):

@@ -5,12 +5,12 @@ import json
 import re
 import sqlite3
 import time
-import unicodedata
 from collections import deque
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage.sqlite_schema import fts_text, quote_fts5_query
+from cairnmind.storage.storage_query import folded_nfc, sqlite_id_filter_sql
 
 
 class _SQLiteGraphMixin:
@@ -107,13 +107,17 @@ class _SQLiteGraphMixin:
         words = list(dict.fromkeys(str(word) for word in words if str(word).strip()))
         if not words:
             return []
-        one = ("SELECT ? WHERE EXISTS (SELECT 1 FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.id "
-               "WHERE chunks_fts MATCH ? AND c.project_id = ? AND c.is_current = 1)")
+        pairs = [[word, q] for word in words if (q := quote_fts5_query([fts_text(word)]))]
+        if not pairs:
+            return []
         rows = self._conn().execute(
-            " UNION ALL ".join([one] * len(words)),
-            [value for word in words for value in (word, quote_fts5_query([word]), project_id)],
+            "SELECT json_extract(j.value, '$[0]') FROM json_each(?) AS j "
+            "WHERE EXISTS (SELECT 1 FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.id "
+            "WHERE chunks_fts MATCH json_extract(j.value, '$[1]') AND c.project_id = ? AND c.is_current = 1)",
+            (json.dumps(pairs), project_id),
         ).fetchall()
-        return [word for word in words if word in {row[0] for row in rows}]
+        matched = {row[0] for row in rows}
+        return [word for word in words if word in matched]
 
     # --- Graph (Vertices, Edges, Cycle-Guarded WITH RECURSIVE Bounded BFS) ---
 
@@ -196,30 +200,31 @@ class _SQLiteGraphMixin:
         eligible_nodes: list[str],
         limit: int = 7,
     ) -> list[dict[str, Any]]:
-        if not eligible_nodes:
+        cap = int(limit)
+        if not eligible_nodes or cap <= 0:
             return []
-        from cairnmind.storage.storage_query import sqlite_id_filter_sql
         conn = self._conn()
         elig_clause, elig_params = sqlite_id_filter_sql(conn, "id", eligible_nodes, slot=0)
-        conds = ["id = ?"]
-        sql_params: list[Any] = [project_id, *elig_params, exact_query]
-        if seed_sources:
-            src_clause, src_params = sqlite_id_filter_sql(conn, "source_id", seed_sources, slot=1)
-            conds.append(src_clause)
-            sql_params.extend(src_params)
-        for word in words:
-            conds.append("LOWER(label) LIKE ?")
-            sql_params.append(f"%{word.casefold()}%")
-        sql_params.append(int(limit))
+        seed_source_set = set(seed_sources)
+        folded_words = [folded_nfc(str(w)) for w in words if str(w)]
+
+        def matches(node_id: Any, source_id: Any, label: Any) -> bool:
+            if node_id == exact_query or source_id in seed_source_set:
+                return True
+            if not folded_words:
+                return False
+            folded_label = folded_nfc(str(label or ""))
+            return any(term in folded_label for term in folded_words)
+
         rows = conn.execute(
-            f"SELECT id FROM nodes WHERE project_id = ? AND is_current = 1 "
+            f"SELECT id, source_id, label FROM nodes WHERE project_id = ? AND is_current = 1 "
             f"AND {elig_clause} "
             f"AND (json_extract(doc, '$.metadata.status') IS NULL "
             f"     OR json_extract(doc, '$.metadata.status') <> 'superseded') "
-            f"AND ({' OR '.join(conds)}) LIMIT ?",
-            sql_params,
-        ).fetchall()
-        return [{"id": row[0]} for row in rows]
+            f"ORDER BY id ASC",
+            [project_id, *elig_params],
+        )
+        return [{"id": row[0]} for row in islice((r for r in rows if matches(r[0], r[1], r[2])), cap)]
 
     def traverse_graph(
         self,
@@ -231,84 +236,78 @@ class _SQLiteGraphMixin:
         max_depth: int = 4,
         limit: int = 30,
     ) -> list[dict[str, Any]]:
-        """Cycle-safe bounded BFS via SQLite WITH RECURSIVE CTE (TEMP TABLE safe for large graphs)."""
-        if not seed_ids or not eligible_nodes:
+        """Cycle-safe vertex-deduplicated bounded BFS over SQLite nodes and edges."""
+        cap, max_d = int(limit), int(max_depth)
+        if not seed_ids or not eligible_nodes or cap <= 0 or max_d < 0:
             return []
-        from cairnmind.storage.storage_query import sqlite_id_filter_sql
         t0 = time.monotonic()
         conn = self._conn()
         seed_clause, seed_params = sqlite_id_filter_sql(conn, "id", seed_ids, slot=0)
         node_clause, node_params = sqlite_id_filter_sql(conn, "id", eligible_nodes, slot=1)
-        if not eligible_edges:
-            rows = conn.execute(
-                f"SELECT doc, 0 AS distance FROM nodes "
-                f"WHERE project_id = ? AND is_current = 1 "
-                f"AND {seed_clause} AND {node_clause} "
-                f"AND (json_extract(doc, '$.metadata.status') IS NULL "
-                f"     OR json_extract(doc, '$.metadata.status') <> 'superseded') "
-                f"ORDER BY id LIMIT ?",
-                [project_id, *seed_params, *node_params, int(limit)],
-            ).fetchall()
+        seed_rows = conn.execute(
+            f"SELECT id FROM nodes "
+            f"WHERE project_id = ? AND is_current = 1 "
+            f"AND {seed_clause} AND {node_clause} "
+            f"AND (json_extract(doc, '$.metadata.status') IS NULL "
+            f"     OR json_extract(doc, '$.metadata.status') <> 'superseded') "
+            f"ORDER BY id ASC LIMIT ?",
+            [project_id, *seed_params, *node_params, cap],
+        ).fetchall()
+        visited: dict[str, int] = {row[0]: 0 for row in seed_rows}
+        frontier: list[str] = [row[0] for row in seed_rows]
+        if frontier and eligible_edges and len(visited) < cap:
+            edge_clause, edge_params = sqlite_id_filter_sql(conn, "e.id", eligible_edges, slot=2)
+            vn_clause, vn_params = sqlite_id_filter_sql(conn, "n.id", eligible_nodes, slot=1)
+            for depth in range(1, max_d + 1):
+                if not frontier or len(visited) >= cap:
+                    break
+                from_clause, from_params = sqlite_id_filter_sql(conn, "e.from_id", frontier, slot=3)
+                to_clause, to_params = sqlite_id_filter_sql(conn, "e.to_id", frontier, slot=4)
+                neighbor_rows = conn.execute(
+                    f"""
+                    SELECT DISTINCT step.dst
+                    FROM (
+                        SELECT e.to_id AS dst FROM edges e
+                        WHERE e.project_id = ? AND e.is_current = 1 AND e.status <> 'superseded'
+                          AND {edge_clause} AND {from_clause}
+                        UNION
+                        SELECT e.from_id AS dst FROM edges e
+                        WHERE e.project_id = ? AND e.is_current = 1 AND e.status <> 'superseded'
+                          AND {edge_clause} AND {to_clause}
+                    ) step
+                    JOIN nodes n ON n.id = step.dst
+                    WHERE n.project_id = ? AND n.is_current = 1
+                      AND {vn_clause}
+                      AND (json_extract(n.doc, '$.metadata.status') IS NULL
+                           OR json_extract(n.doc, '$.metadata.status') <> 'superseded')
+                    ORDER BY step.dst ASC
+                    """,
+                    [
+                        project_id, *edge_params, *from_params,
+                        project_id, *edge_params, *to_params,
+                        project_id, *vn_params,
+                    ],
+                ).fetchall()
+                next_frontier: list[str] = []
+                for (nid,) in neighbor_rows:
+                    if nid not in visited:
+                        visited[nid] = depth
+                        next_frontier.append(nid)
+                        if len(visited) >= cap:
+                            break
+                frontier = next_frontier
+        selected = list(visited.items())[:cap]
+        if not selected:
             self._graph_latencies_ms.append((time.monotonic() - t0) * 1000.0)
-            return [{**json.loads(row[0]), "distance": int(row[1])} for row in rows]
-
-        edge_clause, edge_params = sqlite_id_filter_sql(conn, "id", eligible_edges, slot=2)
-        sql = f"""
-        WITH RECURSIVE
-        valid_nodes(id) AS (
-            SELECT id FROM nodes
-            WHERE project_id = ? AND is_current = 1
-              AND {node_clause}
-              AND (json_extract(doc, '$.metadata.status') IS NULL
-                   OR json_extract(doc, '$.metadata.status') <> 'superseded')
-        ),
-        valid_edges(src, dst) AS (
-            SELECT from_id, to_id FROM edges
-            WHERE project_id = ? AND is_current = 1 AND status <> 'superseded'
-              AND {edge_clause}
-            UNION
-            SELECT to_id, from_id FROM edges
-            WHERE project_id = ? AND is_current = 1 AND status <> 'superseded'
-              AND {edge_clause}
-        ),
-        walk(node_id, depth, path) AS (
-            SELECT id, 0, '|' || id || '|'
-            FROM valid_nodes
-            WHERE {seed_clause}
-            UNION ALL
-            SELECT e.dst, w.depth + 1, w.path || e.dst || '|'
-            FROM walk w
-            JOIN valid_edges e ON e.src = w.node_id
-            JOIN valid_nodes vn ON vn.id = e.dst
-            WHERE w.depth < ?
-              AND instr(w.path, '|' || e.dst || '|') = 0
-        ),
-        ranked(node_id, distance) AS (
-            SELECT node_id, MIN(depth) AS distance
-            FROM walk
-            GROUP BY node_id
-            ORDER BY distance ASC, node_id ASC
-            LIMIT ?
-        )
-        SELECT n.doc, r.distance
-        FROM ranked r
-        JOIN nodes n ON n.id = r.node_id
-        ORDER BY r.distance ASC, r.node_id ASC
-        """
-        params: list[Any] = [
-            project_id,
-            *node_params,
-            project_id,
-            *edge_params,
-            project_id,
-            *edge_params,
-            *seed_params,
-            int(max_depth),
-            int(limit),
-        ]
-        rows = conn.execute(sql, params).fetchall()
+            return []
+        sel_clause, sel_params = sqlite_id_filter_sql(conn, "id", [nid for nid, _ in selected], slot=0)
+        doc_rows = conn.execute(
+            f"SELECT id, doc FROM nodes WHERE project_id = ? AND {sel_clause}",
+            [project_id, *sel_params],
+        ).fetchall()
+        docs = {row[0]: json.loads(row[1]) for row in doc_rows}
         self._graph_latencies_ms.append((time.monotonic() - t0) * 1000.0)
-        return [{**json.loads(row[0]), "distance": int(row[1])} for row in rows]
+        return [{**docs[nid], "distance": dist} for nid, dist in selected if nid in docs]
 
     # --- Symbol & URI Search ---
 
@@ -402,25 +401,15 @@ class _SQLiteGraphMixin:
         cap = int(limit)
         if cap <= 0:
             return []
-        folded = unicodedata.normalize("NFC", substring).casefold()
-        if folded.isascii():
-            needle = f"%{folded}%"
-            rows = conn.execute(
-                "SELECT uri FROM sources WHERE project_id = ? AND is_current = 1 "
-                "AND LOWER(uri) LIKE ? LIMIT ?",
-                (project_id, needle, cap),
-            ).fetchall()
-            return [{"uri": row[0]} for row in rows]
-        pattern = re.escape(folded).replace(r"\_", ".")
-        rx = re.compile(pattern)
+        folded = folded_nfc(substring)
         rows = conn.execute(
-            "SELECT uri FROM sources WHERE project_id = ? AND is_current = 1",
+            "SELECT uri FROM sources WHERE project_id = ? AND is_current = 1 ORDER BY id",
             (project_id,),
-        ).fetchall()
+        )
         matched: list[dict[str, Any]] = []
         for row in rows:
             uri = str(row[0] or "")
-            if rx.search(unicodedata.normalize("NFC", uri).casefold()):
+            if folded in folded_nfc(uri):
                 matched.append({"uri": uri})
                 if len(matched) >= cap:
                     break
