@@ -11,9 +11,15 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
-from cairnmind.memory.memory_paths import PUBLISHED_RELATIVE, is_reserved_below, is_reserved_memory
+from cairnmind.memory.memory_paths import (
+    PUBLISHED_RELATIVE,
+    is_reserved_below,
+    is_reserved_memory,
+    strip_relative_prefix,
+)
 from cairnmind.memory.memory_published_check import DIRECTORIES, STATIC_FILES
 from cairnmind.memory.memory_published_format import (
     MAX_FILE_BYTES,
@@ -21,6 +27,7 @@ from cairnmind.memory.memory_published_format import (
     MAX_PACKAGE_BYTES,
     canonical_uuid,
 )
+from cairnmind.pal.path_spelling import ignores_case
 from cairnmind.pal.terminal_safe import safe_text
 
 # The largest code file whose passages are compared; a larger one is left unchecked.
@@ -198,10 +205,13 @@ def project_files(root, commit, nested=()):
     the root (#174). A directory of the same name anywhere else is ordinary files, as indexing reads it.
     """
     prefix = prefix_of(root)
+    root_path = Path(root)
+    icase = ignores_case(root_path) if root_path.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
     files = {}
     for mode, kind, oid, size, name in list_tree(root, commit, prefix.rstrip("/") or None):
-        relative = name[len(prefix):]
-        if (kind == "blob" and mode != "120000" and name.startswith(prefix) and not is_reserved_memory(relative)
-                and not is_reserved_below(relative, nested)):
+        relative = strip_relative_prefix(name, prefix, case_insensitive=icase, normalize_nfc=nfc) if prefix else name
+        if (relative is not None and kind == "blob" and mode != "120000" and not is_reserved_memory(relative)
+                and not is_reserved_below(relative, nested, root=root_path)):
             files[relative] = (oid, size)
     return files

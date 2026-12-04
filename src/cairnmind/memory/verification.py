@@ -17,6 +17,7 @@ import queue
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -37,9 +38,15 @@ from cairnmind.memory.git_worktree import (
 from cairnmind.memory.git_worktree import (
     require_git_tree as _require_git_tree_impl,
 )
-from cairnmind.memory.memory_paths import git_pathspec, is_reserved_below, is_reserved_memory, nested_reserved
+from cairnmind.memory.memory_paths import (
+    git_pathspec,
+    is_reserved_below,
+    is_reserved_memory,
+    nested_reserved,
+    strip_relative_prefix,
+)
 from cairnmind.pal import kill_log
-from cairnmind.pal.path_spelling import lies_in
+from cairnmind.pal.path_spelling import ignores_case, lies_in, relative_path_within
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
@@ -143,10 +150,10 @@ def _entry(root, relative, index_mode, unknowns, inside=None):
 
 def _manifest(root, patterns, nested=()):
     # ``nested``: the reserved directories of projects registered below this root (#174).
-    unknowns, modes, pathspec = [], {}, git_pathspec(nested)
+    unknowns, modes, pathspec = [], {}, git_pathspec(nested, root=root)
 
     def reserved(relative):
-        return is_reserved_memory(relative) or is_reserved_below(relative, nested)
+        return is_reserved_memory(relative) or is_reserved_below(relative, nested, root=root)
     for item in _git(root, "ls-files", "--stage", "-z", *pathspec).split(b"\0"):
         if not item:
             continue
@@ -206,8 +213,27 @@ def _manifest(root, patterns, nested=()):
     return entries, sorted(set(unknowns))
 
 
-def _porcelain_dirty(root, pathspec) -> bool:
+def _porcelain_dirty(root, pathspec, nested=()) -> bool:
     """True when Git reports any modified, staged, renamed, unmerged, or untracked non-reserved path."""
+    root_path = Path(root)
+    prefix = ""
+    try:
+        top = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).strip())
+        rel_root = relative_path_within(root_path, top)
+        if rel_root and rel_root != ".":
+            prefix = rel_root.rstrip("/") + "/"
+    except (OSError, ValueError):
+        prefix = ""
+    icase = ignores_case(root_path) if root_path.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
+
+    def _is_reserved_porcelain(raw_rel: str) -> bool:
+        rel = strip_relative_prefix(raw_rel, prefix, case_insensitive=icase, normalize_nfc=nfc) if prefix else raw_rel
+        if rel is None:
+            return False
+        rel = rel.rstrip("/")
+        return bool(rel) and (is_reserved_memory(rel) or is_reserved_below(rel, nested, root=root_path))
+
     tokens = _git(root, "status", "--porcelain=v2", "-z", "--untracked-files=all", *pathspec).split(b"\0")
     index = 0
     while index < len(tokens):
@@ -217,11 +243,30 @@ def _porcelain_dirty(root, pathspec) -> bool:
             continue
         if entry.startswith(b"# "):
             continue
-        kind = entry[:1]
-        if kind == b"2" and index < len(tokens):
-            # Skip origPath token on renames/copies.
-            index += 1
-        return True
+        text = os.fsdecode(entry)
+        kind = text[:1]
+        candidates: list[str] = []
+        if kind == "1":
+            parts = text.split(" ", 8)
+            if len(parts) == 9:
+                candidates.append(parts[8])
+        elif kind == "2":
+            parts = text.split(" ", 9)
+            if len(parts) == 10:
+                candidates.append(parts[9])
+            if index < len(tokens):
+                orig = os.fsdecode(tokens[index])
+                index += 1
+                if orig:
+                    candidates.append(orig)
+        elif kind == "u":
+            parts = text.split(" ", 10)
+            if len(parts) == 11:
+                candidates.append(parts[10])
+        elif kind in ("?", "!") and len(text) > 2:
+            candidates.append(text[2:])
+        if not candidates or any(not _is_reserved_porcelain(cand) for cand in candidates):
+            return True
     return False
 
 
@@ -231,7 +276,7 @@ def _with_git_clean(store, root, state: dict) -> dict:
         return state
     try:
         nested = nested_reserved(store, root)
-        return {**state, "git_clean": not _porcelain_dirty(root, git_pathspec(nested))}
+        return {**state, "git_clean": not _porcelain_dirty(root, git_pathspec(nested, root=root), nested=nested)}
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return state
 

@@ -179,7 +179,7 @@ class _NestedMemory:
             return False
         if self._bases is None:
             self._bases = nested_reserved(self.store, self.root)
-        return is_reserved_below(Path(*parts), self._bases)
+        return is_reserved_below(Path(*parts), self._bases, root=self.root)
 
 
 def _walk_args(store, root: Path, errors: list[OSError], links: list | None = None):

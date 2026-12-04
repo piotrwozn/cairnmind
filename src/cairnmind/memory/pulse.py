@@ -41,6 +41,7 @@ from cairnmind.memory.memory_paths import (
     normalize_file_uri_path,
     snapshot_directory,
     source_expected_sha256,
+    strip_relative_prefix,
 )
 from cairnmind.pal.path_spelling import (
     canonical_disk_path,
@@ -122,15 +123,7 @@ def is_managed_config_path(relative: str, *, case_insensitive: bool = False) -> 
 
 
 def _is_nested_reserved(rel: str, nested: tuple[Path, ...], *, case_insensitive: bool) -> bool:
-    if is_reserved_below(rel, nested):
-        return True
-    if not case_insensitive or not nested or ".memory" not in rel.casefold():
-        return False
-    rel_parts = tuple(p.casefold() for p in PurePosixPath(posixpath.normpath(rel.replace("\\", "/"))).parts)
-    return any(
-        len(rel_parts) >= len(d.parts) and rel_parts[: len(d.parts)] == tuple(p.casefold() for p in d.parts)
-        for d in nested
-    )
+    return is_reserved_below(rel, nested, case_insensitive=case_insensitive)
 
 
 def _git_run(root: Path, *args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[bytes] | None:
@@ -307,12 +300,12 @@ def _parse_porcelain_v2_with_branch(
 
     icase = ignores_case(root) if root.exists() else (os.name == "nt" or sys.platform == "darwin")
 
+    nfc = sys.platform == "darwin"
+
     def normalize(raw_path: str, *, include_managed: bool = False) -> str | None:
-        rel = raw_path
-        if prefix:
-            if not rel.startswith(prefix):
-                return None
-            rel = rel[len(prefix):]
+        rel = strip_relative_prefix(raw_path, prefix, case_insensitive=icase, normalize_nfc=nfc) if prefix else raw_path
+        if rel is None:
+            return None
         rel = rel.rstrip("/")
         if not rel or is_reserved_memory(rel) or _is_nested_reserved(rel, nested, case_insensitive=icase):
             return None
@@ -403,7 +396,7 @@ def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
             "all_dirty_files": [],
             "untracked_files": [],
         }
-    proc = _git_run(root, "status", "--porcelain=v2", "--branch", "-z", "-uall", *git_pathspec(nested))
+    proc = _git_run(root, "status", "--porcelain=v2", "--branch", "-z", "-uall", *git_pathspec(nested, root=root))
     if proc is None or proc.returncode != 0:
         return {
             "available": False,
@@ -444,7 +437,7 @@ def _git_snapshot(root: Path, nested: tuple[Path, ...]) -> dict[str, Any]:
 
 def _staged_entries(root: Path, nested: tuple[Path, ...]) -> tuple[dict[str, str], list[str]] | None:
     """List tracked Git index entries in one `git ls-files --stage -z` call."""
-    proc = _git_run(root, "ls-files", "--stage", "-z", *git_pathspec(nested))
+    proc = _git_run(root, "ls-files", "--stage", "-z", *git_pathspec(nested, root=root))
     if proc is None or proc.returncode != 0:
         return None
     modes: dict[str, str] = {}
@@ -455,7 +448,7 @@ def _staged_entries(root: Path, nested: tuple[Path, ...]) -> tuple[dict[str, str
         header, raw_path = item.split(b"\t", 1)
         mode, _, stage = header.decode("ascii").split()
         relative = os.fsdecode(raw_path)
-        if is_reserved_memory(relative) or is_reserved_below(relative, nested):
+        if is_reserved_memory(relative) or is_reserved_below(relative, nested, root=root):
             continue
         modes[relative] = mode
         if mode == "160000":
@@ -491,7 +484,7 @@ def _single_pass_code_state(
         if not matches:
             unknowns.append(f"extra input has no matches: {pattern}")
         for match in matches:
-            if _names_git(match) or is_reserved_memory(match) or is_reserved_below(match, nested):
+            if _names_git(match) or is_reserved_memory(match) or is_reserved_below(match, nested, root=root):
                 continue
             path = root / match
             if not path.resolve().is_relative_to(root):
@@ -502,7 +495,7 @@ def _single_pass_code_state(
                     if (
                         not _names_git(rel_child)
                         and not is_reserved_memory(rel_child)
-                        and not is_reserved_below(rel_child, nested)
+                        and not is_reserved_below(rel_child, nested, root=root)
                         and (child.is_file() or is_link(child))
                     ):
                         paths.add(rel_child.as_posix())

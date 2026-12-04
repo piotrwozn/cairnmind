@@ -51,6 +51,8 @@ from cairnmind.memory.memory_paths import (
     has_control_chars,
     imported_source_ids,
     is_file_backed_source,
+    is_reserved_below,
+    is_reserved_memory,
     memory_bindings,
     nested_reserved,
     normalize_file_uri_path,
@@ -72,11 +74,16 @@ def _changes(root, commit, nested=()):
     """``{path relative to root: {"change", ...}}``: tracked differences with renames detected, and untracked files."""
     # A published memory snapshot is Cairnmind's own state, not a change to the code (#158), and so is
     # the memory of a project registered below this root (``nested``, #174).
-    pathspec = git_pathspec(nested)
+    root_path = Path(root)
+    pathspec = git_pathspec(nested, root=root_path)
     raw = _git_out(root, "diff", "--name-status", "-M", "-z", "--relative", commit, *pathspec)
     untracked = _git_out(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec)
     if raw is None or untracked is None:
         raise ValueError("Cannot compare the worktree with that commit")
+
+    def _reserved(p: str) -> bool:
+        return is_reserved_memory(p) or is_reserved_below(p, nested, root=root_path)
+
     parts = [part for part in raw.split("\0") if part]
     changed, index = {}, 0
     while index < len(parts):
@@ -84,18 +91,26 @@ def _changes(root, commit, nested=()):
         if code in "RC" and index + 2 < len(parts):
             old, new = parts[index + 1], parts[index + 2]
             if code == "R":
-                changed[old] = {"change": "renamed", "renamed_to": new}
-                changed[new] = {"change": "renamed", "renamed_from": old}
-            else:
+                old_res, new_res = _reserved(old), _reserved(new)
+                if not old_res and not new_res:
+                    changed[old] = {"change": "renamed", "renamed_to": new}
+                    changed[new] = {"change": "renamed", "renamed_from": old}
+                elif old_res and not new_res:
+                    changed[new] = {"change": "added"}
+                elif not old_res and new_res:
+                    changed[old] = {"change": "deleted"}
+            elif not _reserved(new):
                 changed[new] = {"change": "added"}
             index += 3
         elif index + 1 < len(parts):
-            changed[parts[index + 1]] = {"change": _STATUS.get(code, "modified")}
+            name = parts[index + 1]
+            if not _reserved(name):
+                changed[name] = {"change": _STATUS.get(code, "modified")}
             index += 2
         else:
             break
     # A nested repository is listed as one directory; what changed inside it is not this comparison's to say.
-    loose = {name for name in untracked.split("\0") if name and not name.endswith("/")}
+    loose = {name for name in untracked.split("\0") if name and not name.endswith("/") and not _reserved(name)}
     for name in loose:
         changed.setdefault(name, {"change": "added", "untracked": True})
     for name, entry in list(changed.items()):

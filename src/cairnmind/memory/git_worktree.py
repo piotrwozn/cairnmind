@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
 from cairnmind.storage.sql import unregistered_root
 from cairnmind.storage.storage_query import db_find
 
@@ -64,10 +64,10 @@ def require_git_tree(root: Path, *, git_fn=None) -> bool:
     the fingerprint unchanged. Returns whether the root is a subdirectory of its worktree.
     """
     run_git = git_fn or _git
-    top = Path(os.fsdecode(run_git(root, "rev-parse", "--show-toplevel")).strip()).resolve()
-    if root == top:
+    top = canonical_disk_path(os.fsdecode(run_git(root, "rev-parse", "--show-toplevel")).strip())
+    if same_path(root, top):
         return False
-    if not root.is_relative_to(top):
+    if not path_within(root, top):
         raise ValueError("Registered root is not inside its Git worktree")
     ignored = subprocess.run(
         ["git", "-C", str(root), "check-ignore", "-q", "."],

@@ -12,6 +12,7 @@ import ntpath
 import os
 import posixpath
 import subprocess
+import sys
 import unicodedata
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
@@ -21,6 +22,7 @@ from urllib.request import url2pathname
 
 from cairnmind.pal.path_spelling import (
     canonical_disk_path,
+    ignores_case,
     match_registered_root,
     path_within,
     relative_on_disk,
@@ -47,23 +49,88 @@ RESERVED_DIRECTORIES = (*MEMORY_DIRECTORIES, PUBLISHED_RELATIVE)
 GIT_PATHSPEC = ("--", ".", *(f":(exclude){directory.as_posix()}" for directory in RESERVED_DIRECTORIES))
 
 
-def _in_reserved(path: Path, directory: Path) -> bool:
+def _norm_part(part: str, *, case_insensitive: bool = False, normalize_nfc: bool = False) -> str:
+    value = unicodedata.normalize("NFC", part) if normalize_nfc else part
+    return value.casefold() if case_insensitive else value
+
+
+def _root_flags(
+    root: Path | None,
+    case_insensitive: bool | None,
+    normalize_nfc: bool | None,
+) -> tuple[bool, bool]:
+    icase = (
+        case_insensitive
+        if case_insensitive is not None
+        else (ignores_case(root) if root is not None and root.exists() else False)
+    )
+    nfc = normalize_nfc if normalize_nfc is not None else (sys.platform == "darwin")
+    return icase, nfc
+
+
+def strip_relative_prefix(
+    path_posix: str,
+    prefix_posix: str,
+    *,
+    case_insensitive: bool = False,
+    normalize_nfc: bool = False,
+) -> str | None:
+    """Strip a repository subdirectory prefix segment-wise, respecting case/NFC settings."""
+    if not prefix_posix:
+        return path_posix
+    prefix_parts = tuple(
+        _norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc)
+        for p in PurePosixPath(prefix_posix.rstrip("/")).parts
+        if p and p != "."
+    )
+    if not prefix_parts:
+        return path_posix
+    raw_parts = PurePosixPath(path_posix).parts
+    if len(raw_parts) < len(prefix_parts):
+        return None
+    head = tuple(
+        _norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc)
+        for p in raw_parts[:len(prefix_parts)]
+    )
+    if head != prefix_parts:
+        return None
+    tail = raw_parts[len(prefix_parts):]
+    return PurePosixPath(*tail).as_posix() if tail else ""
+
+
+def _in_reserved(
+    path: Path,
+    directory: Path,
+    *,
+    case_insensitive: bool = False,
+    normalize_nfc: bool = False,
+) -> bool:
     """Whether ``path`` lies in ``directory``, whose last two names (`.memory/<name>`) are compared without
     case: on a file system that ignores case `.Memory/Cairnmind` is the reserved directory (#230). The
-    names before them (the place of a project registered below a root) are compared exactly."""
+    names before them (the place of a project registered below a root) honor ``case_insensitive``/``normalize_nfc``."""
     size = len(directory.parts)
-    head = size - 2
-    return (len(path.parts) >= size and path.parts[:head] == directory.parts[:head]
-            and tuple(part.casefold() for part in path.parts[head:size]) == directory.parts[head:])
+    head = max(0, size - 2)
+    if len(path.parts) < size:
+        return False
+    prefix_ok = (
+        tuple(_norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc) for p in path.parts[:head])
+        == tuple(_norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc) for p in directory.parts[:head])
+    )
+    tail_ok = (
+        tuple(_norm_part(p, case_insensitive=True, normalize_nfc=normalize_nfc) for p in path.parts[head:size])
+        == tuple(_norm_part(p, case_insensitive=True, normalize_nfc=normalize_nfc) for p in directory.parts[head:])
+    )
+    return prefix_ok and tail_ok
 
 
 def is_reserved_memory(relative: str | Path) -> bool:
     # Called for every file of a worktree: a path that does not mention the directory
     # cannot normalise into it. Case-folded, because the reserved names are compared without case.
+    nfc = sys.platform == "darwin"
     if ".memory" not in os.fspath(relative).casefold():
         return False
     path = Path(os.path.normpath(relative))
-    return not path.is_absolute() and any(_in_reserved(path, directory) for directory in RESERVED_DIRECTORIES)
+    return not path.is_absolute() and any(_in_reserved(path, directory, normalize_nfc=nfc) for directory in RESERVED_DIRECTORIES)
 
 
 def nested_reserved(store, base: str | Path) -> tuple[Path, ...]:
@@ -81,18 +148,35 @@ def nested_reserved(store, base: str | Path) -> tuple[Path, ...]:
     base = canonical_disk_path(base)
     roots = {canonical_disk_path(row["path"]) for row in db_find(store, "project_roots", columns=("path",))
              if isinstance(row.get("path"), str) and row["path"]}
+    icase = ignores_case(base) if base.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
+    seen: dict[tuple[str, ...], Path] = {}
+
+    def _add_rel(rel: Path) -> None:
+        key = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in rel.parts)
+        if key not in seen:
+            seen[key] = rel
+
     # Below `base` by identity too, spelled as a walk of `base` lists the names: on a file system that ignores
     # case a project registered as `REPO/Services/Alpha` is the folder `services/alpha` of `Repo` (#230).
-    below = {relative for relative in (relative_on_disk(root, base) for root in roots) if relative is not None}
+    for root in roots:
+        relative = relative_on_disk(root, base)
+        if relative is not None:
+            _add_rel(relative)
     place = _repository_place(base) if roots else None
     if place is not None:
         common, prefix = place
+        base_prefix_norm = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in prefix)
         for root in roots:
             other = _repository_place(root)
-            if other is not None and other[0] == common and len(other[1]) > len(prefix) \
-                    and other[1][:len(prefix)] == prefix:
-                below.add(Path(*other[1][len(prefix):]))
-    return tuple(sorted(relative / directory for relative in below for directory in RESERVED_DIRECTORIES))
+            if (
+                other is not None
+                and same_path(other[0], common)
+                and len(other[1]) > len(prefix)
+                and tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in other[1][:len(prefix)]) == base_prefix_norm
+            ):
+                _add_rel(Path(*other[1][len(prefix):]))
+    return tuple(sorted(relative / directory for relative in seen.values() for directory in RESERVED_DIRECTORIES))
 
 
 def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
@@ -105,7 +189,7 @@ def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
         marker = top / ".git"
         try:
             if marker.is_dir():
-                return marker.resolve(), path.relative_to(top).parts
+                return canonical_disk_path(marker), path.relative_to(top).parts
             if not marker.exists():
                 continue
         except OSError:
@@ -118,20 +202,47 @@ def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
         lines = os.fsdecode(result.stdout).split("\n")
         if result.returncode or len(lines) < 2 or not lines[0]:
             return None
-        return (path / lines[0]).resolve(), Path(lines[1]).parts
+        return canonical_disk_path(path / lines[0]), Path(lines[1]).parts
     return None
 
 
-def is_reserved_below(relative: str | Path, directories: tuple[Path, ...]) -> bool:
+def is_reserved_below(
+    relative: str | Path,
+    directories: tuple[Path, ...],
+    *,
+    root: Path | None = None,
+    case_insensitive: bool | None = None,
+    normalize_nfc: bool | None = None,
+) -> bool:
     """Whether a path relative to a root lies in one of ``directories`` (from nested_reserved)."""
     if not directories or ".memory" not in os.fspath(relative).casefold():
         return False
     path = Path(os.path.normpath(relative))
-    return not path.is_absolute() and any(_in_reserved(path, directory) for directory in directories)
+    icase, nfc = _root_flags(root, case_insensitive, normalize_nfc)
+    return not path.is_absolute() and any(
+        _in_reserved(path, directory, case_insensitive=icase, normalize_nfc=nfc) for directory in directories
+    )
 
 
-def git_pathspec(directories: tuple[Path, ...] = ()) -> tuple[str, ...]:
-    """GIT_PATHSPEC, also leaving out ``directories``; taken literally, since they are names of real folders."""
+def git_pathspec(
+    directories: tuple[Path, ...] = (),
+    *,
+    root: Path | None = None,
+    case_insensitive: bool | None = None,
+) -> tuple[str, ...]:
+    """GIT_PATHSPEC, also leaving out ``directories``; taken literally, with ``icase`` on case-insensitive trees."""
+    icase = (
+        case_insensitive
+        if case_insensitive is not None
+        else (ignores_case(root) if root is not None and root.exists() else False)
+    )
+    if icase:
+        return (
+            "--",
+            ".",
+            *(f":(exclude,icase){directory.as_posix()}" for directory in RESERVED_DIRECTORIES),
+            *(f":(exclude,literal,icase){directory.as_posix()}" for directory in directories),
+        )
     return (*GIT_PATHSPEC, *(f":(exclude,literal){directory.as_posix()}" for directory in directories))
 
 
@@ -146,9 +257,18 @@ def snapshot_directory(root: str | Path) -> Path | None:
 
 def is_memory_path(path: str | Path, root: str | Path) -> bool:
     """Match the exact reserved subtree without following foreign symlinks."""
-    path, root = Path(path), system_spelling(os.path.abspath(root))
-    path = system_spelling(os.path.abspath(path if path.is_absolute() else root / path))
-    return path.is_relative_to(root) and is_reserved_memory(path.relative_to(root))
+    path_obj, root_raw = Path(path), Path(root)
+    root_sp = system_spelling(os.path.abspath(root_raw))
+    path_sp = system_spelling(os.path.abspath(path_obj if path_obj.is_absolute() else root_sp / path_obj))
+    icase = ignores_case(root_sp) if root_sp.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
+    if len(path_sp.parts) <= len(root_sp.parts):
+        return False
+    head_path = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in path_sp.parts[:len(root_sp.parts)])
+    head_root = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in root_sp.parts)
+    if head_path != head_root:
+        return False
+    return is_reserved_memory(Path(*path_sp.parts[len(root_sp.parts):]))
 
 
 def _absolute(value) -> Path | None:

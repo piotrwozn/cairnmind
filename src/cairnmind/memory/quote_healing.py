@@ -390,7 +390,7 @@ def heal_project_quotes(
         cand = PurePosixPath(rel.replace("\\", "/"))
         if not rel or cand.is_absolute() or ".." in cand.parts or is_reserved_memory(cand.as_posix()):
             return False
-        if is_reserved_below(cand.as_posix(), nested):
+        if is_reserved_below(cand.as_posix(), nested, root=canon_root):
             return False
         owned = resolve_under_roots(canon_root / cand, registered_roots)
         return owned is not None and same_path(owned[0], canon_root)
