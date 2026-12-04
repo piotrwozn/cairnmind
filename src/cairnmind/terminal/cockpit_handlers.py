@@ -822,21 +822,25 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
         except (OSError, ValueError, RuntimeError):
             await websocket.close(code=1008)
             return
-        await websocket.accept()
-
-        tasks = [
-            asyncio.create_task(_terminal_output_loop(ctx, websocket, session, attachment)),
-            asyncio.create_task(_terminal_input_loop(ctx, websocket, session, attachment)),
-        ]
+        accepted = False
+        tasks: list[asyncio.Task[None]] = []
         try:
+            await websocket.accept()
+            accepted = True
+            tasks = [
+                asyncio.create_task(_terminal_output_loop(ctx, websocket, session, attachment)),
+                asyncio.create_task(_terminal_input_loop(ctx, websocket, session, attachment)),
+            ]
             done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         except WebSocketDisconnect:
             pass
         except (ValueError, RuntimeError, OSError):
+            if accepted:
+                with suppress(WebSocketDisconnect, RuntimeError, OSError):
+                    await websocket.send_json({"type": "error", "code": "terminal_protocol_error"})
             with suppress(WebSocketDisconnect, RuntimeError, OSError):
-                await websocket.send_json({"type": "error", "code": "terminal_protocol_error"})
                 await websocket.close(code=1008)
         finally:
             for task in tasks:
@@ -846,7 +850,8 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
             try:
                 await asyncio.shield(attachment.close())
             finally:
-                await asyncio.gather(*tasks, return_exceptions=True)
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:

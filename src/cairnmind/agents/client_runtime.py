@@ -108,6 +108,7 @@ class NativeRuntime:
             self.binary = None
             self._binary_error = str(exc)
         self._channels: dict[str, _Channel] = {}
+        self._closing: set[_Channel] = set()
 
     def diagnostics(self):
         result = {"available": False, "minimum_version": "3.4", "backend": "tmux", "version": None,
@@ -534,6 +535,10 @@ class NativeRuntime:
             raise ValueError("Invalid terminal connection ID")
         channel = self._channels.get(run_id)
         if channel is None or channel.closed:
+            if channel is not None:
+                self._closing.add(channel)
+                if channel._close_task is not None:
+                    channel._close_task.add_done_callback(lambda _t, ch=channel: self._closing.discard(ch))
             channel = _Channel(self, row)
             self._channels[run_id] = channel
         if connection_id in channel.attachments:
@@ -552,7 +557,8 @@ class NativeRuntime:
     async def aclose(self):
         # A slow terminal detachment must not add another timeout for every
         # open project. Native panes stay alive independently in tmux.
-        await asyncio.gather(*(channel.close() for channel in list(self._channels.values())))
+        channels = list(dict.fromkeys([*self._channels.values(), *self._closing]))
+        await asyncio.gather(*(channel.close() for channel in channels))
 
 
 def _stop_popen(process: subprocess.Popen[bytes]) -> None:
@@ -579,6 +585,7 @@ class _Channel:
     fd: int
     tty: str
     process: subprocess.Popen[bytes]
+    _close_task: asyncio.Task[None] | None
 
     def __init__(self, runtime, row):
         if sys.platform == "win32" or fcntl is None or termios is None:
@@ -587,6 +594,7 @@ class _Channel:
         self.attachments = {}
         self.controller = None
         self.closed = False
+        self._close_task = None
         self.loop = asyncio.get_running_loop()
         master, slave = os.openpty()
         slave_open = True
@@ -638,6 +646,8 @@ class _Channel:
                 attachment.queue.put_nowait({"type": "gap", "reason": "slow_consumer"})
 
     def _read(self):
+        if self.closed:
+            return
         try:
             data = os.read(self.fd, 32768)
         except BlockingIOError:
@@ -647,14 +657,14 @@ class _Channel:
         if data:
             self.publish({"type": "output", "data": data})
         else:
-            self.loop.remove_reader(self.fd)
+            with suppress(OSError, RuntimeError, ValueError):
+                self.loop.remove_reader(self.fd)
             self.publish({"type": "status", "run": {**self.row, "attachment_closed": True}})
-            self.loop.create_task(self.close())
+            self.closed = True
+            if self._close_task is None:
+                self._close_task = self.loop.create_task(self._close_impl())
 
-    async def close(self):
-        if self.closed:
-            return
-        self.closed = True
+    async def _close_impl(self):
         try:
             with suppress(OSError, RuntimeError, ValueError):
                 self.loop.remove_reader(self.fd)
@@ -665,6 +675,12 @@ class _Channel:
             with suppress(OSError):
                 os.close(self.fd)
             await asyncio.to_thread(_stop_popen, self.process)
+
+    async def close(self):
+        self.closed = True
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close_impl())
+        await asyncio.shield(self._close_task)
 
 
 class TerminalAttachment:

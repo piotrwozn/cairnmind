@@ -443,8 +443,8 @@ def start_engine(settings: Settings) -> dict:
         # Private like the other files of the data directory, whatever the umask (#238); a link is not followed.
         log_path = state / "engine.log"
         fd = open_no_follow(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        make_private_fd(fd, log_path)
         with os.fdopen(fd, "ab") as log:
+            make_private_fd(log.fileno(), log_path)
             if note:
                 log.write(note)
                 log.flush()

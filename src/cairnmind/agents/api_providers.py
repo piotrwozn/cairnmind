@@ -96,7 +96,7 @@ def _arguments(value):
     if isinstance(value, str):
         if len(value.encode("utf-8")) > MAX_LINE_BYTES:
             raise ProviderError("response_too_large")
-        value = _parse(value)
+        value = {} if not value.strip() else _parse(value)
     if not isinstance(value, dict):
         raise ProviderError("invalid_response")
     _json(value)
