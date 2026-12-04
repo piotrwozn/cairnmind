@@ -6,9 +6,10 @@ import hashlib
 import json
 import math
 import re
-from pathlib import Path, PureWindowsPath
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 from cairnmind.agents.context_selection import context_place, select_entries
 from cairnmind.agents.ollama import OllamaUnavailable
@@ -323,7 +324,7 @@ class Retriever:
         return project["id"], canonical_disk_path(matched), roots
 
     @staticmethod
-    def _prepare_source_scope_metadata(metadata, uri: Any = None, *, file_path: bool = False):
+    def _prepare_source_scope_metadata(metadata, uri: Any = None, *, file_path: bool = False, roots: Any = None):
         metadata = json_value(metadata, {})
         if not isinstance(metadata, dict) or not file_path:
             return metadata
@@ -333,22 +334,78 @@ class Retriever:
                 return {**metadata, "path": ""}
             if meta_path.strip():
                 return metadata
-        if not isinstance(uri, str) or not uri:
+        has_explicit_root = any(
+            isinstance(val := metadata.get(f), str) and bool(val.strip())
+            for f in ("root", "worktree", "worktree_root")
+        )
+        portable_ref = metadata.get("portable_ref")
+        has_file_ref_meta = (
+            (isinstance(metadata.get("relative_path"), str) and bool(metadata["relative_path"].strip()))
+            or isinstance(metadata.get("evidence_ref"), Mapping)
+            or (
+                isinstance(portable_ref, Mapping)
+                and portable_ref.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}
+            )
+        )
+        multi_root = roots is not None and len(roots) > 1
+        if not isinstance(uri, str) or not uri.strip():
+            if isinstance(uri, str) and "\x00" in uri:
+                return {**metadata, "path": ""}
+            if has_file_ref_meta and not has_explicit_root and multi_root:
+                return {**metadata, "path": ""}
             return metadata
         if "\x00" in uri:
             return {**metadata, "path": ""}
-        if not uri.strip():
-            return metadata
         if "://" in uri:
             if has_control_chars(uri) or has_control_chars(unquote(uri)):
                 return {**metadata, "path": ""}
-            decoded = normalize_file_uri_path(uri)
-            if decoded is not None:
-                return {**metadata, "path": decoded}
+            parsed = urlparse(uri)
+            scheme = parsed.scheme.strip().lower()
+            if scheme == "file":
+                decoded = normalize_file_uri_path(uri)
+                if decoded is not None:
+                    return {**metadata, "path": decoded}
+                if (
+                    not multi_root
+                    and not parsed.path
+                    and not has_file_ref_meta
+                    and parsed.netloc
+                    and parsed.netloc not in (".", "..")
+                ):
+                    return metadata
+                return {**metadata, "path": ""}
+            if has_file_ref_meta:
+                if not has_explicit_root and multi_root:
+                    return {**metadata, "path": ""}
+                rel_cand = metadata.get("relative_path")
+                if not (isinstance(rel_cand, str) and rel_cand.strip()):
+                    for rk in ("evidence_ref", "portable_ref"):
+                        rv = metadata.get(rk)
+                        if isinstance(rv, Mapping) and isinstance(rv.get("file_path"), str) and rv["file_path"].strip():
+                            rel_cand = rv["file_path"]
+                            break
+                if isinstance(rel_cand, str) and rel_cand.strip():
+                    if has_control_chars(rel_cand):
+                        return {**metadata, "path": ""}
+                    rp = PurePosixPath(rel_cand.strip().replace("\\", "/"))
+                    if rp.is_absolute() or not rp.parts or rp.as_posix() == "." or ".." in rp.parts:
+                        return {**metadata, "path": ""}
             return metadata
         win_u = PureWindowsPath(uri)
         if Path(uri).is_absolute() or win_u.is_absolute() or bool(win_u.drive) or bool(win_u.root):
             return {**metadata, "path": uri}
+        if has_control_chars(uri):
+            return {**metadata, "path": ""}
+        rel_posix = PurePosixPath(uri.strip().replace("\\", "/"))
+        if (
+            rel_posix.is_absolute()
+            or not rel_posix.parts
+            or rel_posix.as_posix() == "."
+            or ".." in rel_posix.parts
+        ):
+            return {**metadata, "path": ""}
+        if not has_explicit_root and multi_root:
+            return {**metadata, "path": ""}
         return metadata
 
     @staticmethod
@@ -400,6 +457,7 @@ class Retriever:
             source.get("metadata"),
             source.get("uri"),
             file_path=is_file,
+            roots=roots,
         )
         eff_b = all_b if source.get("id") in imp else for_b
         return source.get("project_id") == project_id and isinstance(metadata, dict) and self._matches_scope(
@@ -424,15 +482,22 @@ class Retriever:
                 col("metadata.worktree", "worktree"),
                 col("metadata.worktree_root", "worktree_root"),
                 col("metadata.path", "path"),
+                col("metadata.relative_path", "relative_path"),
+                col("metadata.evidence_ref", "evidence_ref"),
+                col("metadata.portable_ref", "portable_ref"),
             ),
         )
         out: set[str] = set()
         for row in rows:
             is_file = row.get("kind") in {"code", "document", "file"}
             raw_meta = self._prepare_source_scope_metadata(
-                {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")},
+                {
+                    key: row.get(key)
+                    for key in ("root", "worktree", "worktree_root", "path", "relative_path", "evidence_ref", "portable_ref")
+                },
                 row.get("uri"),
                 file_path=is_file,
+                roots=roots,
             )
             eff_b = all_b if row.get("id") in imp else for_b
             if self._matches_scope(
@@ -462,6 +527,7 @@ class Retriever:
             source.get("metadata"),
             source.get("uri"),
             file_path=is_file,
+            roots=roots,
         )
         if not (source.get("project_id") == project_id and bool(source.get("is_current")) and isinstance(metadata, dict)):
             return False
@@ -883,6 +949,7 @@ class Retriever:
                     cand.get("metadata"),
                     cand.get("uri"),
                     file_path=is_file,
+                    roots=roots,
                 )
                 eff_b = all_b if cand.get("id") in imp else for_b
                 return (

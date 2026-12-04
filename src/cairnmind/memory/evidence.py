@@ -554,8 +554,29 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                     unmapped_foreign = True
                     continue
                 if cand_path is None:
-                    if src.get("kind") in _FILE_KINDS and _has_unresolvable_scheme_uri(src):
-                        unmapped_foreign = True
+                    if src.get("kind") in _FILE_KINDS:
+                        if _has_unresolvable_scheme_uri(src):
+                            unmapped_foreign = True
+                        else:
+                            s_meta = _metadata(src)
+                            eff_src_b = all_b if (all_b and source_id in imported) else for_b
+                            if isinstance(s_meta.get("root"), str) and s_meta.get("root"):
+                                if eff_src_b:
+                                    bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=eff_src_b)
+                                    _add_pref(bound_src.get("root"))
+                                else:
+                                    _add_pref(s_meta.get("root"))
+                            elif _safe_rel_source_path(src, None) is not None:
+                                if source_id in imported and eff_src_b:
+                                    locals_ = {str(canonical_disk_path(local)) for _, local in eff_src_b}
+                                    if len(locals_) == 1:
+                                        _add_pref(next(iter(locals_)))
+                                    else:
+                                        unmapped_foreign = True
+                                else:
+                                    regs = _load_registered_roots(store, project_id, binding_cache)
+                                    if len(regs) != 1:
+                                        unmapped_foreign = True
                     continue
                 s_meta = _metadata(src)
                 eff_src_b = all_b if (all_b and source_id in imported) else for_b
@@ -585,6 +606,24 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                                 unmapped_foreign = True
                         elif _is_os_absolute(cand_path):
                             unmapped_foreign = True
+                        else:
+                            if source_id in imported and eff_src_b:
+                                locals_ = {str(canonical_disk_path(local)) for _, local in eff_src_b}
+                                if len(locals_) == 1:
+                                    _add_pref(next(iter(locals_)))
+                                else:
+                                    unmapped_foreign = True
+                            else:
+                                regs = _load_registered_roots(store, project_id, binding_cache)
+                                if len(regs) != 1:
+                                    unmapped_foreign = True
+
+        if not preferred_roots and not unmapped_foreign and record_is_imported(record, imported) and all_b:
+            locals_ = {str(canonical_disk_path(local)) for _, local in all_b}
+            if len(locals_) == 1:
+                _add_pref(next(iter(locals_)))
+            else:
+                unmapped_foreign = True
 
         for root in preferred_roots:
             hit = by_rel_root.get((target_path, root))

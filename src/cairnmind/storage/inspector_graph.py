@@ -38,7 +38,7 @@ from cairnmind.storage.storage_query import (
 TRANSCRIPT =("transcript", "transcript_unknown", "converted_transcript")
 FILE_KINDS = ("code", "document", "file")
 FIELDS = {
-    "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
+    "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path,metadata.relative_path AS relative_path,metadata.evidence_ref AS evidence_ref,metadata.portable_ref AS portable_ref,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
     "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
     "plans": "id,title,version",
     "record_revisions": "id,record_id,version,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
@@ -249,6 +249,31 @@ def held(inspector, scope, watermark=None):
     ]
     if out_uri:
         result.bad[("sources", "uri")] = out_uri
+    if db_find(
+        store,
+        "sources",
+        [
+            project,
+            is_in("kind", FILE_KINDS),
+            is_null("metadata.path"),
+            any_of(
+                is_not_null("metadata.relative_path"),
+                is_not_null("metadata.evidence_ref"),
+                is_not_null("metadata.portable_ref"),
+                all_of(
+                    is_not_null("uri"),
+                    any_of(
+                        is_not_null("metadata.root"),
+                        is_not_null("metadata.worktree"),
+                        is_not_null("metadata.worktree_root"),
+                    ),
+                ),
+            ),
+        ],
+        columns=("id",),
+        limit=1,
+    ):
+        return None
     if any(not isinstance(value, str) for values in result.bad.values() for value in values):
         return None
     for table in ("sources", "records"):

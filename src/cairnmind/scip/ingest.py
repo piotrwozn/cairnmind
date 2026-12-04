@@ -938,8 +938,7 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             if scheme != "file":
                 if has_control_chars(raw_uri) or has_control_chars(unquote(raw_uri)):
                     raise ValueError("Source path is outside registered roots or excluded")
-                if not (isinstance(ev_rel, str) and ev_rel.strip()):
-                    return source
+                return source
             else:
                 decoded = normalize_file_uri_path(raw_uri)
                 if decoded is None:

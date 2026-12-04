@@ -714,15 +714,25 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
     return run
 
 
-def _verification_status(store, reader, task, worktree=None, capture=None):
+def _verification_status(store, reader, task, worktree=None, capture=None, *, gate=None):
     # A display-only caller may pass a memoizing capture; the completion gate never does.
+    from cairnmind.memory.memory_egress import ASK, check_run_held
+
     capture = capture or capture_code_state
+    active_gate = gate if gate is not None else ASK.get()
     metadata = task.get("metadata", {})
     project_id = task["project_id"]
     root = _root(store, project_id, worktree)
     runs = [clean_row(r) for r in db_find(
         reader, "check_runs", {"project_id": project_id, "task_id": task["id"]},
         order_by=(desc("ended_at"), asc("id")))]
+    if active_gate is not None:
+        if "project" in active_gate.held:
+            for r in runs:
+                check_run_held(active_gate, r)
+            return {"status": "unknown", "reasons": ["machine verification is held back by memory egress settings"],
+                    "run_ids": []}
+        runs = [r for r in runs if not check_run_held(active_gate, r)]
     scoped = [r for r in runs if r.get("worktree") == str(root)]
     try:
         profiles = load_profiles(store, project_id, root)
@@ -789,6 +799,12 @@ def _verification_status(store, reader, task, worktree=None, capture=None):
         return {"status": "reported", "reasons": ["imported machine checks are historical; a new local run is required"],
                 "run_ids": []}
     if metadata.get("test_passed") or metadata.get("test_source_ids"):
+        test_sids = metadata.get("test_source_ids")
+        if active_gate is not None and test_sids is not None and (
+            not isinstance(test_sids, list)
+            or any(not isinstance(sid, str) or active_gate.source_id_held(sid) for sid in test_sids)
+        ):
+            return {"status": "unknown", "reasons": ["no machine checks for this task and worktree"], "run_ids": []}
         return {"status": "reported", "reasons": ["historical/client-reported evidence is not a machine check"], "run_ids": []}
     return {"status": "unknown", "reasons": ["no machine checks for this task and worktree"], "run_ids": []}
 
@@ -797,7 +813,7 @@ CRITERION_STATES = ("machine_fresh", "machine_stale", "machine_missing", "machin
                     "manual_reported", "manual_pending")
 
 
-def criteria_status(store, task, worktree=None, *, capture=None, reader=None) -> list[dict]:
+def criteria_status(store, task, worktree=None, *, capture=None, reader=None, gate=None) -> list[dict]:
     """Each acceptance criterion with how it stands, derived now and stored nowhere.
 
     A criterion linked to a check profile is `machine_fresh` when a passed local run of that
@@ -807,16 +823,36 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None) ->
     A criterion without a check is `manual_pending`, or `manual_reported` when the task carries
     a reported acceptance with its sources. Reported is a claim, never a machine result.
     """
+    from cairnmind.memory.memory_egress import ASK, check_run_held
+
     reader = reader or store
+    active_gate = gate if gate is not None else ASK.get()
     metadata = task.get("metadata", {})
     criteria = [text for text in metadata.get("acceptance_criteria", []) if isinstance(text, str)]
     links = metadata.get("criterion_checks") if isinstance(metadata.get("criterion_checks"), dict) else {}
     if not criteria:
         return []
-    manual = "manual_reported" if metadata.get("acceptance_passed") is True and metadata.get("acceptance_source_ids") \
-        else "manual_pending"
+    acc_sids = metadata.get("acceptance_source_ids")
+    acc_held = bool(
+        active_gate is not None
+        and acc_sids is not None
+        and (
+            not isinstance(acc_sids, list)
+            or any(not isinstance(sid, str) or active_gate.source_id_held(sid) for sid in acc_sids)
+        )
+    )
+    manual = "manual_reported" if (
+        metadata.get("acceptance_passed") is True and acc_sids and not acc_held
+    ) else "manual_pending"
     rows = [{"text": text, "check": links.get(text), "status": manual, "run_id": None} for text in criteria]
     if not links:
+        return rows
+    if active_gate is not None and "project" in active_gate.held:
+        for row in rows:
+            if row["check"] is not None:
+                row["status"] = "machine_unknown"
+                row["run_id"] = None
+                row["reason"] = "machine verification is held back by memory egress settings"
         return rows
     root = _root(store, task["project_id"], worktree)
     try:
@@ -828,6 +864,8 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None) ->
     runs = [clean_row(r) for r in db_find(
         reader, "check_runs", {"project_id": task["project_id"], "task_id": task["id"]},
         order_by=(desc("ended_at"), asc("id")))]
+    if active_gate is not None:
+        runs = [r for r in runs if not check_run_held(active_gate, r)]
     local = [r for r in runs if r.get("worktree") == str(root) and r.get("origin") == "local_runner"]
     captured: dict[tuple, dict] = {}
     take = capture or capture_code_state
@@ -869,11 +907,14 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None) ->
     return rows
 
 
-def verification_status(store, task, worktree=None, *, capture=None) -> dict:
+def verification_status(store, task, worktree=None, *, capture=None, gate=None) -> dict:
     """The verification of a task as a whole, plus `criteria` when the task declares any."""
-    result = _verification_status(store, store, task, worktree, capture)
+    from cairnmind.memory.memory_egress import ASK
+
+    active_gate = gate if gate is not None else ASK.get()
+    result = _verification_status(store, store, task, worktree, capture, gate=active_gate)
     try:
-        criteria = criteria_status(store, task, worktree, capture=capture)
+        criteria = criteria_status(store, task, worktree, capture=capture, gate=active_gate)
     except ValueError as exc:
         criteria = [{"text": text, "check": None, "status": "machine_unknown", "run_id": None, "reason": str(exc)}
                     for text in task.get("metadata", {}).get("acceptance_criteria", []) if isinstance(text, str)]
@@ -881,7 +922,7 @@ def verification_status(store, task, worktree=None, *, capture=None) -> dict:
         # Only for a task that links a criterion to a check: every other task answers as it always did.
         result["criteria"] = [{**row, "text": row["text"][:500]} for row in criteria[:20]]
         result["criteria_total"] = len(criteria)
-    if task.get("metadata", {}).get("scope"):
+    if task.get("metadata", {}).get("scope") and not (active_gate is not None and "project" in active_gate.held):
         # A warning beside the verification, never part of it: drift does not make a check stale or a task blocked.
         from cairnmind.memory.scope import scope_drift
         drift = scope_drift(store, task, worktree)

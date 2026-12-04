@@ -1155,7 +1155,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         worktree: str | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]:
-        from cairnmind.memory.memory_egress import Gate
+        from cairnmind.memory.memory_egress import Gate, check_run_held
         from cairnmind.memory.verification import recover_interrupted_runs, verification_status
 
         pid = resolve_project(ctx, project)["id"]
@@ -1171,6 +1171,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             "project_id",
             "task_id",
             "profile_id",
+            "profile_source_id",
             "worktree",
             "outcome",
             "passed",
@@ -1251,13 +1252,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                         if row.get("id"):
                             hidden_run_ids.add(str(row["id"]))
                         continue
-                    raw_sids = row.get("source_ids")
-                    if raw_sids is not None and not isinstance(raw_sids, Mapping):
-                        if row.get("id"):
-                            hidden_run_ids.add(str(row["id"]))
-                        continue
-                    sids = raw_sids.values() if isinstance(raw_sids, Mapping) else ()
-                    if any(not isinstance(sid, str) or gate.source_id_held(sid) for sid in sids):
+                    if check_run_held(gate, row):
                         if row.get("id"):
                             hidden_run_ids.add(str(row["id"]))
                         continue
@@ -1266,9 +1261,10 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             else:
                 hidden_run_ids = set()
 
-            result: dict[str, Any] = {"checks": [{key: row.get(key) for key in fields if key in row} for row in rows]}
+            out_fields = tuple(f for f in fields if f != "profile_source_id")
+            result: dict[str, Any] = {"checks": [{key: row.get(key) for key in out_fields if key in row} for row in rows]}
             if task is not None:
-                verif = verification_status(ctx.store, task, scope)
+                verif = verification_status(ctx.store, task, scope, gate=gate)
                 if hidden_run_ids:
                     if isinstance(verif.get("run_ids"), list):
                         verif["run_ids"] = [rid for rid in verif["run_ids"] if rid not in hidden_run_ids]
@@ -1279,6 +1275,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                             if isinstance(crit, dict) and crit.get("run_id") in hidden_run_ids:
                                 crit["run_id"] = None
                 result["verification"] = verif
+            if gate is not None and (hb := gate.summary()) is not None:
+                result["held_back"] = hb
             return result
 
         return await asyncio.to_thread(_read_checks)

@@ -323,10 +323,14 @@ def build_brief(
     token = ASK.set(gate)
     try:
         lines += _plan(PlanManager(store), project["id"], str(root), {task["id"]: task for task in tasks})
+        lines += _verification(store, tasks, str(root))
     finally:
         ASK.reset(token)
-    lines += _verification(store, tasks, str(root))
-    lines += _commits(root, saved)
+    if gate is not None and "project" in gate.held:
+        if saved is not None:
+            lines.append(("machine", "Repository commits are held back by memory egress settings."))
+    else:
+        lines += _commits(root, saved)
     lines += _proposed(records)
     budget = MAX_LINES - 2
     if len(lines) > budget:

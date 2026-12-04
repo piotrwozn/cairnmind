@@ -121,6 +121,7 @@ class Inspector:
             row.get("metadata") or {},
             row.get("uri") if source else None,
             file_path=is_file_src,
+            roots=roots,
         )
         return Retriever._matches_scope(bound_metadata(self.store, project["id"], metadata, bindings=bindings),
             root, roots, file_path=is_file_src)
@@ -165,7 +166,12 @@ class Inspector:
             if collection == "records":
                 cols.extend(("origin", "source_ids", col("metadata.quote_ref", "quote_ref")))
             elif collection == "sources":
-                cols.append("uri")
+                cols.extend((
+                    "uri",
+                    col("metadata.relative_path", "relative_path"),
+                    col("metadata.evidence_ref", "evidence_ref"),
+                    col("metadata.portable_ref", "portable_ref"),
+                ))
             elif collection == "check_runs":
                 cols.extend(("origin", "source_ids", "profile_source_id"))
             rows = db_find(
@@ -184,7 +190,11 @@ class Inspector:
                 "source_ids": row.get("source_ids"),
                 "metadata": {
                     **({} if row.get("quote_ref") is None else {"quote_ref": row.get("quote_ref")}),
-                    **{key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")},
+                    **{
+                        key: row.get(key)
+                        for key in ("root", "worktree", "worktree_root", "path", "relative_path", "evidence_ref", "portable_ref")
+                        if row.get(key) is not None or key in ("root", "worktree", "worktree_root", "path")
+                    },
                 },
             }, source=collection == "sources")]
             available = [identifier for identifier in ids if after is None or identifier > after]
@@ -499,7 +509,7 @@ class Inspector:
             for row in rows:
                 row_meta = {
                     key: row.get(key)
-                    for key in ("root", "worktree", "worktree_root", "path")
+                    for key in ("root", "worktree", "worktree_root", "path", "relative_path", "evidence_ref", "portable_ref")
                     if row.get(key) is not None
                 }
                 if table == "records" and row.get("quote_ref") is not None:

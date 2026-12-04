@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
@@ -351,6 +352,36 @@ class Gate:
             return None
         return {"classes": ordered(self.held), "chunks": len(self.chunks), "records": len(self.records),
                 "sources": len(self.sources)}
+
+
+def check_run_held(gate: Gate, row: Mapping[str, Any]) -> bool:
+    """True when a check_run must not be disclosed under ``gate``."""
+    held = False
+    recorded = False
+    raw_sids = row.get("source_ids")
+    if raw_sids is not None:
+        if not isinstance(raw_sids, Mapping):
+            held = True
+        else:
+            for sid in raw_sids.values():
+                if not isinstance(sid, str):
+                    held = True
+                elif gate.source_id_held(sid):
+                    held = True
+                    recorded = True
+    psid = row.get("profile_source_id")
+    if psid is not None:
+        if not isinstance(psid, str):
+            held = True
+        elif psid and gate.source_id_held(psid):
+            held = True
+            recorded = True
+    if "project" in gate.held:
+        if not recorded:
+            rid = row.get("id")
+            gate.sources.add(f"check_run:{rid}" if isinstance(rid, str) and rid else f"check_run:{id(row)}")
+        held = True
+    return held
 
 
 def filter_workflow_for_gate(

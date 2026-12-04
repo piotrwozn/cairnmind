@@ -20,7 +20,7 @@ from cairnmind.agents.retrieval import (
     terms,
     with_source_origin,
 )
-from cairnmind.memory.memory_egress import ASK, HELD_BACK_SOURCE
+from cairnmind.memory.memory_egress import ASK, HELD_BACK_SOURCE, check_run_held
 from cairnmind.memory.memory_paths import bound_metadata, foreign_memory_bindings, record_is_imported
 from cairnmind.scip.definitions import (
     MAX_DEFINITION_ATTEMPTS,
@@ -492,7 +492,7 @@ class _KnowledgeQueryMixin:
             roots_scope,
         ):
             raise ValueError("Task does not exist in this project")
-        status = verification_status(self.store, task, worktree)
+        status = verification_status(self.store, task, worktree, gate=gate)
         root = str(_verification_root(self.store, project_id, worktree))
         rows = db_find(
             self.store,
@@ -501,8 +501,9 @@ class _KnowledgeQueryMixin:
             order_by=(desc("ended_at"), asc("id")),
             limit=6,
         )
+        visible_rows = [row for row in rows if not (gate and check_run_held(gate, row))]
         runs, sources = [], {}
-        for row in rows[:5]:
+        for row in visible_rows[:5]:
             run = public_metadata(row, (
                 "id", "profile_id", "outcome", "returncode", "passed", "started_at", "ended_at",
                 "task_definition_hash", "profile_hash",
@@ -520,7 +521,7 @@ class _KnowledgeQueryMixin:
         for source_id in task.get("source_ids", [])[:8]:
             self._source(source_id, project_id, evidence, current=False)
         if status["status"] == "fresh":
-            for row in rows[:5]:
+            for row in visible_rows[:5]:
                 if row["id"] in status["run_ids"]:
                     for source_id in row.get("source_ids", {}).values():
                         if source_id in evidence:
@@ -528,14 +529,25 @@ class _KnowledgeQueryMixin:
                                 "task_id": task_id, "worktree": root, "run_ids": status["run_ids"],
                             }
         run_ids, reasons = status.get("run_ids", []), status.get("reasons", [])
+        test_sids = task.get("metadata", {}).get("test_source_ids")
+        reported_held = bool(
+            gate is not None
+            and test_sids is not None
+            and (
+                not isinstance(test_sids, list)
+                or any(not isinstance(sid, str) or gate.source_id_held(sid) for sid in test_sids)
+            )
+        )
         return {"task_id": task_id, "task_version": task["version"], "worktree": root,
                 "status": status["status"], "run_ids": run_ids[:8], "run_ids_total": len(run_ids),
                 "run_ids_truncated": len(run_ids) > 8, "reasons": [str(reason)[:240] for reason in reasons[:8]],
                 "reasons_total": len(reasons), "reasons_truncated": len(reasons) > 8,
-                "runs": runs, "runs_truncated": len(rows) > 5,
+                "runs": runs, "runs_truncated": len(visible_rows) > 5,
                 "sources": list(sources.values()), "task_source_ids": task.get("source_ids", [])[:8],
-                "reported_test_evidence": bool(task.get("metadata", {}).get("test_passed")
-                                                or task.get("metadata", {}).get("test_source_ids")),
+                "reported_test_evidence": bool(
+                    not reported_held
+                    and (task.get("metadata", {}).get("test_passed") or test_sids)
+                ),
                 "instruction": "Only status=fresh is current machine verification. Run passed is historical; acceptance and review are separate."}
 
     async def _tool(self, name: str, arguments: dict, project_id: str, evidence: dict, worktree=None, scope=None) -> Any:
