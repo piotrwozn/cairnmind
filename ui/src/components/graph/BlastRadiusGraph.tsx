@@ -70,8 +70,22 @@ export function computeMultiRootBlastRadius(
     outgoing.set(edge.source, list);
   }
 
+  const presentIds = new Set(graph.nodes.map((n) => n.id));
   const queue: string[] = [];
   for (const rid of rootIds) {
+    if (!presentIds.has(rid) && rid.startsWith('file:')) {
+      const targetRel = rid.slice(5);
+      const matched = graph.nodes.filter((n) => n.category === 'source_file' && n.ref_id === targetRel);
+      if (matched.length > 0) {
+        for (const m of matched) {
+          if (!visitedNodes.has(m.id)) {
+            visitedNodes.add(m.id);
+            queue.push(m.id);
+          }
+        }
+        continue;
+      }
+    }
     if (!visitedNodes.has(rid)) {
       visitedNodes.add(rid);
       queue.push(rid);
@@ -174,10 +188,18 @@ export function BlastRadiusGraph({
       ]),
     );
 
+    const fileIdsByPath = new Map<string, string[]>();
     for (const filePath of allFiles) {
-      const fid = `file:${filePath}`;
-      draftRootIds.push(fid);
-      if (!nodeIds.has(fid)) {
+      const matchedIds = nodes
+        .filter((n) => n.category === 'source_file' && (n.id === `file:${filePath}` || n.ref_id === filePath))
+        .map((n) => n.id);
+      if (matchedIds.length > 0) {
+        fileIdsByPath.set(filePath, matchedIds);
+        draftRootIds.push(...matchedIds);
+      } else {
+        const fid = `file:${filePath}`;
+        fileIdsByPath.set(filePath, [fid]);
+        draftRootIds.push(fid);
         nodeIds.add(fid);
         draftNodeIds.add(fid);
         nodes.push({
@@ -214,11 +236,12 @@ export function BlastRadiusGraph({
       }
       const stepFiles = step.scope.length > 0 ? step.scope : allFiles;
       for (const filePath of stepFiles) {
-        const fid = `file:${filePath}`;
-        const eid = `${fid}->${tid}`;
-        if (!edgeIds.has(eid)) {
-          edgeIds.add(eid);
-          edges.push({ id: eid, source: fid, target: tid, kind: 'draft_impacts', status: 'ACTIVE' });
+        for (const fid of fileIdsByPath.get(filePath) ?? [`file:${filePath}`]) {
+          const eid = `${fid}->${tid}`;
+          if (!edgeIds.has(eid)) {
+            edgeIds.add(eid);
+            edges.push({ id: eid, source: fid, target: tid, kind: 'draft_impacts', status: 'ACTIVE' });
+          }
         }
       }
     }

@@ -132,9 +132,8 @@ def test_sqlite_writer_fence_enforced_across_raw_tx_migration_meta_vectors_and_p
             )
         with pytest.raises(StoreWriterLost):
             store_a.client.delete_where("projects", {"name": "proj_a"})
-        if store_a.backend._sqlite_vec_available:
-            with pytest.raises(StoreWriterLost):
-                store_a.backend.ensure_restored_vector_types([{"type_name": "vector_p_n_4", "dimension": 4}])
+        with pytest.raises(StoreWriterLost):
+            store_a.backend.ensure_restored_vector_types([{"type_name": "vector_p_n_4", "dimension": 4}])
 
         # Reader (not_writer) must raise StoreNotWriter, not sqlite3.OperationalError.
         data_c = tmp_path / "inst_c"

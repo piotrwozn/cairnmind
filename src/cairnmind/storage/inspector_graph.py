@@ -196,6 +196,8 @@ def held(inspector, scope, watermark=None):
     result = Held()
     if root is None:
         return result
+    if len(scope) >= 6 and scope[5] and scope[4] != scope[3]:
+        return None
     key = (scope[0]["id"], str(root), tuple(map(str, scope[2])), tuple((str(a), str(b)) for a, b in scope[3]),
            tuple(sorted(watermark.items())) if watermark else None)
     if watermark and key in inspector._held:

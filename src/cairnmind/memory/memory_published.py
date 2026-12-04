@@ -12,10 +12,13 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
-from cairnmind.memory.memory_paths import bound_metadata, imported_source_ids, memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    imported_source_ids,
+    memory_bindings,
+    normalize_file_uri_path,
+)
 from cairnmind.memory.memory_published_carrier import carrier_of, unbound_in_checkout
 from cairnmind.memory.memory_published_carrier import destination as carrier_destination
 from cairnmind.memory.memory_published_check import STATIC_FILES, check_files, format_bytes, read_tree, scan
@@ -94,7 +97,8 @@ def _valid_rel_posix(path: str) -> bool:
 def source_ref(source, root, *, bindings=(), imported_ids=None):
     """(reference, passage) of a source as it travels: never an absolute path, a passage only for notes and reviews."""
     metadata = source.get("metadata") or {}
-    if bindings and imported_ids and isinstance(source.get("id"), str) and source["id"] in imported_ids:
+    is_imp = bool(bindings and imported_ids and isinstance(source.get("id"), str) and source["id"] in imported_ids)
+    if is_imp:
         metadata = bound_metadata(None, "", metadata, bindings=bindings)
     if source["kind"] == "published":
         ref = metadata.get("published")
@@ -108,13 +112,13 @@ def source_ref(source, root, *, bindings=(), imported_ids=None):
         raw_fs = metadata.get("path") if isinstance(metadata.get("path"), str) and metadata["path"].strip() else None
         if raw_fs is None and uri.strip():
             if "://" in uri:
-                parsed = urlparse(uri)
-                if parsed.scheme.lower() == "file":
-                    if parsed.netloc not in ("", "localhost"):
-                        raise Held(f"source {source['id']} is a file outside the project root")
-                    raw_fs = url2pathname(parsed.path)
+                raw_fs = normalize_file_uri_path(uri)
+                if raw_fs is None and uri.split("://", 1)[0].lower() == "file":
+                    raise Held(f"source {source['id']} is a file outside the project root")
             else:
                 raw_fs = uri
+            if is_imp and isinstance(raw_fs, str) and raw_fs.strip():
+                raw_fs = bound_metadata(None, "", {"path": raw_fs}, bindings=bindings).get("path") or raw_fs
         rel_from_fs: str | None = None
         if isinstance(raw_fs, str) and raw_fs.strip():
             win_fs = PureWindowsPath(raw_fs)

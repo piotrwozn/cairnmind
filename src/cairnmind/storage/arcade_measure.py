@@ -233,6 +233,7 @@ class _ArcadeMeasureMixin:
                 update_document(tx, "devbrain_meta", {"value": LOOKUP_INDEX_SET}, "name='lookup_indexes'", {})
 
     def ensure_restored_vector_types(self, vector_indexes: list[dict[str, Any]]) -> None:
+        self._check_measure_writable()
         for registry in vector_indexes:
             name, dimension = registry.get("type_name"), registry.get("dimension")
             if not isinstance(name, str) or not name.startswith("vector_") or type(dimension) is not int or dimension <= 0:

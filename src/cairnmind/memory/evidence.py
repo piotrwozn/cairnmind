@@ -30,7 +30,14 @@ The state is only as fresh as the last indexing of the project's files.
 """
 from __future__ import annotations
 
-from cairnmind.memory.memory_paths import bound_metadata, imported_source_ids, memory_bindings
+from typing import Any
+
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    imported_source_ids,
+    memory_bindings,
+    record_is_imported,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.storage.storage_query import db_find, eq, is_in
 from cairnmind.store import degraded_origin
@@ -172,7 +179,8 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         columns=("id", "uri", "kind", "sha256", "created_at", "metadata"),
     ) if wanted_paths else []
 
-    bindings = memory_bindings(store, project_id)
+    imported = imported_source_ids(store, project_id)
+    bindings = memory_bindings(store, project_id) if imported else []
     by_rel_root: dict[tuple[str, str], dict] = {}
     by_rel: dict[str, dict] = {}
     by_id: dict[str, dict] = {}
@@ -240,16 +248,21 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                     seen_pref.add(item)
                     preferred_roots.append(item)
 
-        bound_own = bound_metadata(store, project_id, own, bindings=bindings)
-        for field in ("root", "worktree", "worktree_root"):
-            _add_pref(bound_own.get(field))
-            _add_pref(own.get(field))
+        if bindings and record_is_imported(record, imported):
+            bound_own = bound_metadata(store, project_id, own, bindings=bindings)
+            for field in ("root", "worktree", "worktree_root"):
+                _add_pref(bound_own.get(field))
+                _add_pref(own.get(field))
+        else:
+            for field in ("root", "worktree", "worktree_root"):
+                _add_pref(own.get(field))
         for source_id in record.get("source_ids") or []:
             src = cited_sources.get(source_id)
             if src is not None:
                 s_meta = _metadata(src)
-                bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=bindings)
-                _add_pref(bound_src.get("root"))
+                if bindings and source_id in imported:
+                    bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=bindings)
+                    _add_pref(bound_src.get("root"))
                 _add_pref(s_meta.get("root"))
 
         for root in preferred_roots:
@@ -261,13 +274,16 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             if not preferred_roots:
                 return True
             r_meta = _metadata(row)
-            r_bound = bound_metadata(store, project_id, {"root": r_meta.get("root")}, bindings=bindings)
-            cands = [v for v in (r_bound.get("root"), r_meta.get("root")) if isinstance(v, str) and v]
-            if not cands:
+            cands: list[Any] = [r_meta.get("root")]
+            if bindings and row.get("id") in imported:
+                r_bound = bound_metadata(store, project_id, {"root": r_meta.get("root")}, bindings=bindings)
+                cands.insert(0, r_bound.get("root"))
+            str_cands = [v for v in cands if isinstance(v, str) and v]
+            if not str_cands:
                 return True
             expanded = {
                 item
-                for c in cands
+                for c in str_cands
                 for item in (c, str(canonical_disk_path(c)) if Path(c).is_absolute() else c)
             }
             return bool(expanded & seen_pref)

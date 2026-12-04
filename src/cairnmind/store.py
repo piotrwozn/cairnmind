@@ -288,11 +288,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         """Keep the writer lock across the transactions this thread runs inside, as a restore does (#362): their
         own ``_lock`` is then this one, and every other process and thread waits."""
         with self._lock():
-            self._local.lock_held = True
-            try:
-                yield
-            finally:
-                self._local.lock_held = False
+            yield
 
     @contextmanager
     def _lock(self) -> Iterator[None]:
@@ -301,6 +297,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             return
         with (self.data_dir / "database-writer.lock").open("a", encoding="utf-8") as handle:
             lock_exclusive(handle)
+            self._local.lock_held = True
             try:
                 # A migration holds this lock to its cutover; a process that waited for it still has the old database
                 # open, and what it wrote there would be lost (#490).
@@ -312,6 +309,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
                     )
                 yield
             finally:
+                self._local.lock_held = False
                 unlock(handle)
 
     def query(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -621,44 +619,48 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         if inst is None:
             raise RuntimeError("Store installation is not initialized")
         with self._lock():
-            types = self.backend.list_collections(self.client)
-            writer, named = read_writer(self.client) if "devbrain_meta" in types else None, None
-            if writer and "journal_state" in types:
-                writer, named = read_fence(self.client)
-            if writer and writer.get("installation_id") != inst.id:
-                # Another installation writes this database: no schema statement, no upgrade and no write here.
-                self._open_as_reader(writer)
-                return
-            if "devbrain_meta" in types:
-                # A restore that did not finish (#362): no command uses a half-restored store, and nothing runs over it.
-                from cairnmind.storage.restore_staged import RestoreUnfinished, refusal, unfinished
-                mark = unfinished(self.client)
-                if mark is not None and not (self._for_restore or self._for_takeover):
-                    raise RestoreUnfinished(refusal(mark), mark)
-                self._unfinished_restore = mark is not None
-            if writer and named not in (None, inst.id):
-                # The row names this installation and the journal head another one: no schema statement and no
-                # write here either, until a person runs the takeover (store_writer.mixed_reason).
-                self._writer_lost = mixed_reason(writer, named)
-                return
+            self._in_init = True
             try:
-                self._prepare_schema()
-            except ArcadeError as exc:
-                # Another installation, on any machine, is creating this store at the same moment and its
-                # commit came first (#68): this one opens it as a reader, as it would a moment later.
-                other = claimed_meanwhile(self.client, inst, exc)
-                if other is None:
-                    raise
-                self._open_as_reader(other)
-                return
-            try:
-                other = settle(self.client, inst)
-            except ArcadeError:
-                # Two installations claimed a store without a writer at the same moment: one commit failed.
-                other = settle(self.client, inst)
-            if other:
-                self._open_as_reader(other)
-                return
+                types = self.backend.list_collections(self.client)
+                writer, named = read_writer(self.client) if "devbrain_meta" in types else None, None
+                if writer and "journal_state" in types:
+                    writer, named = read_fence(self.client)
+                if writer and writer.get("installation_id") != inst.id:
+                    # Another installation writes this database: no schema statement, no upgrade and no write here.
+                    self._open_as_reader(writer)
+                    return
+                if "devbrain_meta" in types:
+                    # A restore that did not finish (#362): no command uses a half-restored store, and nothing runs over it.
+                    from cairnmind.storage.restore_staged import RestoreUnfinished, refusal, unfinished
+                    mark = unfinished(self.client)
+                    if mark is not None and not (self._for_restore or self._for_takeover):
+                        raise RestoreUnfinished(refusal(mark), mark)
+                    self._unfinished_restore = mark is not None
+                if writer and named not in (None, inst.id):
+                    # The row names this installation and the journal head another one: no schema statement and no
+                    # write here either, until a person runs the takeover (store_writer.mixed_reason).
+                    self._writer_lost = mixed_reason(writer, named)
+                    return
+                try:
+                    self._prepare_schema()
+                except ArcadeError as exc:
+                    # Another installation, on any machine, is creating this store at the same moment and its
+                    # commit came first (#68): this one opens it as a reader, as it would a moment later.
+                    other = claimed_meanwhile(self.client, inst, exc)
+                    if other is None:
+                        raise
+                    self._open_as_reader(other)
+                    return
+                try:
+                    other = settle(self.client, inst)
+                except ArcadeError:
+                    # Two installations claimed a store without a writer at the same moment: one commit failed.
+                    other = settle(self.client, inst)
+                if other:
+                    self._open_as_reader(other)
+                    return
+            finally:
+                self._in_init = False
         if self._unfinished_restore:
             return  # the one-time step would write into a store that holds only part of a backup
         # As the writer, once the schema is current: the writer lock is taken again by the transaction.

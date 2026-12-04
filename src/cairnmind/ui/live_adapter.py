@@ -10,7 +10,12 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from cairnmind.memory.confirmation import kept_verdict
-from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    memory_bindings,
+    record_is_imported,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.scip.ignore_rules import IgnoreMatcher
 from cairnmind.storage.arcade import ArcadeError
@@ -416,6 +421,9 @@ class LiveUiAdapter(LiveCockpitMixin):
 
         # 3. Tasks & Test Gates
         registered_root_set = {r for r, _ in project_roots}
+        foreign_bindings = foreign_memory_bindings(
+            self.store, pid, bindings=bindings, registered_roots=registered_root_set
+        )
         tasks_out: list[dict[str, Any]] = []
         for task in task_records:
             raw_meta = task.get("metadata")
@@ -425,9 +433,30 @@ class LiveUiAdapter(LiveCockpitMixin):
             task_checks = checks_by_task.get(task["id"], [])
             latest_check = task_checks[0] if task_checks else None
             check_root = str(root_path)
+            task_is_imp = record_is_imported(task, imported_ids)
             raw_wt = latest_check.get("worktree") if latest_check else None
+            mapped_chk_wt: str | None = None
             if isinstance(raw_wt, str) and raw_wt.strip():
-                canon_wt = canonical_disk_path(raw_wt)
+                chk_bindings = (
+                    bindings
+                    if (
+                        isinstance(latest_check, dict)
+                        and latest_check.get("origin") == "portable_import"
+                    )
+                    or task_is_imp
+                    else foreign_bindings
+                )
+                mapped_chk_wt = (
+                    str(
+                        bound_metadata(
+                            self.store, pid, {"worktree": raw_wt}, bindings=chk_bindings
+                        ).get("worktree")
+                        or raw_wt
+                    ).strip()
+                    if chk_bindings
+                    else raw_wt.strip()
+                )
+                canon_wt = canonical_disk_path(mapped_chk_wt)
                 if canon_wt in registered_root_set:
                     check_root = str(canon_wt)
             ver = None
@@ -471,12 +500,31 @@ class LiveUiAdapter(LiveCockpitMixin):
 
             # Link claims touching overlapping scope/source paths (isolated by explicit worktree when multi-root)
             scope_paths = [str(p) for p in (meta.get("scope") or []) if isinstance(p, str)]
-            raw_task_wt = (
-                meta.get("root")
-                or meta.get("worktree")
-                or meta.get("worktree_root")
-                or (latest_check.get("worktree") if isinstance(latest_check, dict) else None)
-            )
+            t_bindings = bindings if task_is_imp else foreign_bindings
+            if t_bindings:
+                bound_tmeta = bound_metadata(
+                    self.store,
+                    pid,
+                    {
+                        "root": meta.get("root"),
+                        "worktree": meta.get("worktree"),
+                        "worktree_root": meta.get("worktree_root"),
+                    },
+                    bindings=t_bindings,
+                )
+                raw_task_wt = (
+                    bound_tmeta.get("root")
+                    or bound_tmeta.get("worktree")
+                    or bound_tmeta.get("worktree_root")
+                    or mapped_chk_wt
+                )
+            else:
+                raw_task_wt = (
+                    meta.get("root")
+                    or meta.get("worktree")
+                    or meta.get("worktree_root")
+                    or mapped_chk_wt
+                )
             task_wt: Any = None
             if len(project_roots) > 1 and isinstance(raw_task_wt, str) and raw_task_wt.strip():
                 cand_wt = canonical_disk_path(raw_task_wt)

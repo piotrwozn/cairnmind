@@ -25,6 +25,7 @@ from cairnmind.memory.memory_paths import (
     EARLIER_MEMORY_RELATIVE,
     MEMORY_RELATIVE,
     imported_source_ids,
+    memory_bindings,
     snapshot_directory,
 )
 from cairnmind.memory.memory_size import WARN_FRACTION, package_size
@@ -940,13 +941,19 @@ class MemoryManager:
                 for r in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
                 if isinstance(r.get("path"), str) and r["path"]
             ]
-            aliases = captured.get("root_aliases", ())
-            imp_ids = imported_source_ids(self.store, project_id) if len(aliases) > 1 else set()
+            all_b = memory_bindings(self.store, project_id)
+            wt_aliases: dict[str | Path, list[str | Path]] = {}
+            for origin, local in all_b:
+                wt_aliases.setdefault(local, []).append(str(origin))
+            imp_ids = imported_source_ids(self.store, project_id) if all_b else set()
             privacy = apply_snapshot_privacy(
                 payload, Path(captured["origin_root"]), profile=profile,
                 include_transcripts=include_transcripts, skip_uncommitted=skip_uncommitted,
                 redact=redact, settings=self.store.settings,
-                root_aliases=aliases, extra_roots=proj_roots, imported_ids=imp_ids,
+                root_aliases=captured.get("root_aliases", ()),
+                extra_roots=proj_roots,
+                extra_root_aliases=wt_aliases,
+                imported_ids=imp_ids,
             )
             captured["counts"] = {table: len(payload[table]) for table in TABLES}
             captured["state_hash"] = _state_hash(payload)
@@ -1078,13 +1085,19 @@ class MemoryManager:
                     for r in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
                     if isinstance(r.get("path"), str) and r["path"]
                 ]
-                aliases = captured.get("root_aliases", ())
-                imp_ids = imported_source_ids(self.store, project_id) if len(aliases) > 1 else set()
+                all_b = memory_bindings(self.store, project_id)
+                wt_aliases: dict[str | Path, list[str | Path]] = {}
+                for origin, local in all_b:
+                    wt_aliases.setdefault(local, []).append(str(origin))
+                imp_ids = imported_source_ids(self.store, project_id) if all_b else set()
                 privacy = apply_snapshot_privacy(
                     payload, root, profile=profile,
                     include_transcripts=include_transcripts, skip_uncommitted=skip_uncommitted,
                     redact=redact, settings=self.store.settings,
-                    root_aliases=aliases, extra_roots=proj_roots, imported_ids=imp_ids,
+                    root_aliases=captured.get("root_aliases", ()),
+                    extra_roots=proj_roots,
+                    extra_root_aliases=wt_aliases,
+                    imported_ids=imp_ids,
                 )
                 captured["counts"] = {table: len(payload[table]) for table in TABLES}
                 captured["state_hash"] = _state_hash(payload)

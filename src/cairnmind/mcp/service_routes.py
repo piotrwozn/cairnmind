@@ -1089,12 +1089,23 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 if not task or (gate is not None and gate.record_held(task)):
                     raise ValueError("Task does not exist in this project")
                 if scope:
-                    from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+                    from cairnmind.memory.memory_paths import (
+                        bound_metadata,
+                        foreign_memory_bindings,
+                        imported_source_ids,
+                        memory_bindings,
+                        record_is_imported,
+                    )
 
                     _, canon_scope, roots_scope = ctx.retriever._scope(pid, scope)
-                    bindings = memory_bindings(ctx.store, pid)
+                    all_b = memory_bindings(ctx.store, pid)
+                    eff_b = (
+                        all_b
+                        if (all_b and record_is_imported(task, imported_source_ids(ctx.store, pid)))
+                        else foreign_memory_bindings(ctx.store, pid, bindings=all_b, registered_roots=roots_scope)
+                    )
                     if not ctx.retriever._matches_scope(
-                        bound_metadata(ctx.store, pid, task.get("metadata"), bindings=bindings),
+                        bound_metadata(ctx.store, pid, task.get("metadata"), bindings=eff_b),
                         canon_scope,
                         roots_scope,
                     ):

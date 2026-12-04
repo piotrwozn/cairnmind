@@ -169,7 +169,14 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     Each row carries the ``fingerprint`` of the entry and a person's ``verdict`` on it, or None
     (see ``cairnmind.memory.impact_verdicts``). ``pending`` leaves out the rows that have a verdict.
     """
-    from cairnmind.memory.memory_paths import bound_metadata, memory_bindings, nested_reserved
+    from cairnmind.memory.memory_paths import (
+        bound_metadata,
+        foreign_memory_bindings,
+        imported_source_ids,
+        memory_bindings,
+        nested_reserved,
+        record_is_imported,
+    )
     from cairnmind.memory.verification import _root
     project = store.resolve_project(project_id)
     root = _root(store, project["id"], worktree)
@@ -185,13 +192,16 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     symbols = _symbol_changes(root, commit, changed)
     roots = {canonical_disk_path(row["path"]) for row in db_find(
         store, "project_roots", {"project_id": project["id"]}, columns=("path",))} | {canonical_disk_path(root)}
-    bindings = memory_bindings(store, project["id"])
+    all_b = memory_bindings(store, project["id"])
+    for_b = foreign_memory_bindings(store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
+    imp = imported_source_ids(store, project["id"]) if all_b else set()
 
-    def local_name(path):
+    def local_name(path, *, imported: bool = False):
         name = _relative(path, root, roots)
-        if name is None and bindings and isinstance(path, str):
+        eff_b = all_b if imported else for_b
+        if name is None and eff_b and isinstance(path, str):
             # A snapshot imported from another machine keeps that machine's path; bind it to the local root.
-            name = _relative(bound_metadata(store, project["id"], {"path": path}, bindings=bindings).get("path"),
+            name = _relative(bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path"),
                              root, roots)
         return name
 
@@ -206,18 +216,22 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     # Links that extraction drew from a record to a file or a symbol named in its evidence.
     edges = [edge for edge in db_find(
         store, "edges", {"project_id": project["id"], "kind": "relates_to"},
-        columns=("from_id", "to_id", "status")) if str(edge.get("from_id", "")).startswith("record:")
+        columns=("from_id", "to_id", "status", "source_id")) if str(edge.get("from_id", "")).startswith("record:")
         and edge["from_id"][7:] in records]
     nodes = {}
     for batch in _batches(sorted({edge["to_id"] for edge in edges})):
         nodes.update({row["id"]: row for row in db_find(
             store, "nodes", [eq("project_id", project["id"]), is_in("id", batch)],
-            columns=("id", "kind", "label", "metadata"))})
+            columns=("id", "kind", "label", "metadata", "source_id"))})
     for edge in edges:
         node = nodes.get(edge["to_id"])
         if not node or node.get("kind") not in ("file", "symbol"):
             continue
-        name = local_name(_metadata(node).get("path") or node.get("label"))
+        rec_id = edge["from_id"][7:]
+        is_imp = bool(
+            imp and (node.get("source_id") in imp or edge.get("source_id") in imp or record_is_imported(records[rec_id], imp))
+        )
+        name = local_name(_metadata(node).get("path") or node.get("label"), imported=is_imp)
         if name not in changed:
             continue
         link = {"via": "relates_to", "path": name, "change": _change_text(changed[name]),
@@ -253,7 +267,7 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
             source = sources.get(source_id) if isinstance(source_id, str) else None
             if source is None:
                 continue
-            name = local_name(_metadata(source).get("path") or source.get("uri"))
+            name = local_name(_metadata(source).get("path") or source.get("uri"), imported=source_id in imp)
             if name not in changed:
                 continue
             if "renamed_to" not in changed[name] and source.get("sha256") == worktree_digest(name):

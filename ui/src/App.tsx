@@ -372,11 +372,37 @@ export function App() {
     setActiveView('graph');
   }, []);
 
-  const handleInspectBlastFile = useCallback((filePath: string) => {
-    setPreviewDraftPlan(null);
-    setBlastRootId(`file:${filePath}`);
-    setActiveView('graph');
-  }, []);
+  const handleInspectBlastFile = useCallback(
+    (filePath: string, claimIds?: readonly string[]) => {
+      setPreviewDraftPlan(null);
+      let targetNodeId = `file:${filePath}`;
+      const g = snapshot?.graph;
+      if (g) {
+        let matchedByClaim: string | undefined;
+        if (claimIds && claimIds.length > 0) {
+          for (const cid of claimIds) {
+            const evId = `ev:quote:${cid}`;
+            const anchorEdge = g.edges.find((e) => e.kind === 'anchors_quote' && e.target === evId);
+            if (anchorEdge) {
+              matchedByClaim = anchorEdge.source;
+              break;
+            }
+          }
+        }
+        if (matchedByClaim) {
+          targetNodeId = matchedByClaim;
+        } else if (!g.nodes.some((n) => n.id === targetNodeId)) {
+          const fallback = g.nodes.find((n) => n.category === 'source_file' && n.ref_id === filePath);
+          if (fallback) {
+            targetNodeId = fallback.id;
+          }
+        }
+      }
+      setBlastRootId(targetNodeId);
+      setActiveView('graph');
+    },
+    [snapshot?.graph],
+  );
 
   useKeyboardNavigation({
     itemIds: activeItemIds,

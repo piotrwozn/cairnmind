@@ -206,6 +206,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
         GITIGNORE,
         find_ignore_entry,
         git_check_ignore,
+        git_ignore_case,
         is_git_worktree,
         is_unicode_insensitive,
         load_spec_file,
@@ -239,13 +240,21 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 links.append((str(item), None))
         return True
 
-    def matches(rules_map: dict[Path, pathspec.GitIgnoreSpec], item: Path, is_dir: bool = False) -> bool:
+    use_git = is_git_worktree(root)
+    git_icase = git_ignore_case(root, default=icase) if use_git else icase
+
+    def matches(
+        rules_map: dict[Path, pathspec.GitIgnoreSpec],
+        item: Path,
+        is_dir: bool = False,
+        *,
+        ignore_case: bool = icase,
+    ) -> bool:
         return match_specs(
             root, rules_map, item.relative_to(root).as_posix(),
-            is_dir=is_dir, ignore_case=icase, normalize_nfc=norm_nfc,
+            is_dir=is_dir, ignore_case=ignore_case, normalize_nfc=norm_nfc,
         )
 
-    use_git = is_git_worktree(root)
     candidates: list[Path] = []
     for directory, dirs, names in os.walk(root, followlinks=False,
                                           onerror=errors.append if errors is not None else None):
@@ -255,7 +264,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             continue
         ignore = find_ignore_entry(folder, names, GITIGNORE, ignore_case=icase)
         if ignore is not None:
-            loaded_git = load_spec_file(ignore, ignore_case=icase, normalize_nfc=norm_nfc)
+            loaded_git = load_spec_file(ignore, ignore_case=git_icase, normalize_nfc=norm_nfc)
             if loaded_git is not None:
                 git_rules[folder] = loaded_git
         cm_ignore = find_ignore_entry(folder, names, CAIRNMINDIGNORE, ignore_case=icase)
@@ -272,7 +281,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             and not (folder.name.casefold() == ".memory" and name.casefold() in ("cairnmind", "devbrain"))
             and not left_out(folder / name)
             and not matches(cm_rules, folder / name, True)
-            and not matches(git_rules, folder / name, True)
+            and not matches(git_rules, folder / name, True, ignore_case=git_icase)
         )
         for name in sorted(names):
             path = folder / name
@@ -286,7 +295,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 continue
             if use_git:
                 candidates.append(path)
-            elif not matches(git_rules, path):
+            elif not matches(git_rules, path, ignore_case=git_icase):
                 yield path
 
     if use_git and candidates:
@@ -296,7 +305,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             if git_ignored is not None:
                 if rel not in git_ignored:
                     yield path
-            elif not matches(git_rules, path):
+            elif not matches(git_rules, path, ignore_case=git_icase):
                 yield path
 
 

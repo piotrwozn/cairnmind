@@ -13,9 +13,19 @@ import os
 import posixpath
 import subprocess
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
-from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, relative_on_disk
+from cairnmind.pal.path_spelling import (
+    canonical_disk_path,
+    match_registered_root,
+    path_within,
+    relative_on_disk,
+    same_path,
+)
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.storage.storage_query import db_find
@@ -216,6 +226,110 @@ def memory_bindings(store, project_id: str) -> list[tuple[PurePath, Path]]:
             candidates.setdefault(origin, set()).add(Path(matched))
     return sorted(((origin, next(iter(locals_))) for origin, locals_ in candidates.items()
                    if len(locals_) == 1), key=lambda pair: (-len(pair[0].parts), str(pair[0]), str(pair[1])))
+
+
+def normalize_file_uri_path(raw_uri: str) -> str | None:
+    """Decode an RFC 8089 `file://` URI to a local/origin filesystem path string, or None if invalid/remote."""
+    parsed = urlparse(raw_uri)
+    if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
+        return None
+    path = url2pathname(parsed.path)
+    if not path:
+        return None
+    if (
+        os.name != "nt"
+        and len(path) >= 3
+        and path[0] == "/"
+        and path[1].isascii()
+        and path[1].isalpha()
+        and path[2] == ":"
+        and (len(path) == 3 or path[3] in ("/", "\\"))
+    ):
+        path = path[1:]
+    return path
+
+
+def foreign_memory_bindings(
+    store,
+    project_id: str,
+    *,
+    bindings=None,
+    registered_roots=None,
+) -> list[tuple[PurePath, Path]]:
+    """Return memory bindings whose `origin_root` does not overlap any registered root of this project."""
+    all_b = memory_bindings(store, project_id) if bindings is None else list(bindings)
+    if not all_b:
+        return []
+    reg = (
+        [canonical_disk_path(r) for r in registered_roots]
+        if registered_roots is not None
+        else [
+            canonical_disk_path(row["path"])
+            for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
+            if isinstance(row.get("path"), str) and row["path"]
+        ]
+    )
+    if not reg:
+        return all_b
+    out: list[tuple[PurePath, Path]] = []
+    for origin, local in all_b:
+        same_os = (
+            isinstance(origin, Path)
+            or (isinstance(origin, PurePosixPath) and os.name != "nt")
+            or (isinstance(origin, PureWindowsPath) and os.name == "nt")
+        )
+        if same_os and any(same_path(origin, r) or path_within(origin, r) or path_within(r, origin) for r in reg):
+            continue
+        out.append((origin, local))
+    return out
+
+
+def record_is_imported(record: Mapping[str, Any], imported_ids: set[str] | frozenset[str]) -> bool:
+    """True if any source referenced by `record` (including `quote_ref` or snapshot) belongs to `imported_ids`."""
+    if record.get("origin") == "portable_import":
+        return True
+    if not imported_ids:
+        snap_only = record.get("snapshot")
+        if isinstance(snap_only, str):
+            try:
+                snap_only = json.loads(snap_only)
+            except (TypeError, ValueError):
+                snap_only = None
+        return isinstance(snap_only, Mapping) and snap_only.get("origin") == "portable_import"
+    for single_key in ("source_id", "profile_source_id"):
+        single_val = record.get(single_key)
+        if isinstance(single_val, str) and single_val in imported_ids:
+            return True
+    sids = record.get("source_ids")
+    if isinstance(sids, str):
+        try:
+            sids = json.loads(sids)
+        except (TypeError, ValueError):
+            sids = ()
+    if isinstance(sids, Mapping) and any(isinstance(v, str) and v in imported_ids for v in sids.values()):
+        return True
+    if isinstance(sids, (list, tuple, set)) and any(isinstance(sid, str) and sid in imported_ids for sid in sids):
+        return True
+    meta = record.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except (TypeError, ValueError):
+            meta = {}
+    if isinstance(meta, Mapping):
+        qref = meta.get("quote_ref")
+        if isinstance(qref, Mapping):
+            for key in ("source_id", "original_source_id"):
+                qsid = qref.get(key)
+                if isinstance(qsid, str) and qsid in imported_ids:
+                    return True
+    snap = record.get("snapshot")
+    if isinstance(snap, str):
+        try:
+            snap = json.loads(snap)
+        except (TypeError, ValueError):
+            snap = None
+    return isinstance(snap, Mapping) and record_is_imported(snap, imported_ids)
 
 
 def imported_source_ids(store, project_id: str) -> set[str]:

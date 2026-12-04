@@ -60,6 +60,31 @@ def is_git_worktree(root: Path) -> bool:
     return result.returncode == 0 and result.stdout.decode("utf-8", "replace").strip() == "true"
 
 
+def git_ignore_case(root: Path, *, default: bool) -> bool:
+    """Return Git's effective `core.ignorecase` setting for `root`, or `default` if Git fails."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "config", "--type=bool", "--get", "core.ignorecase"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return default
+    if result.returncode == 1:
+        return False
+    if result.returncode != 0:
+        return default
+    val = result.stdout.decode("utf-8", "replace").strip().lower()
+    if val == "true":
+        return True
+    if val == "false":
+        return False
+    return default
+
+
 def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = True) -> set[str] | None:
     """Batch-check relative POSIX paths with `git check-ignore --stdin -z`.
 
@@ -454,6 +479,9 @@ class IgnoreMatcher:
         self._ignores_case = ignores_case(self.root)
         self._normalize_nfc = is_unicode_insensitive(self.root)
         self._git_repo = is_git_worktree(self.root)
+        self._git_ignores_case = (
+            git_ignore_case(self.root, default=self._ignores_case) if self._git_repo else self._ignores_case
+        )
         self._cairnmind_specs = self._collect_specs(CAIRNMINDIGNORE)
         self._git_specs = {} if self._git_repo else self._collect_specs(GITIGNORE)
 
@@ -465,6 +493,7 @@ class IgnoreMatcher:
 
     def _collect_specs(self, filename: str) -> dict[Path, pathspec.GitIgnoreSpec]:
         specs: dict[Path, pathspec.GitIgnoreSpec] = {}
+        spec_icase = self._git_ignores_case if filename == GITIGNORE else self._ignores_case
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
             folder = Path(dirpath)
             if folder != self.root and (is_link(folder) or is_reparse_point(folder)):
@@ -472,7 +501,7 @@ class IgnoreMatcher:
                 continue
             entry = find_ignore_entry(folder, names, filename, ignore_case=self._ignores_case)
             if entry is not None:
-                spec = load_spec_file(entry, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc)
+                spec = load_spec_file(entry, ignore_case=spec_icase, normalize_nfc=self._normalize_nfc)
                 if spec is not None:
                     specs[folder] = spec
             dirs[:] = [
@@ -482,16 +511,22 @@ class IgnoreMatcher:
                 and not is_link(folder / d)
                 and not is_reparse_point(folder / d)
                 and not self._matches_specs(
-                    self.root, specs, (folder / d).relative_to(self.root).as_posix(), is_dir=True
+                    self.root,
+                    specs,
+                    (folder / d).relative_to(self.root).as_posix(),
+                    is_dir=True,
+                    ignore_case=spec_icase,
                 )
             ]
         return specs
 
     def _matches_specs(self, root: Path, specs: dict[Path, pathspec.GitIgnoreSpec], rel_posix: str,
-                       is_dir: bool = False) -> bool:
+                       is_dir: bool = False, *, ignore_case: bool | None = None) -> bool:
         return match_specs(
             root, specs, rel_posix,
-            is_dir=is_dir, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc,
+            is_dir=is_dir,
+            ignore_case=self._ignores_case if ignore_case is None else ignore_case,
+            normalize_nfc=self._normalize_nfc,
         )
 
     def _path_or_ancestor_matches(
@@ -500,19 +535,22 @@ class IgnoreMatcher:
         disk_rel: str,
         *,
         explicit_dir: bool = False,
+        ignore_case: bool | None = None,
     ) -> bool:
         """Honor directory-pruning semantics when any ancestor directory is ignored before checking the leaf."""
         if not specs:
             return False
         parts = PurePosixPath(disk_rel).parts
         for depth in range(1, len(parts)):
-            if self._matches_specs(self.root, specs, "/".join(parts[:depth]), is_dir=True):
+            if self._matches_specs(
+                self.root, specs, "/".join(parts[:depth]), is_dir=True, ignore_case=ignore_case
+            ):
                 return True
         target = self.root / disk_rel
         leaf_is_dir = explicit_dir or (
             not is_link(target) and not is_reparse_point(target) and target.is_dir()
         )
-        return self._matches_specs(self.root, specs, disk_rel, is_dir=leaf_is_dir)
+        return self._matches_specs(self.root, specs, disk_rel, is_dir=leaf_is_dir, ignore_case=ignore_case)
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:
         """Return the subset of `rel_paths` (POSIX relative to root) ignored by `.cairnmindignore` or `.gitignore`."""
@@ -539,7 +577,7 @@ class IgnoreMatcher:
                 any(part.casefold() == ".git" for part in PurePosixPath(norm).parts)
                 or any(part.casefold() == ".git" for part in PurePosixPath(disk_rel).parts)
                 or self._path_or_ancestor_matches(
-                    self._cairnmind_specs, disk_rel, explicit_dir=is_dir_q
+                    self._cairnmind_specs, disk_rel, explicit_dir=is_dir_q, ignore_case=self._ignores_case
                 )
             ):
                 ignored_keys.add(key)
@@ -562,7 +600,10 @@ class IgnoreMatcher:
             for key in fallback:
                 norm, is_dir_q = key
                 if self._path_or_ancestor_matches(
-                    self._git_specs, disk_rel=disk_by_norm[norm], explicit_dir=is_dir_q
+                    self._git_specs,
+                    disk_rel=disk_by_norm[norm],
+                    explicit_dir=is_dir_q,
+                    ignore_case=self._git_ignores_case,
                 ):
                     ignored_keys.add(key)
         return {raw for raw, key in entries if key in ignored_keys}

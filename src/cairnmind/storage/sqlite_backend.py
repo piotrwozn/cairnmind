@@ -20,7 +20,7 @@ import time
 import weakref
 from collections import deque
 from collections.abc import Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any, cast
 
@@ -194,8 +194,10 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 from cairnmind.storage.store_writer import StoreWriterLost
 
                 raise StoreWriterLost(writer_lost)
-            if getattr(self._store, "read_only", False):
-                raise ReadOnlyStoreError(msg)
+        if getattr(self._local, "tx_read_only", False) or (
+            self._store is not None and not in_takeover and getattr(self._store, "read_only", False)
+        ):
+            raise ReadOnlyStoreError(msg)
 
     def set_read_only(self) -> None:
         """Switch this backend and all open connections to read-only mode."""
@@ -411,10 +413,34 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             make_private_best_effort(backup)
         return backup
 
+    def _live_fence_store(self) -> Any:
+        store = self._store
+        if (
+            store is not None
+            and not getattr(store, "_in_init", False)
+            and not getattr(store, "_in_takeover", False)
+            and getattr(store, "installation", None) is not None
+        ):
+            return store
+        return None
+
     def init_schema(self, store: Any = None) -> None:
         """Create or migrate all 28 collections, FTS5 tables, and indexes."""
+        fenced = self._live_fence_store()
+        if fenced is not None:
+            writer_lost = getattr(fenced, "_writer_lost", None)
+            if writer_lost:
+                from cairnmind.storage.store_writer import StoreWriterLost
+
+                raise StoreWriterLost(writer_lost)
         if self.read_only:
             return
+        if fenced is not None:
+            from cairnmind.storage.store_writer import require_writer
+
+            lock_cm = fenced._lock() if hasattr(fenced, "_lock") else nullcontext()
+            with lock_cm:
+                require_writer(fenced)
         init_sqlite_schema(self, self._conn())
 
     @contextmanager
@@ -426,40 +452,64 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         if commit:
             self._require_writable()
         reading = self.read_only or not commit
-        lock = self._memory_lock if self._is_memory else None
-        if lock is not None:
-            lock.acquire()
+        fenced = None if reading else self._live_fence_store()
+        mem_lock = self._memory_lock if self._is_memory else None
+        if mem_lock is not None:
+            mem_lock.acquire()
         try:
             if conn.in_transaction:
-                yield SQLiteTransaction(self, conn, read_only=reading)
-                return
-            begin_sql = "BEGIN DEFERRED" if reading else "BEGIN IMMEDIATE"
-            for attempt in range(MAX_BUSY_RETRIES):
-                try:
-                    conn.execute(begin_sql)
-                    break
-                except sqlite3.OperationalError as exc:
-                    if _is_busy_error(exc) and attempt < MAX_BUSY_RETRIES - 1:
-                        self.busy_retries += 1
-                        self._busy_timestamps.append(time.time())
-                        delay = (0.015 * (2 ** attempt)) + random.uniform(0.0, 0.025)  # noqa: S311 - retry jitter, non-crypto
-                        time.sleep(delay)
-                        continue
-                    raise
-            tx = SQLiteTransaction(self, conn, read_only=reading)
-            try:
+                tx = SQLiteTransaction(self, conn, read_only=reading)
+                if fenced is not None:
+                    from cairnmind.storage.store_writer import verify_wipe_writer_in_tx
+
+                    verify_wipe_writer_in_tx(fenced, tx, self.list_collections())
                 yield tx
-                if reading:
-                    conn.execute("ROLLBACK")
-                else:
-                    conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
+                return
+            writer_lock = (
+                fenced._lock()
+                if fenced is not None and hasattr(fenced, "_lock")
+                else (
+                    fenced.hold_writer_lock()
+                    if fenced is not None and hasattr(fenced, "hold_writer_lock")
+                    else nullcontext()
+                )
+            )
+            with writer_lock:
+                begin_sql = "BEGIN DEFERRED" if reading else "BEGIN IMMEDIATE"
+                for attempt in range(MAX_BUSY_RETRIES):
+                    try:
+                        conn.execute(begin_sql)
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if _is_busy_error(exc) and attempt < MAX_BUSY_RETRIES - 1:
+                            self.busy_retries += 1
+                            self._busy_timestamps.append(time.time())
+                            delay = (0.015 * (2 ** attempt)) + random.uniform(0.0, 0.025)  # noqa: S311 - retry jitter, non-crypto
+                            time.sleep(delay)
+                            continue
+                        raise
+                tx = SQLiteTransaction(self, conn, read_only=reading)
+                prev_tx_ro = getattr(self._local, "tx_read_only", False)
+                self._local.tx_read_only = reading
+                try:
+                    if fenced is not None:
+                        from cairnmind.storage.store_writer import verify_wipe_writer_in_tx
+
+                        verify_wipe_writer_in_tx(fenced, tx, self.list_collections())
+                    yield tx
+                    if reading:
+                        conn.execute("ROLLBACK")
+                    else:
+                        conn.execute("COMMIT")
+                except BaseException:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+                finally:
+                    self._local.tx_read_only = prev_tx_ro
         finally:
-            if lock is not None:
-                lock.release()
+            if mem_lock is not None:
+                mem_lock.release()
 
     def transaction(self, commit_timeout: float = 30.0) -> AbstractContextManager[Any]:
         if self._store is not None:

@@ -257,12 +257,23 @@ def _proposed(records: Sequence[MemoryRecord | Mapping[str, Any]]) -> list[tuple
 def _scoped_records(store: Any, project_id: str, root: Path) -> list[dict[str, Any]]:
     """The same worktree rule as `context`: a record bound to another root is not part of this brief."""
     from cairnmind.agents.retrieval import Retriever
-    from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+    from cairnmind.memory.memory_paths import (
+        bound_metadata,
+        foreign_memory_bindings,
+        imported_source_ids,
+        memory_bindings,
+        record_is_imported,
+    )
     roots = [canonical_disk_path(row["path"]) for row in db_find(
         store, "project_roots", {"project_id": project_id}, columns=("path",))]
-    bindings = memory_bindings(store, project_id)
+    all_b = memory_bindings(store, project_id)
+    for_b = foreign_memory_bindings(store, project_id, bindings=all_b, registered_roots=roots) if all_b else []
+    imp = imported_source_ids(store, project_id) if all_b else set()
     return [record for record in store.list_records(project_id) if Retriever._matches_scope(
-        bound_metadata(store, project_id, record.get("metadata"), bindings=bindings), root, roots)]
+        bound_metadata(
+            store, project_id, record.get("metadata"),
+            bindings=all_b if (all_b and record_is_imported(record, imp)) else for_b,
+        ), root, roots)]
 
 
 def build_brief(

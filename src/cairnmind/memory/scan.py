@@ -19,7 +19,15 @@ from cairnmind.memory.brief import _git_out, _line, _scoped_records, _title
 from cairnmind.memory.evidence import _metadata
 from cairnmind.memory.impact import _STATUS, _batches, _change_text, _changes, _new_text, _old_text, _relative
 from cairnmind.memory.impact_docs import written_as_code
-from cairnmind.memory.memory_paths import bound_metadata, git_pathspec, memory_bindings, nested_reserved
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    git_pathspec,
+    imported_source_ids,
+    memory_bindings,
+    nested_reserved,
+    record_is_imported,
+)
 from cairnmind.memory.symbol_anchor import (
     SYMBOL_ANCHOR_KINDS,
     find_symbol_in_analysis,
@@ -120,13 +128,16 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         for row in db_find(store, "project_roots", {"project_id": project["id"]}, columns=("path",))
         if isinstance(row.get("path"), str) and row["path"]
     } | {canonical_disk_path(root)}
-    bindings = memory_bindings(store, project["id"])
+    all_b = memory_bindings(store, project["id"])
+    for_b = foreign_memory_bindings(store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
+    imp = imported_source_ids(store, project["id"]) if all_b else set()
 
-    def local_name(path: Any) -> str | None:
+    def local_name(path: Any, *, imported: bool = False) -> str | None:
         name = _relative(path, root, roots)
-        if name is None and bindings and isinstance(path, str):
+        eff_b = all_b if imported else for_b
+        if name is None and eff_b and isinstance(path, str):
             name = _relative(
-                bound_metadata(store, project["id"], {"path": path}, bindings=bindings).get("path"),
+                bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path"),
                 root,
                 roots,
             )
@@ -227,7 +238,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
             store,
             "edges",
             {"project_id": project["id"], "kind": "relates_to"},
-            columns=("from_id", "to_id", "status"),
+            columns=("from_id", "to_id", "status", "source_id"),
         )
         if str(edge.get("from_id", "")).startswith("record:")
         and edge["from_id"][7:] in records
@@ -241,7 +252,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
                 store,
                 "nodes",
                 [eq("project_id", project["id"]), is_in("id", batch)],
-                columns=("id", "kind", "label", "metadata"),
+                columns=("id", "kind", "label", "metadata", "source_id"),
             )
         })
     for edge in edges:
@@ -252,11 +263,14 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         sym_kind = node_meta.get("symbol_kind")
         if sym_kind and sym_kind not in SYMBOL_ANCHOR_KINDS:
             continue
-        name = local_name(node_meta.get("path") or node.get("label"))
-        if not isinstance(name, str) or name not in changed:
-            continue
         record_id = edge["from_id"][7:]
         record = records[record_id]
+        is_imp = bool(
+            imp and (node.get("source_id") in imp or edge.get("source_id") in imp or record_is_imported(record, imp))
+        )
+        name = local_name(node_meta.get("path") or node.get("label"), imported=is_imp)
+        if not isinstance(name, str) or name not in changed:
+            continue
         sym_label = str(node.get("label") or "")
         if not written_as_code(sym_label, _metadata(record).get("evidence")):
             continue

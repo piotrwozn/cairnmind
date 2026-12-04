@@ -28,6 +28,7 @@ from cairnmind.scip.ignore_rules import (
     escapes_root,
     find_ignore_entry,
     git_check_ignore,
+    git_ignore_case,
     is_git_worktree,
     is_unicode_insensitive,
     load_spec_file,
@@ -311,6 +312,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
     icase = ignores_case(root)
     norm_nfc = is_unicode_insensitive(root)
     use_git = is_git_worktree(root)
+    git_icase = git_ignore_case(root, default=icase) if use_git else icase
     git_specs: dict[Path, Any] = {}
     cm_specs: dict[Path, Any] = {}
     accepted_files: list[tuple[str, str]] = []
@@ -331,7 +333,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             kept = [
                 (r, f)
                 for r, f in pending_git
-                if not match_specs(root, git_specs, r, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc)
+                if not match_specs(root, git_specs, r, is_dir=False, ignore_case=git_icase, normalize_nfc=norm_nfc)
             ]
         else:
             kept = [(r, f) for r, f in pending_git if r not in git_hits]
@@ -349,7 +351,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             continue
         gi = find_ignore_entry(folder, names, GITIGNORE, ignore_case=icase)
         if gi is not None and not is_reparse_point(gi):
-            loaded_gi = load_spec_file(gi, ignore_case=icase, normalize_nfc=norm_nfc)
+            loaded_gi = load_spec_file(gi, ignore_case=git_icase, normalize_nfc=norm_nfc)
             if loaded_gi is not None:
                 git_specs[folder] = loaded_gi
         ci = find_ignore_entry(folder, names, CAIRNMINDIGNORE, ignore_case=icase)
@@ -370,7 +372,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             child_rel = child.relative_to(root).as_posix()
             if (
                 match_specs(root, cm_specs, child_rel, is_dir=True, ignore_case=icase, normalize_nfc=norm_nfc)
-                or match_specs(root, git_specs, child_rel, is_dir=True, ignore_case=icase, normalize_nfc=norm_nfc)
+                or match_specs(root, git_specs, child_rel, is_dir=True, ignore_case=git_icase, normalize_nfc=norm_nfc)
             ):
                 continue
             kept_dirs.append(dname)
@@ -393,7 +395,7 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
                         dirs[:] = []
                         break
             else:
-                if match_specs(root, git_specs, rel, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc):
+                if match_specs(root, git_specs, rel, is_dir=False, ignore_case=git_icase, normalize_nfc=norm_nfc):
                     continue
                 if len(accepted_files) >= max_files:
                     limit_reached = True

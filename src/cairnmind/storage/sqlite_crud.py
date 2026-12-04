@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage import sqlite_vectors as _vec
@@ -33,7 +34,14 @@ class _SQLiteCrudMixin:
         _sqlite_vec_available: bool
 
         def _conn(self) -> sqlite3.Connection: ...
+
         def _require_writable(self, *, create_db: bool = False) -> None: ...
+
+        def _live_fence_store(self) -> Any: ...
+
+        def list_collections(self, reader: Any = None) -> set[str]: ...
+
+        def raw_transaction(self, commit_timeout: float = 30.0, *, commit: bool = True) -> AbstractContextManager[Any]: ...
 
     # --- Internal Row Operations + FTS5 Sync ---
 
@@ -190,19 +198,36 @@ class _SQLiteCrudMixin:
 
     # --- StorageBackend Protocol Document CRUD ---
 
+    def _fenced_direct_check(self) -> Any:
+        self._require_writable()
+        conn = self._conn()
+        if self._live_fence_store() is not None and not conn.in_transaction:
+            return None
+        if conn.in_transaction and (fenced := self._live_fence_store()) is not None:
+            from cairnmind.storage.store_writer import verify_wipe_writer_in_tx
+
+            verify_wipe_writer_in_tx(fenced, self, self.list_collections())
+        return conn
+
     def insert_document(self, tx: Any, collection: str, data: dict[str, Any]) -> dict[str, Any]:
         if hasattr(tx, "insert_document") and tx is not self:
             return tx.insert_document(collection, data)
-        self._require_writable()
-        self._insert_row(self._conn(), collection, data)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.insert_document(collection, data)
+        self._insert_row(conn, collection, data)
         return data
 
     def insert_documents(self, tx: Any, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if hasattr(tx, "insert_documents") and tx is not self:
             return tx.insert_documents(collection, rows)
-        self._require_writable()
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.insert_documents(collection, rows)
         for row in rows:
-            self._insert_row(self._conn(), collection, row)
+            self._insert_row(conn, collection, row)
         return list(rows)
 
     def update_document(
@@ -225,8 +250,11 @@ class _SQLiteCrudMixin:
     ) -> dict[str, Any]:
         if hasattr(tx, "upsert_document") and tx is not self:
             return tx.upsert_document(collection, data, key_field=key_field)
-        self._require_writable()
-        self._upsert_row(self._conn(), collection, data, key_field=key_field)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.upsert_document(collection, data, key_field=key_field)
+        self._upsert_row(conn, collection, data, key_field=key_field)
         return data
 
     def delete_documents(
@@ -480,9 +508,14 @@ class _SQLiteCrudMixin:
             return tx.update_where(
                 collection, set_fields=set_fields, remove_fields=remove_fields, where=where
             )
-        self._require_writable()
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.update_where(
+                    collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+                )
         return self._update_where_rows(
-            self._conn(), collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+            conn, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
 
     def delete_where(
@@ -495,5 +528,8 @@ class _SQLiteCrudMixin:
     ) -> list[dict[str, Any]]:
         if hasattr(tx, "delete_where") and tx is not self:
             return tx.delete_where(collection, where, limit=limit)
-        self._require_writable()
-        return self._delete_where_rows(self._conn(), collection, where, limit=limit)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.delete_where(collection, where, limit=limit)
+        return self._delete_where_rows(conn, collection, where, limit=limit)

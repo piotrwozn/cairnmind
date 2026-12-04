@@ -7,14 +7,13 @@ import hashlib
 import os
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from copy import copy, deepcopy
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import url2pathname
 
-from cairnmind.memory.memory_paths import origin_relative_parts
+from cairnmind.memory.memory_paths import normalize_file_uri_path, origin_relative_parts
 from cairnmind.memory.memory_published_release import CONFIG, config_text, registered_secrets
 from cairnmind.memory.memory_published_secrets import (
     HIGH_ENTROPY,
@@ -25,7 +24,7 @@ from cairnmind.memory.memory_published_secrets import (
     scan_text,
     value_sha256,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path, relative_path_within, same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
 from cairnmind.scip.ignore_rules import IgnoreMatcher, escapes_root, is_git_worktree
 
 PROFILE_TEAM = "team"
@@ -236,11 +235,8 @@ def _source_rel_path(
         uri = source.get("uri")
         if isinstance(uri, str) and uri.strip():
             if "://" in uri:
-                parsed = urlparse(uri)
-                if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
-                    return None
-                raw_cand = url2pathname(parsed.path)
-                if not raw_cand:
+                raw_cand = normalize_file_uri_path(uri)
+                if raw_cand is None:
                     return None
             else:
                 raw_cand = uri
@@ -483,6 +479,21 @@ def scan_and_optionally_redact_payload(
     return hits, counts
 
 
+def _alias_overlaps_local_roots(alias: str | Path, local_roots: list[Path]) -> bool:
+    """Return True if a same-OS absolute alias overlaps any registered local project root."""
+    s = str(alias).strip()
+    if not s:
+        return False
+    win = PureWindowsPath(s)
+    if os.name != "nt":
+        if bool(win.drive) or s.startswith("\\") or not Path(s).is_absolute():
+            return False
+    elif not win.is_absolute():
+        return False
+    c_alias = canonical_disk_path(s)
+    return any(same_path(c_alias, r) or path_within(c_alias, r) or path_within(r, c_alias) for r in local_roots)
+
+
 def apply_snapshot_privacy(
     payload: dict[str, list[dict[str, Any]]],
     root: Path,
@@ -494,6 +505,7 @@ def apply_snapshot_privacy(
     settings=None,
     root_aliases: Iterable[str | Path] = (),
     extra_roots: Iterable[str | Path] = (),
+    extra_root_aliases: Mapping[str | Path, Iterable[str | Path]] | None = None,
     imported_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Transform `payload` in place according to `profile` and enforce the fail-closed secrets gate.
@@ -512,7 +524,19 @@ def apply_snapshot_privacy(
         if ce not in seen_extra and not any(same_path(ce, existing) for existing in seen_extra):
             seen_extra.add(ce)
             canon_extra_roots.append(ce)
+    all_local_roots = [canon_root, *canon_extra_roots]
     alias_list = list(root_aliases)
+    foreign_alias_list = [a for a in alias_list if not _alias_overlaps_local_roots(a, all_local_roots)]
+    canon_wt_aliases: dict[Path, list[str | Path]] = {}
+    for wt_key, wt_vals in (extra_root_aliases or {}).items():
+        if not isinstance(wt_key, (str, Path)) or not str(wt_key).strip():
+            continue
+        c_wt = canonical_disk_path(wt_key)
+        canon_wt_aliases.setdefault(c_wt, []).extend(wt_vals)
+    foreign_wt_aliases: dict[Path, list[str | Path]] = {
+        wt: [a for a in vals if not _alias_overlaps_local_roots(a, all_local_roots)]
+        for wt, vals in canon_wt_aliases.items()
+    }
     git_refs = 0
     skipped_uncommitted: list[str] = []
 
@@ -527,14 +551,16 @@ def apply_snapshot_privacy(
             if source.get("kind") not in FILE_SOURCE_KINDS:
                 continue
             sid = source["id"]
-            eff_aliases = alias_list if (imported_ids is None or sid in imported_ids) else ()
+            is_imp = imported_ids is None or sid in imported_ids
+            eff_aliases = alias_list if is_imp else foreign_alias_list
             owner_wt: Path | None = None
             rel = _source_rel_path(source, canon_root, root_aliases=eff_aliases)
             if rel is not None:
                 owner_wt = canon_root
             else:
                 for extra_wt in canon_extra_roots:
-                    rel = _source_rel_path(source, extra_wt)
+                    wt_aliases = canon_wt_aliases.get(extra_wt, ()) if is_imp else foreign_wt_aliases.get(extra_wt, ())
+                    rel = _source_rel_path(source, extra_wt, root_aliases=wt_aliases)
                     if rel is not None:
                         owner_wt = extra_wt
                         break

@@ -294,10 +294,12 @@ def heal_project_quotes(
     from cairnmind.memory.memory import MemoryManager
     from cairnmind.memory.memory_paths import (
         bound_metadata,
+        imported_source_ids,
         is_reserved_below,
         is_reserved_memory,
         memory_bindings,
         nested_reserved,
+        record_is_imported,
     )
 
     project, root = MemoryManager(store)._scope(project_id, worktree)
@@ -315,7 +317,8 @@ def heal_project_quotes(
         from cairnmind.scip.ingest import index_project
         index_project(store, pid)
 
-    bindings = memory_bindings(store, pid)
+    imported_ids = imported_source_ids(store, pid)
+    bindings = memory_bindings(store, pid) if imported_ids else []
     registered_roots = {
         canonical_disk_path(row["path"])
         for row in db_find(store, "project_roots", {"project_id": pid}, columns=("path",))
@@ -327,9 +330,12 @@ def heal_project_quotes(
     def _record_in_scope(rec: dict[str, Any]) -> bool:
         if record_id_set is not None and rec["id"] not in record_id_set:
             return False
-        bound = bound_metadata(store, pid, rec.get("metadata"), bindings=bindings)
+        raw_rmeta = rec.get("metadata")
+        rmeta = raw_rmeta if isinstance(raw_rmeta, dict) else {}
+        if bindings and record_is_imported(rec, imported_ids):
+            rmeta = bound_metadata(store, pid, rmeta, bindings=bindings)
         for field in ("root", "worktree", "worktree_root"):
-            val = bound.get(field)
+            val = rmeta.get(field)
             if val is not None and (not isinstance(val, str) or not val or not same_path(val, canon_root)):
                 return False
         return True
@@ -353,14 +359,19 @@ def heal_project_quotes(
             cleaned = clean_row(row)
             sources_by_id[cleaned["id"]] = cleaned
 
-    origin_candidates: list[str] = [
+    local_origin_candidates: list[str] = [
         str(canon_root),
         *([str(project["root"])]
           if isinstance(project.get("root"), str) and project["root"] and same_path(project["root"], canon_root)
           else []),
-        *[str(origin) for origin, local in bindings if same_path(local, canon_root)],
     ]
-    origin_roots: list[str] = list(dict.fromkeys(origin_candidates))
+    local_origin_roots: list[str] = list(dict.fromkeys(local_origin_candidates))
+    bound_origin_roots: list[str] = list(
+        dict.fromkeys([
+            *local_origin_roots,
+            *[str(origin) for origin, local in bindings if same_path(local, canon_root)],
+        ])
+    )
 
     def _rel_in_scope(rel: str) -> bool:
         cand = PurePosixPath(rel.replace("\\", "/"))
@@ -374,23 +385,29 @@ def heal_project_quotes(
     def _source_rel_in_scope(source: dict[str, Any]) -> str | None:
         raw_s_meta = source.get("metadata")
         s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
-        bound = bound_metadata(
-            store,
-            pid,
-            {"path": s_meta.get("path") or source.get("uri"), "root": s_meta.get("root")},
-            bindings=bindings,
-        )
-        b_path = bound.get("path")
+        src_is_imp = bool(bindings and isinstance(source.get("id"), str) and source["id"] in imported_ids)
+        if src_is_imp:
+            eff_meta = bound_metadata(
+                store,
+                pid,
+                {"path": s_meta.get("path") or source.get("uri"), "root": s_meta.get("root")},
+                bindings=bindings,
+            )
+            roots_for_src = bound_origin_roots
+        else:
+            eff_meta = {"path": s_meta.get("path") or source.get("uri"), "root": s_meta.get("root")}
+            roots_for_src = local_origin_roots
+        b_path = eff_meta.get("path")
         if isinstance(b_path, str) and b_path and "://" not in b_path and Path(b_path).is_absolute():
             owned = resolve_under_roots(b_path, registered_roots)
             if owned is None or not same_path(owned[0], canon_root):
                 return None
             rel = owned[1]
             return rel if rel != "." and _rel_in_scope(rel) else None
-        b_root = bound.get("root")
+        b_root = eff_meta.get("root")
         if isinstance(b_root, str) and b_root and not same_path(b_root, canon_root):
             return None
-        rel = _relative_source_path(source, origin_roots)
+        rel = _relative_source_path(source, roots_for_src)
         return rel if rel is not None and _rel_in_scope(rel) else None
 
     tip = db_find_one(
@@ -405,7 +422,7 @@ def heal_project_quotes(
         records,
         sources_by_id,
         canon_root,
-        origin_roots=origin_roots,
+        origin_roots=local_origin_roots,
         snapshot_id=tip["snapshot_id"] if tip else None,
         target_commit=target_commit,
         nested=nested,

@@ -10,20 +10,22 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from cairnmind.memory.memory import _load_snapshot
-from cairnmind.memory.memory_paths import MEMORY_DIRECTORIES, PUBLISHED_RELATIVE
+from cairnmind.memory.memory_paths import MEMORY_DIRECTORIES, PUBLISHED_RELATIVE, _repository_place
 from cairnmind.memory.memory_published_check import check_directory
 from cairnmind.memory.memory_published_release import checkout_rules, config_text
 from cairnmind.memory.memory_published_secrets import Rules, load_rules
 from cairnmind.memory.snapshot_privacy import (
     FILE_SOURCE_KINDS,
     TRANSCRIPT_SOURCE_KINDS,
+    _matches_alias_root,
     _source_rel_path,
     scan_and_optionally_redact_payload,
 )
+from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip.ignore_rules import IgnoreMatcher, is_git_worktree
@@ -151,25 +153,52 @@ def _audit_snapshot(snapshot_path: Path, repo_root: Path, rules: Rules) -> list[
             "message": f"{hit['table']}/{hit['id']}: {hit['kind'].replace('_', ' ')} found in {hit['field']}",
         })
 
-    # .cairnmindignore and .gitignore enforcement on file-backed sources
+    # .cairnmindignore and .gitignore enforcement per owning worktree
     if repo_root.is_dir():
         aliases = [
             x
             for x in [manifest.get("origin_root"), *(manifest.get("root_aliases") or ())]
             if isinstance(x, str) and x.strip()
         ]
-        matcher = IgnoreMatcher(repo_root)
-        file_rels: list[tuple[str, str]] = []
+        canon_repo = canonical_disk_path(repo_root)
+        repo_place = _repository_place(canon_repo)
+
+        def _owner_worktree_for_audit(src: dict[str, Any]) -> Path | None:
+            meta = src.get("metadata") or {}
+            mroot = meta.get("root")
+            if not isinstance(mroot, str) or not mroot.strip():
+                return canon_repo
+            if same_path(mroot, canon_repo) or any(_matches_alias_root(mroot, a) for a in aliases):
+                return canon_repo
+            win = PureWindowsPath(mroot)
+            is_local_abs = not (os.name != "nt" and (bool(win.drive) or mroot.startswith("\\"))) and Path(mroot).is_absolute()
+            if is_local_abs:
+                cand = canonical_disk_path(mroot)
+                if cand.is_dir():
+                    if repo_place is not None:
+                        cand_place = _repository_place(cand)
+                        if cand_place is not None and cand_place[0] == repo_place[0]:
+                            return cand
+                        return None
+                    return cand
+            return canon_repo if isinstance(src.get("file_path"), str) else None
+
+        rels_by_owner: dict[Path, list[tuple[str, str]]] = {}
         for src in payload.get("sources", []):
             if src.get("kind") in FILE_SOURCE_KINDS or src.get("evidence_type") in {"git_ref", "working_tree_ref"}:
-                rel = (
-                    src.get("file_path")
-                    if isinstance(src.get("file_path"), str)
-                    else _source_rel_path(src, repo_root, root_aliases=aliases)
-                )
+                owner_wt = _owner_worktree_for_audit(src)
+                if owner_wt is None:
+                    continue
+                if isinstance(src.get("file_path"), str):
+                    rel = src["file_path"]
+                elif owner_wt == canon_repo:
+                    rel = _source_rel_path(src, canon_repo, root_aliases=aliases)
+                else:
+                    rel = _source_rel_path(src, owner_wt)
                 if rel:
-                    file_rels.append((src["id"], rel))
-        if file_rels:
+                    rels_by_owner.setdefault(owner_wt, []).append((src["id"], rel))
+        for owner_wt, file_rels in rels_by_owner.items():
+            matcher = IgnoreMatcher(owner_wt)
             ignored = matcher.ignored_set([rel for _, rel in file_rels])
             for sid, rel in file_rels:
                 if rel in ignored:

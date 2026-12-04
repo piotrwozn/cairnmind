@@ -372,7 +372,13 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
 
     def _state_locked(self, session: dict, code: dict) -> dict:
         """The state of the rows, read in the caller's transaction, with ``code`` taken before it (_code)."""
-        from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+        from cairnmind.memory.memory_paths import (
+            bound_metadata,
+            foreign_memory_bindings,
+            imported_source_ids,
+            memory_bindings,
+            record_is_imported,
+        )
         from cairnmind.memory.plans import PlanManager
 
         project_id, root = session["project_id"], session["worktree"]
@@ -394,10 +400,13 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             ]
         worktree_state = clean_row(state_rows[0]) if state_rows else None
         records = self.store.list_records(project_id)
-        bindings = memory_bindings(self.store, project_id)
+        all_b = memory_bindings(self.store, project_id)
+        for_b = foreign_memory_bindings(self.store, project_id, bindings=all_b) if all_b else []
+        imp = imported_source_ids(self.store, project_id) if all_b else set()
         relevant, matched_roots = [], {}
         for record in records:
-            metadata = bound_metadata(self.store, project_id, record.get("metadata"), bindings=bindings)
+            eff_b = all_b if (all_b and record_is_imported(record, imp)) else for_b
+            metadata = bound_metadata(self.store, project_id, record.get("metadata"), bindings=eff_b)
             kind = record["kind"]
             out_of_scope = False
             # Check each distinct root string once: filesystem canonicalization reads disk, and in a transaction

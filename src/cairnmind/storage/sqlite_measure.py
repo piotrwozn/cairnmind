@@ -128,8 +128,15 @@ class _SQLiteMeasureMixin:
             )
 
     def ensure_restored_vector_types(self, vector_indexes: list[dict[str, Any]]) -> None:
-        from cairnmind.storage.store_writer import hold_wipe_writer, verify_wipe_writer_in_tx
+        from cairnmind.storage.store_writer import (
+            hold_wipe_writer,
+            require_wipe_writer,
+            verify_wipe_writer_in_tx,
+        )
 
+        self._require_writable()
+        store = getattr(self, "_store", None)
+        require_wipe_writer(store)
         validated: list[tuple[str, int]] = []
         for registry in vector_indexes:
             name, dimension = registry.get("type_name"), registry.get("dimension")
@@ -138,8 +145,6 @@ class _SQLiteMeasureMixin:
             validated.append((name, dimension))
         if not self._sqlite_vec_available:
             return
-        self._require_writable()
-        store = getattr(self, "_store", None)
         with hold_wipe_writer(store), self.raw_transaction() as tx:
             verify_wipe_writer_in_tx(store, tx, self.list_collections())
             for name, dimension in validated:

@@ -21,7 +21,7 @@ from cairnmind.agents.retrieval import (
     with_source_origin,
 )
 from cairnmind.memory.memory_egress import ASK, HELD_BACK_SOURCE
-from cairnmind.memory.memory_paths import bound_metadata
+from cairnmind.memory.memory_paths import bound_metadata, foreign_memory_bindings, record_is_imported
 from cairnmind.scip.definitions import (
     MAX_DEFINITION_ATTEMPTS,
     MAX_DEFINITIONS,
@@ -478,9 +478,16 @@ class _KnowledgeQueryMixin:
         if gate and gate.record_held(task):
             raise ValueError("Task does not exist in this project")
         resolved_scope = scope if scope is not None else check_scope(self.store, project_id, worktree)
-        root_scope, roots_scope, bindings = resolved_scope.root, resolved_scope.roots, resolved_scope.bindings
+        root_scope, roots_scope = resolved_scope.root, resolved_scope.roots
+        all_b = list(resolved_scope.bindings)
+        for_b = (
+            foreign_memory_bindings(self.store, project_id, bindings=all_b, registered_roots=roots_scope)
+            if all_b
+            else []
+        )
+        eff_b = all_b if (all_b and record_is_imported(task, resolved_scope.imported)) else for_b
         if not Retriever._matches_scope(
-            bound_metadata(self.store, project_id, task.get("metadata"), bindings=bindings),
+            bound_metadata(self.store, project_id, task.get("metadata"), bindings=eff_b),
             root_scope,
             roots_scope,
         ):
@@ -602,10 +609,18 @@ class _KnowledgeQueryMixin:
             if not isinstance(record_id, str):
                 raise ValueError("record_id must be a string")
             resolved_scope = scope if scope is not None else check_scope(self.store, project_id, worktree)
-            root_scope, roots_scope, bindings = resolved_scope.root, resolved_scope.roots, resolved_scope.bindings
+            root_scope, roots_scope = resolved_scope.root, resolved_scope.roots
+            all_b = list(resolved_scope.bindings)
+            for_b = (
+                foreign_memory_bindings(self.store, project_id, bindings=all_b, registered_roots=roots_scope)
+                if all_b
+                else []
+            )
+            imp = resolved_scope.imported
             scoped = db_find(self.store, "records", {"id": record_id, "project_id": project_id})
+            rec_imp = bool(all_b and scoped and record_is_imported(scoped[0], imp))
             if not scoped or not Retriever._matches_scope(
-                bound_metadata(self.store, project_id, scoped[0].get("metadata"), bindings=bindings),
+                bound_metadata(self.store, project_id, scoped[0].get("metadata"), bindings=all_b if rec_imp else for_b),
                 root_scope,
                 roots_scope,
             ):
@@ -617,7 +632,12 @@ class _KnowledgeQueryMixin:
                 for revision in revisions
                 if not (gate and gate.record_held(revision))
                 and Retriever._matches_scope(
-                    bound_metadata(self.store, project_id, revision.get("metadata"), bindings=bindings),
+                    bound_metadata(
+                        self.store,
+                        project_id,
+                        revision.get("metadata"),
+                        bindings=all_b if (rec_imp or (all_b and record_is_imported(revision, imp))) else for_b,
+                    ),
                     root_scope,
                     roots_scope,
                 )
