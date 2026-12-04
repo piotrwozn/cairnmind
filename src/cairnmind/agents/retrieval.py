@@ -291,6 +291,168 @@ def validate_vector(vector: list[float]) -> list[float]:
     return [float(value) for value in vector]
 
 
+def _prepare_source_scope_metadata(
+    metadata, uri: Any = None, *, file_path: bool = False, roots: Any = None, kind: str | None = None
+):
+    metadata = json_value(metadata, {})
+    if not isinstance(metadata, dict) or not file_path:
+        return metadata
+    meta_path = metadata.get("path")
+    if meta_path is not None and not isinstance(meta_path, str):
+        return {**metadata, "path": ""}
+    if isinstance(meta_path, str) and meta_path.strip():
+        if has_control_chars(meta_path):
+            return {**metadata, "path": ""}
+        if "://" in meta_path:
+            if has_control_chars(unquote(meta_path)):
+                return {**metadata, "path": ""}
+            m_val = normalize_file_uri_path(meta_path)
+            if m_val is None:
+                return {**metadata, "path": ""}
+        else:
+            m_val = meta_path.strip()
+        if uri is not None and not isinstance(uri, str):
+            return {**metadata, "path": ""}
+        if isinstance(uri, str) and uri.strip():
+            if has_control_chars(uri):
+                return {**metadata, "path": ""}
+            if "://" in uri:
+                if has_control_chars(unquote(uri)):
+                    return {**metadata, "path": ""}
+                u_val = normalize_file_uri_path(uri)
+                if u_val is None:
+                    return {**metadata, "path": ""}
+            else:
+                u_val = uri.strip()
+            m_win, u_win = PureWindowsPath(m_val), PureWindowsPath(u_val)
+            m_abs = Path(m_val).is_absolute() or PurePosixPath(m_val).is_absolute() or m_win.is_absolute() or bool(m_win.drive) or bool(m_win.root)
+            u_abs = Path(u_val).is_absolute() or PurePosixPath(u_val).is_absolute() or u_win.is_absolute() or bool(u_win.drive) or bool(u_win.root)
+            if m_abs and u_abs:
+                if Path(m_val).is_absolute() and Path(u_val).is_absolute():
+                    if not same_path(m_val, u_val):
+                        return {**metadata, "path": ""}
+                elif m_val.replace("\\", "/").casefold() != u_val.replace("\\", "/").casefold():
+                    return {**metadata, "path": ""}
+            elif m_abs != u_abs:
+                abs_v, rel_v = (m_val, u_val) if m_abs else (u_val, m_val)
+                rel_posix = PurePosixPath(rel_v.replace("\\", "/"))
+                if (
+                    rel_posix.is_absolute()
+                    or not rel_posix.parts
+                    or ".." in rel_posix.parts
+                    or rel_posix.as_posix() == "."
+                ):
+                    return {**metadata, "path": ""}
+                meta_root = metadata.get("root")
+                if meta_root is not None and not isinstance(meta_root, str):
+                    return {**metadata, "path": ""}
+                if isinstance(meta_root, str) and meta_root.strip():
+                    if has_control_chars(meta_root):
+                        return {**metadata, "path": ""}
+                    orig_parts = origin_relative_parts(abs_v, meta_root)
+                    if orig_parts is not None:
+                        if tuple(p.casefold() for p in orig_parts) != tuple(
+                            p.casefold() for p in rel_posix.parts
+                        ):
+                            return {**metadata, "path": ""}
+                    elif Path(meta_root).is_absolute() and Path(abs_v).is_absolute():
+                        if not same_path(
+                            canonical_disk_path(Path(meta_root) / rel_posix),
+                            canonical_disk_path(abs_v),
+                        ):
+                            return {**metadata, "path": ""}
+                    else:
+                        return {**metadata, "path": ""}
+                elif roots is not None and len(roots) == 1 and Path(abs_v).is_absolute():
+                    single_root = canonical_disk_path(next(iter(roots)))
+                    if not same_path(
+                        canonical_disk_path(single_root / rel_posix),
+                        canonical_disk_path(abs_v),
+                    ):
+                        return {**metadata, "path": ""}
+                else:
+                    return {**metadata, "path": ""}
+            else:
+                m_posix = PurePosixPath(m_val.replace("\\", "/"))
+                u_posix = PurePosixPath(u_val.replace("\\", "/"))
+                if m_posix.as_posix() != u_posix.as_posix():
+                    return {**metadata, "path": ""}
+        return {**metadata, "path": m_val}
+    if isinstance(meta_path, str) and has_control_chars(meta_path):
+        return {**metadata, "path": ""}
+    has_explicit_root = any(
+        isinstance(val := metadata.get(f), str) and bool(val.strip())
+        for f in ("root", "worktree", "worktree_root")
+    )
+    portable_ref = metadata.get("portable_ref")
+    has_file_ref_meta = (
+        (isinstance(metadata.get("relative_path"), str) and bool(metadata["relative_path"].strip()))
+        or isinstance(metadata.get("evidence_ref"), Mapping)
+        or (
+            isinstance(portable_ref, Mapping)
+            and portable_ref.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}
+        )
+    )
+    multi_root = roots is not None and len(roots) > 1
+    if not isinstance(uri, str) or not uri.strip():
+        if isinstance(uri, str) and has_control_chars(uri):
+            return {**metadata, "path": ""}
+        if has_file_ref_meta and not has_explicit_root and multi_root:
+            return {**metadata, "path": ""}
+        return metadata
+    if has_control_chars(uri):
+        return {**metadata, "path": ""}
+    if "://" in uri:
+        if has_control_chars(uri) or has_control_chars(unquote(uri)):
+            return {**metadata, "path": ""}
+        parsed = urlparse(uri)
+        scheme = parsed.scheme.strip().lower()
+        if scheme == "file":
+            decoded = normalize_file_uri_path(uri)
+            if decoded is not None:
+                return {**metadata, "path": decoded}
+            if (
+                not multi_root
+                and not parsed.path
+                and not has_file_ref_meta
+                and parsed.netloc
+                and parsed.netloc not in (".", "..")
+            ):
+                return metadata
+            return {**metadata, "path": ""}
+        if has_file_ref_meta:
+            rel_cand = metadata.get("relative_path")
+            if not (isinstance(rel_cand, str) and rel_cand.strip()) or has_control_chars(rel_cand):
+                return {**metadata, "path": ""}
+            rp = PurePosixPath(rel_cand.strip().replace("\\", "/"))
+            if rp.is_absolute() or not rp.parts or rp.as_posix() == "." or ".." in rp.parts:
+                return {**metadata, "path": ""}
+            if not (
+                scheme in {"notes", "note"}
+                and not multi_root
+                and not has_explicit_root
+                and (kind is None or kind == "document")
+            ):
+                return {**metadata, "path": ""}
+        return metadata
+    win_u = PureWindowsPath(uri)
+    if Path(uri).is_absolute() or win_u.is_absolute() or bool(win_u.drive) or bool(win_u.root):
+        return {**metadata, "path": uri}
+    if has_control_chars(uri):
+        return {**metadata, "path": ""}
+    rel_posix = PurePosixPath(uri.strip().replace("\\", "/"))
+    if (
+        rel_posix.is_absolute()
+        or not rel_posix.parts
+        or rel_posix.as_posix() == "."
+        or ".." in rel_posix.parts
+    ):
+        return {**metadata, "path": ""}
+    if not has_explicit_root and multi_root:
+        return {**metadata, "path": ""}
+    return metadata
+
+
 class Retriever:
     def __init__(self, store, settings: Settings, ollama=None):
         self.store = store
@@ -324,167 +486,7 @@ class Retriever:
             raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
         return project["id"], canonical_disk_path(matched), roots
 
-    @staticmethod
-    def _prepare_source_scope_metadata(
-        metadata, uri: Any = None, *, file_path: bool = False, roots: Any = None, kind: str | None = None
-    ):
-        metadata = json_value(metadata, {})
-        if not isinstance(metadata, dict) or not file_path:
-            return metadata
-        meta_path = metadata.get("path")
-        if meta_path is not None and not isinstance(meta_path, str):
-            return {**metadata, "path": ""}
-        if isinstance(meta_path, str) and meta_path.strip():
-            if has_control_chars(meta_path):
-                return {**metadata, "path": ""}
-            if "://" in meta_path:
-                if has_control_chars(unquote(meta_path)):
-                    return {**metadata, "path": ""}
-                m_val = normalize_file_uri_path(meta_path)
-                if m_val is None:
-                    return {**metadata, "path": ""}
-            else:
-                m_val = meta_path.strip()
-            if uri is not None and not isinstance(uri, str):
-                return {**metadata, "path": ""}
-            if isinstance(uri, str) and uri.strip():
-                if has_control_chars(uri):
-                    return {**metadata, "path": ""}
-                if "://" in uri:
-                    if has_control_chars(unquote(uri)):
-                        return {**metadata, "path": ""}
-                    u_val = normalize_file_uri_path(uri)
-                    if u_val is None:
-                        return {**metadata, "path": ""}
-                else:
-                    u_val = uri.strip()
-                m_win, u_win = PureWindowsPath(m_val), PureWindowsPath(u_val)
-                m_abs = Path(m_val).is_absolute() or PurePosixPath(m_val).is_absolute() or m_win.is_absolute() or bool(m_win.drive) or bool(m_win.root)
-                u_abs = Path(u_val).is_absolute() or PurePosixPath(u_val).is_absolute() or u_win.is_absolute() or bool(u_win.drive) or bool(u_win.root)
-                if m_abs and u_abs:
-                    if Path(m_val).is_absolute() and Path(u_val).is_absolute():
-                        if not same_path(m_val, u_val):
-                            return {**metadata, "path": ""}
-                    elif m_val.replace("\\", "/").casefold() != u_val.replace("\\", "/").casefold():
-                        return {**metadata, "path": ""}
-                elif m_abs != u_abs:
-                    abs_v, rel_v = (m_val, u_val) if m_abs else (u_val, m_val)
-                    rel_posix = PurePosixPath(rel_v.replace("\\", "/"))
-                    if (
-                        rel_posix.is_absolute()
-                        or not rel_posix.parts
-                        or ".." in rel_posix.parts
-                        or rel_posix.as_posix() == "."
-                    ):
-                        return {**metadata, "path": ""}
-                    meta_root = metadata.get("root")
-                    if meta_root is not None and not isinstance(meta_root, str):
-                        return {**metadata, "path": ""}
-                    if isinstance(meta_root, str) and meta_root.strip():
-                        if has_control_chars(meta_root):
-                            return {**metadata, "path": ""}
-                        orig_parts = origin_relative_parts(abs_v, meta_root)
-                        if orig_parts is not None:
-                            if tuple(p.casefold() for p in orig_parts) != tuple(
-                                p.casefold() for p in rel_posix.parts
-                            ):
-                                return {**metadata, "path": ""}
-                        elif Path(meta_root).is_absolute() and Path(abs_v).is_absolute():
-                            if not same_path(
-                                canonical_disk_path(Path(meta_root) / rel_posix),
-                                canonical_disk_path(abs_v),
-                            ):
-                                return {**metadata, "path": ""}
-                        else:
-                            return {**metadata, "path": ""}
-                    elif roots is not None and len(roots) == 1 and Path(abs_v).is_absolute():
-                        single_root = canonical_disk_path(next(iter(roots)))
-                        if not same_path(
-                            canonical_disk_path(single_root / rel_posix),
-                            canonical_disk_path(abs_v),
-                        ):
-                            return {**metadata, "path": ""}
-                    else:
-                        return {**metadata, "path": ""}
-                else:
-                    m_posix = PurePosixPath(m_val.replace("\\", "/"))
-                    u_posix = PurePosixPath(u_val.replace("\\", "/"))
-                    if m_posix.as_posix() != u_posix.as_posix():
-                        return {**metadata, "path": ""}
-            return {**metadata, "path": m_val}
-        if isinstance(meta_path, str) and has_control_chars(meta_path):
-            return {**metadata, "path": ""}
-        has_explicit_root = any(
-            isinstance(val := metadata.get(f), str) and bool(val.strip())
-            for f in ("root", "worktree", "worktree_root")
-        )
-        portable_ref = metadata.get("portable_ref")
-        has_file_ref_meta = (
-            (isinstance(metadata.get("relative_path"), str) and bool(metadata["relative_path"].strip()))
-            or isinstance(metadata.get("evidence_ref"), Mapping)
-            or (
-                isinstance(portable_ref, Mapping)
-                and portable_ref.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}
-            )
-        )
-        multi_root = roots is not None and len(roots) > 1
-        if not isinstance(uri, str) or not uri.strip():
-            if isinstance(uri, str) and has_control_chars(uri):
-                return {**metadata, "path": ""}
-            if has_file_ref_meta and not has_explicit_root and multi_root:
-                return {**metadata, "path": ""}
-            return metadata
-        if has_control_chars(uri):
-            return {**metadata, "path": ""}
-        if "://" in uri:
-            if has_control_chars(uri) or has_control_chars(unquote(uri)):
-                return {**metadata, "path": ""}
-            parsed = urlparse(uri)
-            scheme = parsed.scheme.strip().lower()
-            if scheme == "file":
-                decoded = normalize_file_uri_path(uri)
-                if decoded is not None:
-                    return {**metadata, "path": decoded}
-                if (
-                    not multi_root
-                    and not parsed.path
-                    and not has_file_ref_meta
-                    and parsed.netloc
-                    and parsed.netloc not in (".", "..")
-                ):
-                    return metadata
-                return {**metadata, "path": ""}
-            if has_file_ref_meta:
-                rel_cand = metadata.get("relative_path")
-                if not (isinstance(rel_cand, str) and rel_cand.strip()) or has_control_chars(rel_cand):
-                    return {**metadata, "path": ""}
-                rp = PurePosixPath(rel_cand.strip().replace("\\", "/"))
-                if rp.is_absolute() or not rp.parts or rp.as_posix() == "." or ".." in rp.parts:
-                    return {**metadata, "path": ""}
-                if not (
-                    scheme in {"notes", "note"}
-                    and not multi_root
-                    and not has_explicit_root
-                    and (kind is None or kind == "document")
-                ):
-                    return {**metadata, "path": ""}
-            return metadata
-        win_u = PureWindowsPath(uri)
-        if Path(uri).is_absolute() or win_u.is_absolute() or bool(win_u.drive) or bool(win_u.root):
-            return {**metadata, "path": uri}
-        if has_control_chars(uri):
-            return {**metadata, "path": ""}
-        rel_posix = PurePosixPath(uri.strip().replace("\\", "/"))
-        if (
-            rel_posix.is_absolute()
-            or not rel_posix.parts
-            or rel_posix.as_posix() == "."
-            or ".." in rel_posix.parts
-        ):
-            return {**metadata, "path": ""}
-        if not has_explicit_root and multi_root:
-            return {**metadata, "path": ""}
-        return metadata
+    _prepare_source_scope_metadata = staticmethod(_prepare_source_scope_metadata)
 
     @staticmethod
     def _matches_scope(metadata, root, roots, *, file_path=False):
