@@ -104,7 +104,19 @@ def register(apps: dict[str, typer.Typer]) -> None:
             evidence_text = evidence.read_text(encoding="utf-8")
             if not evidence_text.strip():
                 _io.refuse("The evidence file must contain a non-empty check result")
-        with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
+        from cairnmind.memory.verification import completion_preflight_for_record
+        with _io.actor_write(
+            store,
+            ctx.obj,
+            pid,
+            worktree,
+            before_tx=lambda pre_scope: completion_preflight_for_record(
+                store,
+                pid,
+                {"id": task_id, "metadata": metadata, "worktree": pre_scope if pre_scope is not None else scope},
+                pre_scope if pre_scope is not None else scope,
+            ),
+        ) as scope:
             if evidence_text is not None and evidence is not None:
                 from cairnmind.memory.secret_mask import note_metadata
 
@@ -158,9 +170,21 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     else document.get("task_versions"))
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
+        from cairnmind.memory.verification import completion_preflight_for_plan
         # A save is never a person's act (#214): the store refuses one that changes or removes a step a person
         # confirmed, with the step named.
-        with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
+        with _io.actor_write(
+            store,
+            ctx.obj,
+            pid,
+            worktree,
+            before_tx=lambda pre_scope: completion_preflight_for_plan(
+                store,
+                pid,
+                document.get("steps", []),
+                pre_scope if pre_scope is not None else _io.actor_scope(store, pid, worktree),
+            ),
+        ) as scope:
             result = PlanManager(store).save(pid, document.get("plan", {}), document.get("steps", []),
                 idempotency_key, expected_version if expected_version is not None else document.get("expected_version"),
                 versions, scope, activate)

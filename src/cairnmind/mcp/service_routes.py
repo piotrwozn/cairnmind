@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any, cast
 
@@ -116,6 +117,8 @@ def write_scoped[T](
     session_id: str | None,
     packet_id: str | None,
     operation: Callable[[str | None], T],
+    *,
+    before_tx: Callable[[str | None], AbstractContextManager[Any]] | None = None,
 ) -> T:
     """Session validation and the resulting mutation share one writer transaction.
 
@@ -125,12 +128,18 @@ def write_scoped[T](
     from cairnmind.memory.sessions import session_write_mark
 
     code = None
+    preflight_cm: AbstractContextManager[Any] = nullcontext()
     if session_id:
         from cairnmind.memory.integrations import drain_hook_spool
 
         drain_hook_spool(ctx.settings, ctx.store)
         code = ctx.sessions.code_scope(session_id, packet_id)
-    with ctx.store.transaction():
+        scope_pair = code.get("scope") if "error" not in code else None
+        if before_tx is not None and scope_pair is not None and scope_pair[0] == pid:
+            preflight_cm = before_tx(scope_pair[1])
+    elif before_tx is not None:
+        preflight_cm = before_tx(None)
+    with preflight_cm, ctx.store.transaction():
         scope, mark = None, None
         if session_id:
             ctx.sessions.require_ack(session_id, packet_id, code)
@@ -862,7 +871,22 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 body.activate,
             )
 
-        result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, save)
+        from cairnmind.memory.verification import completion_preflight_for_plan
+
+        def _preflight_plan(pre_scope: str | None) -> AbstractContextManager[Any]:
+            if pre_scope and body.worktree and not same_path(body.worktree, pre_scope):
+                return nullcontext()
+            return completion_preflight_for_plan(ctx.store, pid, body.steps, pre_scope or body.worktree)
+
+        result = await asyncio.to_thread(
+            write_scoped,
+            ctx,
+            pid,
+            body.session_id,
+            body.packet_id,
+            save,
+            before_tx=_preflight_plan,
+        )
         ctx.cache.clear()
         return result
 
@@ -1403,7 +1427,28 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 sources = [external_report_source(ctx.store, pid, record)]
             return ctx.store.remember(pid, record, sources)
 
-        result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, save)
+        from cairnmind.memory.verification import completion_preflight_for_record
+
+        def _preflight_record(pre_scope: str | None) -> AbstractContextManager[Any]:
+            req_wt = body.record.get("worktree")
+            if pre_scope and req_wt and (not isinstance(req_wt, str) or not same_path(req_wt, pre_scope)):
+                return nullcontext()
+            return completion_preflight_for_record(
+                ctx.store,
+                pid,
+                body.record,
+                pre_scope or (req_wt if isinstance(req_wt, str) else None),
+            )
+
+        result = await asyncio.to_thread(
+            write_scoped,
+            ctx,
+            pid,
+            body.session_id,
+            body.packet_id,
+            save,
+            before_tx=_preflight_record,
+        )
         ctx.cache.clear()
         return await asyncio.to_thread(with_dropped, ctx, result) if body.name_dropped else result
 
@@ -1426,26 +1471,43 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         if error:
             raise ValueError(error)
 
-        def save(scope: str | None) -> dict[str, Any]:
-            # write_scoped calls this only after an acknowledged session check when a session is named.
-            # The worktree only checks that the caller's view is genuine; the finding is project-wide.
-            requested = selected_memory_scope(pid, body.worktree, scope) or selected["root"]
-            rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
-            root = match_registered_root(requested, [row["path"] for row in rows])
-            if root is None:
-                raise ValueError("A finding needs a registered project worktree")
-            return save_finding(
-                ctx.store,
-                pid,
-                body.key,
-                body.content,
-                body.kind,
-                body.status,
-                session_id=body.session_id or None,
-                worktree=root,
-            )
+        def run_save() -> dict[str, Any]:
+            pre_root: str | None = None
+            pre_context: dict[str, Any] | None = None
+            if not body.session_id:
+                from cairnmind.memory.memory_acts import act_context
+                pre_requested = selected_memory_scope(pid, body.worktree, None) or selected["root"]
+                pre_rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+                pre_root = match_registered_root(pre_requested, [row["path"] for row in pre_rows])
+                if pre_root is None:
+                    raise ValueError("A finding needs a registered project worktree")
+                pre_context = act_context(ctx.store, pid, pre_root)
 
-        result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, save)
+            def save(scope: str | None) -> dict[str, Any]:
+                # write_scoped calls this only after an acknowledged session check when a session is named.
+                # The worktree only checks that the caller's view is genuine; the finding is project-wide.
+                requested = selected_memory_scope(pid, body.worktree, scope) or selected["root"]
+                rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+                root = match_registered_root(requested, [row["path"] for row in rows])
+                if root is None:
+                    raise ValueError("A finding needs a registered project worktree")
+                if pre_root is not None and not same_path(root, pre_root):
+                    raise ValueError("Registered project roots changed; retry")
+                return save_finding(
+                    ctx.store,
+                    pid,
+                    body.key,
+                    body.content,
+                    body.kind,
+                    body.status,
+                    session_id=body.session_id or None,
+                    worktree=root,
+                    context=pre_context,
+                )
+
+            return write_scoped(ctx, pid, body.session_id, body.packet_id, save)
+
+        result = await asyncio.to_thread(run_save)
         ctx.cache.clear()
         return result
 

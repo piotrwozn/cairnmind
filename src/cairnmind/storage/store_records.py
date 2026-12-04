@@ -877,7 +877,8 @@ class _StoreRecordsMixin:
         adr_anchor: Any = None,
         trailer_anchor: Any = None,
     ) -> dict[str, Any]:
-        with self.transaction() as tx:
+        from cairnmind.memory.verification import completion_preflight_for_record
+        with completion_preflight_for_record(self, project_id, record), self.transaction() as tx:
             return cast(
                 dict[str, Any],
                 self._remember(

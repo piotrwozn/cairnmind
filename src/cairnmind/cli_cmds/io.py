@@ -9,7 +9,8 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, suppress
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from functools import wraps
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -244,20 +245,38 @@ def actor_scope(store, project_id: str, worktree: Path | str | None = None):
 
 
 @contextmanager
-def actor_write(store, settings: Settings, project_id: str, worktree: Path | str | None = None):
+def actor_write(
+    store,
+    settings: Settings,
+    project_id: str,
+    worktree: Path | str | None = None,
+    *,
+    before_tx: Callable[[str | None], AbstractContextManager[Any]] | None = None,
+):
     """Native CLI commands inherit the launcher's logical session; manual repair stays possible."""
     from cairnmind.memory.sessions import SessionManager, session_write_mark
 
     session_id = session_value("SESSION_ID")
     code = None
     manager = None
+    preflight_cm: AbstractContextManager[Any] = nullcontext()
     if session_id:
         from cairnmind.memory.integrations import drain_hook_spool
         drain_hook_spool(settings, store)
         manager = SessionManager(store, settings)
         # Hashed before the transaction: inside it, a slow worktree let ArcadeDB expire it (#255).
         code = manager.code_scope(session_id)
-    with store.transaction():
+        scope_pair = code.get("scope") if "error" not in code else None
+        if (
+            before_tx is not None
+            and scope_pair is not None
+            and scope_pair[0] == project_id
+            and (not worktree or same_path(worktree, scope_pair[1]))
+        ):
+            preflight_cm = before_tx(scope_pair[1])
+    elif before_tx is not None:
+        preflight_cm = before_tx(None)
+    with preflight_cm, store.transaction():
         scope = actor_scope(store, project_id, worktree)
         mark = None
         if session_id and manager is not None:

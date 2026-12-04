@@ -213,10 +213,13 @@ def act_as_person(store, project_id, client, kind, note=None, *, route, withdraw
     workspace's key (person_proof, #214). The store counts the act only with that proof.
     """
     check(client, kind, note, withdraw=withdraw)
+    from cairnmind.memory.confirmation import PERSON_ROUTES
+    from cairnmind.memory.memory_acts import act_context
+    context = act_context(store, project_id) if route in PERSON_ROUTES else None
     try:
         with store.transaction():
             text = note.strip() if isinstance(note, str) and note.strip() else f"withdraw {client} {kind}"
-            written = person_source(store, project_id, text, route=route,
+            written = person_source(store, project_id, text, route=route, context=context,
                                     action="withdraw_record_kind" if withdraw else "accept_record_kind")
             with store.person_act(route, written["id"]):
                 result = set_acceptance(store, project_id, client, kind, note, withdraw=withdraw)

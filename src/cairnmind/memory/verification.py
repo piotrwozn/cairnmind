@@ -22,6 +22,8 @@ import threading
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -805,7 +807,7 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
     return run
 
 
-def _verification_status(store, reader, task, worktree=None, capture=None, *, gate=None):
+def _verification_status(store, reader, task, worktree=None, capture=None, *, gate=None, preflight=None):
     # A display-only caller may pass a memoizing capture; the completion gate never does.
     from cairnmind.memory.memory_egress import ASK, check_run_held
 
@@ -814,6 +816,7 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
     metadata = task.get("metadata", {})
     project_id = task["project_id"]
     root = _root(store, project_id, worktree)
+    active_preflight = preflight if preflight is not None and preflight.get("root") == str(root) else None
     runs = [clean_row(r) for r in db_find(
         reader, "check_runs", {"project_id": project_id, "task_id": task["id"]},
         order_by=(desc("ended_at"), asc("id")))]
@@ -825,10 +828,16 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
                     "run_ids": []}
         runs = [r for r in runs if not check_run_held(active_gate, r)]
     scoped = [r for r in runs if r.get("worktree") == str(root)]
-    try:
-        profiles = load_profiles(store, project_id, root)
-    except ValueError as exc:
-        return {"status": "unknown", "reasons": [f"check profiles unavailable: {exc}"], "run_ids": []}
+    if active_preflight is not None:
+        if active_preflight.get("profiles_error") is not None:
+            return {"status": "unknown", "reasons": [f"check profiles unavailable: {active_preflight['profiles_error']}"],
+                    "run_ids": []}
+        profiles = active_preflight["profiles"]
+    else:
+        try:
+            profiles = load_profiles(store, project_id, root)
+        except ValueError as exc:
+            return {"status": "unknown", "reasons": [f"check profiles unavailable: {exc}"], "run_ids": []}
     required = metadata.get("required_profiles", [])
     if not isinstance(required, list) or not all(isinstance(p, str) and p for p in required):
         return {"status": "unknown", "reasons": ["invalid required profiles"], "run_ids": []}
@@ -842,9 +851,12 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
     # unit inputs on tree A and integration inputs later on tree B cannot certify
     # the combination.  A single check already has a stable double capture.
     horizon = None
+    horizon_pair = None
     horizon_inputs = sorted({p for name in required for p in profiles[name]["extra_inputs"]})
     if len(required) > 1:
-        horizon = capture(store, project_id, root, horizon_inputs)
+        if active_preflight is not None:
+            horizon_pair = active_preflight.get("horizons", {}).get(tuple(required))
+        horizon = horizon_pair[0] if horizon_pair is not None else capture(store, project_id, root, horizon_inputs)
         if horizon["status"] != "fresh":
             return {"status": "unknown", "reasons": horizon["unknowns"], "run_ids": []}
     for profile_id in required or profiles:
@@ -853,7 +865,9 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
                       and r.get("task_definition_hash") == definition and r.get("profile_hash") == profile["hash"]]
         if not candidates:
             continue
-        current = capture(store, project_id, root, profile["extra_inputs"])
+        current = active_preflight["captures"].get(profile_id) if active_preflight is not None else None
+        if current is None:
+            current = capture(store, project_id, root, profile["extra_inputs"])
         if current["status"] != "fresh":
             unknowns.extend(current["unknowns"])
             continue
@@ -870,15 +884,18 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
     found = {r["profile_id"] for r in eligible}
     if eligible and (not required or set(required) <= found):
         if horizon is not None:
-            after = capture(store, project_id, root, horizon_inputs)
-            if after["status"] != "fresh":
-                return {"status": "unknown", "reasons": after["unknowns"], "run_ids": []}
+            after = horizon_pair[1] if horizon_pair is not None else capture(store, project_id, root, horizon_inputs)
+            if after is None or after["status"] != "fresh":
+                return {"status": "unknown", "reasons": (after or horizon)["unknowns"], "run_ids": []}
             if after["fingerprint"] != horizon["fingerprint"]:
                 return {"status": "stale", "reasons": ["inputs changed while checking required evidence"], "run_ids": []}
-        try:
-            current_profiles = load_profiles(store, project_id, root)
-        except ValueError:
-            current_profiles = {}
+        if active_preflight is not None:
+            current_profiles = active_preflight["after_profiles"]
+        else:
+            try:
+                current_profiles = load_profiles(store, project_id, root)
+            except ValueError:
+                current_profiles = {}
         if any(current_profiles.get(r["profile_id"], {}).get("hash") != r["profile_hash"] for r in eligible):
             return {"status": "stale", "reasons": ["profile changed while checking evidence"], "run_ids": []}
         return {"status": "fresh", "reasons": [], "run_ids": [r["id"] for r in eligible]}
@@ -1022,6 +1039,153 @@ def verification_status(store, task, worktree=None, *, capture=None, gate=None) 
     return result
 
 
+_COMPLETION_PREFLIGHT: ContextVar[dict | None] = ContextVar("cairnmind_completion_preflight", default=None)
+
+
+def preflight_completion(
+    store,
+    project_id: str,
+    worktree=None,
+    required_profiles: list[str] | None = None,
+    *,
+    horizon_sets: set[tuple[str, ...]] | None = None,
+) -> dict:
+    """Capture Git/worktree check-state outside open writer transactions."""
+    root = _root(store, project_id, worktree)
+    profiles: dict = {}
+    profiles_error: str | None = None
+    try:
+        profiles = load_profiles(store, project_id, root)
+    except ValueError as exc:
+        profiles_error = str(exc)
+        return {
+            "project_id": project_id,
+            "root": str(root),
+            "profiles": profiles,
+            "profiles_error": profiles_error,
+            "after_profiles": {},
+            "captures": {},
+            "horizons": {},
+        }
+
+    names = list(profiles)
+    horizons: dict[tuple[str, ...], tuple[dict, dict | None]] = {}
+    reqs_to_horizon: set[tuple[str, ...]] = set(horizon_sets or set())
+    if required_profiles is not None and all(isinstance(p, str) and p in profiles for p in required_profiles):
+        if required_profiles:
+            names = list(dict.fromkeys(required_profiles))
+        if len(required_profiles) > 1:
+            reqs_to_horizon.add(tuple(required_profiles))
+
+    horizon_befores: dict[tuple[str, ...], tuple[list[str], dict]] = {}
+    for req_tuple in sorted(reqs_to_horizon):
+        if len(req_tuple) > 1 and all(isinstance(p, str) and p in profiles for p in req_tuple):
+            inputs = sorted({p for name in req_tuple for p in profiles[name]["extra_inputs"]})
+            before = capture_code_state(store, project_id, root, inputs)
+            horizon_befores[req_tuple] = (inputs, before)
+            if before["status"] != "fresh":
+                horizons[req_tuple] = (before, None)
+
+    captures = {
+        profile_id: capture_code_state(store, project_id, root, profiles[profile_id]["extra_inputs"])
+        for profile_id in names
+    }
+
+    for req_tuple, (inputs, before) in horizon_befores.items():
+        if before["status"] == "fresh":
+            after = capture_code_state(store, project_id, root, inputs)
+            horizons[req_tuple] = (before, after)
+
+    try:
+        after_profiles = load_profiles(store, project_id, root)
+    except ValueError:
+        after_profiles = {}
+
+    return {
+        "project_id": project_id,
+        "root": str(root),
+        "profiles": profiles,
+        "profiles_error": None,
+        "after_profiles": after_profiles,
+        "captures": captures,
+        "horizons": horizons,
+    }
+
+
+def _needs_completion_preflight(store, project_id: str, record: dict) -> tuple[bool, list[str] | None]:
+    meta = record.get("metadata")
+    if not isinstance(meta, dict) or meta.get("state") != "done":
+        return False, None
+    requires_test = meta.get("requires_test")
+    req_profiles = meta.get("required_profiles")
+    if (requires_test is None or req_profiles is None) and isinstance(record.get("id"), str):
+        existing = db_find_one(store, "records", {"id": record["id"], "project_id": project_id}, columns=("metadata",))
+        existing_meta = (existing or {}).get("metadata") or {}
+        if requires_test is None:
+            requires_test = existing_meta.get("requires_test")
+        if req_profiles is None:
+            req_profiles = existing_meta.get("required_profiles")
+    if not requires_test:
+        return False, None
+    if isinstance(req_profiles, list) and all(isinstance(p, str) and p for p in req_profiles):
+        return True, list(req_profiles)
+    return True, None
+
+
+@contextmanager
+def completion_preflight_for_record(store, project_id: str, record, worktree=None):
+    """Run check-state capture before opening a writer transaction for a completing task."""
+    if getattr(getattr(store, "_local", None), "transaction", None) or not isinstance(record, dict):
+        yield
+        return
+    needs, req_profiles = _needs_completion_preflight(store, project_id, record)
+    if not needs:
+        yield
+        return
+    target_wt = worktree if worktree is not None else record.get("worktree")
+    try:
+        preflight = preflight_completion(store, project_id, target_wt, required_profiles=req_profiles)
+    except ValueError:
+        yield
+        return
+    token = _COMPLETION_PREFLIGHT.set(preflight)
+    try:
+        yield
+    finally:
+        _COMPLETION_PREFLIGHT.reset(token)
+
+
+@contextmanager
+def completion_preflight_for_plan(store, project_id: str, steps, worktree=None):
+    """Run check-state capture before opening a writer transaction when a plan step marks done."""
+    if getattr(getattr(store, "_local", None), "transaction", None) or not isinstance(steps, list):
+        yield
+        return
+    horizon_sets: set[tuple[str, ...]] = set()
+    any_needs = False
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        needs, req_profiles = _needs_completion_preflight(store, project_id, step)
+        if needs:
+            any_needs = True
+            if req_profiles and len(req_profiles) > 1:
+                horizon_sets.add(tuple(req_profiles))
+    if not any_needs:
+        yield
+        return
+    try:
+        preflight = preflight_completion(store, project_id, worktree, required_profiles=None, horizon_sets=horizon_sets)
+    except ValueError:
+        yield
+        return
+    token = _COMPLETION_PREFLIGHT.set(preflight)
+    try:
+        yield
+    finally:
+        _COMPLETION_PREFLIGHT.reset(token)
+
+
 def validate_completion(store, tx, project_id, task: dict) -> None:
     if task.get("project_id") != project_id:
         raise ValueError("Machine verification task belongs to another project")
@@ -1030,6 +1194,9 @@ def validate_completion(store, tx, project_id, task: dict) -> None:
     # Session/manual completion scope is transient: plans and task progress are
     # shared across roots.  It must not become a permanent task definition field.
     worktree = task.get("_completion_worktree")
-    state = _verification_status(store, tx, task, worktree)
+    preflight = _COMPLETION_PREFLIGHT.get()
+    if preflight is not None and preflight.get("project_id") != project_id:
+        preflight = None
+    state = _verification_status(store, tx, task, worktree, preflight=preflight)
     if state["status"] != "fresh":
         raise ValueError("Task completion requires fresh machine check evidence: " + "; ".join(state["reasons"]))

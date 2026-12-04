@@ -521,7 +521,11 @@ def remember_as_person(store, project_id, record, sources=None, *, route="cli"):
     evaluation seed data does not need. The note source is written here and is the one the store checks the
     act against.
     """
+    context = None
+    if route in PERSON_ROUTES and not getattr(getattr(store, "_local", None), "transaction", None):
+        from cairnmind.memory.memory_acts import act_context
+        context = act_context(store, project_id)
     with store.transaction():
-        note = person_source(store, project_id, record.get("content") or "confirmed", route=route)
+        note = person_source(store, project_id, record.get("content") or "confirmed", route=route, context=context)
         with store.person_act(route, note["id"]):
             return store.remember(project_id, record, [*(sources or []), note["id"]])

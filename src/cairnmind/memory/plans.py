@@ -269,7 +269,11 @@ class PlanManager:
                    "activate": activate, "adoption": adoption["group"] if adoption else None}
         payload_hash = _digest(payload)
         request_id = _digest([project_id, idempotency_key])
-        with self.store.transaction() as tx:
+        from cairnmind.memory.verification import completion_preflight_for_plan
+        with (
+            completion_preflight_for_plan(self.store, project_id, steps, worktree),
+            self.store.transaction() as tx,
+        ):
             self.store._require_project(tx, project_id)
             root = self._worktree(tx, project_id, worktree)
             request = db_find_one(tx, "plan_requests", {"id": request_id})
