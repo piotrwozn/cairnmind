@@ -35,7 +35,11 @@ from cairnmind.memory.quote_healing_git import (
     scan_git_changes,
     sha256_quote,
 )
-from cairnmind.memory.quote_healing_locate import _find_exact_occurrences, locate_and_validate_quote
+from cairnmind.memory.quote_healing_locate import (
+    _find_exact_occurrences,
+    _validated_line_bounds,
+    locate_and_validate_quote,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
@@ -215,17 +219,22 @@ def _select_quote_source(
                     raw_s_meta = source.get("metadata")
                     s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
                     old_commit = existing_ref.get("commit_sha") or s_meta.get("git_commit")
+                    body_lines = normalize_newlines(str(source.get("content") or "")).split("\n")
+                    ref_start, ref_end = _validated_line_bounds(
+                        body_lines, norm_quote, existing_ref.get("line_start"), existing_ref.get("line_end")
+                    )
                     return (
                         source, rel, norm_quote,
-                        existing_ref.get("line_start") if isinstance(existing_ref.get("line_start"), int) else None,
-                        existing_ref.get("line_end") if isinstance(existing_ref.get("line_end"), int) else None,
+                        ref_start,
+                        ref_end,
                         old_commit if isinstance(old_commit, str) else None,
                     )
 
     # Otherwise derive from the cited file source that literally contains the quote.
     pinned_lines = metadata.get("evidence_lines")
     if (isinstance(pinned_lines, list) and len(pinned_lines) == 2
-            and all(type(x) is int and x >= 1 for x in pinned_lines)):
+            and all(type(x) is int and x >= 1 for x in pinned_lines)
+            and pinned_lines[0] <= pinned_lines[1]):
         pinned_start: int | None = pinned_lines[0]
         pinned_end: int | None = pinned_lines[1]
     else:
@@ -241,10 +250,11 @@ def _select_quote_source(
         body = normalize_newlines(str(source.get("content") or ""))
         if norm_quote not in body:
             continue
+        src_start, src_end = _validated_line_bounds(body.split("\n"), norm_quote, pinned_start, pinned_end)
         raw_s_meta = source.get("metadata")
         s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
         old_commit = s_meta.get("git_commit")
-        return (source, rel, norm_quote, pinned_start, pinned_end, old_commit if isinstance(old_commit, str) else None)
+        return (source, rel, norm_quote, src_start, src_end, old_commit if isinstance(old_commit, str) else None)
     return None
 
 
@@ -263,13 +273,9 @@ def _restored_match_outcome(
     norm_new = normalize_newlines(new_content)
     norm_quote = normalize_newlines(quote_text)
     quote_sha = sha256_quote(norm_quote)
-    resolved_start: int | None = None
-    resolved_end: int | None = None
-    if isinstance(old_start, int) and isinstance(old_end, int) and 1 <= old_start <= old_end:
-        new_lines = norm_new.split("\n")
-        if old_end <= len(new_lines) and norm_quote in "\n".join(new_lines[old_start - 1 : old_end]):
-            resolved_start, resolved_end = old_start, old_end
-    else:
+    new_lines = norm_new.split("\n")
+    resolved_start, resolved_end = _validated_line_bounds(new_lines, norm_quote, old_start, old_end)
+    if resolved_start is None or resolved_end is None:
         hits = _find_exact_occurrences(norm_new, norm_quote, full_lines=False)
         if len(hits) == 1:
             resolved_start, resolved_end, _ = hits[0]
