@@ -607,19 +607,6 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
                 continue
             joined_raw = "\n".join(raw_by_commit[item["commit"]])
             commit_text = f"commit {item['commit']}\n{item['subject']}\n\n{joined_raw}\n"
-            src = store.snapshot(
-                project_id,
-                f"git://commit/{item['commit']}{uri_suffix}",
-                commit_text,
-                "manual",
-                {
-                    "origin": "git_trailer",
-                    "role": "git",
-                    "git_commit": item["commit"],
-                    "source_timestamp": item["committed_at"],
-                    "root": canon_root_str,
-                },
-            )
             trailer_anchor = {
                 "tag": item["tag"],
                 "commit": item["commit"],
@@ -632,12 +619,26 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
                 "evidence": item["raw"],
                 "root": canon_root_str,
             }
-            store.remember(
-                project_id,
-                {"kind": item["kind"], "status": "proposed", "key": key, "content": item["text"], "metadata": metadata},
-                [src["id"]],
-                trailer_anchor=trailer_anchor,
-            )
+            with store.transaction():
+                src = store.snapshot(
+                    project_id,
+                    f"git://commit/{item['commit']}{uri_suffix}",
+                    commit_text,
+                    "manual",
+                    {
+                        "origin": "git_trailer",
+                        "role": "git",
+                        "git_commit": item["commit"],
+                        "source_timestamp": item["committed_at"],
+                        "root": canon_root_str,
+                    },
+                )
+                store.remember(
+                    project_id,
+                    {"kind": item["kind"], "status": "proposed", "key": key, "content": item["text"], "metadata": metadata},
+                    [src["id"]],
+                    trailer_anchor=trailer_anchor,
+                )
             created += 1
     return {"source": "trailers", "created": created, "existing": existing, "skipped": skipped}
 

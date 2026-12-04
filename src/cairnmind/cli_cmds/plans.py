@@ -50,7 +50,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def task_add(ctx: typer.Context, project: ProjectArg, title: TitleArg, plan: str | None = None, step: int = 1,
                  criterion: Annotated[list[str] | None, typer.Option("--criterion")] = None,
                  depends_on: Annotated[list[str] | None, typer.Option("--depends-on")] = None,
-                 requires_test: bool = False, requires_review: bool = False):
+                 requires_test: bool = False, requires_review: bool = False, worktree: Path | None = None):
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
         metadata = {"state": "todo", "plan_id": plan, "step_index": step,
@@ -59,14 +59,16 @@ def register(apps: dict[str, typer.Typer]) -> None:
         text = json.dumps({"title": title, **metadata}, ensure_ascii=False)
         from cairnmind.memory import confirmation
         # The command line confirms nothing (#214): the task is stored as proposed, and the command says so.
-        with _io.actor_write(store, ctx.obj, pid):
+        with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
             from cairnmind.memory.secret_mask import (
                 note_metadata,  # indexed with its known secrets replaced (#182)
             )
             src = store.snapshot(pid, f"manual://task/{uuid.uuid4()}", text, "manual",
                                  note_metadata(store.settings, text, {"role": "user"}))
-            result = store.remember(pid, {"kind": "task", "content": title, "status": "proposed", "metadata": metadata},
-                                    [src["id"]])
+            record: dict[str, Any] = {"kind": "task", "content": title, "status": "proposed", "metadata": metadata}
+            if scope is not None:
+                record["worktree"] = scope
+            result = store.remember(pid, record, [src["id"]])
         typer.echo(confirmation.CLI_TASK_PROPOSED, err=True)
         _io.output(result)
 

@@ -321,6 +321,8 @@ class _StoreRecordsMixin:
         *,
         assert_completion: bool = True,
         validate_dependencies: bool = True,
+        inspector: Any = None,
+        parsed_scope: Any = None,
     ) -> None:
         for key, value in {
             "state": "todo",
@@ -342,8 +344,19 @@ class _StoreRecordsMixin:
                 raise ValueError(f"{key} must be a list of nonempty strings")
         validate_criterion_links(metadata, criteria)
         for run_id in metadata.get("check_run_ids", []):
-            run = db_find_one(tx, "check_runs", {"id": run_id}, columns=("task_id", "project_id"))
+            run = db_find_one(tx, "check_runs", {"id": run_id}, columns=("task_id", "project_id", "worktree"))
             if not run or run.get("project_id") != project_id or run.get("task_id") != record_id:
+                raise ValueError("check_run_ids must reference machine runs for this task and project")
+            if (
+                inspector is not None
+                and parsed_scope is not None
+                and isinstance(run.get("worktree"), str)
+                and run["worktree"]
+                and not inspector._matches(
+                    parsed_scope,
+                    {"kind": "task", "metadata": {"worktree": run["worktree"]}, "source_ids": []},
+                )
+            ):
                 raise ValueError("check_run_ids must reference machine runs for this task and project")
         for flag in ("requires_test", "requires_review", "test_passed", "review_passed", "acceptance_passed"):
             if flag in metadata and not isinstance(metadata[flag], bool):
@@ -364,7 +377,9 @@ class _StoreRecordsMixin:
                 "records",
                 [eq("id", task_id), eq("project_id", project_id), eq("kind", "task"), ne("status", "superseded")],
             )
-            if not task:
+            if not task or (
+                inspector is not None and parsed_scope is not None and not inspector._matches(parsed_scope, task)
+            ):
                 raise ValueError("Task dependencies must be active tasks from the same project")
             if task["metadata"].get("state", "todo") != "done":
                 unfinished.append(task_id)
@@ -694,6 +709,8 @@ class _StoreRecordsMixin:
                 sources,
                 assert_completion=explicit_completion,
                 validate_dependencies=not managed_batch and status != "superseded",  # retiring needs none
+                inspector=inspector,
+                parsed_scope=parsed_scope,
             )
         # Decided on the final metadata, after every field this write drops (criteria links, reported proof).
         origin = self.current_origin()
@@ -894,13 +911,7 @@ class _StoreRecordsMixin:
         from cairnmind.memory.secret_mask import (
             note_metadata,  # indexed with its known secrets replaced (#182)
         )
-        source = self.snapshot(
-            project_id,
-            f"checkpoint://{self._uuid4_fn()()}",
-            content,
-            "checkpoint",
-            note_metadata(self.settings, content, {"origin": "client"}),
-        )
+        source_meta = note_metadata(self.settings, content, {"origin": "client"})
         with self.transaction() as tx:
             old = db_find_one(
                 tx,
@@ -909,6 +920,13 @@ class _StoreRecordsMixin:
             )
             if inspector is not None and parsed_scope is not None and old is not None and not inspector._matches(parsed_scope, old):
                 raise ValueError("Checkpoint belongs to a different worktree")
+            source = self.snapshot(
+                project_id,
+                f"checkpoint://{self._uuid4_fn()()}",
+                content,
+                "checkpoint",
+                source_meta,
+            )
             record: dict[str, Any] = {"kind": "checkpoint", "key": "latest", "content": content, "metadata": state}
             if isinstance(worktree, str) and worktree.strip():
                 record["worktree"] = worktree

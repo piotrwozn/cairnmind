@@ -677,7 +677,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                  source_id: Annotated[list[str] | None, typer.Option("--source")] = None,
                  confirmed: Annotated[bool, typer.Option(
                      help="Refused since 0.13.0; a person confirms in the inspector.")] = False,
-                 key: str | None = None, as_json: JSON_FLAG = False):
+                 key: str | None = None, worktree: Path | None = None, as_json: JSON_FLAG = False):
         """Store a finding as proposed. --confirmed is refused: a person confirms in the inspector of the workspace."""
         from cairnmind.memory import confirmation
         if confirmed:
@@ -688,7 +688,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         pid = _io.resolve_project(store, project)["id"]
         from cairnmind.store import KeyTaken
         try:
-            with _io.actor_write(store, ctx.obj, pid) as scope:
+            with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
                 record: dict[str, object] = {"kind": kind, "content": content, "status": "proposed"}
                 if scope is not None:
                     record["worktree"] = scope

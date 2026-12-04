@@ -596,7 +596,8 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
                         return _process_identity(pid) == born
                     terminate_group(process_pid, force=False, verify=same)
                     terminate_group(process_pid, force=True, verify=same)
-            source_ids, total, rendered_total = {}, 0, 0
+            raw_outputs: dict[str, bytes] = {}
+            total = 0
             for name in ("stdout", "stderr"):
                 log = path.parent / name
                 data = b""
@@ -605,20 +606,26 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
                         if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                             data = stream.read(MAX_OUTPUT_BYTES - total)
                 total += len(data)
-                source_ids[name], rendered_size = _output_source(store, active["project_id"], active["id"],
-                    name, data, MAX_OUTPUT_BYTES - rendered_total, interrupted=True)
-                rendered_total += rendered_size
+                raw_outputs[name] = data
             ended_at = utc_now()
-            run = {key: active[key] for key in ("id", "project_id", "task_id", "worktree", "origin",
-                   "profile_id", "profile_hash", "task_definition_hash", "profile_source_id", "started_at", "code_before")}
-            run.update(ended_at=ended_at, outcome="interrupted", returncode=None, passed=False,
-                       source_ids=source_ids, output_bytes=total, error="runner interrupted before recording its result",
-                       reasons=["runner interrupted; execution result and code state unknown"],
-                       code_after={"status": "unknown", "fingerprint": None, "unknowns": ["runner interrupted"]},
-                       events=[{"state": "started", "at": run["started_at"]}]
-                              + ([{"state": "running", "at": active["running_at"]}] if active.get("running_at") else [])
-                              + [{"state": "interrupted", "at": ended_at}])
-            recovered.append(_insert_run(store, run))
+            with store.transaction():
+                source_ids, rendered_total = {}, 0
+                for name in ("stdout", "stderr"):
+                    source_ids[name], rendered_size = _output_source(
+                        store, active["project_id"], active["id"], name, raw_outputs[name],
+                        MAX_OUTPUT_BYTES - rendered_total, interrupted=True,
+                    )
+                    rendered_total += rendered_size
+                run = {key: active[key] for key in ("id", "project_id", "task_id", "worktree", "origin",
+                       "profile_id", "profile_hash", "task_definition_hash", "profile_source_id", "started_at", "code_before")}
+                run.update(ended_at=ended_at, outcome="interrupted", returncode=None, passed=False,
+                           source_ids=source_ids, output_bytes=total, error="runner interrupted before recording its result",
+                           reasons=["runner interrupted; execution result and code state unknown"],
+                           code_after={"status": "unknown", "fingerprint": None, "unknowns": ["runner interrupted"]},
+                           events=[{"state": "started", "at": run["started_at"]}]
+                                  + ([{"state": "running", "at": active["running_at"]}] if active.get("running_at") else [])
+                                  + [{"state": "interrupted", "at": ended_at}])
+                recovered.append(_insert_run(store, run))
             path.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             if (owner_dead and active and (isinstance(exc, _RunReferencesGone)
