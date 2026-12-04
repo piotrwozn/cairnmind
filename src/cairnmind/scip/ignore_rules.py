@@ -131,8 +131,6 @@ def _has_unclosed_bracket(line: str) -> bool:
                 if cur == "\\":
                     j += 2
                     continue
-                if cur == "/":
-                    return True
                 if cur == "]":
                     closed = True
                     i = j + 1
@@ -143,6 +141,108 @@ def _has_unclosed_bracket(line: str) -> bool:
             continue
         i += 1
     return False
+
+
+def _re_cls_char(c: str) -> str:
+    return f"\\{c}" if c in "\\^-[]" else c
+
+
+def _prepare_bracket_classes(line: str) -> tuple[str | None, dict[str, str]]:
+    """Pre-compile `[...]` classes with `/`, escaped bounds, or reversed ranges into regex placeholders."""
+    if not line or line.startswith("#") or "[" not in line:
+        return line, {}
+    neg_prefix = "!" if line.startswith("!") else ""
+    body = line[1:] if neg_prefix else line
+    had_non_trailing_slash = ("/" in body[:-1]) if len(body) > 1 else (body == "/")
+    out_parts: list[str] = []
+    replacements: dict[str, str] = {}
+    i, n = 0, len(body)
+
+    def _read_atom(pos: int) -> tuple[str, int, bool]:
+        if body[pos] == "\\" and pos + 1 < n:
+            return body[pos + 1], pos + 2, True
+        return body[pos], pos + 1, False
+
+    while i < n:
+        ch = body[i]
+        if ch == "\\" and i + 1 < n:
+            out_parts.append(body[i : i + 2])
+            i += 2
+            continue
+        if ch != "[":
+            out_parts.append(ch)
+            i += 1
+            continue
+        j = i + 1
+        cls_neg = False
+        if j < n and body[j] in "!^":
+            cls_neg = True
+            j += 1
+        items: list[str | tuple[str, str]] = []
+        needs_custom = False
+        first_in_class = True
+        closed = False
+        while j < n:
+            if body[j] == "]" and not first_in_class:
+                closed = True
+                j += 1
+                break
+            first_in_class = False
+            lo, next_j, lo_esc = _read_atom(j)
+            if lo_esc:
+                needs_custom = True
+            if next_j + 1 < n and body[next_j] == "-" and body[next_j + 1] != "]":
+                hi, after_hi, hi_esc = _read_atom(next_j + 1)
+                if hi_esc:
+                    needs_custom = True
+                j = after_hi
+                if ord(lo) > ord(hi):
+                    needs_custom = True
+                    if lo != "/":
+                        items.append(lo)
+                elif ord(lo) <= 47 <= ord(hi):
+                    needs_custom = True
+                    if ord(lo) < 47:
+                        items.append((lo, chr(46)))
+                    if ord(hi) > 47:
+                        items.append((chr(48), hi))
+                else:
+                    items.append((lo, hi))
+                continue
+            j = next_j
+            if lo == "/":
+                needs_custom = True
+            else:
+                items.append(lo)
+        if not closed:
+            return line, {}
+        if not needs_custom:
+            out_parts.append(body[i:j])
+        else:
+            if not items:
+                if not cls_neg:
+                    return None, {}
+                re_cls = "[^/]"
+            else:
+                toks = [
+                    (_re_cls_char(it[0]) if it[0] == it[1] else f"{_re_cls_char(it[0])}-{_re_cls_char(it[1])}")
+                    if isinstance(it, tuple)
+                    else _re_cls_char(it)
+                    for it in items
+                ]
+                re_cls = ("[^/" if cls_neg else "[") + "".join(toks) + "]"
+            idx = len(replacements)
+            ph = f"__CMBKT{idx}__"
+            while ph in body or ph in replacements:
+                idx += 1
+                ph = f"__CMBKT{idx}__"
+            replacements[ph] = re_cls
+            out_parts.append(ph)
+        i = j
+    new_body = "".join(out_parts)
+    if replacements and had_non_trailing_slash and "/" not in new_body.rstrip("/") and not new_body.startswith("/"):
+        new_body = "/" + new_body
+    return neg_prefix + new_body, replacements
 
 
 def find_ignore_entry(
@@ -183,11 +283,19 @@ def load_spec_file(
     for line in lines:
         if _has_unclosed_bracket(line):
             continue
+        rewritten, bracket_replacements = _prepare_bracket_classes(line)
+        if rewritten is None:
+            continue
+        if rewritten.strip() and not rewritten.startswith("#"):
+            if rewritten.startswith(" "):
+                rewritten = "\\" + rewritten
+            elif rewritten.startswith("! "):
+                rewritten = "!\\" + rewritten[1:]
         try:
-            compiled = GitWildMatchPattern(line)
+            compiled = GitWildMatchPattern(rewritten)
         except (ValueError, re.error):
-            fallback_line = re.sub(r"(?<!\\)((?:\\\\)*)\\/", r"\1/", line)
-            if fallback_line == line:
+            fallback_line = re.sub(r"(?<!\\)((?:\\\\)*)\\/", r"\1/", rewritten)
+            if fallback_line == rewritten:
                 continue
             try:
                 compiled = GitWildMatchPattern(fallback_line)
@@ -209,8 +317,10 @@ def load_spec_file(
                     pattern = pattern.removesuffix("(?P<ps_d>/).*$") + "(?:/$|(?P<ps_d>/).+$)"
                 elif pattern.endswith("(?:(?P<ps_d>/).*)?$"):
                     pattern = pattern.removesuffix("(?:(?P<ps_d>/).*)?$") + "(?:/$|(?P<ps_d>/).+)?$"
+            for ph, re_cls in bracket_replacements.items():
+                pattern = pattern.replace(ph, re_cls)
             flags = compiled.regex.flags | (re.IGNORECASE if ignore_case else 0)
-            if pattern != raw_pattern or ignore_case:
+            if pattern != raw_pattern or ignore_case or bracket_replacements:
                 try:
                     compiled = GitWildMatchPattern(re.compile(pattern, flags), compiled.include)
                 except (ValueError, re.error):
@@ -246,8 +356,8 @@ def match_specs(
         return False
     raw_rel_parts = PurePosixPath(rel_posix).parts
     norm_rel_parts = _norm_part_tuple(raw_rel_parts, ignore_case=ignore_case, normalize_nfc=normalize_nfc)
-    out_include: bool | None = None
-    out_priority = 0
+    dir_excluded = False
+    leaf_include: bool | None = None
     for base, spec in sorted(specs.items(), key=lambda row: len(row[0].parts)):
         if not base.is_relative_to(root):
             continue
@@ -266,18 +376,26 @@ def match_specs(
                 continue
             dir_mark = matched.match.groupdict().get(_DIR_MARK)
             is_ancestor_mark = bool(dir_mark) and matched.match.end(_DIR_MARK) < len(relative)
-            priority = 1 if is_ancestor_mark else 2
-            if priority >= out_priority:
-                out_include = pattern.include
-                out_priority = priority
-    return bool(out_include)
+            if is_ancestor_mark:
+                if pattern.include:
+                    dir_excluded = True
+                    if leaf_include is False:
+                        leaf_include = None
+                else:
+                    dir_excluded = False
+            elif pattern.include:
+                leaf_include = True
+            else:
+                leaf_include = False
+                dir_excluded = False
+    return bool(dir_excluded or leaf_include)
 
 
 def _normalize_rel_posix(rel_path: str) -> str | None:
-    """Normalize a repo-relative POSIX path without stripping leading dots on hidden entries."""
+    """Normalize a repo-relative POSIX path without stripping leading dots or filename spaces."""
     if not isinstance(rel_path, str):
         return None
-    p = rel_path.replace("\\", "/").strip()
+    p = rel_path.replace("\\", "/")
     while p.startswith("./"):
         p = p[2:]
     p = p.lstrip("/")
@@ -340,25 +458,38 @@ class IgnoreMatcher:
             is_dir=is_dir, ignore_case=self._ignores_case, normalize_nfc=self._normalize_nfc,
         )
 
-    def _path_or_ancestor_matches(self, specs: dict[Path, pathspec.GitIgnoreSpec], disk_rel: str) -> bool:
-        """Honor directory-pruning semantics when any ancestor directory is ignored before checking the file."""
+    def _path_or_ancestor_matches(
+        self,
+        specs: dict[Path, pathspec.GitIgnoreSpec],
+        disk_rel: str,
+        *,
+        explicit_dir: bool = False,
+    ) -> bool:
+        """Honor directory-pruning semantics when any ancestor directory is ignored before checking the leaf."""
         if not specs:
             return False
         parts = PurePosixPath(disk_rel).parts
         for depth in range(1, len(parts)):
             if self._matches_specs(self.root, specs, "/".join(parts[:depth]), is_dir=True):
                 return True
-        return self._matches_specs(self.root, specs, disk_rel, is_dir=False)
+        target = self.root / disk_rel
+        leaf_is_dir = explicit_dir or (
+            not is_link(target) and not is_reparse_point(target) and target.is_dir()
+        )
+        return self._matches_specs(self.root, specs, disk_rel, is_dir=leaf_is_dir)
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:
         """Return the subset of `rel_paths` (POSIX relative to root) ignored by `.cairnmindignore` or `.gitignore`."""
         pairs: list[tuple[str, str]] = []
+        explicit_dirs: set[str] = set()
         for raw in rel_paths:
             if not isinstance(raw, str):
                 continue
             norm = _normalize_rel_posix(raw)
             if norm is not None:
                 pairs.append((raw, norm))
+                if raw.replace("\\", "/").endswith("/"):
+                    explicit_dirs.add(norm)
         normalized = list(dict.fromkeys(norm for _, norm in pairs))
         if not normalized:
             return set()
@@ -372,7 +503,9 @@ class IgnoreMatcher:
             if (
                 any(part.casefold() == ".git" for part in PurePosixPath(rel).parts)
                 or any(part.casefold() == ".git" for part in PurePosixPath(disk_rel).parts)
-                or self._path_or_ancestor_matches(self._cairnmind_specs, disk_rel)
+                or self._path_or_ancestor_matches(
+                    self._cairnmind_specs, disk_rel, explicit_dir=rel in explicit_dirs
+                )
             ):
                 ignored_norms.add(rel)
             else:
@@ -388,7 +521,9 @@ class IgnoreMatcher:
                 elif not self._git_specs:
                     self._git_specs = self._collect_specs(GITIGNORE)
             for rel in fallback:
-                if self._path_or_ancestor_matches(self._git_specs, disk_by_rel[rel]):
+                if self._path_or_ancestor_matches(
+                    self._git_specs, disk_rel=disk_by_rel[rel], explicit_dir=rel in explicit_dirs
+                ):
                     ignored_norms.add(rel)
         return {raw for raw, norm in pairs if norm in ignored_norms}
 

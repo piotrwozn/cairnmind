@@ -33,6 +33,7 @@ class _SQLiteCrudMixin:
         _sqlite_vec_available: bool
 
         def _conn(self) -> sqlite3.Connection: ...
+        def _require_writable(self, *, create_db: bool = False) -> None: ...
 
     # --- Internal Row Operations + FTS5 Sync ---
 
@@ -109,8 +110,13 @@ class _SQLiteCrudMixin:
         *,
         key_field: str = "id",
     ) -> None:
+        from cairnmind.storage.storage_query import compile_sqlite_where, validate_field_path
+
+        validate_field_path(key_field)
         row = clean_row(data)
-        key_val = row.get(key_field)
+        key_val: Any = row
+        for part in key_field.split("."):
+            key_val = key_val.get(part) if isinstance(key_val, dict) else None
         if collection == META_COLLECTION:
             doc_str = json_text(row)
             conn.execute(
@@ -120,9 +126,11 @@ class _SQLiteCrudMixin:
             )
             return
         # Check if existing row matches key_field and merge/replace cleanly.
+        table_cols = _table_column_names(collection)
+        where_sql, params = compile_sqlite_where(conn, table_cols, {key_field: key_val})
         existing = conn.execute(
-            f'SELECT id, doc FROM "{collection}" WHERE "{key_field}" = ?',
-            (_sql_col_value(key_val),),
+            f'SELECT id, doc FROM "{collection}" WHERE {where_sql} LIMIT 1',
+            params,
         ).fetchone()
         if existing is not None:
             merged = {**json.loads(existing["doc"]), **row}
@@ -185,18 +193,14 @@ class _SQLiteCrudMixin:
     def insert_document(self, tx: Any, collection: str, data: dict[str, Any]) -> dict[str, Any]:
         if hasattr(tx, "insert_document") and tx is not self:
             return tx.insert_document(collection, data)
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         self._insert_row(self._conn(), collection, data)
         return data
 
     def insert_documents(self, tx: Any, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if hasattr(tx, "insert_documents") and tx is not self:
             return tx.insert_documents(collection, rows)
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         for row in rows:
             self._insert_row(self._conn(), collection, row)
         return list(rows)
@@ -209,9 +213,7 @@ class _SQLiteCrudMixin:
         where: str,
         params: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def upsert_document(
@@ -223,9 +225,7 @@ class _SQLiteCrudMixin:
     ) -> dict[str, Any]:
         if hasattr(tx, "upsert_document") and tx is not self:
             return tx.upsert_document(collection, data, key_field=key_field)
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         self._upsert_row(self._conn(), collection, data, key_field=key_field)
         return data
 
@@ -236,9 +236,7 @@ class _SQLiteCrudMixin:
         where: str,
         params: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def get_by_id(self, reader: Any, collection: str, row_id: str) -> dict[str, Any] | None:
@@ -482,9 +480,7 @@ class _SQLiteCrudMixin:
             return tx.update_where(
                 collection, set_fields=set_fields, remove_fields=remove_fields, where=where
             )
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         return self._update_where_rows(
             self._conn(), collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
@@ -499,7 +495,5 @@ class _SQLiteCrudMixin:
     ) -> list[dict[str, Any]]:
         if hasattr(tx, "delete_where") and tx is not self:
             return tx.delete_where(collection, where, limit=limit)
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         return self._delete_where_rows(self._conn(), collection, where, limit=limit)

@@ -164,12 +164,38 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
     def read_only(self) -> bool:
         if self._read_only:
             return True
-        if self._store is not None:
+        if self._store is not None and not getattr(self._store, "_in_takeover", False):
             return bool(
                 getattr(self._store, "read_only", False)
                 or getattr(self._store, "_writer_lost", None) is not None
             )
         return False
+
+    def _require_writable(self, *, create_db: bool = False) -> None:
+        from cairnmind.storage.store_readonly import ReadOnlyStoreError
+
+        msg = (
+            "A store opened for reading cannot create the database"
+            if create_db
+            else "A store opened for reading cannot run a database command"
+        )
+        in_takeover = getattr(self._store, "_in_takeover", False) if self._store is not None else False
+        if self._store is not None and not in_takeover and getattr(self._store, "read_only", False):
+            not_writer = getattr(self._store, "not_writer", None)
+            if not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+
+                raise StoreNotWriter(not_writer)
+        if self._read_only:
+            raise ReadOnlyStoreError(msg)
+        if self._store is not None and not in_takeover:
+            writer_lost = getattr(self._store, "_writer_lost", None)
+            if writer_lost:
+                from cairnmind.storage.store_writer import StoreWriterLost
+
+                raise StoreWriterLost(writer_lost)
+            if getattr(self._store, "read_only", False):
+                raise ReadOnlyStoreError(msg)
 
     def set_read_only(self) -> None:
         """Switch this backend and all open connections to read-only mode."""
@@ -257,6 +283,12 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
             try:
                 conn.row_factory = sqlite3.Row
+                if hasattr(conn, "setconfig"):
+                    for dqs_attr in ("SQLITE_DBCONFIG_DQS_DML", "SQLITE_DBCONFIG_DQS_DDL"):
+                        dqs_flag = getattr(sqlite3, dqs_attr, None)
+                        if isinstance(dqs_flag, int):
+                            with suppress(sqlite3.Error):
+                                conn.setconfig(dqs_flag, False)
                 conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
                 conn.execute("PRAGMA foreign_keys=ON")
                 refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
@@ -342,9 +374,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         self._close_pool(mark_closed=True)
 
     def ensure_database(self) -> None:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot create the database")
+        self._require_writable(create_db=True)
         if not self._is_memory:
             self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._conn()
@@ -383,7 +413,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
 
     def init_schema(self, store: Any = None) -> None:
         """Create or migrate all 28 collections, FTS5 tables, and indexes."""
-        if self._read_only:
+        if self.read_only:
             return
         init_sqlite_schema(self, self._conn())
 
@@ -393,7 +423,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
 
         ``commit=False`` is a reader's: deferred (no write lock taken from the writer) and always rolled back."""
         conn = self._conn()
-        reading = self._read_only or not commit
+        reading = self.read_only or not commit
         lock = self._memory_lock if self._is_memory else None
         if lock is not None:
             lock.acquire()
@@ -438,9 +468,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def command(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     # --- Vectors (ADR-03: native sqlite-vec vec0 KNN + float32 BLOB exact cosine fallback) ---

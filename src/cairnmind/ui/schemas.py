@@ -305,6 +305,7 @@ def _resolve_ui_candidate(
     ignore_matcher: Any = None,
     max_bytes: int = MAX_UI_FILE_BYTES,
     allow_in_root_absolute: bool = True,
+    distinct_ignored_missing: bool = False,
 ) -> tuple[str, Path | None, str | None]:
     """Validate and resolve `candidate_path` inside `repo_root` against root, symlink/alias, secret, ignore, and size gates."""
     from cairnmind.memory.memory_paths import is_reserved_memory, origin_relative_parts
@@ -411,9 +412,12 @@ def _resolve_ui_candidate(
             or _is_secret(r)
             or is_reserved_memory(r.as_posix())
             or any(excluded_directory(part) for part in r.parts[:-1])
-            or matcher.is_ignored(r.as_posix())
         ):
             return "forbidden", None, None
+    if any(matcher.is_ignored(r.as_posix()) for r in candidates):
+        if distinct_ignored_missing and not resolved.exists():
+            return "ignored_missing", None, None
+        return "forbidden", None, None
 
     if not resolved.is_file():
         return "not_found", None, rel.as_posix()
@@ -454,6 +458,7 @@ def inspect_ui_file(
     ignore_matcher: Any = None,
     max_bytes: int = MAX_UI_FILE_BYTES,
     allow_in_root_absolute: bool = False,
+    distinct_ignored_missing: bool = False,
 ) -> tuple[str, str | None, bytes | None]:
     """Single gated UI file reader returning `(status, rel_posix, raw_bytes)`."""
     status, target, rel_posix = _resolve_ui_candidate(
@@ -462,6 +467,7 @@ def inspect_ui_file(
         ignore_matcher=ignore_matcher,
         max_bytes=max_bytes,
         allow_in_root_absolute=allow_in_root_absolute,
+        distinct_ignored_missing=distinct_ignored_missing,
     )
     if status != "ok" or target is None or rel_posix is None:
         return status, rel_posix, None

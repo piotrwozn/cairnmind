@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -606,6 +606,16 @@ def db_update_where(
     where: WhereInput = (),
 ) -> list[dict[str, Any]]:
     """Structured update/remove mutation against a Store, tx, or StorageBackend."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_update_where(
+                        tx, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+                    )
+        return target.update_where(
+            target, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+        )
     if callable(getattr(target, "update_where", None)):
         return target.update_where(
             collection, set_fields=set_fields, remove_fields=remove_fields, where=where
@@ -647,6 +657,12 @@ def db_delete_where(
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     """Structured delete mutation against a Store, tx, or StorageBackend."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_delete_where(tx, collection, where, limit=limit)
+        return target.delete_where(target, collection, where, limit=limit)
     if callable(getattr(target, "delete_where", None)):
         return target.delete_where(collection, where, limit=limit)
     if callable(getattr(target, "transaction", None)):
@@ -664,6 +680,12 @@ def db_delete_where(
 
 def db_insert_document(target: Any, collection: str, data: dict[str, Any]) -> dict[str, Any]:
     """Insert a single document through the structured StorageBackend / transaction API."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_insert_document(tx, collection, data)
+        return target.insert_document(target, collection, data)
     if callable(getattr(target, "insert_document", None)):
         return target.insert_document(collection, data)
     if callable(getattr(target, "transaction", None)):
@@ -680,6 +702,12 @@ def db_insert_document(target: Any, collection: str, data: dict[str, Any]) -> di
 
 def db_insert_documents(target: Any, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Batch-insert documents through the structured StorageBackend / transaction API."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_insert_documents(tx, collection, rows)
+        return target.insert_documents(target, collection, rows)
     if callable(getattr(target, "insert_documents", None)):
         return target.insert_documents(collection, rows)
     if callable(getattr(target, "transaction", None)):
@@ -721,6 +749,17 @@ def db_server_time_ms(target: Any) -> int:
     return milliseconds
 
 
+def extract_field_value(data: Mapping[str, Any], field: str) -> Any:
+    """Extract a scalar/nested field value using a dotted `validate_field_path` selector."""
+    validate_field_path(field)
+    cur: Any = data
+    for part in field.split("."):
+        if not isinstance(cur, Mapping) or part not in cur:
+            raise KeyError(field)
+        cur = cur[part]
+    return cur
+
+
 def db_upsert_document(
     target: Any,
     collection: str,
@@ -729,6 +768,12 @@ def db_upsert_document(
     key_field: str = "id",
 ) -> dict[str, Any]:
     """Upsert a document by `key_field` through the structured StorageBackend / transaction API."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_upsert_document(tx, collection, data, key_field=key_field)
+        return target.upsert_document(target, collection, data, key_field=key_field)
     if callable(getattr(target, "upsert_document", None)):
         return target.upsert_document(collection, data, key_field=key_field)
     if callable(getattr(target, "transaction", None)):
@@ -740,9 +785,9 @@ def db_upsert_document(
         return backend.upsert_document(target, collection, data, key_field=key_field)
     setters = ",".join(f"{quote_name(key)}=:value_{key}" for key in data)
     params = {f"value_{key}": value for key, value in data.items()}
-    params["upsert_key"] = data[key_field]
+    params["upsert_key"] = extract_field_value(data, key_field)
     target.command(
-        f"UPDATE {_arcade_ident(collection)} SET {setters} UPSERT WHERE {_arcade_ident(key_field)}=:upsert_key",
+        f"UPDATE {_arcade_ident(collection)} SET {setters} UPSERT WHERE {quote_arcade_field(key_field)}=:upsert_key",
         params,
     )
     return data

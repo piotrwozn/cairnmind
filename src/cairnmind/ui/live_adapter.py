@@ -187,12 +187,28 @@ class LiveUiAdapter(LiveCockpitMixin):
             order_by=[desc("updated_at")],
             limit=50,
         )
+        ack_ids = sorted({s["ack_id"] for s in session_rows if isinstance(s.get("ack_id"), str) and s["ack_id"]})
+        ack_by_id: dict[str, dict[str, Any]] = {}
+        if ack_ids:
+            ack_by_id = {
+                row["id"]: row
+                for row in db_find(self.store, "resume_acks", [eq("project_id", pid), is_in("id", ack_ids)])
+                if isinstance(row.get("id"), str)
+            }
         ack_rows = db_find(
             self.store,
             "resume_acks",
             {"project_id": pid},
-            order_by=[desc("recorded_at")],
+            order_by=[desc("created_at")],
             limit=200,
+        )
+        ack_rows = sorted(
+            ack_rows,
+            key=lambda r: (
+                str(r.get("created_at") or r.get("recorded_at") or ""),
+                int(r.get("epoch") or 0),
+            ),
+            reverse=True,
         )
         latest_ack_by_session: dict[str, dict[str, Any]] = {}
         for row in ack_rows:
@@ -208,7 +224,9 @@ class LiveUiAdapter(LiveCockpitMixin):
             if s.get("status") == "dropped":
                 continue
             sid = s["id"]
-            ack = latest_ack_by_session.get(sid)
+            ack = (
+                ack_by_id.get(s["ack_id"]) if isinstance(s.get("ack_id"), str) else None
+            ) or latest_ack_by_session.get(sid)
             active_pkt = s.get("packet_id") or s.get("active_packet_id")
             acked_pkt = (
                 (active_pkt if s.get("ack_id") else None)
@@ -508,7 +526,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 self.store,
                 "session_events",
                 {"project_id": pid},
-                order_by=[desc("recorded_at")],
+                order_by=[desc("created_at"), desc("recorded_at")],
                 limit=50,
             )
             seen_ids = {e["id"] for e in audit_entries}
@@ -516,12 +534,12 @@ class LiveUiAdapter(LiveCockpitMixin):
                 eid = str(ev.get("id") or f"sev-{uuid4().hex[:8]}")
                 if eid in seen_ids:
                     continue
-                kind = str(ev.get("kind") or "session_event")
+                kind = str(ev.get("kind") or ev.get("hook_event_name") or "session_event")
                 rejected = "refus" in kind or "reject" in kind or "stale" in kind
-                msg = str(ev.get("detail") or ev.get("message") or kind)
+                msg = str(ev.get("detail") or ev.get("message") or ev.get("reason") or kind)
                 audit_entries.append({
                     "id": eid,
-                    "timestamp": str(ev.get("recorded_at") or now),
+                    "timestamp": str(ev.get("created_at") or ev.get("recorded_at") or now),
                     "session_id": str(ev.get("session_id") or "local"),
                     "client": str(ev.get("client") or "mcp"),
                     "mcp_tool": kind,
@@ -628,6 +646,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 pref_root = preferred_claim_root(self.store, pid, rec)
         candidates = _roots_for_target(project_roots, path, preferred_root=pref_root)
         saw_missing_file = False
+        saw_ignored_missing = False
         for cand_root, cand_ignore in candidates:
             status, _, _ = inspect_ui_file(
                 cand_root,
@@ -635,6 +654,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 max_bytes=MAX_CONTEXT_FILE_BYTES,
                 ignore_matcher=cand_ignore,
                 allow_in_root_absolute=False,
+                distinct_ignored_missing=True,
             )
             if status == "bad_request":
                 if not isinstance(path, str) or not path.strip():
@@ -645,6 +665,9 @@ class LiveUiAdapter(LiveCockpitMixin):
                     403,
                     "This file is private to the project (secret file, excluded, ignored, outside root, or a link) and is not shown.",
                 )
+            if status == "ignored_missing":
+                saw_ignored_missing = True
+                continue
             if status == "too_large":
                 raise HTTPException(413, "File exceeds 1 MiB inspection limit")
             if status == "io_error":
@@ -658,6 +681,11 @@ class LiveUiAdapter(LiveCockpitMixin):
         if saw_missing_file:
             normalized = path.replace("\\", "/").strip()
             raise HTTPException(404, f"File not found: {normalized}")
+        if saw_ignored_missing:
+            raise HTTPException(
+                403,
+                "This file is private to the project (secret file, excluded, ignored, outside root, or a link) and is not shown.",
+            )
         raise HTTPException(404, "Repository root does not exist")
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
@@ -737,6 +765,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 "session_id": session_id,
                 "kind": "session_dropped_ui",
                 "detail": "Emergency session lock drop from Cairnmind UI",
+                "created_at": now,
                 "recorded_at": now,
             })
         rev = self._state_rev(pid)

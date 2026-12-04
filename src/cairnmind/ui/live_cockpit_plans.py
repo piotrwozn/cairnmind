@@ -37,7 +37,6 @@ from cairnmind.ui.schemas import (
     inspect_ui_file,
     make_origin,
     person_act_refused,
-    safe_file_fingerprint,
     utc_now,
 )
 
@@ -260,6 +259,7 @@ def _inspect_claim_target_with_root(
             raw,
             ignore_matcher=cand_ignore,
             allow_in_root_absolute=True,
+            distinct_ignored_missing=True,
         )
         if status == "ok" and rel_posix is not None and raw_bytes is not None:
             return "ok", rel_posix, raw_bytes, cand_root
@@ -267,6 +267,8 @@ def _inspect_claim_target_with_root(
             return status, rel_posix, None, cand_root
         if status == "forbidden":
             return "blocked", "", None, None
+        if status == "ignored_missing":
+            continue
         if status in {"not_found", "missing_root"}:
             last_missing = (cand_root, cand_ignore)
             last_missing_rel = rel_posix
@@ -336,9 +338,17 @@ def safe_multi_root_file_fingerprint(
 ) -> tuple[bool, str | None]:
     """Resolve the first passing UI file fingerprint across registered project roots."""
     for cand_root, cand_ignore in _roots_for_target(roots, path, preferred_root=preferred_root):
-        ok, sha = safe_file_fingerprint(cand_root, path, ignore_matcher=cand_ignore)
-        if ok and sha:
-            return True, sha
+        status, _, raw = inspect_ui_file(
+            cand_root,
+            path,
+            ignore_matcher=cand_ignore,
+            allow_in_root_absolute=False,
+            distinct_ignored_missing=True,
+        )
+        if status == "forbidden":
+            return False, None
+        if status == "ok" and raw is not None:
+            return True, _sha256_bytes(raw)
     return False, None
 
 
@@ -913,7 +923,7 @@ class _LivePlansMixin:
             "line_end": line_end,
             "verbatim_quote": str(meta.get("evidence") or ""),
             "recorded_sha256": recorded_sha,
-            **({"source_root": str(matched_root)} if matched_root is not None and matched_root != root_path else {}),
+            **({"source_root": str(matched_root)} if matched_root is not None else {}),
             "updated_at": str(raw_snap.get("updated_at") or raw_snap.get("created_at") or utc_now()),
             "version": int(raw_snap.get("version") or 1),
             "origin": origin,
@@ -1088,7 +1098,7 @@ class _LivePlansMixin:
                 "line_end": snap.get("line_end", meta.get("line_end")),
             })
             pref_root = snap.get("source_root") or meta.get("root") or meta.get("worktree")
-            if not (isinstance(pref_root, str) and pref_root.strip()):
+            if not (isinstance(pref_root, str) and pref_root.strip()) and chosen.get("reason") == "current_state":
                 proj_row = self._resolve_project(project_arg)
                 rec = db_find_one(self.store, "records", {"id": entity_id, "project_id": proj_row["id"]})
                 if rec is not None:

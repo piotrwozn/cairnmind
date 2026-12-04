@@ -564,44 +564,49 @@ def take_over(store, note: str | None = None) -> dict:
     if was_read_only and backend is not None and hasattr(backend, "set_writable"):
         backend.set_writable()
     try:
-        with store._lock(), client.transaction() as native:
-            has_head = ready or "journal_state" in (
-                store.backend.list_collections(native)
-                if hasattr(store, "backend")
-                else db_list_collections(native)
-            )
-            # The head first, as in settle: the stamp below changes it, so a claim or a takeover committed after
-            # this read makes this commit fail, and one committed before it is seen in the writer row read next.
-            head_row = db_find_one(native, "journal_state", {"id": "current"}, columns=("writer",)) if has_head else None
-            has_head, named = head_row is not None, head_row.get("writer") if head_row else None
-            row = read_writer(native)
-            previous = row.get("installation_id") if row else None
-            # The row names this installation and the head another one (mixed_reason): the head is put right.
-            repair = previous == me and named not in (None, me)
-            if previous == me and not repair:
-                store._writer_lost = None
-                return {"taken_over": False, "reason": "This installation is already the writer.", "writer": describe(row)}
-            if repair:
-                previous = named
-            now, host = utc_now(), label(socket.gethostname())  # now: the jobs' updated_at, as everywhere else
-            at = server_now(native)  # the writer row and its history: one clock for every installation (#372)
-            entry = {"installation_id": me, "previous": previous, "host": host, "at": at,
-                     "how": "repair" if repair else "takeover"}
-            if note:
-                entry["note"] = note
-            history = [*(row.get("history") or []), entry][-HISTORY_LIMIT:] if row else [entry]
-            values = {"installation_id": me, "host": host, "since": at, "history": history}
-            if row:
-                db_update_where(native, "devbrain_meta", set_fields=values, where={"name": "writer"})
-            else:
-                db_insert_document(native, "devbrain_meta", {"name": "writer", **values})
-            if has_head:
-                stamp(native, me)
-            released = 0
-            if ready:
-                tx = JournalTransaction(native, writer=me, check=lambda head, reader: None)
-                released = release_running_jobs(tx, now)
-                tx.flush()
+        with store._lock():
+            store._in_takeover = True
+            try:
+                with client.transaction() as native:
+                    has_head = ready or "journal_state" in (
+                        store.backend.list_collections(native)
+                        if hasattr(store, "backend")
+                        else db_list_collections(native)
+                    )
+                    # The head first, as in settle: the stamp below changes it, so a claim or a takeover committed after
+                    # this read makes this commit fail, and one committed before it is seen in the writer row read next.
+                    head_row = db_find_one(native, "journal_state", {"id": "current"}, columns=("writer",)) if has_head else None
+                    has_head, named = head_row is not None, head_row.get("writer") if head_row else None
+                    row = read_writer(native)
+                    previous = row.get("installation_id") if row else None
+                    # The row names this installation and the head another one (mixed_reason): the head is put right.
+                    repair = previous == me and named not in (None, me)
+                    if previous == me and not repair:
+                        store._writer_lost = None
+                        return {"taken_over": False, "reason": "This installation is already the writer.", "writer": describe(row)}
+                    if repair:
+                        previous = named
+                    now, host = utc_now(), label(socket.gethostname())  # now: the jobs' updated_at, as everywhere else
+                    at = server_now(native)  # the writer row and its history: one clock for every installation (#372)
+                    entry = {"installation_id": me, "previous": previous, "host": host, "at": at,
+                             "how": "repair" if repair else "takeover"}
+                    if note:
+                        entry["note"] = note
+                    history = [*(row.get("history") or []), entry][-HISTORY_LIMIT:] if row else [entry]
+                    values = {"installation_id": me, "host": host, "since": at, "history": history}
+                    if row:
+                        db_update_where(native, "devbrain_meta", set_fields=values, where={"name": "writer"})
+                    else:
+                        db_insert_document(native, "devbrain_meta", {"name": "writer", **values})
+                    if has_head:
+                        stamp(native, me)
+                    released = 0
+                    if ready:
+                        tx = JournalTransaction(native, writer=me, check=lambda head, reader: None)
+                        released = release_running_jobs(tx, now)
+                        tx.flush()
+            finally:
+                store._in_takeover = False
     finally:
         if was_read_only and getattr(store, "read_only", False) and backend is not None and hasattr(backend, "set_read_only"):
             backend.set_read_only()

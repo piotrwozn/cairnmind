@@ -23,6 +23,9 @@ class _SQLiteMeasureMixin:
         _sqlite_vec_available: bool
         _vec0_synced: set[str]
 
+        @property
+        def read_only(self) -> bool: ...
+
         def _conn(self) -> sqlite3.Connection: ...
 
         def list_collections(self, reader: Any = None) -> set[str]: ...
@@ -127,7 +130,7 @@ class _SQLiteMeasureMixin:
             name, dimension = registry.get("type_name"), registry.get("dimension")
             if not isinstance(name, str) or not name.startswith("vector_") or type(dimension) is not int or dimension <= 0:
                 raise ValueError("Invalid vector namespace in backup")
-            if self._sqlite_vec_available and not self._read_only:
+            if self._sqlite_vec_available and not self.read_only:
                 with self.raw_transaction():
                     _vec.ensure_vec0_table(conn, name, dimension)
 
