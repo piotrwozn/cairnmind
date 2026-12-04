@@ -554,6 +554,19 @@ def local_process_recorded(settings: Settings) -> bool:
 
 
 WINDOWS_STOP_SECONDS = 30  # how long a server asked to shut down may take to close its databases
+POSIX_STOP_SECONDS = 10.0  # how long a SIGTERM'd native JVM may take to flush WAL/DB files and exit
+STOP_KILL_WAIT_SECONDS = 5.0
+
+
+def _posix_engine_running(pid: int, birth: str | None) -> bool:
+    """Whether the POSIX engine process still runs (exits cleanly once gone, zombie, or PID-recycled)."""
+    if not process_identity.alive(pid):
+        return False
+    if birth is not None:
+        return process_identity.start(pid, running=True) == birth
+    if process_identity.start(pid, running=False) is not None and process_identity.start(pid, running=True) is None:
+        return False
+    return process_identity.group_running(pid) is not False
 
 
 def _stop_windows(settings: Settings, pid: int, state: Path) -> None:
@@ -618,12 +631,36 @@ def stop_engine(settings: Settings) -> dict:
             raise ArcadeError("Managed ArcadeDB PID no longer belongs to this environment")
         if IS_WINDOWS:
             _stop_windows(settings, pid, state)
+            deadline = time.monotonic() + STOP_KILL_WAIT_SECONDS
+            while process_identity.alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if process_identity.alive(pid):
+                raise ArcadeError(f"Managed ArcadeDB process {pid} did not stop")
         else:
-            os.kill(pid, signal.SIGTERM)
-        for _ in range(100):
-            if not process_identity.alive(pid) or not engine_status(settings)["available"]:
-                break
-            time.sleep(0.1)
+            birth = process_identity.start(pid, running=True)
+            if _posix_engine_running(pid, birth):
+                kill_log.record(pid)
+                os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + POSIX_STOP_SECONDS
+                while _posix_engine_running(pid, birth) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if _posix_engine_running(pid, birth):
+                    if birth is not None and process_identity.start(pid, running=True) != birth:
+                        pass
+                    else:
+                        current_argv = process_identity.command_line(pid)
+                        if current_argv is None:
+                            if _posix_engine_running(pid, birth):
+                                from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
+                                raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))
+                        elif _matches_engine_state(current_argv, state):
+                            kill_log.record(pid)
+                            os.kill(pid, signal.SIGKILL)
+                            kill_deadline = time.monotonic() + STOP_KILL_WAIT_SECONDS
+                            while _posix_engine_running(pid, birth) and time.monotonic() < kill_deadline:
+                                time.sleep(0.1)
+                            if _posix_engine_running(pid, birth):
+                                raise ArcadeError(f"Managed ArcadeDB process {pid} did not stop")
     except ProcessLookupError:
         pass
     file.unlink(missing_ok=True)

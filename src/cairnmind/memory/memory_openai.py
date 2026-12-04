@@ -77,12 +77,15 @@ def ollama_reply(data: dict) -> dict:
         if not isinstance(function, dict):
             calls.append({})  # the agent reports a broken tool protocol; nothing is invented here
             continue
-        arguments = function.get("arguments", {})
+        arguments = function.get("arguments")
+        if arguments is None:
+            arguments = {}
         if isinstance(arguments, str):
             # Kept as text on invalid JSON so the agent answers the call with an error.
             with contextlib.suppress(ValueError):
                 arguments = json.loads(arguments) if arguments.strip() else {}
-        converted = {"function": {"name": function.get("name", ""), "arguments": arguments}}
+        fn_name = function.get("name")
+        converted = {"function": {"name": fn_name if isinstance(fn_name, str) else "", "arguments": arguments}}
         if isinstance(call.get("id"), str):
             converted = {"id": call["id"], **converted}
         calls.append(converted)
