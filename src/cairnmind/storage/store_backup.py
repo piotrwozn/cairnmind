@@ -19,6 +19,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import os
+import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -197,5 +198,16 @@ def stale_temporaries(directory, older_than: float) -> list[Path]:
     directory, cutoff = Path(directory), time.time() - older_than
     if not directory.is_dir() or is_link(directory):
         return []
-    return [path for path in directory.glob(TEMPORARY_PREFIX + "*")
-            if path.is_file() and not is_link(path) and path.stat().st_mtime < cutoff]
+    try:
+        candidates = list(directory.glob(TEMPORARY_PREFIX + "*"))
+    except OSError:
+        return []
+    stale: list[Path] = []
+    for path in candidates:
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if not is_link(path) and not stat.S_ISLNK(info.st_mode) and stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+            stale.append(path)
+    return stale

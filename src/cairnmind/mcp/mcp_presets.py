@@ -38,7 +38,7 @@ from cairnmind.memory.integrations import (
     codex_tool_timeout,
 )
 from cairnmind.pal import private_files
-from cairnmind.pal.path_spelling import same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 
 # Keys that bypass client consent/trust flows — forbidden in every generated preset.
 FORBIDDEN_CONSENT_KEYS = frozenset({
@@ -305,6 +305,8 @@ def config_path_for_client(
     if client not in CLIENT_SPECS:
         raise ValueError(f"Unsupported MCP client: {client!r}. Supported: {', '.join(SUPPORTED_CLIENTS)}")
     spec = CLIENT_SPECS[client]
+    if scope not in ("project", "user", "stdout"):
+        raise ValueError("`--scope` must be 'project' or 'user'.")
     if client == "generic" or scope == "stdout":
         return None
     if scope == "project" and not spec.supports_project:
@@ -314,7 +316,7 @@ def config_path_for_client(
     if scope == "user" and not spec.supports_user:
         raise ValueError(f"Client {client!r} does not have a user-scoped MCP config.")
 
-    root = project_root.expanduser().resolve()
+    root = canonical_disk_path(project_root.expanduser())
     home_dir = (home or Path.home()).expanduser()
     environ = dict(os.environ if env is None else env)
     plat = _platform_name(system)
@@ -641,21 +643,165 @@ def merge_toml_document(
     return rendered
 
 
+def assert_safe_preset_path(path: Path, scope: str, project_root: Path | None = None) -> None:
+    """Reject symlinked MCP config targets, backup files, or project-root directory escapes."""
+    if scope not in ("project", "user"):
+        raise ValueError("`--scope` must be 'project' or 'user'.")
+    if private_files.is_link(path):
+        raise ValueError(f"{path} must not be a symbolic link; original file left unchanged")
+    if scope == "project":
+        if project_root is None:
+            raise ValueError("project_root is required for project scope")
+        canon_root = canonical_disk_path(project_root.expanduser())
+        raw_target = Path(os.path.abspath(path.expanduser()))
+        try:
+            rel = raw_target.relative_to(canon_root)
+        except ValueError:
+            try:
+                raw_base = Path(os.path.abspath(project_root.expanduser()))
+                rel = raw_target.relative_to(raw_base)
+            except ValueError as exc:
+                raise ValueError(f"{path} resolves outside {canon_root}; original file left unchanged") from exc
+        cur = canon_root
+        for part in rel.parts:
+            cur = cur / part
+            if private_files.is_link(cur):
+                raise ValueError(f"{cur} must not be a symbolic link; original file left unchanged")
+        if path.parent.exists() and not path_within(canonical_disk_path(path.parent), canon_root):
+            raise ValueError(f"{path} resolves outside {canon_root}; original file left unchanged")
+        if path.exists() and not path_within(canonical_disk_path(path), canon_root):
+            raise ValueError(f"{path} resolves outside {canon_root}; original file left unchanged")
+    else:
+        if private_files.is_link(path.parent):
+            raise ValueError(f"{path.parent} must not be a symbolic link; original file left unchanged")
+
+
+def validate_cairnmind_probe_entry(entry: Any) -> tuple[str, list[str], dict[str, str] | None]:
+    """Verify an on-disk MCP preset entry genuinely invokes the installed Cairnmind MCP server."""
+    if not isinstance(entry, dict):
+        raise ValueError("MCP config entry must be an object")
+    cmd_field = entry.get("command")
+    if isinstance(cmd_field, dict):
+        command = cmd_field.get("path")
+        raw_args = cmd_field.get("args")
+        raw_env = cmd_field.get("env")
+    else:
+        command = cmd_field
+        raw_args = entry.get("args")
+        raw_env = entry.get("env")
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("MCP config entry is missing a command string")
+    if not isinstance(raw_args, list) or not all(isinstance(a, str) for a in raw_args):
+        raise ValueError("MCP config entry args must be a list of strings")
+
+    cmd_path = Path(command.strip())
+    if not cmd_path.is_absolute():
+        raise ValueError("MCP config entry command must be an absolute path to the installed Cairnmind executable")
+
+    trusted_python: list[str] = [sys.executable]
+    resolved_default, _ = resolve_executable()
+    if resolved_default not in trusted_python:
+        trusted_python.append(resolved_default)
+
+    trusted_cli: list[str] = []
+    found_cli = shutil.which("cairnmind")
+    if found_cli:
+        trusted_cli.append(found_cli)
+    exe_name = "cairnmind.exe" if private_files.IS_WINDOWS else "cairnmind"
+    venv_cli = Path(sys.executable).parent / exe_name
+    if venv_cli.exists() and str(venv_cli) not in trusted_cli:
+        trusted_cli.append(str(venv_cli))
+
+    def _same_executable_entry(candidate: str) -> bool:
+        cand_path = Path(candidate)
+        return (
+            cand_path.is_absolute()
+            and same_path(cmd_path.parent, cand_path.parent)
+            and cmd_path.name.casefold() == cand_path.name.casefold()
+        )
+
+    matches_python = any(_same_executable_entry(cand) for cand in trusted_python)
+    matches_cli = any(_same_executable_entry(cand) for cand in trusted_cli)
+    if matches_python:
+        if list(raw_args[:3]) != ["-I", "-m", "cairnmind"]:
+            raise ValueError("Python MCP config entry must use `-I -m cairnmind`")
+        tail = list(raw_args[3:])
+    elif matches_cli:
+        tail = list(raw_args)
+    else:
+        raise ValueError(f"Untrusted MCP executable {command!r}; only the installed Cairnmind binary is probed")
+
+    idx = 0
+    while idx < len(tail) and tail[idx] != "mcp":
+        arg = tail[idx]
+        if arg == "--data-dir":
+            if idx + 1 >= len(tail) or not tail[idx + 1]:
+                raise ValueError("Invalid `--data-dir` option in MCP config entry")
+            idx += 2
+        elif arg.startswith("--data-dir=") and len(arg) > len("--data-dir="):
+            idx += 1
+        else:
+            raise ValueError(f"Unsupported argument {arg!r} before `mcp` subcommand in MCP config entry")
+    if idx >= len(tail) or tail[idx] != "mcp":
+        raise ValueError("MCP config entry must invoke the `mcp` subcommand")
+    idx += 1
+    allowed_flags = {"--client", "--project", "--worktree", "--data-dir"}
+    while idx < len(tail):
+        arg = tail[idx]
+        flag, eq_sep, val = arg.partition("=")
+        if flag not in allowed_flags:
+            raise ValueError(f"Unsupported argument {arg!r} in MCP config entry")
+        if eq_sep:
+            if not val:
+                raise ValueError(f"Missing value for {flag} in MCP config entry")
+            idx += 1
+        else:
+            if idx + 1 >= len(tail) or not tail[idx + 1]:
+                raise ValueError(f"Missing value for {flag} in MCP config entry")
+            idx += 2
+
+    env_out: dict[str, str] | None = None
+    if raw_env is not None:
+        if not isinstance(raw_env, dict):
+            raise ValueError("MCP config entry env must be an object")
+        allowed_env = set(SESSION_ENV_VARS)
+        env_out = {}
+        for k, v in raw_env.items():
+            if not isinstance(k, str) or k not in allowed_env:
+                raise ValueError(f"Untrusted environment variable {k!r} in MCP config entry")
+            if not isinstance(v, str) or (v != "" and not re.fullmatch(r"\$\{[A-Z0-9_]+:-\}", v)):
+                raise ValueError(f"Untrusted environment value for {k!r} in MCP config entry")
+            env_out[k] = v
+
+    return command, list(raw_args), env_out
+
+
 def atomic_write_with_backup(path: Path, text: str, *, new_mode: int = 0o600) -> tuple[bool, Path | None]:
     """Back up existing file to `<file>.cairnmind.bak` and atomically write `text` via `private_files`."""
-    previous = path.read_bytes() if path.exists() else None
+    if private_files.is_link(path):
+        raise ValueError(f"{path} must not be a symbolic link; original file left unchanged")
+    if private_files.is_link(path.parent):
+        raise ValueError(f"{path.parent} must not be a symbolic link; original file left unchanged")
+    previous: bytes | None = None
+    previous_mode: int | None = None
+    if path.exists():
+        fd = private_files.open_no_follow(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            previous_mode = stat.S_IMODE(os.fstat(stream.fileno()).st_mode)
+            previous = stream.read()
     encoded = text.encode("utf-8")
     if previous == encoded:
         return False, None
 
-    previous_mode = stat.S_IMODE(path.stat().st_mode) if previous is not None else None
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = previous_mode if previous_mode is not None else new_mode
     backup_path: Path | None = None
     if previous is not None:
         backup_path = path.with_name(f"{path.name}.cairnmind.bak")
-        shutil.copy2(path, backup_path)
+        if private_files.is_link(backup_path):
+            raise ValueError(f"{backup_path} must not be a symbolic link; original file left unchanged")
+        private_files.write_durable_private(backup_path, previous, mode=mode, prefix=f".{backup_path.name}.")
 
-    mode = previous_mode if previous_mode is not None else new_mode
     private_files.write_durable_private(path, encoded, mode=mode, prefix=f".{path.name}.cairnmind-")
     return True, backup_path
 
@@ -724,6 +870,7 @@ def generate_preset(
             "warnings": warnings,
         }
 
+    assert_safe_preset_path(target_path, resolved_scope, project_root)
     original_text = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
     if spec.file_format == "toml":
         merged_text = merge_toml_document(
@@ -762,6 +909,7 @@ def generate_preset(
     changed = original_text != merged_text
     backup_path: Path | None = None
     if write:
+        assert_safe_preset_path(target_path, resolved_scope, project_root)
         written, backup_path = atomic_write_with_backup(target_path, merged_text)
         changed = written
 
@@ -791,7 +939,7 @@ def detect_installed_clients(
     system: str | None = None,
 ) -> list[dict[str, Any]]:
     """Detect installed MCP clients on the machine or configured in the repository (read-only)."""
-    root = project_root.expanduser().resolve()
+    root = canonical_disk_path(project_root.expanduser())
     home_dir = (home or Path.home()).expanduser()
     environ = dict(os.environ if env is None else env)
     path_var = environ.get("PATH", os.defpath)
@@ -812,10 +960,17 @@ def detect_installed_clients(
         ("zed", "zed", [root / ".zed", (appdata / "Zed") if plat == "win32" else (home_dir / ".config" / "zed")]),
     ]
 
+    def _safe_marker(marker: Path) -> bool:
+        if private_files.is_link(marker) or not marker.exists():
+            return False
+        if path_within(canonical_disk_path(marker), root):
+            return True
+        return marker.parent == home_dir or path_within(marker, home_dir) or path_within(marker, appdata)
+
     detected: list[dict[str, Any]] = []
     for name, binary, markers in checks:
         found_bin = shutil.which(binary, path=path_var) if binary else None
-        found_markers = [str(p) for p in markers if p.exists()]
+        found_markers = [str(p) for p in markers if _safe_marker(p)]
         if found_bin or found_markers:
             spec = CLIENT_SPECS[name]
             detected.append({
@@ -838,7 +993,7 @@ def discover_configured_presets(
     """Read-only scan of project and user config files for configured Cairnmind MCP presets."""
     found: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
-    base = (project_root or Path.cwd()).expanduser().resolve()
+    base = canonical_disk_path((project_root or Path.cwd()).expanduser())
 
     for name, spec in CLIENT_SPECS.items():
         if name == "generic":
@@ -850,7 +1005,13 @@ def discover_configured_presets(
             scopes.append("user")
         for scope in scopes:
             path = config_path_for_client(name, scope, base, home=home, env=env, system=system)
-            if path is None or not path.is_file():
+            if path is None:
+                continue
+            try:
+                assert_safe_preset_path(path, scope, base if scope == "project" else None)
+            except ValueError:
+                continue
+            if not path.is_file():
                 continue
             key_path = f"{name}:{scope}:{path}"
             if key_path in seen_paths:

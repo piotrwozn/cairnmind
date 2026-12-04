@@ -427,9 +427,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         from cairnmind.mcp.mcp_presets import (
             CLIENT_SPECS,
+            assert_safe_preset_path,
             build_server_entry,
             config_path_for_client,
             parse_json_or_jsonc,
+            validate_cairnmind_probe_entry,
         )
         from cairnmind.mcp.mcp_probe import probe_mcp_stdio
 
@@ -442,10 +444,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
         if client is not None:
             if client not in CLIENT_SPECS:
                 raise typer.BadParameter(f"Unsupported MCP client: {client!r}")
+            if scope is not None and scope not in ("project", "user"):
+                raise typer.BadParameter("--scope must be 'project' or 'user'")
             spec = CLIENT_SPECS[client]
             resolved_scope = scope or spec.default_scope
             path = config_path_for_client(client, resolved_scope, project_root)
             loaded_entry = None
+            if path is not None:
+                try:
+                    assert_safe_preset_path(path, resolved_scope, project_root)
+                except ValueError as exc:
+                    raise typer.BadParameter(str(exc)) from exc
             if path is not None and path.is_file():
                 raw = path.read_text(encoding="utf-8")
                 doc = tomllib.loads(raw) if spec.file_format == "toml" else parse_json_or_jsonc(
@@ -459,15 +468,20 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 loaded_entry, _ = build_server_entry(
                     client, ctx.obj, project_root, scope=resolved_scope, worktree=worktree
                 )
-            cmd_field = loaded_entry.get("command")
-            if isinstance(cmd_field, dict):
-                command = str(cmd_field.get("path", ""))
-                args = [str(a) for a in (cmd_field.get("args") or [])]
-                env = cmd_field.get("env") if isinstance(cmd_field.get("env"), dict) else None
+                cmd_field = loaded_entry.get("command")
+                if isinstance(cmd_field, dict):
+                    command = str(cmd_field.get("path", ""))
+                    args = [str(a) for a in (cmd_field.get("args") or [])]
+                    env = cmd_field.get("env") if isinstance(cmd_field.get("env"), dict) else None
+                else:
+                    command = str(cmd_field or "")
+                    args = [str(a) for a in (loaded_entry.get("args") or [])]
+                    env = loaded_entry.get("env") if isinstance(loaded_entry.get("env"), dict) else None
             else:
-                command = str(cmd_field or "")
-                args = [str(a) for a in (loaded_entry.get("args") or [])]
-                env = loaded_entry.get("env") if isinstance(loaded_entry.get("env"), dict) else None
+                try:
+                    command, args, env = validate_cairnmind_probe_entry(loaded_entry)
+                except ValueError as exc:
+                    raise typer.BadParameter(str(exc)) from exc
         else:
             entry, _ = build_server_entry(
                 "generic", ctx.obj, project_root, scope="stdout", worktree=worktree, external=True

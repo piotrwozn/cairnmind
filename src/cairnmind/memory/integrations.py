@@ -50,6 +50,7 @@ from cairnmind.pal.private_files import (
     make_private,
     open_no_follow,
     pread_at,
+    write_durable_private,
 )
 from cairnmind.storage.storage_query import db_find
 
@@ -392,15 +393,25 @@ def _write_changed(path: Path, text: str, *, new_mode: int = 0o666) -> bool:
     """Back up original content once per change, then atomically replace it."""
     if is_link(path):
         raise ValueError(f"{path} must not be a symbolic link; original file left unchanged")
-    previous = path.read_bytes() if path.exists() else None
+    if is_link(path.parent):
+        raise ValueError(f"{path.parent} must not be a symbolic link; original file left unchanged")
+    previous: bytes | None = None
+    previous_mode: int | None = None
+    if path.exists():
+        fd = open_no_follow(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            previous_mode = stat.S_IMODE(os.fstat(stream.fileno()).st_mode)
+            previous = stream.read()
     encoded = text.encode("utf-8")
     if previous == encoded:
         return False
-    previous_mode = stat.S_IMODE(path.stat().st_mode) if previous is not None else None
     path.parent.mkdir(parents=True, exist_ok=True)
     if previous is not None:
         backup = path.with_name(f"{path.name}.cairnmind-backup-{time.time_ns()}")
-        shutil.copy2(path, backup)
+        if is_link(backup):
+            raise ValueError(f"{backup} must not be a symbolic link; original file left unchanged")
+        write_durable_private(backup, previous, mode=previous_mode if previous_mode is not None else 0o600,
+                              prefix=f".{backup.name}.")
     temporary = path.with_name(f".{path.name}.cairnmind-{uuid4().hex}.tmp")
     descriptor = open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                                 0o600 if previous_mode is not None else new_mode)
