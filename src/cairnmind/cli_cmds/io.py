@@ -242,20 +242,25 @@ def actor_scope(store, project_id: str, worktree: Path | str | None = None):
 @contextmanager
 def actor_write(store, settings: Settings, project_id: str, worktree: Path | str | None = None):
     """Native CLI commands inherit the launcher's logical session; manual repair stays possible."""
+    from cairnmind.memory.sessions import SessionManager, session_write_mark
+
     session_id = session_value("SESSION_ID")
     code = None
+    manager = None
     if session_id:
         from cairnmind.memory.integrations import drain_hook_spool
-        from cairnmind.memory.sessions import SessionManager
         drain_hook_spool(settings, store)
         manager = SessionManager(store, settings)
         # Hashed before the transaction: inside it, a slow worktree let ArcadeDB expire it (#255).
         code = manager.code_scope(session_id)
     with store.transaction():
         scope = actor_scope(store, project_id, worktree)
-        if session_id:
+        mark = None
+        if session_id and manager is not None:
             manager.require_ack(session_id, code=code)
-        yield scope
+            _, mark = session_write_mark(store, project_id, session_id)
+        with store.write_origin(mark), store.session_write(session_id):
+            yield scope
 
 
 _START_WAIT = 60  # seconds a start, and a wait for a service that holds the lock, give the service to answer

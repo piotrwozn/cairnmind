@@ -297,7 +297,7 @@ def restore_in(tx, name: str, path: str, allow: bool = True) -> dict | None:
     rows = [
         row
         for row in db_find(tx, "projects", [is_not_null("removed_at"), eq("removed_name", name)])
-        if same_path(row.get("removed_root") or "", path)
+        if isinstance(row.get("removed_root"), str) and Path(row["removed_root"]).is_absolute() and same_path(row["removed_root"], path)
     ]
     if not rows:
         return None

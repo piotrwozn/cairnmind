@@ -983,7 +983,7 @@ def _check_test_freshness(
             order_by=(order_desc("ended_at"), asc("id")),
         )
         for row in rows:
-            if isinstance(row.get("worktree"), str) and same_path(row["worktree"], root):
+            if isinstance(row.get("worktree"), str) and Path(row["worktree"]).is_absolute() and same_path(row["worktree"], root):
                 runs_by_task.setdefault(row["task_id"], []).append(row)
 
     for task in relevant_tasks:

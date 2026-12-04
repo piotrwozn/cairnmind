@@ -184,7 +184,7 @@ def _safe_rel_posix(rel_path: str) -> bool:
 
 
 def _matches_alias_root(cand: str, alias: str | Path) -> bool:
-    if same_path(cand, alias):
+    if Path(cand).is_absolute() and Path(alias).is_absolute() and same_path(cand, alias):
         return True
     parts = origin_relative_parts(cand, str(alias))
     return parts == ()
@@ -226,13 +226,15 @@ def _source_rel_path(
     aliases = [
         a
         for a in root_aliases
-        if isinstance(a, (str, Path)) and str(a).strip() and not same_path(a, canon_root)
+        if isinstance(a, (str, Path))
+        and str(a).strip()
+        and not (Path(a).is_absolute() and same_path(a, canon_root))
     ]
     meta_root = meta.get("root")
     owner_mode = "any"
     matched_alias: str | Path | None = None
     if isinstance(meta_root, str) and meta_root.strip():
-        if same_path(meta_root, canon_root):
+        if Path(meta_root).is_absolute() and same_path(meta_root, canon_root):
             owner_mode = "root"
         else:
             matched_alias = next((a for a in aliases if _matches_alias_root(meta_root, a)), None)

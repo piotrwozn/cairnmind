@@ -344,9 +344,11 @@ def _source_in_root(
     saw_scope = False
     for field in ("root", "worktree", "worktree_root"):
         raw = src_meta.get(field)
-        if isinstance(raw, str) and raw.strip():
-            if "\x00" in raw:
-                return False
+        if raw is None:
+            continue
+        if not isinstance(raw, str) or has_control_chars(raw):
+            return False
+        if raw.strip():
             saw_scope = True
             eff_val = (
                 bound_metadata(store, project_id, {field: raw}, bindings=eff_b).get(field)
@@ -354,7 +356,7 @@ def _source_in_root(
                 else raw
             )
             if isinstance(eff_val, str) and eff_val.strip():
-                if not same_path(eff_val, root):
+                if not Path(eff_val).is_absolute() or not same_path(eff_val, root):
                     return False
             else:
                 return False

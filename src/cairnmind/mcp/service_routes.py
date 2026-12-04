@@ -122,7 +122,7 @@ def write_scoped[T](
     The worktree's code state is hashed before that transaction begins: inside it, a slow worktree let
     ArcadeDB expire the transaction (#255).
     """
-    from cairnmind.memory.sessions import origin_mark
+    from cairnmind.memory.sessions import session_write_mark
 
     code = None
     if session_id:
@@ -134,23 +134,7 @@ def write_scoped[T](
         scope, mark = None, None
         if session_id:
             ctx.sessions.require_ack(session_id, packet_id, code)
-            session = db_find_one(
-                ctx.store,
-                "sessions",
-                {"id": session_id},
-                columns=["id", "project_id", "worktree", "client"],
-            )
-            if not session or session["project_id"] != pid:
-                raise ValueError("resume_required: session belongs to another project")
-            scope = session["worktree"]
-            # Derived from the session row, never from the payload: an external session's writes are
-            # stamped as such, and nothing a client sends can add, change or remove that stamp.
-            mark = origin_mark(session)
-            if mark is None and session.get("client") in {"api", "copilot"}:
-                # An own-agent session that received a third-party MCP result writes as unverified (#126).
-                from cairnmind.agents.agent_memory import third_party_origin
-
-                mark = third_party_origin(ctx.store, pid, session_id)
+            scope, mark = session_write_mark(ctx.store, pid, session_id)
         # A write that names a session is never a person's act (#177), whatever the session's client.
         with ctx.store.write_origin(mark), ctx.store.session_write(session_id):
             return operation(scope)

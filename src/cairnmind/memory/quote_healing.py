@@ -341,7 +341,13 @@ def heal_project_quotes(
             rmeta = bound_metadata(store, pid, rmeta, bindings=bindings)
         for field in ("root", "worktree", "worktree_root"):
             val = rmeta.get(field)
-            if val is not None and (not isinstance(val, str) or not val or not same_path(val, canon_root)):
+            if val is not None and (
+                not isinstance(val, str)
+                or not val
+                or has_control_chars(val)
+                or not Path(val).is_absolute()
+                or not same_path(val, canon_root)
+            ):
                 return False
         return True
 

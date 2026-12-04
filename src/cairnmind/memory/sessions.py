@@ -83,6 +83,26 @@ def origin_mark(session: SessionRecord | Mapping[str, Any]) -> dict[str, str] | 
             "origin_history": "unarchived", "origin_evidence": "degraded"}
 
 
+def session_write_mark(store: Any, project_id: str, session_id: str | None) -> tuple[str | None, dict[str, str] | None]:
+    """Return ``(worktree, origin_mark)`` for ``session_id`` scoped to ``project_id``."""
+    if not session_id:
+        return None, None
+    session = db_find_one(
+        store,
+        "sessions",
+        {"id": session_id},
+        columns=["id", "project_id", "worktree", "client"],
+    )
+    if not session or session["project_id"] != project_id:
+        raise ValueError("resume_required: session belongs to another project")
+    mark = origin_mark(session)
+    if mark is None and session.get("client") in {"api", "copilot"}:
+        from cairnmind.agents.agent_memory import third_party_origin
+
+        mark = third_party_origin(store, project_id, session_id)
+    return session["worktree"], mark
+
+
 STALE_REASONS = ("state_changed", "packet_changed", "ack_mismatch", "scope_unavailable", "continuity")
 
 
@@ -396,7 +416,9 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             state_rows = [
                 row
                 for row in db_find(self.store, "worktree_states", {"project_id": project_id})
-                if isinstance(row.get("worktree"), str) and same_path(row["worktree"], canon_root)
+                if isinstance(row.get("worktree"), str)
+                and Path(row["worktree"]).is_absolute()
+                and same_path(row["worktree"], canon_root)
             ]
         worktree_state = clean_row(state_rows[0]) if state_rows else None
         records = self.store.list_records(project_id)
@@ -419,7 +441,9 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
                     out_of_scope = True
                     break
                 if record_root not in matched_roots:
-                    matched_roots[record_root] = same_path(record_root, canon_root)
+                    matched_roots[record_root] = (
+                        Path(record_root).is_absolute() and same_path(record_root, canon_root)
+                    )
                 if not matched_roots[record_root]:
                     out_of_scope = True
                     break
@@ -455,7 +479,11 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             initial_baseline = (empty_scope and not plan and not records and
                                 all(row.get("kind") in {"code", "document"} and (
                                     row.get("uri") in managed_paths
-                                    or any(same_path(str(row.get("uri") or ""), mp) for mp in managed_paths)
+                                    or (
+                                        isinstance(row_uri := row.get("uri"), str)
+                                        and Path(row_uri).is_absolute()
+                                        and any(same_path(row_uri, mp) for mp in managed_paths)
+                                    )
                                 ) for row in sources))
         identity = {"project_id": project_id, "worktree": root,
                     "worktree_state": ({key: worktree_state.get(key)

@@ -645,7 +645,11 @@ def _file_source(db, project_id: str, root: Path, action: PlannedHealAction, wal
         raw_emeta = existing.get("metadata")
         emeta = raw_emeta if isinstance(raw_emeta, dict) else {}
         meta_root = emeta.get("root")
-        if isinstance(meta_root, str) and meta_root and not same_path(meta_root, root):
+        if meta_root is not None and (
+            not isinstance(meta_root, str)
+            or has_control_chars(meta_root)
+            or (meta_root.strip() and (not Path(meta_root).is_absolute() or not same_path(meta_root, root)))
+        ):
             return None, False
         return existing, existing.get("sha256") == hashlib.sha256(action.new_file_content.encode("utf-8")).hexdigest()
     return None, _indexed(root, path, walked)
@@ -1186,9 +1190,15 @@ def heal_snapshot_package_impl(
             # A package carries no chunks (import derives them for each current source), so this source needs none.
             # Deactivate any existing current source with the same URI in the package.
             for existing_src in updated_payload["sources"]:
+                existing_uri = existing_src.get("uri")
                 if existing_src.get("is_current") and (
-                    existing_src.get("uri") == abs_path
-                    or (existing_src.get("kind") in _FILE_KINDS and same_path(str(existing_src.get("uri") or ""), abs_path))
+                    existing_uri == abs_path
+                    or (
+                        existing_src.get("kind") in _FILE_KINDS
+                        and isinstance(existing_uri, str)
+                        and Path(existing_uri).is_absolute()
+                        and same_path(existing_uri, abs_path)
+                    )
                 ):
                     existing_src["is_current"] = False
             new_source = {

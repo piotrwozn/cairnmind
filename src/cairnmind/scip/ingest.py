@@ -479,8 +479,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         store,
         "sources",
         {"project_id": project_id, "is_current": True},
-        columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"), col("metadata.root", "root"),
-                 col("metadata.relative_path", "relative_path"),
+        columns=("id", "uri", "kind", "sha256", "origin", col("metadata.path", "path"), col("metadata.root", "root"),
+                 col("metadata.relative_path", "relative_path"), col("metadata.snapshot", "snapshot"),
                  col("metadata.analysis_version", "analysis_version"), col("metadata.scip_stale", "scip_stale")),
     )
     file_rows = [row for row in every if row.get("kind") in ("code", "document", "file")]
@@ -664,7 +664,13 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     analysis = analyze_code(path, content)
                     updates["metadata.analysis"] = analysis
                     updates["metadata.analysis_version"] = parser_identity()
-                if not same_path(metadata.get("root") or "", owner_root) or metadata.get("relative_path") != owner_rel:
+                raw_mroot = metadata.get("root")
+                if (
+                    not isinstance(raw_mroot, str)
+                    or not Path(raw_mroot).is_absolute()
+                    or not same_path(raw_mroot, owner_root)
+                    or metadata.get("relative_path") != owner_rel
+                ):
                     updates["metadata.root"] = str(owner_root)
                     updates["metadata.relative_path"] = owner_rel
                     updates["metadata.git_commit"] = owner_commit
@@ -737,6 +743,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         r_root = row.get("root")
         r_rel = row.get("relative_path")
         matched_reg: Path | None = None
+        unreg_root: str | None = None
         if r_root is not None:
             if not isinstance(r_root, str) or has_control_chars(r_root):
                 return None, None, False
@@ -745,7 +752,9 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     return None, None, False
                 matched_reg = next((cr for cr in canon_registered_roots if same_path(r_root, cr)), None)
                 if matched_reg is None:
-                    return None, None, False
+                    if row.get("origin") == "portable_import" or row.get("snapshot") != "working_tree":
+                        return None, None, False
+                    unreg_root = r_root
 
         def _decode_local(raw: Any) -> tuple[Path | None, bool]:
             if raw is None:
@@ -763,7 +772,9 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 return Path(os.path.normpath(decoded)), False
             if Path(raw).is_absolute():
                 return Path(os.path.normpath(raw)), False
-            owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
+            owner_hint = matched_reg or (
+                canon_project_root if (len(canon_registered_roots) == 1 and unreg_root is None) else None
+            )
             sr = _safe_rel(raw)
             if owner_hint is None or sr is None:
                 return None, True
@@ -779,6 +790,19 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             and not (same_path(fs_path, fs_uri) or canonical_disk_path(fs_path) == canonical_disk_path(fs_uri))
         ):
             return None, None, False
+        if unreg_root is not None:
+            if (
+                fs_path is None
+                or fs_uri is None
+                or not Path(fs_path).is_absolute()
+                or not Path(fs_uri).is_absolute()
+            ):
+                return None, None, False
+            canon_dropped = canonical_disk_path(unreg_root)
+            cand_fs = canonical_disk_path(fs_path)
+            if not path_within(cand_fs, canon_dropped):
+                return None, None, False
+            return cand_fs, canon_dropped, False
         raw_fs: Path | None = fs_path if fs_path is not None else fs_uri
         if raw_fs is None and isinstance(r_rel, str) and r_rel.strip():
             owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)

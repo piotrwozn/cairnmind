@@ -110,7 +110,8 @@ def source_ref(source, root, *, bindings=(), imported_ids=None):
         canon_root = canonical_disk_path(root)
         meta_root = metadata.get("root")
         if isinstance(meta_root, str) and (
-            has_control_chars(meta_root) or (meta_root.strip() and not same_path(meta_root, canon_root))
+            has_control_chars(meta_root)
+            or (meta_root.strip() and (not Path(meta_root).is_absolute() or not same_path(meta_root, canon_root)))
         ):
             raise Held(f"source {source['id']} is a file outside the project root")
         raw_path_meta = metadata.get("path")

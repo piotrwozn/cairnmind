@@ -168,7 +168,7 @@ def _audit_snapshot(snapshot_path: Path, repo_root: Path, rules: Rules) -> list[
             mroot = meta.get("root")
             if not isinstance(mroot, str) or not mroot.strip():
                 return canon_repo
-            if same_path(mroot, canon_repo) or any(_matches_alias_root(mroot, a) for a in aliases):
+            if (Path(mroot).is_absolute() and same_path(mroot, canon_repo)) or any(_matches_alias_root(mroot, a) for a in aliases):
                 return canon_repo
             win = PureWindowsPath(mroot)
             is_local_abs = not (os.name != "nt" and (bool(win.drive) or mroot.startswith("\\"))) and Path(mroot).is_absolute()
