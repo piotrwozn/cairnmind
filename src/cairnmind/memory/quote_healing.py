@@ -522,6 +522,11 @@ def heal_project_quotes(
     # Validate explicit expected_versions and session ACK inside the write transaction (#801).
     if authorize is not None and hasattr(authorize, "refresh"):
         authorize.refresh()
+    auth_code = getattr(authorize, "_code", None)
+    if not (isinstance(auth_code, dict) and "error" in auth_code):
+        from cairnmind.memory.quote_healing_apply import preflight_indexed_files
+
+        preflight_indexed_files(plan)
     with store.transaction() as tx:
         if authorize is not None:
             authorize()

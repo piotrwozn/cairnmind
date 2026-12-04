@@ -683,10 +683,21 @@ def _store_differs(outcome: HealOutcome) -> HealOutcome:
     )
 
 
+def preflight_indexed_files(plan: HealingPlan) -> None:
+    """Populate `plan.indexed_files` outside any database transaction when healed moves exist."""
+    if plan.indexed_files is not None:
+        return
+    if not any(a.outcome.status == "healed" and a.outcome.new_path is not None for a in plan.actions):
+        return
+    from cairnmind.scip.ingest_walk import _files
+
+    plan.indexed_files = {canonical_disk_path(item) for item in _files(plan.root)}
+
+
 def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
     """A preview says what the real run will do: the real run indexes first, so a move onto a file the index
     leaves out is shown as the stale reference it will become."""
-    walked: dict = {}
+    walked: dict = {plan.root: plan.indexed_files} if plan.indexed_files is not None else {}
     plan.actions = [
         replace(action, outcome=_store_differs(action.outcome))
         if action.outcome.status == "healed" and action.outcome.new_path is not None
@@ -694,6 +705,8 @@ def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
         else action
         for action in plan.actions
     ]
+    if plan.root in walked and plan.indexed_files is None:
+        plan.indexed_files = walked[plan.root]
 
 
 def hold_moves_behind_store(tx, project_id: str, plan: HealingPlan) -> None:
@@ -701,7 +714,7 @@ def hold_moves_behind_store(tx, project_id: str, plan: HealingPlan) -> None:
     from cairnmind.scip.ingest_walk import _chunks
 
     budget = MAX_HEALED_FILE_CHUNKS
-    walked: dict = {}
+    walked: dict = {plan.root: plan.indexed_files} if plan.indexed_files is not None else {}
     created_shas: dict[Path, str] = {}
     updated_actions: list[PlannedHealAction] = []
     for action in plan.actions:
@@ -1024,7 +1037,8 @@ def apply_healing_plan(
         "healed": [], "stale_ref": [], "validation_failed": [], "ambiguous_context": [],
     }
     audit_entries: list[dict[str, Any]] = []
-    chunk_budget, walked = [MAX_HEALED_FILE_CHUNKS], {}
+    chunk_budget = [MAX_HEALED_FILE_CHUNKS]
+    walked: dict = {plan.root: plan.indexed_files} if plan.indexed_files is not None else {}
 
     for action in plan.actions:
         outcome = action.outcome

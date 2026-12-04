@@ -164,6 +164,7 @@ class HealingPlan:
     actions: list[PlannedHealAction]
     unchanged: list[str]
     skipped_reason: str | None = None
+    indexed_files: set[Path] | None = None
 
     def preview(self) -> dict[str, Any]:
         grouped: dict[str, list[dict[str, Any]]] = {

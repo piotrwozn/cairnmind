@@ -1246,6 +1246,11 @@ class MemoryManager:
                   **({"stale_refs": stale_refs} if stale_refs else {})}
         if authorize is not None and hasattr(authorize, "refresh"):
             authorize.refresh()  # hashes the worktree: never inside the transaction below (#255)
+        auth_code = getattr(authorize, "_code", None)
+        if healing_plan is not None and not (isinstance(auth_code, dict) and "error" in auth_code):
+            from cairnmind.memory.quote_healing_apply import preflight_indexed_files
+
+            preflight_indexed_files(healing_plan)
         with self.store.transaction() as tx:
             if authorize is not None:
                 authorize()
