@@ -23,6 +23,7 @@ from cairnmind.storage.storage_query import (
     db_update_where,
     db_upsert_document,
     eq,
+    is_null,
 )
 
 TRANSCRIPT_PARSER_REVISION = 3
@@ -56,7 +57,7 @@ CLAUDE_TECHNICAL_RECORDS = set(_CLAUDE_TECHNICAL_FIELDS)
 
 def _save_cursor(store, path: Path, project_id: str | None, client: str, offset: int) -> None:
     with store.transaction() as tx:
-        if project_id and not db_find_one(tx, "projects", {"id": project_id}, columns=("id",)):
+        if project_id and not db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",)):
             raise ValueError("Project no longer exists; history cursor was not recreated")
         db_upsert_document(
             tx,

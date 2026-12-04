@@ -28,9 +28,14 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Show installed SCIP indexers, host toolchains, and detected languages. Read-only."""
         from cairnmind.scip.scip_manager import scip_status
         target_root = root
-        if project and target_root is None:
+        if project:
             store = _io.store_for_read(ctx.obj)
-            target_root = Path(_io.resolve_project(store, project)["root"])
+            selected = _io.resolve_project(store, project)
+            scoped = _io.actor_scope(store, selected["id"], root)
+            if target_root is None:
+                target_root = Path(scoped or selected["root"])
+        elif root is not None and _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session must inspect SCIP status of its own project.")
         _io.output(scip_status(ctx.obj, target_root))
 
     @scip_app.command("install")
@@ -46,6 +51,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         ] = None,
     ):
         """Download and verify pinned SCIP indexers into Cairnmind's private runtime directory."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot install SCIP indexers; a person runs this command.")
         from cairnmind.scip.scip_manager import ScipError, ensure_indexer
         from cairnmind.scip.scip_registry import INDEXERS, LANGUAGE_TO_INDEXER
 
@@ -89,6 +96,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         ] = False,
     ):
         """Run SCIP indexer(s) for a project and update its ArcadeDB code graph immediately."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run SCIP indexing; a person runs this command.")
         from cairnmind.scip.scip_ingest import index_project_scip
         store = _io.store_for(ctx.obj)
         result = index_project_scip(
@@ -134,6 +143,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         ] = False,
     ):
         """Import an externally generated index.scip into a project's ArcadeDB code graph; needs --manifest or --matches-current-tree."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot import SCIP indexes; a person runs this command.")
         from cairnmind.cli_cmds.first_start import SCIP_IMPORT_NEEDS_TREE
         from cairnmind.scip.scip_ingest import apply_scip_index, read_manifest
         if manifest is None and not matches_current_tree:
@@ -174,6 +185,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         yes: Annotated[bool, typer.Option("--yes", help="Turn it on for the project; without it nothing changes.")] = False,
     ):
         """Say which indexers would run in the background for a project, from where, and that they may run its build; with --yes turn that on and install the pinned ones."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot enable SCIP indexing; a person runs this command.")
         from cairnmind.cli_cmds.first_start import SCIP_ENABLE_NOTE
         from cairnmind.scip import scip_consent
         from cairnmind.scip.scip_manager import ScipError, ensure_indexer
@@ -202,6 +215,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def scip_disable_cmd(ctx: typer.Context, project: ProjectArg):
         """Turn off background SCIP indexing for a project."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot disable SCIP indexing; a person runs this command.")
         from cairnmind.scip import scip_consent
 
         proj = _io.resolve_project(_io.store_for_read(ctx.obj), project)

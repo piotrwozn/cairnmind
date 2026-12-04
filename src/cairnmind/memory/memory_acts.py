@@ -25,7 +25,7 @@ from cairnmind.memory.memory_published_format import (
 )
 from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.sql import clean_row, utc_now
-from cairnmind.storage.storage_query import db_find, db_find_one
+from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_null
 
 DETACHED = "detached HEAD"  # Not a branch name: Git forbids the space.
 
@@ -36,7 +36,7 @@ def act_context(store, project_id, worktree=None) -> dict:
     guess. A folder that is not a registered root is refused."""
     from cairnmind.memory.verification import _git
     from cairnmind.storage.sql import unregistered_root
-    rows = db_find(store, "projects", {"id": project_id}, columns=("id", "name", "root"))
+    rows = db_find(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id", "name", "root"))
     root = rows[0].get("root") if rows else None
     if worktree is not None and rows:
         registered = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))

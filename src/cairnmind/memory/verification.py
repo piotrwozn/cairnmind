@@ -44,7 +44,16 @@ from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.storage.sql import clean_row, json_text, utc_now
-from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_insert_document, desc, eq, ne
+from cairnmind.storage.storage_query import (
+    asc,
+    db_find,
+    db_find_one,
+    db_insert_document,
+    desc,
+    eq,
+    is_null,
+    ne,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -479,7 +488,7 @@ def _insert_run(store, run):
     # The only insertion path is the local runner.  Public/model inputs can only
     # refer to immutable IDs, never supply a completed machine-run payload.
     with store.transaction() as tx:
-        if not db_find(tx, "projects", {"id": run["project_id"]}, columns=("id",)):
+        if not db_find(tx, "projects", [eq("id", run["project_id"]), is_null("removed_at")], columns=("id",)):
             raise _RunReferencesGone("Project removed before check evidence could be recorded")
         if not db_find(tx, "records", {"id": run["task_id"], "project_id": run["project_id"], "kind": "task"},
                        columns=("id",)):
@@ -610,7 +619,8 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
             path.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             if (owner_dead and active and (isinstance(exc, _RunReferencesGone)
-                    or not db_find(store, "projects", {"id": active.get("project_id")}, columns=("id",)))):
+                    or not active.get("project_id")
+                    or not db_find(store, "projects", [eq("id", active["project_id"]), is_null("removed_at")], columns=("id",)))):
                 recovered.append(_cancelled_without_evidence(active, str(exc)))
                 try:
                     _cleanup_run_artifacts(settings, active)
@@ -660,7 +670,10 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     try:
         run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers)
     except ValueError as exc:
-        if not isinstance(exc, _RunReferencesGone) and db_find(store, "projects", {"id": project_id}, columns=("id",)):
+        if (
+            not isinstance(exc, _RunReferencesGone)
+            and db_find(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",))
+        ):
             raise
         run = _cancelled_without_evidence({**active, "returncode": returncode,
             "output_bytes": sum(len(b) for b in buffers.values())}, str(exc))

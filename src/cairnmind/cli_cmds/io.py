@@ -198,12 +198,12 @@ def resolve_project(store, identifier: Any, *, recorded: bool = False) -> dict[s
     return selected
 
 
-_RESOLVE = frozenset({"project", "scope"})
+_RESOLVE = frozenset({"project", "scope", "session"})
 
 
 READ_KINDS = {
-    "records": _RESOLVE | {"record"},
-    "task list": _RESOLVE | {"record", "check"},
+    "records": _RESOLVE | {"record", "memory", "source"},
+    "task list": _RESOLVE | {"record", "check", "memory", "source"},
     "plan list": _RESOLVE | {"plan"},
     "plan show": _RESOLVE | {"plan", "record"},
     "plan next": _RESOLVE | {"plan", "record", "check"},
@@ -216,8 +216,8 @@ READ_KINDS = {
     "scan": _RESOLVE | {"record", "source", "memory", "node", "edge", "graph"},
     "usage": _RESOLVE,
     "proposed": _RESOLVE | {"record", "source", "memory"},
-    "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory", "session"},
-    "source": _RESOLVE | {"source", "memory", "session"},
+    "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory"},
+    "source": _RESOLVE | {"source", "memory"},
 }
 
 
@@ -716,8 +716,12 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
     retry_job = path.startswith("/jobs/") and path.endswith("/retry")
     if not session:
         pass
+    elif method.upper() == "POST" and path == "/sessions/prepare":
+        if session_value("SESSION_ID"):
+            raise typer.BadParameter("resume_required: a model session cannot prepare another session")
     elif (method.upper() == "POST" and (retry_job or path in {
             "/remember", "/findings", "/checkpoint", "/plans/save", "/plans/activate",
+            "/sessions/context", "/sessions/ack",
             "/memory/snapshot", "/memory/import", "/memory/heal", "/memory/publish", "/memory/import-published",
             "/memory/import-commit", "/memory/carrier"})
             or method.upper() == "PATCH" and path == "/memory/settings"):
@@ -734,6 +738,10 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
             payload = dict(kwargs.get("json") or {})
             payload["session_id"] = session_id
             kwargs["json"] = payload
+    elif method.upper() == "GET" and path.startswith("/sessions/"):
+        session_id = session_value("SESSION_ID")
+        if session_id and path != f"/sessions/{session_id}":
+            raise typer.BadParameter("resume_required: another session cannot be inspected")
     elif method.upper() == "GET" and (path in {"/context", "/checks", "/jobs", "/memory/status", "/memory/heal-audit"}
                                       or path.startswith("/jobs/")):
         session_id = session_value("SESSION_ID")

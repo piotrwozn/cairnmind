@@ -119,8 +119,16 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Read-only: it never starts the engine or the service and changes nothing. Prints no record or source text."""
         from cairnmind.storage.store_size import measure
-        store = _io.store_for_read(ctx.obj)
-        report = measure(store, _io.resolve_project(store, project)["id"] if project is not None else None)
+        if project is None:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot measure the whole store; pass its own project.")
+            store = _io.store_for_read(ctx.obj)
+            report = measure(store, None)
+        else:
+            store = _io.store_for_read(ctx.obj)
+            pid = _io.resolve_project(store, project)["id"]
+            _io.actor_scope(store, pid)
+            report = measure(store, pid)
         if as_json:
             _io.output(report)
         else:
@@ -168,6 +176,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         Nothing searches them. Every source stays with its full text and hash, so evidence citing an old version is still readable and checkable. Short transactions, safe to stop and run again (#186).
         """
         from cairnmind.storage.replaced_chunks import drop_replaced_chunks
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot drop replaced chunks across all projects; a person runs this command.")
         _io.output(drop_replaced_chunks(_io.store_for(ctx.obj), batch=batch, max_batches=max_batches))
 
     @store_app.command("prune-backups")

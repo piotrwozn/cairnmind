@@ -28,7 +28,14 @@ from cairnmind.memory.symbol_anchor import (
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.storage.sql import utc_now
-from cairnmind.storage.storage_query import db_find, db_find_one, db_insert_document, db_update_where
+from cairnmind.storage.storage_query import (
+    db_find,
+    db_find_one,
+    db_insert_document,
+    db_update_where,
+    eq,
+    is_null,
+)
 
 DECISION_SOURCES = ("off", "comments", "adr", "trailers")
 DEFAULT_DECISION_SOURCE = "off"
@@ -426,7 +433,7 @@ def _record_exists(store, project_id: str, kind: str, key: str) -> bool:
 
 
 def _primary_worktree_root(store, project_id: str) -> Path | None:
-    proj = db_find_one(store, "projects", {"id": project_id}, columns=("root",))
+    proj = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("root",))
     return canonical_disk_path(proj["root"]) if proj and isinstance(proj.get("root"), str) and proj["root"] else None
 
 
@@ -498,7 +505,7 @@ def _ingest_comments(store, project_id: str, indexed: dict[Path, dict[str, Any]]
 
 def _ingest_adrs(store, project_id: str, indexed: dict[Path, dict[str, Any]]) -> dict[str, Any]:
     created = existing = skipped = 0
-    proj = db_find_one(store, "projects", {"id": project_id}, columns=("root",))
+    proj = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("root",))
     primary_root = canonical_disk_path(proj["root"]) if proj and isinstance(proj.get("root"), str) and proj["root"] else None
     by_root_rel: dict[tuple[str, str], dict[str, Any]] = {}
     entries = sorted(

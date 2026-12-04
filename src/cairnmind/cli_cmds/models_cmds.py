@@ -42,6 +42,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                   allow_remote: Annotated[bool, typer.Option(
                       "--allow-remote", help="Consent to send memory content to a server on another computer.")] = False):
         """Choose the knowledge agent's chat or embedding model and server, after a test call to it."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot reconfigure models; a person runs this command.")
         import asyncio
 
         from cairnmind.memory.memory_models import configure_role
@@ -61,6 +63,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def model_pull(ctx: typer.Context):
         """Explicitly download the models (several GB) and record their digests."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot pull models; a person runs this command.")
         from cairnmind.memory.memory_models import profile
         settings = ctx.obj
         local = [name for role, name in (("chat", settings.chat_model), ("embedding", settings.embedding_model))

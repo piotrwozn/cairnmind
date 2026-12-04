@@ -234,15 +234,17 @@ def held(inspector, scope, watermark=None):
                 result.bad[(table, name)] = out
     path_pairs = db_find(
         store, "sources", [project, is_in("kind", FILE_KINDS), is_not_null("metadata.path")],
-        columns=[col("metadata.path", "value"), "uri"], distinct=True)
+        columns=[col("metadata.path", "value"), col("metadata.root", "root"), "uri", "kind"], distinct=True)
     if any(not isinstance(row.get("value"), str) or (not row["value"].strip() and "\x00" not in row["value"]) for row in path_pairs):
         return None
-    if any(
-        inspector._matches(scope, {"kind": "code", "uri": row.get("uri"), "metadata": {"path": row["value"]}}, source=True)
-        != inspector._matches(scope, {"kind": "code", "metadata": {"path": row["value"]}}, source=True)
-        for row in path_pairs
-    ):
-        return None
+    for row in path_pairs:
+        kind = row.get("kind") or "code"
+        meta_with_root = {"path": row["value"], **({"root": row["root"]} if row.get("root") is not None else {})}
+        if (
+            inspector._matches(scope, {"kind": kind, "uri": row.get("uri"), "metadata": meta_with_root}, source=True)
+            != inspector._matches(scope, {"kind": kind, "metadata": {"path": row["value"]}}, source=True)
+        ):
+            return None
     paths = list(dict.fromkeys(row["value"] for row in path_pairs))
     out = [value for value in paths if not inspector._matches(scope, {"kind": "code", "metadata": {"path": value}}, source=True)]
     if out:

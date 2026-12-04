@@ -76,7 +76,7 @@ def test_local_wt1_record_graph_nodes_preserved_with_wt1_to_wt2_binding_and_impo
         )
         imp_src = store.snapshot(
             pid,
-            str(c_wt1 / "shared.py") + "#imp",
+            (c_wt1 / "shared.py").as_uri() + "#imp",
             "def calc():\n    return 1\n",
             "code",
             {"root": str(c_wt1), "path": str(c_wt1 / "shared.py"), "relative_path": "shared.py"},
@@ -271,7 +271,7 @@ def test_foreign_binding_paged_counts_parity_with_mixed_source_record(tmp_path: 
         )
         imp_src = store.snapshot(
             pid,
-            f"{foreign_origin}/shared.py#imp",
+            f"file://{foreign_origin}/shared.py#imp",
             "def calc():\n    return 1\n",
             "code",
             {"root": foreign_origin, "path": f"{foreign_origin}/shared.py", "relative_path": "shared.py"},

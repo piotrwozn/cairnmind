@@ -61,7 +61,15 @@ from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip.ignore_rules import escapes_root
 from cairnmind.storage.sql import clean_row
-from cairnmind.storage.storage_query import db_find, db_find_one, db_update_where, eq, is_in, is_not_null
+from cairnmind.storage.storage_query import (
+    db_find,
+    db_find_one,
+    db_update_where,
+    eq,
+    is_in,
+    is_not_null,
+    is_null,
+)
 from cairnmind.store import degraded_origin
 
 # Writing stayed behind this switch until the secrets gate of #171 refused registered secrets and private
@@ -703,7 +711,7 @@ def publication_status(store, project_id, worktree=None):
             identity = _parse(files["FORMAT.json"]).get("project_id")
         except (ValueError, AttributeError):
             identity = None
-    pub_row = db_find_one(store, "projects", {"id": project_id}, columns=("publication_id",), required=True)
+    pub_row = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("publication_id",))
     return {**carried, "destination": str(folder), "format_exists": "FORMAT.json" in files, "format_project_id": identity,
             "publication_id": pub_row.get("publication_id") if pub_row is not None else None,
             "files": len(files), "unreadable": [path for path, _ in errors]}

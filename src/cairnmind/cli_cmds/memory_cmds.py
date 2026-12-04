@@ -218,6 +218,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
             from cairnmind.storage.store_writer import StoreNotWriter
             raise StoreNotWriter(store.not_writer)
         pid = _io.resolve_project(store, project)["id"]
+        if dry_run:
+            _io.actor_scope(store, pid)
         _io.output((plan if dry_run else queue)(store, pid, below, EXTRACTOR_VERSION))
 
     @memory_app.command("import")

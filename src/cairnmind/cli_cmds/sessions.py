@@ -36,6 +36,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @sessions_app.command("prepare")
     @initialized
     def session_prepare(ctx: typer.Context, project: ProjectArg, client: SessionClientArg, worktree: Path | None = None):
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot prepare another session; a person runs this command.")
         result = _io.request(ctx.obj, "POST", "/sessions/prepare", json={"project": project, "client": client,
                          "worktree": str(canonical_disk_path(worktree)) if worktree else None})
         _io.output(result)
@@ -45,11 +47,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @sessions_app.command("show")
     @initialized
     def session_show(ctx: typer.Context, session_id: SessionIdArg):
+        actor = _io.session_value("SESSION_ID")
+        if actor and actor != session_id:
+            raise typer.BadParameter("Another session cannot be inspected")
         _io.output(_io.request(ctx.obj, "GET", f"/sessions/{session_id}"))
 
     @sessions_app.command("context")
     @initialized
     def session_context(ctx: typer.Context, session_id: SessionIdArg):
+        actor = _io.session_value("SESSION_ID")
+        if actor and actor != session_id:
+            raise typer.BadParameter("Another session cannot be inspected")
         _io.output(_io.request(ctx.obj, "POST", "/sessions/context", json={"session_id": session_id}))
 
     @sessions_app.command("ack")
@@ -76,6 +84,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     help="Also generate and safely merge an MCP preset for this client (repeatable, e.g. cursor, vscode, zed).",
                 )] = None):
         """Add the project's MCP server, hooks and instructions, keeping the existing configuration."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot install project integrations; a person runs this command.")
         from cairnmind.memory.integrations import install_integrations
         if recorder and no_recorder:
             raise typer.BadParameter("Choose one of --recorder and --no-recorder.")
@@ -126,6 +136,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def run(ctx: typer.Context, project: ProjectArg, client: ClientArg, worktree: Path | None = None):
         """Start Codex or Claude Code in the project, bound to its memory. Arguments after -- go to the client."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot launch a nested client session; a person runs this command.")
         from cairnmind.memory.integrations import run_client
         _io._refuse_during_upgrade()
         _io._ensure_service_or_refuse(ctx.obj)
@@ -260,6 +272,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Supports JSON, JSONC (VS Code, Zed) and TOML (Codex) with atomic replacement and `<file>.cairnmind.bak` backups. Without `--write`, previews the generated preset or diff without touching any files.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot generate MCP client presets; a person runs this command.")
         from cairnmind.mcp.mcp_presets import (
             SUPPORTED_CLIENTS,
             detect_installed_clients,
@@ -402,6 +416,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Fails hard if any non-JSON-RPC byte is emitted on stdout or if the handshake exceeds `--timeout`.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot probe MCP client presets; a person runs this command.")
         import tomllib
 
         from cairnmind.mcp.mcp_presets import (

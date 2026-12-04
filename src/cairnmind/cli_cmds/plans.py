@@ -36,6 +36,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
             pid = _io.resolve_project(store, project)["id"]
             scope = _io.actor_scope(store, pid, worktree)
             tasks = [r for r in store.list_records(pid) if r["kind"] == "task"]
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                parsed = inspector._scope(pid, scope)
+                tasks = [task for task in tasks if inspector._matches(parsed, task)]
             return pid, [{**task, "verification": verification_status(store, task, scope)} for task in tasks]
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["task list"]))
@@ -75,6 +80,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     check_run: Annotated[list[str] | None, typer.Option("--check-run")] = None):
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
+        _io.actor_scope(store, pid, worktree)
         task = next((r for r in store.list_records(pid) if r["id"] == task_id and r["kind"] == "task"), None)
         if task is None:
             raise ValueError("Task does not exist in this project")  # as the store says a missing row (#244)
@@ -233,6 +239,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Show each acceptance criterion of a plan with the check that proves it. Runs no command."""
         from cairnmind.memory.contract import build_contract, write_contract
         if write:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot write checks.toml; a person runs this command.")
             # Writing the profile file prepares the store as every writing command does.
             ctx.obj = _io.initialize_settings(ctx)
         store = _io.store_for(ctx.obj) if write else _io.store_for_read(ctx.obj)
@@ -347,6 +355,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result: dict[str, Any] = {"checks": [{key: value for key, value in row.items() if not key.startswith("@")} for row in rows]}
         if task:
             record = db_find_one(store, "records", {"id": task, "project_id": pid, "kind": "task"})
+            if record is not None and scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                if not inspector._matches(inspector._scope(pid, scope), record):
+                    record = None
             if not record:
                 raise ValueError("Task does not exist in this project")  # as the store says a missing row (#244)
             result["verification"] = verification_status(store, record, scope)

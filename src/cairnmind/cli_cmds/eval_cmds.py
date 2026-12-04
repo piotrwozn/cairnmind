@@ -206,7 +206,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
                      limit: Annotated[int, typer.Option("--limit", help="How many answers, newest first.")] = 20):
         """List the logged answers of a project, newest first. Asks no model and writes nothing."""
         from cairnmind.agents.answer_log import listing
-        pid = _io.resolve_project(_io.store_for_read(ctx.obj), project)["id"]
+        store = _io.store_for_read(ctx.obj)
+        pid = _io.resolve_project(store, project)["id"]
+        _io.actor_scope(store, pid)
         try:
             _io.output(listing(ctx.obj, pid, limit))
         except ValueError as exc:
@@ -216,7 +218,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def answers_show(ctx: typer.Context, project: ProjectArg, answer_id: AnswerIdArg):
         """Show one logged answer with its question, citations, code state, model and timings."""
         from cairnmind.agents.answer_log import find
-        pid = _io.resolve_project(_io.store_for_read(ctx.obj), project)["id"]
+        store = _io.store_for_read(ctx.obj)
+        pid = _io.resolve_project(store, project)["id"]
+        _io.actor_scope(store, pid)
         try:
             _io.output(find(ctx.obj, pid, answer_id))
         except LookupError as exc:
@@ -230,6 +234,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                       keep: Annotated[int, typer.Option("--keep", min=0, help="How many of the newest answers to keep; "
                                                         "0 deletes the log.")]):
         """Keep only the newest logged answers of a project."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot prune answer logs; a person runs this command.")
         from cairnmind.agents.answer_log import prune
         pid = _io.resolve_project(_io.store_for_read(ctx.obj), project)["id"]
         _io.output(prune(ctx.obj, pid, keep))
@@ -237,6 +243,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @cache_app.command("clear")
     def cache_clear(ctx: typer.Context):
         """Clear all cached verification verdicts without starting the engine or service."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot clear the verification cache; a person runs this command.")
         from cairnmind.agents.verdict_cache import VerdictCache
         _io.output(VerdictCache(ctx.obj.data_dir).clear())
 

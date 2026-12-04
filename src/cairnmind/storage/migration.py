@@ -725,8 +725,6 @@ def migrate(
         raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(target_namespace)), code="invalid_namespace")
 
     effective_ns = target_namespace or settings.arcade_database
-    if target_backend == "arcade" and (not isinstance(effective_ns, str) or not DATABASE_NAME.fullmatch(effective_ns)):
-        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(effective_ns)), code="invalid_namespace")
 
     # Lock exclusively so two migrations cannot overlap.
     lock_path = data_dir / MIGRATION_LOCK_FILE
@@ -772,6 +770,8 @@ def migrate(
                         "person_confirmations": existing_state.get("person_confirmations", "kept"),
                         "archived_sqlite": str(archived) if archived else None,
                         "service_reload": service_reload}
+            if target_backend == "arcade" and (not isinstance(effective_ns, str) or not DATABASE_NAME.fullmatch(effective_ns)):
+                raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(effective_ns)), code="invalid_namespace")
             # --- Step 1: Preflight ---
             if source_backend == "sqlite":
                 raw_src = resumed_source_db if (resume and resumed_source_db) else sqlite_db_path(settings)
@@ -940,7 +940,7 @@ def migrate(
             _atomic_write_json(migration_state_path(data_dir), state)
             entered_transfer = True
 
-            step_transform = _migration_row_transform(claims, me.id if source_role == "reader" else None)
+            step_transform = _migration_row_transform(claims, me.id if (source_role == "reader" or src_writer_row is None) else None)
 
             # --- Step 3: Idempotent batched streaming transfer ---
             migrated_node_ids: set[str] = set()
@@ -997,7 +997,7 @@ def migrate(
                 if source_role == "reader"
                 else None
             )
-            transform_fn = _migration_row_transform(verify_claims, me.id if source_role == "reader" else None)
+            transform_fn = _migration_row_transform(verify_claims, me.id if (source_role == "reader" or src_writer_row is None) else None)
             src_counts, src_digests, src_sha = compute_store_parity(
                 source_store, batch_size=batch_size, transform=transform_fn
             )

@@ -23,6 +23,7 @@ from cairnmind.storage.storage_query import (
     db_update_where,
     eq,
     is_in,
+    is_null,
 )
 
 GRAPH_EDGE_KINDS = ("imports", "defines", "calls", "references", "test_imports", "snapshot_of")
@@ -49,7 +50,7 @@ def _stored_analyses(store, source_ids: list[str], *, parser_identity_fn=None) -
 
 def _graph_markers(store, project_id: str) -> dict:
     """What the graph markers of the project say, for a run that left the graph as it was."""
-    marker = db_find_one(store, "projects", {"id": project_id}, columns=("graph_nodes", "graph_edges"))
+    marker = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("graph_nodes", "graph_edges"))
     return {"nodes": int((marker.get("graph_nodes") if marker else 0) or 0),
             "edges": int((marker.get("graph_edges") if marker else 0) or 0), "graph_unchanged": True}
 
@@ -169,7 +170,7 @@ def _graph_as_remembered(tx, project_id: str, remembered: dict | None) -> bool:
     marker = db_find_one(
         tx,
         "projects",
-        {"id": project_id},
+        [eq("id", project_id), is_null("removed_at")],
         columns=("graph_fingerprint", "graph_nodes", "graph_edges"),
     )
     if not marker or marker.get("graph_fingerprint") != remembered["fingerprint"]:
@@ -493,7 +494,7 @@ def _build_graph(
     marker = db_find_one(
         store,
         "projects",
-        {"id": project_id},
+        [eq("id", project_id), is_null("removed_at")],
         columns=("root", "graph_fingerprint", "graph_nodes", "graph_edges"),
     )
     project_root = marker.get("root") if marker and isinstance(marker.get("root"), str) else None
@@ -534,7 +535,7 @@ def _build_graph(
     batches = GraphTransactions(store, project_id)
     try:
         tx = batches.tx
-        if not db_find_one(tx, "projects", {"id": project_id}, columns=("id",)):
+        if not db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",)):
             raise ValueError("Project no longer exists; graph was not rebuilt")
         as_remembered = _graph_as_remembered(tx, project_id, remembered)  # reads the fingerprint: before it is cleared
         if reuse and not as_remembered:
@@ -643,7 +644,7 @@ def _build_graph(
         # endpoint, and the transaction was rolled back. The graph is written once more after a wait (the fingerprint
         # is cleared if an earlier transaction committed, so it is the whole write); a second refusal fails by name.
         if retried:
-            row = db_find_one(store, "projects", {"id": project_id}, columns=("graph_fingerprint",))
+            row = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("graph_fingerprint",))
             # Only a write of several transactions has committed anything: one that fits in one leaves the previous graph.
             left = ("the code graph is marked not built" if not row or code_graph_pending(row) else
                     "the previous code graph is kept, though it no longer matches the files")

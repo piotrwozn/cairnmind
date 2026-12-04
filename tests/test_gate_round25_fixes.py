@@ -430,7 +430,7 @@ def test_audit_multi_worktree_privacy_uris_and_live_ui_isolation(tmp_path: Path)
         _add_binding(store, pid, str(c_wt1), str(c_wt2))
         imp_wt1_src = store.snapshot(
             pid,
-            str(c_wt1 / "only_wt2.py") + "#imp",
+            (c_wt1 / "only_wt2.py").as_uri() + "#imp",
             "WT2_ONLY = 99\n",
             "code",
             {"root": str(c_wt1), "path": str(c_wt1 / "only_wt2.py"), "relative_path": "only_wt2.py"},
@@ -568,7 +568,7 @@ def test_cross_worktree_binding_isolated_for_local_rows_but_allows_imports(tmp_p
         # Imported source & records (path happens to match c_wt1, backed by memory_imports receipt).
         imp_src = store.snapshot(
             pid,
-            str(c_wt1 / "shared.py") + "#imp",
+            (c_wt1 / "shared.py").as_uri() + "#imp",
             "def calc():\n    return 1\n",
             "code",
             {"root": str(c_wt1), "path": str(c_wt1 / "shared.py"), "relative_path": "shared.py"},

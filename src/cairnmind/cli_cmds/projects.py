@@ -198,6 +198,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                              clone: _CLONE_OPT = None, via: _VIA_OPT = "auto", branch: _BRANCH_OPT = None,
                              fresh: _FRESH_OPT = False, as_json: JSON_FLAG = False, no_scip: _NO_SCIP_OPT = False):
         """Register a project folder, or clone a Git repository and register it (shortcut for `project add`)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot register a project; a person runs this command.")
         _run_project_add(ctx, name, root, clone, via, branch, fresh, as_json, no_scip=no_scip)
 
     @projects_app.command("add")
@@ -206,6 +208,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     clone: _CLONE_OPT = None, via: _VIA_OPT = "auto", branch: _BRANCH_OPT = None,
                     fresh: _FRESH_OPT = False, as_json: JSON_FLAG = False, no_scip: _NO_SCIP_OPT = False):
         """Register a project: its name and the folder of its files, which are indexed. With --clone (or an HTTPS/SSH Git URL) clones the repository first with gh or git."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot register a project; a person runs this command.")
         _run_project_add(ctx, name, root, clone, via, branch, fresh, as_json, no_scip=no_scip)
 
     def _jobs_after_add(settings: Settings, store, project_id: str, quoted: str) -> tuple[dict, str | None]:
@@ -247,6 +251,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                      removed: Annotated[bool, typer.Option(
                          "--removed", help="List the removed projects, whose memory is kept.")] = False):
         """List the registered projects with their folders."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot list all projects; a person runs this command.")
         from cairnmind.memory import project_removal as removal
         store = _io.store_for_read(ctx.obj)
         if removed:
@@ -299,6 +305,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def project_root(ctx: typer.Context, project: ProjectArg, path: FolderArg):
         """Explicitly assign an additional folder or worktree to the project."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot register project folders; a person runs this command.")
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
         root = path.expanduser().resolve(strict=True)
@@ -311,6 +319,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def index(ctx: typer.Context, project: ProjectArg):
         """Index the project's files again through the service, which it starts when needed."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot trigger project indexing; a person runs this command.")
         result = _io.request(ctx.obj, "POST", "/ingest", json={"project": project})
         _io.output(result)
         # A folder that is not on this machine is not an index that worked: named, and the exit code says so (#371).
@@ -348,6 +358,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
             except (ImporterRefused, ImporterExecutionError) as exc:
                 _io.refuse(str(exc))
             return
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot import transcripts directly; a person runs this command.")
         _io.output(_io.request(ctx.obj, "POST", "/import", json={"path": str(path.expanduser().resolve()),
                                                         "project": project, "client": client}))
 
