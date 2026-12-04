@@ -153,11 +153,20 @@ def _audit_snapshot(snapshot_path: Path, repo_root: Path, rules: Rules) -> list[
 
     # .cairnmindignore and .gitignore enforcement on file-backed sources
     if repo_root.is_dir():
+        aliases = [
+            x
+            for x in [manifest.get("origin_root"), *(manifest.get("root_aliases") or ())]
+            if isinstance(x, str) and x.strip()
+        ]
         matcher = IgnoreMatcher(repo_root)
         file_rels: list[tuple[str, str]] = []
         for src in payload.get("sources", []):
             if src.get("kind") in FILE_SOURCE_KINDS or src.get("evidence_type") in {"git_ref", "working_tree_ref"}:
-                rel = src.get("file_path") if isinstance(src.get("file_path"), str) else _source_rel_path(src, repo_root)
+                rel = (
+                    src.get("file_path")
+                    if isinstance(src.get("file_path"), str)
+                    else _source_rel_path(src, repo_root, root_aliases=aliases)
+                )
                 if rel:
                     file_rels.append((src["id"], rel))
         if file_rels:

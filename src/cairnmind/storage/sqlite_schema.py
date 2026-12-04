@@ -5,6 +5,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -488,16 +489,34 @@ class _SQLiteClientProxy:
     def server_time_ms(self) -> int:
         return self._backend.server_time_ms()
 
+    @contextmanager
+    def _fenced_write_tx(self):
+        from cairnmind.storage.store_writer import hold_wipe_writer, verify_wipe_writer_in_tx
+
+        self._backend._require_writable()
+        store = self._backend._store
+        if (
+            store is not None
+            and not getattr(store, "_in_takeover", False)
+            and getattr(store, "installation", None) is not None
+        ):
+            with hold_wipe_writer(store), self._backend.raw_transaction() as tx:
+                verify_wipe_writer_in_tx(store, tx, self._backend.list_collections())
+                yield tx
+        else:
+            with self._backend.raw_transaction() as tx:
+                yield tx
+
     def insert_document(self, collection: str, data: dict[str, Any]) -> dict[str, Any]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.insert_document(collection, data)
 
     def insert_documents(self, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.insert_documents(collection, rows)
 
     def upsert_document(self, collection: str, data: dict[str, Any], key_field: str = "id") -> dict[str, Any]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.upsert_document(collection, data, key_field=key_field)
 
     def query(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -554,7 +573,7 @@ class _SQLiteClientProxy:
         remove_fields: Any = (),
         where: Any = (),
     ) -> list[dict[str, Any]]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.update_where(collection, set_fields=set_fields, remove_fields=remove_fields, where=where)
 
     def delete_where(
@@ -564,7 +583,7 @@ class _SQLiteClientProxy:
         *,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.delete_where(collection, where, limit=limit)
 
     def transaction(self, commit_timeout: float = 30.0, *, commit: bool = True):

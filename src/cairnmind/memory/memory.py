@@ -21,7 +21,12 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import UUID, uuid4
 
-from cairnmind.memory.memory_paths import EARLIER_MEMORY_RELATIVE, MEMORY_RELATIVE, snapshot_directory
+from cairnmind.memory.memory_paths import (
+    EARLIER_MEMORY_RELATIVE,
+    MEMORY_RELATIVE,
+    imported_source_ids,
+    snapshot_directory,
+)
 from cairnmind.memory.memory_size import WARN_FRACTION, package_size
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
@@ -930,10 +935,18 @@ class MemoryManager:
         privacy = None
         if profile is not None:
             from cairnmind.memory.snapshot_privacy import apply_snapshot_privacy
+            proj_roots = [
+                r["path"]
+                for r in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
+                if isinstance(r.get("path"), str) and r["path"]
+            ]
+            aliases = captured.get("root_aliases", ())
+            imp_ids = imported_source_ids(self.store, project_id) if len(aliases) > 1 else set()
             privacy = apply_snapshot_privacy(
                 payload, Path(captured["origin_root"]), profile=profile,
                 include_transcripts=include_transcripts, skip_uncommitted=skip_uncommitted,
                 redact=redact, settings=self.store.settings,
+                root_aliases=aliases, extra_roots=proj_roots, imported_ids=imp_ids,
             )
             captured["counts"] = {table: len(payload[table]) for table in TABLES}
             captured["state_hash"] = _state_hash(payload)
@@ -1060,10 +1073,18 @@ class MemoryManager:
                 raise ValueError("Memory publication needs a real project directory")
             privacy = None
             if profile is not None:
+                proj_roots = [
+                    r["path"]
+                    for r in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
+                    if isinstance(r.get("path"), str) and r["path"]
+                ]
+                aliases = captured.get("root_aliases", ())
+                imp_ids = imported_source_ids(self.store, project_id) if len(aliases) > 1 else set()
                 privacy = apply_snapshot_privacy(
                     payload, root, profile=profile,
                     include_transcripts=include_transcripts, skip_uncommitted=skip_uncommitted,
                     redact=redact, settings=self.store.settings,
+                    root_aliases=aliases, extra_roots=proj_roots, imported_ids=imp_ids,
                 )
                 captured["counts"] = {table: len(payload[table]) for table in TABLES}
                 captured["state_hash"] = _state_hash(payload)

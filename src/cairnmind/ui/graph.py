@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -137,7 +138,13 @@ def _find_quote_lines(file_path: Path, quote: str) -> tuple[int, int]:
     return find_quote_lines_in_text(text, quote)
 
 
-def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_graph_from_entities(
+    claims: list[dict[str, Any]],
+    tasks: list[dict[str, Any]],
+    *,
+    primary_root: str | None = None,
+    claim_roots: Mapping[str, str | None] | None = None,
+) -> dict[str, Any]:
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     seen_nodes: set[str] = set()
@@ -154,19 +161,43 @@ def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[st
             seen_edges.add(eid)
             edges.append({"id": eid, "source": source, "target": target, "kind": kind, "status": status})
 
+    roots_by_path: dict[str, set[str]] = {}
+    if claim_roots:
+        for claim in claims:
+            p = claim.get("source_path")
+            r = claim_roots.get(claim["id"])
+            if p and isinstance(r, str) and r:
+                roots_by_path.setdefault(p, set()).add(r)
+
     for claim in claims:
         path = claim.get("source_path")
         ev_status = "REJECTED" if claim.get("drift_kind") == "QUOTE_MUTATED" else claim.get("provenance_status", "VERIFIED")
+        croot = claim_roots.get(claim["id"]) if claim_roots else None
+        file_nid = ""
         if path:
+            if (
+                not isinstance(croot, str)
+                or not croot
+                or (primary_root is not None and croot == primary_root)
+                or (primary_root is None and len(roots_by_path.get(path, ())) <= 1)
+            ):
+                file_nid = f"file:{path}"
+                file_subtitle = path
+            else:
+                file_nid = f"file:{croot}:{path}"
+                file_subtitle = f"{Path(croot).name}:{path}"
+            file_meta: dict[str, Any] = {"sha256_short": (claim.get("current_disk_sha256") or "")[:7]}
+            if isinstance(croot, str) and croot:
+                file_meta["worktree_root"] = croot
             add_node({
-                "id": f"file:{path}",
+                "id": file_nid,
                 "column": 0,
                 "category": "source_file",
                 "label": Path(path).name,
-                "subtitle": path,
+                "subtitle": file_subtitle,
                 "status": ev_status,
                 "ref_id": path,
-                "meta": {"sha256_short": (claim.get("current_disk_sha256") or "")[:7]},
+                "meta": file_meta,
             })
         ev_id = f"ev:quote:{claim['id']}"
         add_node({
@@ -179,8 +210,8 @@ def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[st
             "ref_id": claim["id"],
             "meta": {"evidence_type": "quote", "source_path": path or ""},
         })
-        if path:
-            add_edge(f"file:{path}", ev_id, "anchors_quote", ev_status)
+        if path and file_nid:
+            add_edge(file_nid, ev_id, "anchors_quote", ev_status)
         claim_nid = f"claim:{claim['id']}"
         claim_origin = claim.get("origin") or {}
         add_node({

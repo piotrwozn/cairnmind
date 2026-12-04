@@ -20,11 +20,14 @@ class _SQLiteMeasureMixin:
 
     if TYPE_CHECKING:
         _read_only: bool
+        _store: Any
         _sqlite_vec_available: bool
         _vec0_synced: set[str]
 
         @property
         def read_only(self) -> bool: ...
+
+        def _require_writable(self, *, create_db: bool = False) -> None: ...
 
         def _conn(self) -> sqlite3.Connection: ...
 
@@ -125,14 +128,22 @@ class _SQLiteMeasureMixin:
             )
 
     def ensure_restored_vector_types(self, vector_indexes: list[dict[str, Any]]) -> None:
-        conn = self._conn()
+        from cairnmind.storage.store_writer import hold_wipe_writer, verify_wipe_writer_in_tx
+
+        validated: list[tuple[str, int]] = []
         for registry in vector_indexes:
             name, dimension = registry.get("type_name"), registry.get("dimension")
             if not isinstance(name, str) or not name.startswith("vector_") or type(dimension) is not int or dimension <= 0:
                 raise ValueError("Invalid vector namespace in backup")
-            if self._sqlite_vec_available and not self.read_only:
-                with self.raw_transaction():
-                    _vec.ensure_vec0_table(conn, name, dimension)
+            validated.append((name, dimension))
+        if not self._sqlite_vec_available:
+            return
+        self._require_writable()
+        store = getattr(self, "_store", None)
+        with hold_wipe_writer(store), self.raw_transaction() as tx:
+            verify_wipe_writer_in_tx(store, tx, self.list_collections())
+            for name, dimension in validated:
+                _vec.ensure_vec0_table(tx._conn, name, dimension)
 
     def wipe_all_collections(self, collections: tuple[str, ...]) -> None:
         from cairnmind.storage.store_writer import StoreNotWriter, hold_wipe_writer, verify_wipe_writer_in_tx
@@ -154,17 +165,29 @@ class _SQLiteMeasureMixin:
             self._vec0_synced.clear()
 
     def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:
+        from cairnmind.storage.store_writer import hold_wipe_writer, verify_wipe_writer_in_tx
+
+        self._require_writable()
+        store = getattr(self, "_store", None)
         if not rows:
-            return
-        with self.raw_transaction() as tx:
+            with hold_wipe_writer(store):
+                return
+        with hold_wipe_writer(store), self.raw_transaction() as tx:
+            verify_wipe_writer_in_tx(store, tx, self.list_collections())
             if collection == "journal_state":
                 tx._conn.execute("DELETE FROM journal_state")
             for row in rows:
                 self._upsert_row(tx._conn, collection, row, key_field="id")
 
     def upsert_meta_row(self, row: dict[str, Any]) -> None:
-        with self.raw_transaction() as tx:
-            self._upsert_row(tx._conn, META_COLLECTION, clean_row(row), key_field="name")
+        from cairnmind.storage.store_writer import hold_wipe_writer, verify_wipe_writer_in_tx
+
+        self._require_writable()
+        store = getattr(self, "_store", None)
+        cleaned = clean_row(row)
+        with hold_wipe_writer(store), self.raw_transaction() as tx:
+            verify_wipe_writer_in_tx(store, tx, self.list_collections())
+            self._upsert_row(tx._conn, META_COLLECTION, cleaned, key_field="name")
 
     def measure_collection_exact_bytes(
         self,

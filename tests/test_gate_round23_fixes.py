@@ -195,7 +195,10 @@ def test_sqlite_backend_and_client_enforce_writer_loss_while_allowing_takeover(t
             with pytest.raises(StoreWriterLost):
                 fn()
 
-        with store_a.backend.raw_transaction() as raw_tx:
+        with pytest.raises(StoreWriterLost), store_a.backend.raw_transaction():
+            pass
+
+        with store_a.backend.raw_transaction(commit=False) as raw_tx:
             with pytest.raises(StoreWriterLost):
                 raw_tx.insert_document("projects", {"id": "rogue6", "name": "r6", "root": str(repo)})
             with pytest.raises(StoreWriterLost):

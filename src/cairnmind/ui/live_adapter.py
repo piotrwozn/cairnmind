@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -36,12 +37,13 @@ from cairnmind.ui.graph import (
 )
 from cairnmind.ui.live_cockpit_ops import _LiveOpsMixin
 from cairnmind.ui.live_cockpit_plans import (
+    _effective_bindings_and_imported,
     _LivePlansMixin,
     _project_claim_title,
+    _resolve_claim_source_details_with_root,
     _roots_for_target,
     collect_project_roots,
     preferred_claim_root,
-    resolve_claim_source_details,
 )
 from cairnmind.ui.schemas import (
     classify_audit_origin,
@@ -333,7 +335,9 @@ class LiveUiAdapter(LiveCockpitMixin):
                 checks_by_task.setdefault(tid, []).append(chk)
 
         claims_out: list[dict[str, Any]] = []
-        claims_by_source_path: dict[str, list[str]] = {}
+        claims_by_source_path: dict[str, list[tuple[str, Path | None]]] = {}
+        claim_roots_by_id: dict[str, str | None] = {}
+        _, imported_ids = _effective_bindings_and_imported(self.store, pid, bindings, None)
         for rec in claim_records:
             st = states.get(rec["id"], {})
             ev_state = st.get("evidence_state", "unverified")
@@ -348,7 +352,8 @@ class LiveUiAdapter(LiveCockpitMixin):
                 disk_sha,
                 disk_status,
                 disk_quote_survives,
-            ) = resolve_claim_source_details(
+                matched_root,
+            ) = _resolve_claim_source_details_with_root(
                 self.store,
                 pid,
                 rec,
@@ -357,6 +362,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 bindings=bindings,
                 ignore_matcher=ignore_matcher,
                 project_roots=project_roots,
+                imported_ids=imported_ids,
             )
 
             raw_quote_survives = st.get("quote_survives")
@@ -404,8 +410,9 @@ class LiveUiAdapter(LiveCockpitMixin):
                 "version": int(rec.get("version") or 1),
                 "origin": classify_record_origin(rec, provenance_status=prov_status),
             })
+            claim_roots_by_id[rec["id"]] = str(matched_root) if matched_root is not None else None
             if rel_path:
-                claims_by_source_path.setdefault(rel_path, []).append(rec["id"])
+                claims_by_source_path.setdefault(rel_path, []).append((rec["id"], matched_root))
 
         # 3. Tasks & Test Gates
         registered_root_set = {r for r, _ in project_roots}
@@ -462,12 +469,25 @@ class LiveUiAdapter(LiveCockpitMixin):
                 else:
                     gate_status = "PASS"
 
-            # Link claims touching overlapping scope/source paths
+            # Link claims touching overlapping scope/source paths (isolated by explicit worktree when multi-root)
             scope_paths = [str(p) for p in (meta.get("scope") or []) if isinstance(p, str)]
+            raw_task_wt = (
+                meta.get("root")
+                or meta.get("worktree")
+                or meta.get("worktree_root")
+                or (latest_check.get("worktree") if isinstance(latest_check, dict) else None)
+            )
+            task_wt: Any = None
+            if len(project_roots) > 1 and isinstance(raw_task_wt, str) and raw_task_wt.strip():
+                cand_wt = canonical_disk_path(raw_task_wt)
+                if cand_wt in registered_root_set:
+                    task_wt = cand_wt
             linked_claims: list[str] = []
-            for path_key, cids in claims_by_source_path.items():
+            for path_key, entries in claims_by_source_path.items():
                 if any(path_key == sp or path_key.startswith(sp.rstrip("/") + "/") for sp in scope_paths):
-                    linked_claims.extend(cids)
+                    for cid, croot in entries:
+                        if task_wt is None or croot is None or croot == task_wt:
+                            linked_claims.append(cid)
             if not linked_claims:
                 st = states.get(task["id"], {})
                 task_ev_state = st.get("evidence_state")
@@ -517,7 +537,12 @@ class LiveUiAdapter(LiveCockpitMixin):
             })
 
         # 4. Graph (4 deterministic columns)
-        graph = _build_graph_from_entities(claims_out, tasks_out)
+        graph = _build_graph_from_entities(
+            claims_out,
+            tasks_out,
+            primary_root=str(root_path),
+            claim_roots=claim_roots_by_id,
+        )
 
         # 5. Audit log (in-memory MCP bus + stored session_events)
         audit_entries = list(self.bus.recent_audit(100, project_id=pid))

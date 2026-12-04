@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
+from cairnmind.memory.memory_paths import bound_metadata, imported_source_ids, memory_bindings
 from cairnmind.memory.memory_published_carrier import carrier_of, unbound_in_checkout
 from cairnmind.memory.memory_published_carrier import destination as carrier_destination
 from cairnmind.memory.memory_published_check import STATIC_FILES, check_files, format_bytes, read_tree, scan
@@ -48,8 +51,10 @@ from cairnmind.memory.memory_published_release import (
 )
 from cairnmind.memory.memory_published_secrets import REGISTERED, described, scan_text
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.path_spelling import canonical_disk_path, relative_path_within, same_path
 from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.scip.ignore_rules import escapes_root
 from cairnmind.storage.sql import clean_row
 from cairnmind.storage.storage_query import db_find, db_find_one, db_update_where, eq, is_in, is_not_null
 from cairnmind.store import degraded_origin
@@ -72,20 +77,72 @@ def _rows(reader, collection, field, ids, *, where=(), columns=None):
     return rows
 
 
-def source_ref(source, root):
+def _valid_rel_posix(path: str) -> bool:
+    if not path or path == "." or "\x00" in path or "\\" in path:
+        return False
+    p = PurePosixPath(path)
+    w = PureWindowsPath(path)
+    return (
+        not p.is_absolute()
+        and ".." not in p.parts
+        and not w.is_absolute()
+        and not bool(w.drive)
+        and not bool(w.root)
+    )
+
+
+def source_ref(source, root, *, bindings=(), imported_ids=None):
     """(reference, passage) of a source as it travels: never an absolute path, a passage only for notes and reviews."""
     metadata = source.get("metadata") or {}
+    if bindings and imported_ids and isinstance(source.get("id"), str) and source["id"] in imported_ids:
+        metadata = bound_metadata(None, "", metadata, bindings=bindings)
     if source["kind"] == "published":
         ref = metadata.get("published")
         return ref, (source["content"] if ref_class(ref) in ("note", "review", "release") else None)
     at, uri = source["created_at"], str(source.get("uri", ""))
     if source["kind"] in ("code", "document", "file"):
+        canon_root = canonical_disk_path(root)
+        meta_root = metadata.get("root")
+        if isinstance(meta_root, str) and meta_root.strip() and not same_path(meta_root, canon_root):
+            raise Held(f"source {source['id']} is a file outside the project root")
+        raw_fs = metadata.get("path") if isinstance(metadata.get("path"), str) and metadata["path"].strip() else None
+        if raw_fs is None and uri.strip():
+            if "://" in uri:
+                parsed = urlparse(uri)
+                if parsed.scheme.lower() == "file":
+                    if parsed.netloc not in ("", "localhost"):
+                        raise Held(f"source {source['id']} is a file outside the project root")
+                    raw_fs = url2pathname(parsed.path)
+            else:
+                raw_fs = uri
+        rel_from_fs: str | None = None
+        if isinstance(raw_fs, str) and raw_fs.strip():
+            win_fs = PureWindowsPath(raw_fs)
+            if Path(raw_fs).is_absolute() or win_fs.is_absolute() or bool(win_fs.drive) or bool(win_fs.root):
+                if os.name != "nt" and (bool(win_fs.drive) or raw_fs.startswith("\\")):
+                    raise Held(f"source {source['id']} is a file outside the project root")
+                rel_from_fs = relative_path_within(raw_fs, canon_root)
+                if rel_from_fs is None or not _valid_rel_posix(rel_from_fs):
+                    raise Held(f"source {source['id']} is a file outside the project root")
+                if canon_root.is_dir() and escapes_root(canon_root / rel_from_fs, canon_root):
+                    raise Held(f"source {source['id']} is a file outside the project root")
+            else:
+                norm_fs = raw_fs.replace("\\", "/")
+                if not _valid_rel_posix(norm_fs):
+                    raise Held(f"source {source['id']} is a file outside the project root")
+                rel_from_fs = norm_fs
         path = metadata.get("relative_path")
-        if not isinstance(path, str):
-            try:
-                path = Path(os.path.normpath(str(metadata.get("path") or uri))).relative_to(root).as_posix()
-            except ValueError:
-                raise Held(f"source {source['id']} is a file outside the project root") from None
+        if isinstance(path, str):
+            if not _valid_rel_posix(path):
+                raise Held(f"source {source['id']} is a file outside the project root")
+            if rel_from_fs is not None and not same_path(canon_root / path, canon_root / rel_from_fs):
+                raise Held(f"source {source['id']} is a file outside the project root")
+            if canon_root.is_dir() and escapes_root(canon_root / path, canon_root):
+                raise Held(f"source {source['id']} is a file outside the project root")
+        else:
+            if rel_from_fs is None:
+                raise Held(f"source {source['id']} is a file outside the project root")
+            path = rel_from_fs
         ref, passage = {"at": at, "commit": metadata.get("git_commit"), "kind": source["kind"], "path": path,
                         "sha256": source["sha256"], "snapshot": metadata.get("snapshot")}, None
     elif source["kind"] == "manual" and metadata.get("origin") == "workspace_form":
@@ -295,12 +352,19 @@ class Publisher:
                 authorize()
             records, versions, plans, plan_revisions, audits, sources = self._collect(tx, project_id)
             releases = release_sources(tx, project_id)
+            bindings = memory_bindings(tx, project_id)
+            imported_ids = imported_source_ids(tx, project_id) if bindings else set()
         sources.update({s: row for rows in releases.values() for s, row in rows.items()})
         cache = {}
 
         def refs(source_id):
             if source_id not in cache:
-                cache[source_id] = source_ref(sources[source_id], root)
+                cache[source_id] = source_ref(
+                    sources[source_id],
+                    root,
+                    bindings=bindings,
+                    imported_ids=imported_ids,
+                )
             return cache[source_id]
 
         def as_source(source_id):

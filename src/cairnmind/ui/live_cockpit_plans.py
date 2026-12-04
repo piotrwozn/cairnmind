@@ -10,7 +10,12 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from cairnmind.memory.memory_paths import bound_metadata, is_reserved_memory, memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    imported_source_ids,
+    is_reserved_memory,
+    memory_bindings,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
 from cairnmind.pal.private_files import is_link
 from cairnmind.scip.ignore_rules import IgnoreMatcher
@@ -251,8 +256,8 @@ def _inspect_claim_target_with_root(
     if not raw:
         return "no_file", "", None, None
     candidates = _roots_for_target(roots, raw, preferred_root=preferred_root)
-    last_missing: tuple[Path, Any] | None = None
-    last_missing_rel: str | None = None
+    first_missing: tuple[Path, Any] | None = None
+    first_missing_rel: str | None = None
     for cand_root, cand_ignore in candidates:
         status, rel_posix, raw_bytes = inspect_ui_file(
             cand_root,
@@ -269,12 +274,12 @@ def _inspect_claim_target_with_root(
             return "blocked", "", None, None
         if status == "ignored_missing":
             continue
-        if status in {"not_found", "missing_root"}:
-            last_missing = (cand_root, cand_ignore)
-            last_missing_rel = rel_posix
-    if last_missing is not None:
-        cand_root, cand_ignore = last_missing
-        rel_path = last_missing_rel or safe_display_rel_path(
+        if status in {"not_found", "missing_root"} and first_missing is None:
+            first_missing = (cand_root, cand_ignore)
+            first_missing_rel = rel_posix
+    if first_missing is not None:
+        cand_root, cand_ignore = first_missing
+        rel_path = first_missing_rel or safe_display_rel_path(
             (*fallback_candidates, raw),
             cand_root,
             ignore_matcher=cand_ignore,
@@ -300,6 +305,36 @@ def _inspect_claim_target(
     return status, rel_path, raw_bytes
 
 
+def _effective_bindings_and_imported(
+    store: Any,
+    pid: str,
+    bindings: Any,
+    imported_ids: set[str] | None,
+) -> tuple[Any, set[str]]:
+    eff_bindings = bindings
+    if eff_bindings is None:
+        if store is None:
+            return (), set()
+        try:
+            eff_bindings = memory_bindings(store, pid)
+        except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+            return (), set()
+    if not eff_bindings:
+        return eff_bindings, set()
+    if imported_ids is not None:
+        return eff_bindings, imported_ids
+    if store is None:
+        return eff_bindings, set()
+    try:
+        return eff_bindings, imported_source_ids(store, pid)
+    except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+        return eff_bindings, set()
+
+
+def _record_is_imported(rec: Mapping[str, Any], imported: set[str]) -> bool:
+    return bool(imported) and any(isinstance(sid, str) and sid in imported for sid in (rec.get("source_ids") or ()))
+
+
 def preferred_claim_root(
     store: Any,
     pid: str,
@@ -307,24 +342,39 @@ def preferred_claim_root(
     sources_by_id: Mapping[str, dict[str, Any]] | None = None,
     *,
     bindings: Any = None,
+    imported_ids: set[str] | None = None,
 ) -> str | None:
     """Resolve the preferred registered root string associated with a claim record, if any."""
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
+    eff_bindings, eff_imported = _effective_bindings_and_imported(store, pid, bindings, imported_ids)
     src = select_record_file_source(store, pid, rec, sources_by_id)
     if src is not None:
         raw_smeta = src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
-        bound_src = bound_metadata(
-            store,
-            pid,
-            {"path": smeta.get("path") or src.get("uri") or "", "root": smeta.get("root")},
-            bindings=bindings,
-        )
-        pref_root = bound_src.get("root") or smeta.get("root")
+        src_id = src.get("id")
+        if eff_bindings and isinstance(src_id, str) and src_id in eff_imported:
+            bound_src = bound_metadata(
+                store,
+                pid,
+                {"path": smeta.get("path") or src.get("uri") or "", "root": smeta.get("root")},
+                bindings=eff_bindings,
+            )
+            pref_root = bound_src.get("root") or smeta.get("root")
+        else:
+            pref_root = smeta.get("root")
         if isinstance(pref_root, str) and pref_root.strip():
             return pref_root.strip()
-    pref_meta = meta.get("root") or meta.get("worktree")
+    if eff_bindings and _record_is_imported(rec, eff_imported):
+        bound_meta = bound_metadata(
+            store,
+            pid,
+            {"root": meta.get("root"), "worktree": meta.get("worktree")},
+            bindings=eff_bindings,
+        )
+        pref_meta = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
+    else:
+        pref_meta = meta.get("root") or meta.get("worktree")
     if isinstance(pref_meta, str) and pref_meta.strip():
         return pref_meta.strip()
     return None
@@ -362,11 +412,13 @@ def _resolve_claim_source_details_with_root(
     bindings: Any = None,
     ignore_matcher: Any = None,
     project_roots: Sequence[tuple[Path, Any]] | None = None,
+    imported_ids: set[str] | None = None,
 ) -> tuple[str, int, int, str, str, str, bool | None, Path | None]:
     """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256, disk_status, disk_quote_survives, matched_root)`."""
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     quote = str(meta.get("evidence") or "")
+    eff_bindings, eff_imported = _effective_bindings_and_imported(store, pid, bindings, imported_ids)
     file_src = select_record_file_source(store, pid, rec, sources_by_id)
     roots = (
         list(project_roots)
@@ -383,17 +435,24 @@ def _resolve_claim_source_details_with_root(
     if file_src:
         raw_smeta = file_src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
-        bound_src = bound_metadata(
-            store,
-            pid,
-            {"path": smeta.get("path") or file_src.get("uri") or "", "root": smeta.get("root")},
-            bindings=bindings,
-        )
+        src_id = file_src.get("id")
+        raw_target = smeta.get("path") or file_src.get("uri") or ""
+        if eff_bindings and isinstance(src_id, str) and src_id in eff_imported:
+            bound_src = bound_metadata(
+                store,
+                pid,
+                {"path": raw_target, "root": smeta.get("root")},
+                bindings=eff_bindings,
+            )
+            target_path = str(bound_src.get("path") or "")
+            pref_root = bound_src.get("root") or smeta.get("root")
+        else:
+            target_path = str(raw_target)
+            pref_root = smeta.get("root")
         recorded_sha = str(file_src.get("sha256") or "")
-        pref_root = bound_src.get("root") or smeta.get("root")
         disk_status, rel_path, raw_bytes, matched_root = _inspect_claim_target_with_root(
             roots,
-            str(bound_src.get("path") or ""),
+            target_path,
             preferred_root=pref_root if isinstance(pref_root, str) else None,
             fallback_candidates=(smeta.get("relative_path"),),
         )
@@ -406,7 +465,6 @@ def _resolve_claim_source_details_with_root(
                     line_start, line_end = find_quote_lines_in_text(text, quote)
                 elif not _has_explicit_line_bounds(meta) and store is not None:
                     arch_text = file_src.get("content")
-                    src_id = file_src.get("id")
                     if not isinstance(arch_text, str) and isinstance(src_id, str) and src_id:
                         try:
                             full_src = db_find_one(
@@ -423,10 +481,21 @@ def _resolve_claim_source_details_with_root(
     else:
         meta_path = meta.get("source_path")
         if isinstance(meta_path, str) and meta_path.strip():
-            pref_root = meta.get("root") or meta.get("worktree")
+            if eff_bindings and _record_is_imported(rec, eff_imported):
+                bound_meta = bound_metadata(
+                    store,
+                    pid,
+                    {"root": meta.get("root"), "worktree": meta.get("worktree"), "path": meta_path.strip()},
+                    bindings=eff_bindings,
+                )
+                target_path = str(bound_meta.get("path") or meta_path.strip()).strip()
+                pref_root = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
+            else:
+                target_path = meta_path.strip()
+                pref_root = meta.get("root") or meta.get("worktree")
             disk_status, rel_path, raw_bytes, matched_root = _inspect_claim_target_with_root(
                 roots,
-                meta_path.strip(),
+                target_path,
                 preferred_root=pref_root if isinstance(pref_root, str) else None,
             )
             if disk_status == "ok" and raw_bytes is not None:
@@ -449,6 +518,7 @@ def resolve_claim_source_details(
     bindings: Any = None,
     ignore_matcher: Any = None,
     project_roots: Sequence[tuple[Path, Any]] | None = None,
+    imported_ids: set[str] | None = None,
 ) -> tuple[str, int, int, str, str, str, bool | None]:
     """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256, disk_status, disk_quote_survives)`."""
     rel_path, line_start, line_end, recorded_sha, disk_sha, disk_status, disk_quote_survives, _ = (
@@ -461,6 +531,7 @@ def resolve_claim_source_details(
             bindings=bindings,
             ignore_matcher=ignore_matcher,
             project_roots=project_roots,
+            imported_ids=imported_ids,
         )
     )
     return rel_path, line_start, line_end, recorded_sha, disk_sha, disk_status, disk_quote_survives
@@ -776,7 +847,7 @@ class _LivePlansMixin:
             "recorded_sha256": disk_sha,
             "requires_person_confirmation": True,
         }
-        if matched_root is not None and matched_root != root_path:
+        if matched_root is not None:
             metadata["root"] = str(matched_root)
         try:
             saved = self._remember_proposed(
@@ -828,6 +899,7 @@ class _LivePlansMixin:
         bindings: Any,
         ignore_matcher: Any,
         project_roots: Sequence[tuple[Path, Any]] | None = None,
+        imported_ids: set[str] | None = None,
     ) -> dict[str, Any]:
         """Project a stored `plan_revisions` / `record_revisions` snapshot into a uniform UI DTO shape."""
         if entity_kind == "plan":
@@ -901,16 +973,28 @@ class _LivePlansMixin:
         if "verbatim_quote" in raw_snap and "metadata" not in raw_snap:
             return dict(raw_snap)
         meta = _as_dict(raw_snap.get("metadata"))
-        rel_path, line_start, line_end, recorded_sha, _, _, _, matched_root = _resolve_claim_source_details_with_root(
+        rel_path, line_start, line_end, recorded_sha, _, disk_status, _, matched_root = (
+            _resolve_claim_source_details_with_root(
+                self.store,
+                pid,
+                raw_snap,
+                sources_by_id,
+                root_path,
+                bindings=bindings,
+                ignore_matcher=ignore_matcher,
+                project_roots=project_roots,
+                imported_ids=imported_ids,
+            )
+        )
+        explicit_pref = preferred_claim_root(
             self.store,
             pid,
             raw_snap,
             sources_by_id,
-            root_path,
             bindings=bindings,
-            ignore_matcher=ignore_matcher,
-            project_roots=project_roots,
+            imported_ids=imported_ids,
         )
+        carry_source_root = matched_root is not None and (disk_status != "not_found" or bool(explicit_pref))
         return {
             "id": str(raw_snap.get("id") or ""),
             "kind": str(raw_snap.get("kind") or "fact"),
@@ -923,7 +1007,7 @@ class _LivePlansMixin:
             "line_end": line_end,
             "verbatim_quote": str(meta.get("evidence") or ""),
             "recorded_sha256": recorded_sha,
-            **({"source_root": str(matched_root)} if matched_root is not None else {}),
+            **({"source_root": str(matched_root)} if carry_source_root else {}),
             "updated_at": str(raw_snap.get("updated_at") or raw_snap.get("created_at") or utc_now()),
             "version": int(raw_snap.get("version") or 1),
             "origin": origin,
@@ -944,6 +1028,7 @@ class _LivePlansMixin:
         ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
         project_roots = collect_project_roots(self.store, pid, root_path, ignore_matcher)
         bindings = memory_bindings(self.store, pid)
+        _, imported_ids = _effective_bindings_and_imported(self.store, pid, bindings, None)
         versions: list[dict[str, Any]] = []
         if entity_kind == "plan":
             rev_rows = db_find(
@@ -1019,6 +1104,7 @@ class _LivePlansMixin:
                     bindings=bindings,
                     ignore_matcher=ignore_matcher,
                     project_roots=project_roots,
+                    imported_ids=imported_ids,
                 )
                 versions.append({
                     "version": int(r.get("version") or 1),

@@ -1220,12 +1220,18 @@ def heal_snapshot_package_impl(
     profile = manifest.get("profile")
     privacy_meta: dict[str, Any] | None = None
     if profile in {"team", "full"}:
+        aliases = [
+            x
+            for x in [manifest.get("origin_root"), *(manifest.get("root_aliases") or ())]
+            if isinstance(x, str) and x.strip()
+        ]
         privacy_meta = apply_snapshot_privacy(
             updated_payload,
             plan.root,
             profile=profile,
             include_transcripts=bool(manifest.get("contains_transcripts")),
             redact=bool(manifest.get("redacted")),
+            root_aliases=aliases,
         )
         for table in portable.TABLES:
             updated_payload[table].sort(key=lambda r: r["id"])

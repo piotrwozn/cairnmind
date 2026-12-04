@@ -392,11 +392,19 @@ class PublishedImporter:
 
     def _published_here(self, project_id, kind, record_id, versions, sources):
         """What this store would publish for the record now; empty when it would hold it."""
+        from cairnmind.memory.memory_paths import imported_source_ids, memory_bindings
         from cairnmind.memory.memory_published import Held, Publisher, select_history, source_ref
         root = Publisher(self.store).destination(project_id)[1]
+        bindings = memory_bindings(self.store, project_id)
+        imported_ids = imported_source_ids(self.store, project_id) if bindings else set()
 
         def as_source(source_id):
-            ref, passage = source_ref(sources[source_id], root)
+            ref, passage = source_ref(
+                sources[source_id],
+                root,
+                bindings=bindings,
+                imported_ids=imported_ids,
+            )
             return {"ref": ref, "passage": passage}
         try:
             return select_history(kind, record_id, versions, sources, as_source)

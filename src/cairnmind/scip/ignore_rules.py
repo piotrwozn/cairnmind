@@ -108,6 +108,22 @@ def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = T
     }
 
 
+_POSIX_CLASSES: dict[str, str] = {
+    "alnum": "0-9A-Za-z",
+    "alpha": "A-Za-z",
+    "blank": " \\t",
+    "cntrl": "\\x00-\\x1f\\x7f",
+    "digit": "0-9",
+    "graph": "\\x21-\\x2e\\x30-\\x7e",
+    "lower": "a-z",
+    "print": "\\x20-\\x2e\\x30-\\x7e",
+    "punct": "\\x21-\\x2e\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e",
+    "space": " \\t\\n\\r",
+    "upper": "A-Z",
+    "xdigit": "0-9A-Fa-f",
+}
+
+
 def _has_unclosed_bracket(line: str) -> bool:
     """Return True when a gitignore line contains an unclosed `[` class that Git rejects."""
     if not line or line.startswith("#"):
@@ -131,6 +147,11 @@ def _has_unclosed_bracket(line: str) -> bool:
                 if cur == "\\":
                     j += 2
                     continue
+                if cur == "[" and j + 1 < n and line[j + 1] == ":":
+                    end_pos = line.find(":]", j + 2)
+                    if end_pos != -1:
+                        j = end_pos + 2
+                        continue
                 if cur == "]":
                     closed = True
                     i = j + 1
@@ -148,7 +169,7 @@ def _re_cls_char(c: str) -> str:
 
 
 def _prepare_bracket_classes(line: str) -> tuple[str | None, dict[str, str]]:
-    """Pre-compile `[...]` classes with `/`, escaped bounds, or reversed ranges into regex placeholders."""
+    """Pre-compile negated, POSIX, slash-containing, escaped, or reversed `[...]` classes into placeholders."""
     if not line or line.startswith("#") or "[" not in line:
         return line, {}
     neg_prefix = "!" if line.startswith("!") else ""
@@ -178,8 +199,8 @@ def _prepare_bracket_classes(line: str) -> tuple[str | None, dict[str, str]]:
         if j < n and body[j] in "!^":
             cls_neg = True
             j += 1
-        items: list[str | tuple[str, str]] = []
-        needs_custom = False
+        items: list[tuple[str, ...]] = []
+        needs_custom = cls_neg
         first_in_class = True
         closed = False
         while j < n:
@@ -187,33 +208,45 @@ def _prepare_bracket_classes(line: str) -> tuple[str | None, dict[str, str]]:
                 closed = True
                 j += 1
                 break
+            if body[j] == "[" and j + 1 < n and body[j + 1] == ":":
+                end_pos = body.find(":]", j + 2)
+                if end_pos != -1:
+                    first_in_class = False
+                    cls_name = body[j + 2 : end_pos]
+                    posix_re = _POSIX_CLASSES.get(cls_name)
+                    if posix_re is None:
+                        return None, {}
+                    needs_custom = True
+                    items.append(("raw", posix_re))
+                    j = end_pos + 2
+                    continue
             first_in_class = False
             lo, next_j, lo_esc = _read_atom(j)
-            if lo_esc:
+            if lo_esc or lo == "[":
                 needs_custom = True
             if next_j + 1 < n and body[next_j] == "-" and body[next_j + 1] != "]":
                 hi, after_hi, hi_esc = _read_atom(next_j + 1)
-                if hi_esc:
+                if hi_esc or hi == "[":
                     needs_custom = True
                 j = after_hi
                 if ord(lo) > ord(hi):
                     needs_custom = True
                     if lo != "/":
-                        items.append(lo)
+                        items.append(("char", lo))
                 elif ord(lo) <= 47 <= ord(hi):
                     needs_custom = True
                     if ord(lo) < 47:
-                        items.append((lo, chr(46)))
+                        items.append(("range", lo, chr(46)))
                     if ord(hi) > 47:
-                        items.append((chr(48), hi))
+                        items.append(("range", chr(48), hi))
                 else:
-                    items.append((lo, hi))
+                    items.append(("range", lo, hi))
                 continue
             j = next_j
             if lo == "/":
                 needs_custom = True
             else:
-                items.append(lo)
+                items.append(("char", lo))
         if not closed:
             return line, {}
         if not needs_custom:
@@ -224,12 +257,15 @@ def _prepare_bracket_classes(line: str) -> tuple[str | None, dict[str, str]]:
                     return None, {}
                 re_cls = "[^/]"
             else:
-                toks = [
-                    (_re_cls_char(it[0]) if it[0] == it[1] else f"{_re_cls_char(it[0])}-{_re_cls_char(it[1])}")
-                    if isinstance(it, tuple)
-                    else _re_cls_char(it)
-                    for it in items
-                ]
+                toks: list[str] = []
+                for it in items:
+                    if it[0] == "raw":
+                        toks.append(it[1])
+                    elif it[0] == "range":
+                        lo_c, hi_c = it[1], it[2]
+                        toks.append(_re_cls_char(lo_c) if lo_c == hi_c else f"{_re_cls_char(lo_c)}-{_re_cls_char(hi_c)}")
+                    else:
+                        toks.append(_re_cls_char(it[1]))
                 re_cls = ("[^/" if cls_neg else "[") + "".join(toks) + "]"
             idx = len(replacements)
             ph = f"__CMBKT{idx}__"
@@ -480,52 +516,56 @@ class IgnoreMatcher:
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:
         """Return the subset of `rel_paths` (POSIX relative to root) ignored by `.cairnmindignore` or `.gitignore`."""
-        pairs: list[tuple[str, str]] = []
-        explicit_dirs: set[str] = set()
+        entries: list[tuple[str, tuple[str, bool]]] = []
         for raw in rel_paths:
             if not isinstance(raw, str):
                 continue
             norm = _normalize_rel_posix(raw)
             if norm is not None:
-                pairs.append((raw, norm))
-                if raw.replace("\\", "/").endswith("/"):
-                    explicit_dirs.add(norm)
-        normalized = list(dict.fromkeys(norm for _, norm in pairs))
-        if not normalized:
+                is_dir_q = raw.replace("\\", "/").endswith("/")
+                entries.append((raw, (norm, is_dir_q)))
+        unique_keys = list(dict.fromkeys(key for _, key in entries))
+        if not unique_keys:
             return set()
-        disk_by_rel = {rel: self._disk_rel(rel) for rel in normalized}
-        ignored_norms: set[str] = set()
-        remaining: list[str] = []
-        for rel in normalized:
+        disk_by_norm = {norm: self._disk_rel(norm) for norm in dict.fromkeys(norm for norm, _ in unique_keys)}
+        ignored_keys: set[tuple[str, bool]] = set()
+        remaining: list[tuple[str, bool]] = []
+        for key in unique_keys:
+            norm, is_dir_q = key
             # Evaluate the canonical on-disk spelling so a root rule on a non-canonical
             # query cannot short-circuit a nested directory negation (e.g. Sub/!keep.log).
-            disk_rel = disk_by_rel[rel]
+            disk_rel = disk_by_norm[norm]
             if (
-                any(part.casefold() == ".git" for part in PurePosixPath(rel).parts)
+                any(part.casefold() == ".git" for part in PurePosixPath(norm).parts)
                 or any(part.casefold() == ".git" for part in PurePosixPath(disk_rel).parts)
                 or self._path_or_ancestor_matches(
-                    self._cairnmind_specs, disk_rel, explicit_dir=rel in explicit_dirs
+                    self._cairnmind_specs, disk_rel, explicit_dir=is_dir_q
                 )
             ):
-                ignored_norms.add(rel)
+                ignored_keys.add(key)
             else:
-                remaining.append(rel)
+                remaining.append(key)
         if remaining:
             fallback = remaining
             if self._git_repo:
-                query_paths = list(dict.fromkeys(disk_by_rel[rel] for rel in remaining))
+                git_query_by_key = {
+                    key: (f"{disk_by_norm[key[0]]}/" if key[1] else disk_by_norm[key[0]])
+                    for key in remaining
+                }
+                query_paths = list(dict.fromkeys(git_query_by_key.values()))
                 git_hits = git_check_ignore(self.root, query_paths, no_index=True)
                 if git_hits is not None:
-                    ignored_norms.update(rel for rel in remaining if disk_by_rel[rel] in git_hits)
+                    ignored_keys.update(key for key in remaining if git_query_by_key[key] in git_hits)
                     fallback = []
                 elif not self._git_specs:
                     self._git_specs = self._collect_specs(GITIGNORE)
-            for rel in fallback:
+            for key in fallback:
+                norm, is_dir_q = key
                 if self._path_or_ancestor_matches(
-                    self._git_specs, disk_rel=disk_by_rel[rel], explicit_dir=rel in explicit_dirs
+                    self._git_specs, disk_rel=disk_by_norm[norm], explicit_dir=is_dir_q
                 ):
-                    ignored_norms.add(rel)
-        return {raw for raw, norm in pairs if norm in ignored_norms}
+                    ignored_keys.add(key)
+        return {raw for raw, key in entries if key in ignored_keys}
 
     def is_ignored(self, rel_path: str) -> bool:
         return isinstance(rel_path, str) and rel_path in self.ignored_set([rel_path])

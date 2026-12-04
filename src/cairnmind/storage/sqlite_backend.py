@@ -423,6 +423,8 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
 
         ``commit=False`` is a reader's: deferred (no write lock taken from the writer) and always rolled back."""
         conn = self._conn()
+        if commit:
+            self._require_writable()
         reading = self.read_only or not commit
         lock = self._memory_lock if self._is_memory else None
         if lock is not None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -271,8 +272,48 @@ class _ArcadeMeasureMixin:
                     require_writer(store)
                 raise
 
+    def _check_measure_writable(self) -> Any:
+        from cairnmind.storage.store_readonly import ReadOnlyStoreError
+        from cairnmind.storage.store_writer import require_wipe_writer
+
+        store = getattr(self, "_store", None)
+        if store is not None and getattr(store, "read_only", False) and not getattr(store, "not_writer", None):
+            raise ReadOnlyStoreError("Store is opened in read-only mode.")
+        require_wipe_writer(store)
+        return store
+
+    @contextmanager
+    def _fenced_measure_tx(self, *, commit_timeout: float | None = None) -> Iterator[Any]:
+        from cairnmind.storage.store_writer import hold_wipe_writer, require_writer, verify_wipe_writer_in_tx
+
+        store = self._check_measure_writable()
+        with hold_wipe_writer(store):
+            existing_types = (
+                self.list_collections(self._client)
+                if store is not None and getattr(store, "installation", None) is not None
+                else set()
+            )
+            tx_cm = (
+                self._client.transaction(commit_timeout=commit_timeout)
+                if commit_timeout is not None
+                else self._client.transaction()
+            )
+            try:
+                with tx_cm as tx:
+                    verify_wipe_writer_in_tx(store, tx, existing_types)
+                    yield tx
+            except ArcadeError as exc:
+                if (
+                    getattr(exc, "status_code", None) == 503
+                    and "ConcurrentModification" in getattr(exc, "exception_name", "")
+                    and store is not None
+                    and getattr(store, "installation", None) is not None
+                ):
+                    require_writer(store)
+                raise
+
     def _import_migration_batch_once(self, collection: str, rows: list[dict[str, Any]], ids: list[str]) -> None:
-        with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
+        with self._fenced_measure_tx(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
             if collection == "journal_state":
                 tx.command("DELETE FROM journal_state")
                 existing_ids: set[str] = set()
@@ -328,6 +369,7 @@ class _ArcadeMeasureMixin:
                         )
 
     def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:
+        self._check_measure_writable()
         if not rows:
             return
         ids = [r["id"] for r in rows if isinstance(r.get("id"), str)]
@@ -358,7 +400,7 @@ class _ArcadeMeasureMixin:
                     self.ensure_vector_index(pid, ns, dim, model)
         elif collection == "embeddings":
             existing_types = self.list_collections(self._client)
-            with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
+            with self._fenced_measure_tx(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
                 for row in rows:
                     vec = row.get("vector")
                     pid = row.get("project_id")
@@ -377,7 +419,7 @@ class _ArcadeMeasureMixin:
     def upsert_meta_row(self, row: dict[str, Any]) -> None:
         cleaned = clean_row(row)
         name = cleaned["name"]
-        with self._client.transaction() as tx:
+        with self._fenced_measure_tx() as tx:
             tx.command("DELETE FROM devbrain_meta WHERE name=:name", {"name": name})
             tx.command(f"INSERT INTO devbrain_meta CONTENT {json_text(cleaned)}")
 
