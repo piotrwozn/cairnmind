@@ -13,14 +13,16 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import shlex
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from cairnmind.config import Settings
@@ -29,6 +31,7 @@ from cairnmind.memory.memory_paths import (
     MEMORY_DIRECTORIES,
     MEMORY_RELATIVE,
     bound_metadata,
+    foreign_memory_bindings,
     git_pathspec,
     imported_source_ids,
     is_reserved_below,
@@ -37,9 +40,17 @@ from cairnmind.memory.memory_paths import (
     nested_reserved,
     snapshot_directory,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.path_spelling import (
+    canonical_disk_path,
+    ignores_case,
+    path_within,
+    relative_path_within,
+    resolve_under_roots,
+    same_path,
+)
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.scip.ignore_rules import escapes_root
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.database_mode import describe as describe_storage
 from cairnmind.storage.storage_query import asc, db_find, eq, is_in
@@ -67,6 +78,9 @@ MANAGED_CONFIG_FILES = frozenset({
 
 MANAGED_CONFIG_PREFIXES = (".cairnmind/", ".devbrain/")
 MANAGED_BACKUP_MARKERS = (".cairnmind.bak", ".cairnmind-backup-", ".devbrain-backup-")
+_MANAGED_CONFIG_FILES_CF = frozenset(p.casefold() for p in MANAGED_CONFIG_FILES) | {".cairnmind", ".devbrain"}
+_MANAGED_CONFIG_PREFIXES_CF = tuple(p.casefold() for p in MANAGED_CONFIG_PREFIXES)
+_MANAGED_BACKUP_MARKERS_CF = tuple(m.casefold() for m in MANAGED_BACKUP_MARKERS)
 
 _FILE_KINDS = ("code", "document", "file")
 _ACTIVE_TASK_STATES = ("in_progress", "needs_test", "needs_review")
@@ -81,15 +95,40 @@ def _strip_dot_slash(path: str) -> str:
     return norm.rstrip("/")
 
 
-def is_managed_config_path(relative: str) -> bool:
+def is_managed_config_path(relative: str, *, case_insensitive: bool = False) -> bool:
     """Whether a repo-relative POSIX path is a Cairnmind-managed config or backup file."""
-    norm = _strip_dot_slash(relative)
+    if not isinstance(relative, str) or "\x00" in relative:
+        return False
+    collapsed = posixpath.normpath(relative.replace("\\", "/"))
+    norm = _strip_dot_slash(collapsed)
+    if norm in ("", ".", "..") or norm.startswith(("/", "../")):
+        return False
+    if case_insensitive:
+        norm_cf = norm.casefold()
+        if norm_cf in _MANAGED_CONFIG_FILES_CF:
+            return True
+        if any(norm_cf.startswith(prefix) for prefix in _MANAGED_CONFIG_PREFIXES_CF):
+            return True
+        name_cf = PurePosixPath(norm_cf).name
+        return any(marker in name_cf for marker in _MANAGED_BACKUP_MARKERS_CF)
     if norm in MANAGED_CONFIG_FILES or norm in (".cairnmind", ".devbrain"):
         return True
     if any(norm.startswith(prefix) for prefix in MANAGED_CONFIG_PREFIXES):
         return True
-    name = Path(norm).name
+    name = PurePosixPath(norm).name
     return any(marker in name for marker in MANAGED_BACKUP_MARKERS)
+
+
+def _is_nested_reserved(rel: str, nested: tuple[Path, ...], *, case_insensitive: bool) -> bool:
+    if is_reserved_below(rel, nested):
+        return True
+    if not case_insensitive or not nested or ".memory" not in rel.casefold():
+        return False
+    rel_parts = tuple(p.casefold() for p in PurePosixPath(posixpath.normpath(rel.replace("\\", "/"))).parts)
+    return any(
+        len(rel_parts) >= len(d.parts) and rel_parts[: len(d.parts)] == tuple(p.casefold() for p in d.parts)
+        for d in nested
+    )
 
 
 def _git_run(root: Path, *args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[bytes] | None:
@@ -105,15 +144,113 @@ def _git_run(root: Path, *args: str, timeout: float = 5.0) -> subprocess.Complet
         return None
 
 
-def _file_sha256(path: Path) -> str | None:
+def _hash_open_fd(fd: int, *, fast_match: tuple[int, int] | None = None) -> tuple[str, str | None]:
+    closed = False
     try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "invalid", None
+        if fast_match is not None and (st.st_mtime_ns, st.st_size) == fast_match:
+            return "unchanged", None
         digest = hashlib.sha256()
-        with path.open("rb") as handle:
+        closed = True
+        with os.fdopen(fd, "rb") as handle:
             for chunk in iter(lambda: handle.read(65536), b""):
                 digest.update(chunk)
-        return digest.hexdigest()
+        return "ok", digest.hexdigest()
+    except OSError:
+        return "invalid", None
+    finally:
+        if not closed:
+            with suppress(OSError):
+                os.close(fd)
+
+
+def _stat_and_hash_under_root(
+    root: Path,
+    rel_posix: str,
+    *,
+    fast_match: tuple[int, int] | None = None,
+) -> tuple[str, str | None]:
+    """Safely open/stat/hash `root / rel_posix` without following symlinks or reparse points."""
+    parts = PurePosixPath(rel_posix).parts
+    if not parts or any(p in ("", ".", "..") for p in parts):
+        return "invalid", None
+    o_dir = getattr(os, "O_DIRECTORY", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_cloexec = getattr(os, "O_CLOEXEC", 0)
+    if o_dir and o_nofollow:
+        dir_fd = -1
+        try:
+            dir_fd = os.open(root, os.O_RDONLY | o_dir | o_cloexec)
+            for part in parts[:-1]:
+                try:
+                    next_fd = os.open(part, os.O_RDONLY | o_dir | o_nofollow | o_cloexec, dir_fd=dir_fd)
+                except (FileNotFoundError, NotADirectoryError):
+                    return "missing", None
+                except OSError:
+                    return "invalid", None
+                prev_fd = dir_fd
+                dir_fd = next_fd
+                os.close(prev_fd)
+            try:
+                fd = os.open(parts[-1], os.O_RDONLY | o_nofollow | o_cloexec, dir_fd=dir_fd)
+            except FileNotFoundError:
+                return "missing", None
+            except OSError:
+                return "invalid", None
+        except (FileNotFoundError, NotADirectoryError):
+            return "missing", None
+        except OSError:
+            return "invalid", None
+        finally:
+            if dir_fd >= 0:
+                with suppress(OSError):
+                    os.close(dir_fd)
+        return _hash_open_fd(fd, fast_match=fast_match)
+
+    if is_link(root):
+        return "invalid", None
+    cur = root
+    for part in parts[:-1]:
+        cur = cur / part
+        if is_link(cur):
+            return "invalid", None
+        if not cur.exists():
+            return "missing", None
+        if not cur.is_dir():
+            return "missing", None
+    target = cur / parts[-1]
+    if is_link(target):
+        return "invalid", None
+    try:
+        fd = open_no_follow(target, os.O_RDONLY)
+    except FileNotFoundError:
+        return "missing", None
+    except OSError:
+        return "invalid", None
+    return _hash_open_fd(fd, fast_match=fast_match)
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        if is_link(path):
+            return None
+        fd = open_no_follow(path, os.O_RDONLY)
     except OSError:
         return None
+    status, digest = _hash_open_fd(fd)
+    return digest if status == "ok" else None
+
+
+def _has_link_along(root: Path, rel_posix: str) -> bool:
+    """True if any path component along `root / rel_posix` is a symlink/reparse point."""
+    cur = root
+    for part in PurePosixPath(rel_posix).parts:
+        cur = cur / part
+        if is_link(cur):
+            return True
+    return False
 
 
 def _has_git_marker(path: Path) -> bool:
@@ -166,6 +303,8 @@ def _parse_porcelain_v2_with_branch(
         if rel_root and rel_root != ".":
             prefix = rel_root.rstrip("/") + "/"
 
+    icase = ignores_case(root) if root.exists() else (os.name == "nt" or sys.platform == "darwin")
+
     def normalize(raw_path: str, *, include_managed: bool = False) -> str | None:
         rel = raw_path
         if prefix:
@@ -173,9 +312,9 @@ def _parse_porcelain_v2_with_branch(
                 return None
             rel = rel[len(prefix):]
         rel = rel.rstrip("/")
-        if not rel or is_reserved_memory(rel) or is_reserved_below(rel, nested):
+        if not rel or is_reserved_memory(rel) or _is_nested_reserved(rel, nested, case_insensitive=icase):
             return None
-        if not include_managed and is_managed_config_path(rel):
+        if not include_managed and is_managed_config_path(rel, case_insensitive=icase):
             return None
         return rel
 
@@ -522,37 +661,56 @@ def _source_relative_path(
     project_id: str | None = None,
     imported: set[str] | None = None,
     bindings: Any = None,
+    foreign_bindings: Any = None,
+    nested: tuple[Path, ...] = (),
 ) -> str | None:
     """Resolve a file source's path relative to `root` without escaping `root`."""
     raw_meta = source.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     raw_path = meta.get("path") or source.get("uri")
-    if not isinstance(raw_path, str) or not raw_path or "://" in raw_path:
+    if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path or "://" in raw_path:
         return None
     sid = source.get("id")
-    if (
-        store is not None
-        and project_id is not None
-        and bindings
-        and isinstance(sid, str)
-        and (imported is None or sid in imported)
-    ):
-        mapped = bound_metadata(store, project_id, {"path": raw_path}, bindings=bindings).get("path")
+    is_imp = isinstance(sid, str) and (imported is None or sid in imported)
+    eff_b = bindings if is_imp else foreign_bindings
+    if store is not None and project_id is not None and eff_b:
+        mapped = bound_metadata(store, project_id, {"path": raw_path}, bindings=eff_b).get("path")
         if isinstance(mapped, str) and mapped:
             raw_path = mapped
+    canon_root = canonical_disk_path(root) if root.exists() else root
+    icase = ignores_case(canon_root) if canon_root.exists() else (os.name == "nt" or sys.platform == "darwin")
     candidate = Path(raw_path)
     win_cand = PureWindowsPath(raw_path)
     if candidate.is_absolute():
-        if not path_within(candidate.resolve(), root.resolve()):
+        under = resolve_under_roots(candidate, (canon_root,))
+        if under is None or under[1] == ".":
             return None
-        rel = relative_path_within(candidate, root)
-        if rel is None or rel == ".":
-            return None
+        rel = under[1]
     elif win_cand.is_absolute() or bool(win_cand.drive) or bool(win_cand.root):
         return None
     else:
-        rel = _strip_dot_slash(candidate.as_posix())
-    if not rel or rel.startswith(("/", "../")) or is_reserved_memory(rel) or is_managed_config_path(rel):
+        raw_rel = _strip_dot_slash(raw_path.replace("\\", "/"))
+        parts = PurePosixPath(raw_rel).parts
+        if not parts or any(p in ("", ".", "..") for p in parts):
+            return None
+        if canon_root.exists() and (sys.platform == "darwin" or icase):
+            under_rel = resolve_under_roots(canon_root / PurePosixPath(*parts), (canon_root,))
+            if under_rel is None or under_rel[1] == ".":
+                return None
+            rel = under_rel[1]
+        else:
+            rel = PurePosixPath(*parts).as_posix()
+    final_parts = PurePosixPath(rel).parts
+    if not rel or rel == "." or not final_parts or any(p in ("", ".", "..") or p.casefold() == ".git" for p in final_parts):
+        return None
+    if (
+        rel.startswith(("/", "../"))
+        or is_reserved_memory(rel)
+        or _is_nested_reserved(rel, nested, case_insensitive=icase)
+        or is_managed_config_path(rel, case_insensitive=icase)
+    ):
+        return None
+    if canon_root.exists() and (_has_link_along(canon_root, rel) or escapes_root(canon_root / rel, canon_root)):
         return None
     return rel
 
@@ -651,26 +809,36 @@ def _check_file_drift(
         for src in chosen:
             effective_sources[src["id"]] = src
 
-    imported = imported_source_ids(store, project_id) if (effective_sources or not git["available"]) else set()
-    bindings = memory_bindings(store, project_id) if imported else []
+    need_b = bool(effective_sources or not git["available"])
+    bindings = memory_bindings(store, project_id) if need_b else []
+    for_bindings = foreign_memory_bindings(store, project_id, bindings=bindings) if bindings else []
+    imported = imported_source_ids(store, project_id) if need_b else set()
 
+    canon_root = canonical_disk_path(root) if root.exists() else root
     checked_paths: set[str] = set()
     for source in effective_sources.values():
         rel = _source_relative_path(
-            source, root, store=store, project_id=project_id, imported=imported, bindings=bindings
+            source,
+            canon_root,
+            store=store,
+            project_id=project_id,
+            imported=imported,
+            bindings=bindings,
+            foreign_bindings=for_bindings,
+            nested=nested,
         )
         if not rel:
             continue
         checked_paths.add(rel)
-        disk_path = root / rel
-        if not disk_path.exists():
+        state, actual_sha = _stat_and_hash_under_root(canon_root, rel)
+        if state == "invalid":
+            continue
+        if state == "missing":
             drift_files.add(rel)
             continue
         expected_sha = source.get("sha256")
-        if isinstance(expected_sha, str) and expected_sha:
-            actual_sha = _file_sha256(disk_path)
-            if actual_sha != expected_sha:
-                drift_files.add(rel)
+        if isinstance(expected_sha, str) and expected_sha and actual_sha != expected_sha:
+            drift_files.add(rel)
 
     # 4. No-Git fallback: check current indexed file sources via fast (mtime_ns, size) + SHA-256.
     if not git["available"]:
@@ -683,34 +851,37 @@ def _check_file_drift(
         )
         for source in current_files:
             rel = _source_relative_path(
-                source, root, store=store, project_id=project_id, imported=imported, bindings=bindings
+                source,
+                canon_root,
+                store=store,
+                project_id=project_id,
+                imported=imported,
+                bindings=bindings,
+                foreign_bindings=for_bindings,
+                nested=nested,
             )
             if not rel or rel in checked_paths:
                 continue
             checked_paths.add(rel)
-            disk_path = root / rel
-            if not disk_path.exists():
-                drift_files.add(rel)
-                continue
             raw_meta = source.get("metadata")
             meta = raw_meta if isinstance(raw_meta, dict) else {}
-            try:
-                st = disk_path.stat()
-            except OSError:
-                drift_files.add(rel)
-                continue
             stored_mtime = meta.get("mtime_ns")
             stored_size = meta.get("size")
-            if (
-                source.get("id") not in imported
+            fast_match = (
+                (stored_mtime, stored_size)
+                if source.get("id") not in imported
                 and isinstance(stored_mtime, int)
                 and isinstance(stored_size, int)
-                and st.st_mtime_ns == stored_mtime
-                and st.st_size == stored_size
-            ):
+                else None
+            )
+            state, actual_sha = _stat_and_hash_under_root(canon_root, rel, fast_match=fast_match)
+            if state in ("invalid", "unchanged"):
+                continue
+            if state == "missing":
+                drift_files.add(rel)
                 continue
             expected_sha = source.get("sha256")
-            if isinstance(expected_sha, str) and expected_sha and _file_sha256(disk_path) != expected_sha:
+            if isinstance(expected_sha, str) and expected_sha and actual_sha != expected_sha:
                 drift_files.add(rel)
 
     return sorted(drift_files), dirty_git_files, sorted(set(broken_refs)), divergence
@@ -796,7 +967,7 @@ def _check_test_freshness(
             order_by=(order_desc("ended_at"), asc("id")),
         )
         for row in rows:
-            if row.get("worktree") == str(root):
+            if isinstance(row.get("worktree"), str) and same_path(row["worktree"], root):
                 runs_by_task.setdefault(row["task_id"], []).append(row)
 
     for task in relevant_tasks:
@@ -987,11 +1158,17 @@ def _check_snapshot_and_locks(
                 broken_refs.append(f"plan:{active_plan['id']} -> missing task:{step_id}")
 
     # 3. Portable snapshot integrity in `.memory/cairnmind/` (or `.memory/devbrain/`).
+    if is_link(root / ".memory"):
+        broken_refs.append("snapshot:.memory is missing or symlink")
+        return sorted(set(broken_refs)), integrity_errors
     snap_dir = snapshot_directory(root)
     if snap_dir is None:
         # Check if `.memory/cairnmind` exists with a broken or missing manifest.
         for candidate_rel in MEMORY_DIRECTORIES:
             candidate = root / candidate_rel
+            if is_link(candidate):
+                broken_refs.append(f"snapshot:{candidate_rel.as_posix()} is missing or symlink")
+                break
             if candidate.is_dir() and any(candidate.iterdir()):
                 manifest = candidate / "manifest.json"
                 if not manifest.exists() and not is_link(manifest):
@@ -1007,13 +1184,36 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
     """Fast structural verification of a `.memory/cairnmind/` snapshot directory."""
     from cairnmind.memory.memory import FORMATS, VERSION
 
+    rel_snap = snap_dir.relative_to(root).as_posix()
+    if _has_link_along(root, rel_snap) or escapes_root(snap_dir, root) or not snap_dir.is_dir():
+        broken_refs.append(f"snapshot:{rel_snap} is missing or symlink")
+        return
     manifest_path = snap_dir / "manifest.json"
-    if is_link(manifest_path) or not manifest_path.is_file():
+    try:
+        fd = open_no_follow(manifest_path, os.O_RDONLY)
+    except OSError:
         broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} is missing or symlink")
         return
+    raw_bytes = b""
+    closed = False
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} is missing or symlink")
+            return
+        closed = True
+        with os.fdopen(fd, "rb") as handle:
+            raw_bytes = handle.read()
+    except OSError as exc:
+        broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} invalid JSON ({exc})")
+        return
+    finally:
+        if not closed:
+            with suppress(OSError):
+                os.close(fd)
+    try:
+        manifest = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
         broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} invalid JSON ({exc})")
         return
     manifest_version = manifest.get("format_version") if isinstance(manifest, dict) else None
@@ -1039,9 +1239,25 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
             if not isinstance(rel_obj, str) or not rel_obj:
                 broken_refs.append(f"snapshot:{table} entry missing object path")
                 continue
+            obj_parts = PurePosixPath(rel_obj).parts
+            if (
+                "\\" in rel_obj
+                or "\x00" in rel_obj
+                or PurePosixPath(rel_obj).is_absolute()
+                or not obj_parts
+                or any(p in ("", ".", "..") for p in obj_parts)
+            ):
+                missing_objects += 1
+                if missing_objects <= 10:
+                    broken_refs.append(f"snapshot:missing object {safe_text(rel_obj, limit=120)}")
+                continue
             obj_path = snap_dir / rel_obj
             try:
-                if is_link(obj_path) or not obj_path.is_file() or not obj_path.resolve().is_relative_to(snap_resolved):
+                if (
+                    _has_link_along(snap_dir, rel_obj)
+                    or not obj_path.is_file()
+                    or not obj_path.resolve().is_relative_to(snap_resolved)
+                ):
                     missing_objects += 1
                     if missing_objects <= 10:
                         broken_refs.append(f"snapshot:missing object {rel_obj}")
