@@ -222,14 +222,20 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     for batch in _batches(sorted({edge["to_id"] for edge in edges})):
         nodes.update({row["id"]: row for row in db_find(
             store, "nodes", [eq("project_id", project["id"]), is_in("id", batch)],
-            columns=("id", "kind", "label", "metadata", "source_id"))})
+            columns=("id", "kind", "label", "metadata", "source_id", "origin"))})
     for edge in edges:
         node = nodes.get(edge["to_id"])
         if not node or node.get("kind") not in ("file", "symbol"):
             continue
         rec_id = edge["from_id"][7:]
         is_imp = bool(
-            imp and (node.get("source_id") in imp or edge.get("source_id") in imp or record_is_imported(records[rec_id], imp))
+            all_b
+            and (
+                node.get("source_id") in imp
+                or edge.get("source_id") in imp
+                or node.get("origin") == "portable_import"
+                or record_is_imported(records[rec_id], imp)
+            )
         )
         name = local_name(_metadata(node).get("path") or node.get("label"), imported=is_imp)
         if name not in changed:

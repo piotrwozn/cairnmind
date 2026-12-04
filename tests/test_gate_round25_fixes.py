@@ -767,7 +767,8 @@ def test_cross_worktree_binding_isolated_for_local_rows_but_allows_imports(tmp_p
         assert "node-wt1-local" not in graph_node_ids
         assert "node-wt1-imp" in graph_node_ids
         raw_graph = insp._graph_rows(insp._scope(pid, str(c_wt2)))
-        assert any(n["id"] == f"record:{mixed_rec['id']}" for n in raw_graph["nodes"])
+        assert any(r["id"] == mixed_rec["id"] for r in raw_graph["records"])
+        assert not any(n["id"] == f"record:{mixed_rec['id']}" for n in raw_graph["nodes"])
         assert not any(
             n["id"].startswith("revision:record:") and n.get("owner_id") == local_rec["id"]
             for n in graph_wt2["nodes"]

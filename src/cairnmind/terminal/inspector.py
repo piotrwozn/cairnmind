@@ -158,7 +158,7 @@ class Inspector:
             cols = ["id", "kind", col("metadata.root", "root"), scope_col,
                     col("metadata.worktree_root", "worktree_root"), col("metadata.path", "path")]
             if collection == "records":
-                cols.extend(("source_ids", col("metadata.quote_ref", "quote_ref")))
+                cols.extend(("origin", "source_ids", col("metadata.quote_ref", "quote_ref")))
             elif collection == "check_runs":
                 cols.extend(("origin", "source_ids", "profile_source_id"))
             rows = db_find(
@@ -476,14 +476,16 @@ class Inspector:
         pid = scope[0]["id"]
         result = {}
         imp_rec_ids: set[str] = set()
-        has_imp = len(scope) >= 6 and bool(scope[5])
+        has_local_b = len(scope) >= 5 and scope[4] != scope[3]
         for table, selected in inspector_graph.FIELDS.items():
             # one list of fields (inspector_graph.FIELDS), read through the backend-neutral query
             columns = [col(*part.split(" AS ")) if " AS " in part else part for part in selected.split(",")]
             if table == "records":
-                columns.extend(("source_ids", col("metadata.quote_ref", "quote_ref")))
+                columns.extend(("origin", "source_ids", col("metadata.quote_ref", "quote_ref")))
+            elif table == "nodes":
+                columns.append("origin")
             elif table == "record_revisions":
-                columns.extend((col("snapshot.source_ids", "source_ids"), col("snapshot.metadata", "snap_meta")))
+                columns.extend((col("snapshot.origin", "origin"), col("snapshot.source_ids", "source_ids"), col("snapshot.metadata", "snap_meta")))
             rows = db_find(self.store, table, {"project_id": pid}, columns=columns, order_by=[asc("id")])
             kept_rows = []
             for row in rows:
@@ -499,6 +501,7 @@ class Inspector:
                 match_row: dict[str, Any] = {
                     "id": row.get("id"),
                     "kind": row.get("kind"),
+                    "origin": row.get("origin"),
                     "source_id": row.get("source_id"),
                     "source_ids": row.get("source_ids"),
                     "metadata": row_meta,
@@ -516,12 +519,13 @@ class Inspector:
                 if self._matches(scope, match_row, source=table == "sources"):
                     kept_rows.append(row)
             result[table] = kept_rows
-            if table == "records" and has_imp:
+            if table == "records" and has_local_b:
                 imp_rec_ids = {
                     r["id"]
-                    for r in kept_rows
+                    for r in rows
                     if record_is_imported(
                         {
+                            "origin": r.get("origin"),
                             "source_ids": r.get("source_ids"),
                             **({} if r.get("quote_ref") is None else {"metadata": {"quote_ref": r["quote_ref"]}}),
                         },
@@ -534,13 +538,12 @@ class Inspector:
             result["nodes"] = [
                 row
                 for row in result["nodes"]
-                if not row.get("source_id")
-                or row["source_id"] in source_ids
-                or (
+                if not (
                     isinstance((nid := row.get("id")), str)
                     and nid.startswith("record:")
-                    and nid.removeprefix("record:") in imp_rec_ids
+                    and nid.removeprefix("record:") not in record_ids
                 )
+                and (not row.get("source_id") or row["source_id"] in source_ids)
             ]
             result["edges"] = [row for row in result["edges"] if not row.get("source_id") or row["source_id"] in source_ids]
             result["record_revisions"] = [row for row in result["record_revisions"] if row["record_id"] in record_ids]

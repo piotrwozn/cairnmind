@@ -486,6 +486,7 @@ class Retriever:
             [eq("project_id", project_id), ne("status", "superseded")],
             columns=(
                 "id",
+                "origin",
                 "source_ids",
                 col("metadata.quote_ref", "quote_ref"),
                 col("metadata.root", "root"),
@@ -496,8 +497,9 @@ class Retriever:
         out: set[str] = set()
         for row in rows:
             raw_meta = {key: row.get(key) for key in ("root", "worktree", "worktree_root")}
-            is_imp = bool(imp) and record_is_imported(
+            is_imp = (all_b != for_b) and record_is_imported(
                 {
+                    "origin": row.get("origin"),
                     "source_ids": json_value(row.get("source_ids"), []),
                     "metadata": {"quote_ref": json_value(row.get("quote_ref"), None)},
                 },
@@ -533,14 +535,34 @@ class Retriever:
                 out.append(record)
         return out
 
+    def _imported_record_ids(self, project_id, imp, *, has_local_bindings: bool = True) -> set[str]:
+        if not has_local_bindings:
+            return set()
+        rows = db_find(
+            self.store,
+            "records",
+            [eq("project_id", project_id), ne("status", "superseded")],
+            columns=("id", "origin", "source_ids", col("metadata.quote_ref", "quote_ref")),
+        )
+        return {
+            row["id"]
+            for row in rows
+            if record_is_imported(
+                {
+                    "origin": row.get("origin"),
+                    "source_ids": json_value(row.get("source_ids"), []),
+                    "metadata": {"quote_ref": json_value(row.get("quote_ref"), None)},
+                },
+                imp,
+            )
+        }
+
     def _graph_ids(self, project_id, root, roots, source_ids, *, bindings=None, imported=None, foreign_bindings=None):
         all_b, imp, for_b = self._binding_state(
             project_id, roots, bindings=bindings, imported=imported, foreign_bindings=foreign_bindings
         )
         global_kinds = {"decision", "task", "fact", "constraint", "question", "preference", "checkpoint", "plan"}
-        imp_records = self._record_ids(
-            project_id, root, roots, all_b, imported=imp, foreign_bindings=for_b
-        ) if imp else set()
+        imp_records = self._imported_record_ids(project_id, imp, has_local_bindings=all_b != for_b)
         rows = db_find(
             self.store,
             "nodes",
@@ -549,7 +571,7 @@ class Retriever:
                 eq("is_current", True),
                 any_of(is_null("metadata.status"), ne("metadata.status", "superseded")),
             ],
-            columns=("id", "kind", "source_id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
+            columns=("id", "kind", "origin", "source_id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
                      col("metadata.worktree_root", "worktree_root")),
         )
         nodes: set[str] = set()
@@ -558,8 +580,10 @@ class Retriever:
                 continue
             raw_meta = {key: row.get(key) for key in ("root", "worktree", "worktree_root")}
             nid = row.get("id") or ""
-            is_imp = (row.get("source_id") in imp) or (
-                isinstance(nid, str) and nid.startswith("record:") and nid.removeprefix("record:") in imp_records
+            is_imp = (
+                row.get("origin") == "portable_import"
+                or row.get("source_id") in imp
+                or (isinstance(nid, str) and nid.startswith("record:") and nid.removeprefix("record:") in imp_records)
             )
             eff_b = all_b if is_imp else for_b
             if self._matches_scope(

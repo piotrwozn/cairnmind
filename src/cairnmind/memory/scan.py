@@ -252,7 +252,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
                 store,
                 "nodes",
                 [eq("project_id", project["id"]), is_in("id", batch)],
-                columns=("id", "kind", "label", "metadata", "source_id"),
+                columns=("id", "kind", "label", "metadata", "source_id", "origin"),
             )
         })
     for edge in edges:
@@ -266,7 +266,13 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         record_id = edge["from_id"][7:]
         record = records[record_id]
         is_imp = bool(
-            imp and (node.get("source_id") in imp or edge.get("source_id") in imp or record_is_imported(record, imp))
+            all_b
+            and (
+                node.get("source_id") in imp
+                or edge.get("source_id") in imp
+                or node.get("origin") == "portable_import"
+                or record_is_imported(record, imp)
+            )
         )
         name = local_name(node_meta.get("path") or node.get("label"), imported=is_imp)
         if not isinstance(name, str) or name not in changed:

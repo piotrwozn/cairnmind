@@ -346,7 +346,18 @@ def snapshot_rules(root: Path, settings=None, *, include_registered: bool = True
 
 
 _PATH_LEAF_KEYS = frozenset({
-    "path", "uri", "root", "worktree", "origin_root", "local_root", "file_path", "relative_path",
+    "path",
+    "uri",
+    "root",
+    "worktree",
+    "worktree_root",
+    "origin_root",
+    "local_root",
+    "file_path",
+    "relative_path",
+    "source_path",
+    "import_path",
+    "cwd",
 })
 
 

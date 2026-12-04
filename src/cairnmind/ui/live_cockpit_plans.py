@@ -12,9 +12,11 @@ from fastapi import HTTPException
 
 from cairnmind.memory.memory_paths import (
     bound_metadata,
+    foreign_memory_bindings,
     imported_source_ids,
     is_reserved_memory,
     memory_bindings,
+    record_is_imported,
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
 from cairnmind.pal.private_files import is_link
@@ -331,8 +333,22 @@ def _effective_bindings_and_imported(
         return eff_bindings, set()
 
 
-def _record_is_imported(rec: Mapping[str, Any], imported: set[str]) -> bool:
-    return bool(imported) and any(isinstance(sid, str) and sid in imported for sid in (rec.get("source_ids") or ()))
+def _effective_binding_state(
+    store: Any,
+    pid: str,
+    bindings: Any,
+    imported_ids: set[str] | None,
+) -> tuple[Any, Any, set[str]]:
+    eff_bindings, eff_imported = _effective_bindings_and_imported(store, pid, bindings, imported_ids)
+    if not eff_bindings:
+        return eff_bindings, (), set()
+    if store is None:
+        return eff_bindings, (), eff_imported
+    try:
+        eff_for_bindings = foreign_memory_bindings(store, pid, bindings=eff_bindings)
+    except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+        eff_for_bindings = ()
+    return eff_bindings, eff_for_bindings, eff_imported
 
 
 def preferred_claim_root(
@@ -347,30 +363,32 @@ def preferred_claim_root(
     """Resolve the preferred registered root string associated with a claim record, if any."""
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
-    eff_bindings, eff_imported = _effective_bindings_and_imported(store, pid, bindings, imported_ids)
+    eff_bindings, eff_for_bindings, eff_imported = _effective_binding_state(store, pid, bindings, imported_ids)
     src = select_record_file_source(store, pid, rec, sources_by_id)
     if src is not None:
         raw_smeta = src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
         src_id = src.get("id")
-        if eff_bindings and isinstance(src_id, str) and src_id in eff_imported:
+        src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
+        if src_b:
             bound_src = bound_metadata(
                 store,
                 pid,
                 {"path": smeta.get("path") or src.get("uri") or "", "root": smeta.get("root")},
-                bindings=eff_bindings,
+                bindings=src_b,
             )
             pref_root = bound_src.get("root") or smeta.get("root")
         else:
             pref_root = smeta.get("root")
         if isinstance(pref_root, str) and pref_root.strip():
             return pref_root.strip()
-    if eff_bindings and _record_is_imported(rec, eff_imported):
+    rec_b = eff_bindings if record_is_imported(rec, eff_imported) else eff_for_bindings
+    if rec_b:
         bound_meta = bound_metadata(
             store,
             pid,
             {"root": meta.get("root"), "worktree": meta.get("worktree")},
-            bindings=eff_bindings,
+            bindings=rec_b,
         )
         pref_meta = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
     else:
@@ -418,7 +436,7 @@ def _resolve_claim_source_details_with_root(
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     quote = str(meta.get("evidence") or "")
-    eff_bindings, eff_imported = _effective_bindings_and_imported(store, pid, bindings, imported_ids)
+    eff_bindings, eff_for_bindings, eff_imported = _effective_binding_state(store, pid, bindings, imported_ids)
     file_src = select_record_file_source(store, pid, rec, sources_by_id)
     roots = (
         list(project_roots)
@@ -437,12 +455,13 @@ def _resolve_claim_source_details_with_root(
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
         src_id = file_src.get("id")
         raw_target = smeta.get("path") or file_src.get("uri") or ""
-        if eff_bindings and isinstance(src_id, str) and src_id in eff_imported:
+        src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
+        if src_b:
             bound_src = bound_metadata(
                 store,
                 pid,
                 {"path": raw_target, "root": smeta.get("root")},
-                bindings=eff_bindings,
+                bindings=src_b,
             )
             target_path = str(bound_src.get("path") or "")
             pref_root = bound_src.get("root") or smeta.get("root")
@@ -481,12 +500,13 @@ def _resolve_claim_source_details_with_root(
     else:
         meta_path = meta.get("source_path")
         if isinstance(meta_path, str) and meta_path.strip():
-            if eff_bindings and _record_is_imported(rec, eff_imported):
+            rec_b = eff_bindings if record_is_imported(rec, eff_imported) else eff_for_bindings
+            if rec_b:
                 bound_meta = bound_metadata(
                     store,
                     pid,
                     {"root": meta.get("root"), "worktree": meta.get("worktree"), "path": meta_path.strip()},
-                    bindings=eff_bindings,
+                    bindings=rec_b,
                 )
                 target_path = str(bound_meta.get("path") or meta_path.strip()).strip()
                 pref_root = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
