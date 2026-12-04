@@ -77,6 +77,18 @@ MESSAGES = {
 }
 
 
+def _mark_process_alive(pid: int) -> bool:
+    """Whether `pid` is still running and not an exited POSIX zombie."""
+    if not process_identity.alive(pid):
+        return False
+    if sys.platform == "win32":
+        return True
+    return not (
+        process_identity.start(pid, running=False) is not None
+        and process_identity.start(pid, running=True) is None
+    )
+
+
 def mark_path() -> Path:
     """The file upgrade_mark names in scripts/install-wsl.sh and scripts/install-windows.ps1: one per user."""
     if sys.platform == "win32":
@@ -116,8 +128,8 @@ def mark_state(path: Path, holds: Callable[[list[str]], bool], may_hold: Callabl
             return ("running" if holds(arguments) else "stale"), pid
         program = process_identity.executable(pid)
         if program is None or may_hold(program):
-            return ("running" if process_identity.alive(pid) else "stale"), pid
-        if not process_identity.alive(pid):
+            return ("running" if _mark_process_alive(pid) else "stale"), pid
+        if not _mark_process_alive(pid):
             return "stale", pid
     return "stale", pid  # alive, its command line unreadable every time, and a readable program that cannot be the holder
 

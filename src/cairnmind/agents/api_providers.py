@@ -597,7 +597,7 @@ class Provider:
         async for event in _sse(response):
             if event is None:
                 continue
-            if "error" in event:
+            if event.get("error"):
                 raise ProviderError(_error_code(400, event))
             if isinstance(event.get("usage"), dict):
                 usage = _usage(event["usage"], style="chat")
@@ -738,7 +738,7 @@ class Provider:
         async def consume(event):
             if not isinstance(event, dict):
                 raise ProviderError("invalid_response")
-            if "error" in event:
+            if event.get("error"):
                 raise ProviderError(_error_code(400, event))
             message = _opt_dict(event, "message")
             chunk = message.get("content")

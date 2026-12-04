@@ -367,7 +367,7 @@ def native_engine_pid(settings: Settings) -> int | None:
         raise ArcadeError(NATIVE_UNKNOWN.format(pid="unknown")) from None
     command = process_identity.command_line(pid)
     if command is None:
-        if not process_identity.alive(pid):
+        if not process_identity.alive(pid) or _is_posix_zombie(pid):
             return None
         raise ArcadeError(NATIVE_UNKNOWN.format(pid=pid))
     return pid if _matches_engine_state(command, state) else None
@@ -558,13 +558,20 @@ POSIX_STOP_SECONDS = 10.0  # how long a SIGTERM'd native JVM may take to flush W
 STOP_KILL_WAIT_SECONDS = 5.0
 
 
+def _is_posix_zombie(pid: int) -> bool:
+    """Whether `pid` is a POSIX zombie (birth exists for running=False, None for running=True)."""
+    if IS_WINDOWS:
+        return False
+    return process_identity.start(pid, running=False) is not None and process_identity.start(pid, running=True) is None
+
+
 def _posix_engine_running(pid: int, birth: str | None) -> bool:
     """Whether the POSIX engine process still runs (exits cleanly once gone, zombie, or PID-recycled)."""
     if not process_identity.alive(pid):
         return False
     if birth is not None:
         return process_identity.start(pid, running=True) == birth
-    if process_identity.start(pid, running=False) is not None and process_identity.start(pid, running=True) is None:
+    if _is_posix_zombie(pid):
         return False
     return process_identity.group_running(pid) is not False
 
@@ -623,7 +630,7 @@ def stop_engine(settings: Settings) -> dict:
     try:
         argv = process_identity.command_line(pid)
         if argv is None:
-            if not process_identity.alive(pid):
+            if not process_identity.alive(pid) or _is_posix_zombie(pid):
                 raise ProcessLookupError
             from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
             raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))  # alive, unreadable: named, never "foreign"

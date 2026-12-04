@@ -555,6 +555,20 @@ class NativeRuntime:
         await asyncio.gather(*(channel.close() for channel in list(self._channels.values())))
 
 
+def _stop_popen(process: subprocess.Popen[bytes]) -> None:
+    """Terminate and wait for a child Popen process, escalating to SIGKILL on timeout."""
+    if process.poll() is None:
+        with suppress(OSError):
+            process.terminate()
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        with suppress(OSError):
+            process.kill()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            process.wait(timeout=3)
+
+
 class _Channel:
     runtime: NativeRuntime
     row: dict
@@ -575,20 +589,41 @@ class _Channel:
         self.closed = False
         self.loop = asyncio.get_running_loop()
         master, slave = os.openpty()
-        self.fd, self.tty = master, os.ttyname(slave)
-        os.set_blocking(master, False)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        env = dict(os.environ)
-        env.pop("TMUX", None)
-        env.pop("TMUX_PANE", None)
-        env.update(TERM="xterm-256color")
+        slave_open = True
+        proc: subprocess.Popen[bytes] | None = None
+        reader_added = False
         try:
-            self.process = subprocess.Popen([sys.executable, "-I", "-m", "cairnmind.terminal.native_worker", "--attach",
-                "--tmux-bin", runtime.binary, "--socket", str(runtime.socket), "--session", row["tmux_session"]],
-                stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
-        finally:
-            os.close(slave)
-        self.loop.add_reader(master, self._read)
+            self.fd, self.tty = master, os.ttyname(slave)
+            os.set_blocking(master, False)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+            env = dict(os.environ)
+            env.pop("TMUX", None)
+            env.pop("TMUX_PANE", None)
+            env.update(TERM="xterm-256color")
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-I", "-m", "cairnmind.terminal.native_worker", "--attach",
+                     "--tmux-bin", runtime.binary, "--socket", str(runtime.socket), "--session", row["tmux_session"]],
+                    stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True,
+                )
+            finally:
+                slave_open = False
+                os.close(slave)
+            self.process = proc
+            self.loop.add_reader(master, self._read)
+            reader_added = True
+        except BaseException:
+            if slave_open:
+                with suppress(OSError):
+                    os.close(slave)
+            if reader_added:
+                with suppress(Exception):
+                    self.loop.remove_reader(master)
+            with suppress(OSError):
+                os.close(master)
+            if proc is not None:
+                _stop_popen(proc)
+            raise
 
     def publish(self, event):
         for attachment in list(self.attachments.values()):
@@ -620,17 +655,16 @@ class _Channel:
         if self.closed:
             return
         self.closed = True
-        self.loop.remove_reader(self.fd)
-        # Detach only this cockpit terminal client, never its native pane.
-        await asyncio.to_thread(self.runtime._tmux, "detach-client", "-t", self.tty, check=False)
-        os.close(self.fd)
-        if self.process.poll() is None:
-            self.process.terminate()
         try:
-            await asyncio.to_thread(self.process.wait, timeout=3)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            await asyncio.to_thread(self.process.wait, timeout=3)
+            with suppress(OSError, RuntimeError, ValueError):
+                self.loop.remove_reader(self.fd)
+            # Detach only this cockpit terminal client, never its native pane.
+            with suppress(OSError, ValueError, subprocess.SubprocessError):
+                await asyncio.to_thread(self.runtime._tmux, "detach-client", "-t", self.tty, check=False)
+        finally:
+            with suppress(OSError):
+                os.close(self.fd)
+            await asyncio.to_thread(_stop_popen, self.process)
 
 
 class TerminalAttachment:
