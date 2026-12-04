@@ -15,9 +15,11 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cairnmind.memory.memory_paths import (
     bound_metadata,
+    has_control_chars,
     imported_source_ids,
     memory_bindings,
     normalize_file_uri_path,
+    source_expected_sha256,
 )
 from cairnmind.memory.memory_published_carrier import carrier_of, unbound_in_checkout
 from cairnmind.memory.memory_published_carrier import destination as carrier_destination
@@ -81,7 +83,7 @@ def _rows(reader, collection, field, ids, *, where=(), columns=None):
 
 
 def _valid_rel_posix(path: str) -> bool:
-    if not path or path == "." or "\x00" in path or "\\" in path:
+    if not path or path == "." or "\\" in path or has_control_chars(path):
         return False
     p = PurePosixPath(path)
     w = PureWindowsPath(path)
@@ -107,13 +109,18 @@ def source_ref(source, root, *, bindings=(), imported_ids=None):
     if source["kind"] in ("code", "document", "file"):
         canon_root = canonical_disk_path(root)
         meta_root = metadata.get("root")
-        if isinstance(meta_root, str) and meta_root.strip() and not same_path(meta_root, canon_root):
+        if isinstance(meta_root, str) and (
+            has_control_chars(meta_root) or (meta_root.strip() and not same_path(meta_root, canon_root))
+        ):
             raise Held(f"source {source['id']} is a file outside the project root")
-        raw_fs = metadata.get("path") if isinstance(metadata.get("path"), str) and metadata["path"].strip() else None
+        raw_path_meta = metadata.get("path")
+        if isinstance(raw_path_meta, str) and has_control_chars(raw_path_meta):
+            raise Held(f"source {source['id']} is a file outside the project root")
+        raw_fs = raw_path_meta if isinstance(raw_path_meta, str) and raw_path_meta.strip() else None
         if raw_fs is None and uri.strip():
             if "://" in uri:
                 raw_fs = normalize_file_uri_path(uri)
-                if raw_fs is None and uri.split("://", 1)[0].lower() == "file":
+                if raw_fs is None and (uri.split("://", 1)[0].strip().lower() == "file" or has_control_chars(uri)):
                     raise Held(f"source {source['id']} is a file outside the project root")
             else:
                 raw_fs = uri
@@ -121,6 +128,8 @@ def source_ref(source, root, *, bindings=(), imported_ids=None):
                 raw_fs = bound_metadata(None, "", {"path": raw_fs}, bindings=bindings).get("path") or raw_fs
         rel_from_fs: str | None = None
         if isinstance(raw_fs, str) and raw_fs.strip():
+            if has_control_chars(raw_fs):
+                raise Held(f"source {source['id']} is a file outside the project root")
             win_fs = PureWindowsPath(raw_fs)
             if Path(raw_fs).is_absolute() or win_fs.is_absolute() or bool(win_fs.drive) or bool(win_fs.root):
                 if os.name != "nt" and (bool(win_fs.drive) or raw_fs.startswith("\\")):
@@ -148,7 +157,7 @@ def source_ref(source, root, *, bindings=(), imported_ids=None):
                 raise Held(f"source {source['id']} is a file outside the project root")
             path = rel_from_fs
         ref, passage = {"at": at, "commit": metadata.get("git_commit"), "kind": source["kind"], "path": path,
-                        "sha256": source["sha256"], "snapshot": metadata.get("snapshot")}, None
+                        "sha256": source_expected_sha256(source), "snapshot": metadata.get("snapshot")}, None
     elif source["kind"] == "manual" and metadata.get("origin") == "workspace_form":
         if len(source["content"]) > MAX_NOTE_CHARS:
             raise Held(f"note {source['id']} is longer than {MAX_NOTE_CHARS} characters")

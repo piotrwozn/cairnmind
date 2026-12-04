@@ -38,7 +38,9 @@ from cairnmind.memory.memory_paths import (
     is_reserved_memory,
     memory_bindings,
     nested_reserved,
+    normalize_file_uri_path,
     snapshot_directory,
+    source_expected_sha256,
 )
 from cairnmind.pal.path_spelling import (
     canonical_disk_path,
@@ -667,7 +669,21 @@ def _source_relative_path(
     """Resolve a file source's path relative to `root` without escaping `root`."""
     raw_meta = source.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
-    raw_path = meta.get("path") or source.get("uri")
+    meta_root = meta.get("root")
+    if isinstance(meta_root, str) and "\x00" in meta_root:
+        return None
+    meta_path = meta.get("path")
+    if isinstance(meta_path, str) and meta_path:
+        if "\x00" in meta_path:
+            return None
+        raw_path: str | None = meta_path if meta_path.strip() else None
+    else:
+        raw_path = None
+    if raw_path is None:
+        raw_uri = source.get("uri")
+        if not isinstance(raw_uri, str) or not raw_uri or "\x00" in raw_uri:
+            return None
+        raw_path = normalize_file_uri_path(raw_uri) if "://" in raw_uri else raw_uri
     if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path or "://" in raw_path:
         return None
     sid = source.get("id")
@@ -836,8 +852,8 @@ def _check_file_drift(
         if state == "missing":
             drift_files.add(rel)
             continue
-        expected_sha = source.get("sha256")
-        if isinstance(expected_sha, str) and expected_sha and actual_sha != expected_sha:
+        expected_sha = source_expected_sha256(source)
+        if expected_sha and actual_sha != expected_sha:
             drift_files.add(rel)
 
     # 4. No-Git fallback: check current indexed file sources via fast (mtime_ns, size) + SHA-256.
@@ -880,8 +896,8 @@ def _check_file_drift(
             if state == "missing":
                 drift_files.add(rel)
                 continue
-            expected_sha = source.get("sha256")
-            if isinstance(expected_sha, str) and expected_sha and actual_sha != expected_sha:
+            expected_sha = source_expected_sha256(source)
+            if expected_sha and actual_sha != expected_sha:
                 drift_files.add(rel)
 
     return sorted(drift_files), dirty_git_files, sorted(set(broken_refs)), divergence

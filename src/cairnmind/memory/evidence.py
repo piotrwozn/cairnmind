@@ -30,13 +30,20 @@ The state is only as fresh as the last indexing of the project's files.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from cairnmind.memory.memory_paths import (
     bound_metadata,
+    foreign_memory_bindings,
+    has_control_chars,
     imported_source_ids,
     memory_bindings,
+    normalize_file_uri_path,
+    origin_relative_parts,
     record_is_imported,
+    source_expected_sha256,
 )
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.storage.storage_query import db_find, eq, is_in
@@ -70,33 +77,161 @@ def _is_audit(source):
             or (source.get("kind") == "published" and _metadata(source).get("origin") == "publication_review"))
 
 
-def _file_verdicts(store, project_id, stale):
+def _load_binding_ctx(
+    store,
+    project_id: str,
+    cache: dict[str, Any] | None = None,
+    *,
+    has_imported: bool = False,
+) -> tuple[list[Any], list[Any], set[str]]:
+    if cache is not None and "ctx" in cache:
+        return cache["ctx"]
+    imp = imported_source_ids(store, project_id)
+    if imp or has_imported:
+        all_b = memory_bindings(store, project_id)
+        for_b = foreign_memory_bindings(store, project_id, bindings=all_b) if all_b else []
+    else:
+        all_b, for_b = [], []
+    ctx = (all_b, for_b, imp)
+    if cache is not None:
+        cache["ctx"] = ctx
+    return ctx
+
+
+def _canon_root_str(val: Any) -> str | None:
+    if not isinstance(val, str) or not val or "\x00" in val:
+        return None
+    return str(canonical_disk_path(val)) if Path(val).is_absolute() else val
+
+
+def _source_cand_path_and_blocked(source: dict[str, Any]) -> tuple[str | None, bool]:
+    meta = _metadata(source)
+    meta_root = meta.get("root")
+    if isinstance(meta_root, str) and "\x00" in meta_root:
+        return None, True
+    meta_path = meta.get("path")
+    if isinstance(meta_path, str) and meta_path:
+        if "\x00" in meta_path:
+            return None, True
+        if meta_path.strip():
+            return meta_path, False
+    raw_uri = source.get("uri")
+    if not isinstance(raw_uri, str) or not raw_uri:
+        return None, False
+    if "\x00" in raw_uri:
+        return None, True
+    if "://" in raw_uri:
+        if has_control_chars(raw_uri):
+            return None, True
+        decoded = normalize_file_uri_path(raw_uri)
+        if decoded is not None:
+            return decoded, False
+        if has_control_chars(unquote(raw_uri)):
+            return None, True
+        return None, False
+    if not raw_uri.strip():
+        return None, False
+    return raw_uri, False
+
+
+def _source_cand_path(source: dict[str, Any]) -> str | None:
+    return _source_cand_path_and_blocked(source)[0]
+
+
+def _load_registered_roots(
+    store,
+    project_id: str,
+    cache: dict[str, Any] | None = None,
+) -> list[tuple[str, str]]:
+    if cache is not None and "reg_roots" in cache:
+        return cache["reg_roots"]
+    raw_roots = [
+        row["path"]
+        for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
+        if isinstance(row.get("path"), str) and row["path"].strip()
+    ]
+    if not raw_roots:
+        raw_roots = [
+            row["root"]
+            for row in db_find(store, "projects", {"id": project_id}, columns=("root",), limit=1)
+            if isinstance(row.get("root"), str) and row["root"].strip()
+        ]
+    seen: set[str] = set()
+    pairs: list[tuple[str, str]] = []
+    for raw_r in raw_roots:
+        canon_r = str(canonical_disk_path(raw_r)) if Path(raw_r).is_absolute() else raw_r
+        if canon_r in seen:
+            continue
+        seen.add(canon_r)
+        pairs.append((raw_r, canon_r))
+    pairs.sort(key=lambda item: (-len(Path(item[1]).parts), item[1]))
+    if cache is not None:
+        cache["reg_roots"] = pairs
+    return pairs
+
+
+def _match_reg_root(cand_path: str | None, reg_roots: list[tuple[str, str]]) -> str | None:
+    if not isinstance(cand_path, str) or not cand_path or not Path(cand_path).is_absolute():
+        return None
+    canon_fs = str(canonical_disk_path(cand_path))
+    for raw_r, canon_r in reg_roots:
+        if (
+            origin_relative_parts(cand_path, raw_r) is not None
+            or origin_relative_parts(canon_fs, canon_r) is not None
+        ):
+            return canon_r
+    return None
+
+
+def _file_verdicts(store, project_id, stale, *, binding_cache: dict[str, Any] | None = None):
     """Classify non-current file sources with a fixed number of queries, whatever their count."""
     from cairnmind.storage.sql import json_text
-    imported = imported_source_ids(store, project_id) & set(stale)
-    bindings = memory_bindings(store, project_id) if imported else []
+    all_b, for_b, full_imp = _load_binding_ctx(store, project_id, binding_cache)
+    imported = full_imp & set(stale)
     addresses = {}
+    blocked_ids: set[str] = set()
     for source_id, source in stale.items():
-        addresses[source_id] = [source["uri"]]
-        path = _metadata(source).get("path")
-        # Only a snapshot imported from another machine lives at a bound local path; mapping
-        # a local snapshot would judge a file deleted in one worktree by another worktree's file.
-        if source_id in imported and isinstance(path, str):
-            local = bound_metadata(store, project_id, {"path": path}, bindings=bindings).get("path")
-            if isinstance(local, str) and local not in addresses[source_id]:
-                addresses[source_id].append(local)
+        raw_uri = source.get("uri")
+        cand_path, is_blocked = _source_cand_path_and_blocked(source)
+        if is_blocked:
+            blocked_ids.add(source_id)
+            addresses[source_id] = []
+            continue
+        eff_b = all_b if source_id in imported else for_b
+        bound_val = (
+            bound_metadata(store, project_id, {"path": cand_path}, bindings=eff_b).get("path")
+            if (eff_b and isinstance(cand_path, str) and cand_path)
+            else None
+        )
+        # Once a binding maps a source path onto a local root, keep only the mapped local path
+        # so multi-worktree projects never inspect another registered worktree's copy (#766).
+        if isinstance(bound_val, str) and bound_val and bound_val != cand_path:
+            canon_local = str(canonical_disk_path(bound_val)) if Path(bound_val).is_absolute() else bound_val
+            addresses[source_id] = list(dict.fromkeys((bound_val, canon_local)))
+        else:
+            uris: list[str] = []
+            if isinstance(cand_path, str) and cand_path:
+                uris.append(cand_path)
+                if Path(cand_path).is_absolute():
+                    uris.append(str(canonical_disk_path(cand_path)))
+            if isinstance(raw_uri, str) and raw_uri:
+                uris.append(raw_uri)
+            addresses[source_id] = list(dict.fromkeys(uris))
     keys = sorted({json_text([project_id, uri]) for uris in addresses.values() for uri in uris})
     # current_key is the unique index the store keeps for "the current version at this address".
     current = {row["current_key"]: row for row in db_find(
         store, "sources", [is_in("current_key", keys), eq("is_current", True)],
-        columns=("id", "sha256", "current_key"))}
+        columns=("id", "sha256", "current_key"))} if keys else {}
     verdicts, unmatched = {}, {}
     for source_id, source in stale.items():
+        if source_id in blocked_ids:
+            verdicts[source_id] = ("gone", None)
+            continue
         found = next((current[key] for key in (json_text([project_id, uri]) for uri in addresses[source_id])
                       if key in current), None)
         if found is None:
             unmatched[source_id] = source
-        elif found.get("sha256") == source.get("sha256"):
+        elif found.get("sha256") == source_expected_sha256(source):
             verdicts[source_id] = ("current", None)
         else:
             verdicts[source_id] = ("replaced", found["id"])
@@ -104,19 +239,33 @@ def _file_verdicts(store, project_id, stale):
         # A moved or renamed file keeps its content: identical current content elsewhere in the
         # same root still stands. Another worktree's copy of the file is not this evidence.
         def home(source_id, source):
+            cand_path = _source_cand_path(source)
+            if cand_path is None:
+                return None
             metadata = _metadata(source)
-            if source_id in imported:
-                metadata = bound_metadata(store, project_id, {"root": metadata.get("root")}, bindings=bindings)
-            return metadata.get("root")
+            eff_b = all_b if source_id in imported else for_b
+            root_val = metadata.get("root")
+            if eff_b:
+                bound_r = bound_metadata(store, project_id, {"root": root_val}, bindings=eff_b).get("root")
+                root_val = bound_r or root_val
+            if isinstance(root_val, str) and root_val:
+                return _canon_root_str(root_val)
+            if eff_b and isinstance(cand_path, str) and cand_path:
+                for origin, local in eff_b:
+                    if origin_relative_parts(cand_path, origin) is not None:
+                        return _canon_root_str(str(local))
+            return _match_reg_root(cand_path, _load_registered_roots(store, project_id, binding_cache))
 
-        hashes = sorted({source["sha256"] for source in unmatched.values() if isinstance(source.get("sha256"), str)})
-        moved = {(row["sha256"], row.get("root")) for row in db_find(
+        hashes = sorted({h for source in unmatched.values() if (h := source_expected_sha256(source))})
+        moved = {(row["sha256"], _canon_root_str(row.get("root"))) for row in db_find(
             store, "sources",
             [eq("project_id", project_id), eq("is_current", True), is_in("kind", _FILE_KINDS), is_in("sha256", hashes)],
             columns=("sha256", ("metadata.root", "root")))} if hashes else set()
         indexed = None
         for source_id, source in unmatched.items():
-            if home(source_id, source) is not None and (source.get("sha256"), home(source_id, source)) in moved:
+            home_root = home(source_id, source)
+            expected_sha = source_expected_sha256(source)
+            if home_root is not None and expected_sha and (expected_sha, home_root) in moved:
                 verdicts[source_id] = ("current", None)
                 continue
             if source_id in imported:
@@ -132,10 +281,8 @@ def _file_verdicts(store, project_id, stale):
     return verdicts
 
 
-def _symbol_and_comment_states(store, project_id, records, cited_sources, verdicts):
+def _symbol_and_comment_states(store, project_id, records, cited_sources, verdicts, *, binding_cache: dict[str, Any] | None = None):
     """Derive symbol_state / symbol_change (#411) and comment_state (#412) in one bulk query."""
-    from pathlib import Path
-
     from cairnmind.memory.symbol_anchor import find_symbol_in_analysis, posix_path, validate_symbol_anchor
     from cairnmind.scip.parsing import analyze_code
 
@@ -179,8 +326,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         columns=("id", "uri", "kind", "sha256", "created_at", "metadata"),
     ) if wanted_paths else []
 
-    imported = imported_source_ids(store, project_id)
-    bindings = memory_bindings(store, project_id) if imported else []
+    all_b, for_b, imported = _load_binding_ctx(store, project_id, binding_cache)
     by_rel_root: dict[tuple[str, str], dict] = {}
     by_rel: dict[str, dict] = {}
     by_id: dict[str, dict] = {}
@@ -194,7 +340,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             norm = posix_path(rel)
             by_rel.setdefault(norm, row)
             root = meta.get("root")
-            if isinstance(root, str) and root:
+            if isinstance(root, str) and root and "\x00" not in root:
                 canon_r = str(canonical_disk_path(root)) if Path(root).is_absolute() else root
                 by_rel_root[(norm, root)] = row
                 by_rel_root[(norm, canon_r)] = row
@@ -240,7 +386,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         seen_pref: set[str] = set()
 
         def _add_pref(candidate: object) -> None:
-            if not isinstance(candidate, str) or not candidate:
+            if not isinstance(candidate, str) or not candidate or "\x00" in candidate:
                 return
             canon = str(canonical_disk_path(candidate)) if Path(candidate).is_absolute() else candidate
             for item in (candidate, canon):
@@ -248,22 +394,43 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                     seen_pref.add(item)
                     preferred_roots.append(item)
 
-        if bindings and record_is_imported(record, imported):
-            bound_own = bound_metadata(store, project_id, own, bindings=bindings)
+        eff_rec_b = all_b if (all_b and record_is_imported(record, imported)) else for_b
+        if eff_rec_b:
+            bound_own = bound_metadata(store, project_id, own, bindings=eff_rec_b)
             for field in ("root", "worktree", "worktree_root"):
                 _add_pref(bound_own.get(field))
-                _add_pref(own.get(field))
         else:
             for field in ("root", "worktree", "worktree_root"):
                 _add_pref(own.get(field))
         for source_id in record.get("source_ids") or []:
             src = cited_sources.get(source_id)
             if src is not None:
+                cand_path, is_blocked = _source_cand_path_and_blocked(src)
+                if is_blocked or cand_path is None:
+                    continue
                 s_meta = _metadata(src)
-                if bindings and source_id in imported:
-                    bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=bindings)
-                    _add_pref(bound_src.get("root"))
-                _add_pref(s_meta.get("root"))
+                eff_src_b = all_b if (all_b and source_id in imported) else for_b
+                if isinstance(s_meta.get("root"), str) and s_meta.get("root"):
+                    if eff_src_b:
+                        bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=eff_src_b)
+                        _add_pref(bound_src.get("root"))
+                    else:
+                        _add_pref(s_meta.get("root"))
+                else:
+                    matched_b = False
+                    if eff_src_b and isinstance(cand_path, str) and cand_path:
+                        for origin, local in eff_src_b:
+                            if origin_relative_parts(cand_path, origin) is not None:
+                                _add_pref(str(local))
+                                matched_b = True
+                                break
+                    if not matched_b and isinstance(cand_path, str) and cand_path and Path(cand_path).is_absolute():
+                        matched_root = _match_reg_root(
+                            cand_path,
+                            _load_registered_roots(store, project_id, binding_cache),
+                        )
+                        if matched_root is not None:
+                            _add_pref(matched_root)
 
         for root in preferred_roots:
             hit = by_rel_root.get((target_path, root))
@@ -274,11 +441,13 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             if not preferred_roots:
                 return True
             r_meta = _metadata(row)
-            cands: list[Any] = [r_meta.get("root")]
-            if bindings and row.get("id") in imported:
-                r_bound = bound_metadata(store, project_id, {"root": r_meta.get("root")}, bindings=bindings)
-                cands.insert(0, r_bound.get("root"))
-            str_cands = [v for v in cands if isinstance(v, str) and v]
+            eff_row_b = all_b if (all_b and row.get("id") in imported) else for_b
+            cands: list[Any] = (
+                [bound_metadata(store, project_id, {"root": r_meta.get("root")}, bindings=eff_row_b).get("root")]
+                if eff_row_b
+                else [r_meta.get("root")]
+            )
+            str_cands = [v for v in cands if isinstance(v, str) and v and "\x00" not in v]
             if not str_cands:
                 return True
             expanded = {
@@ -424,10 +593,18 @@ def evidence_states(store, project_id, records, *, quotes=True):
         columns=("id", "project_id", "uri", "kind", "sha256", "is_current", "created_at", "metadata"),
     ) if source_ids else []
     sources = {row["id"]: row for row in rows if row.get("project_id") == project_id}
-    stale = {source_id: source for source_id, source in sources.items()
-             if not source.get("is_current") and source.get("kind") in _FILE_KINDS}
-    verdicts = _file_verdicts(store, project_id, stale) if stale else {}
-    anchored = _symbol_and_comment_states(store, project_id, records, sources, verdicts)
+    stale = {
+        source_id: source
+        for source_id, source in sources.items()
+        if source.get("kind") in _FILE_KINDS
+        and (not source.get("is_current") or _source_cand_path_and_blocked(source)[1])
+    }
+    binding_cache: dict[str, Any] = {}
+    has_imported_rec = any(record_is_imported(record, frozenset()) for record in records)
+    if stale or has_imported_rec:
+        _load_binding_ctx(store, project_id, binding_cache, has_imported=has_imported_rec)
+    verdicts = _file_verdicts(store, project_id, stale, binding_cache=binding_cache) if stale else {}
+    anchored = _symbol_and_comment_states(store, project_id, records, sources, verdicts, binding_cache=binding_cache)
     bodies = {}
 
     def body(source_id):

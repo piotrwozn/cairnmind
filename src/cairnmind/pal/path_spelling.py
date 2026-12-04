@@ -215,11 +215,17 @@ def _darwin_getpath(existing: Path) -> Path | None:
         return None
 
 
+def _has_nul(path: str | os.PathLike[str]) -> bool:
+    return "\x00" in os.fspath(path)
+
+
 def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
     """Canonicalize an expanded path's on-disk spelling (case and macOS NFC) while preserving missing tails."""
+    if _has_nul(path):
+        return Path(path)
     try:
         resolved = Path(path).expanduser().resolve(strict=False)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return Path(path)
     if sys.platform == "win32":
         text = str(resolved)
@@ -249,7 +255,7 @@ def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
 
 def same_path(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
     """True when `left` and `right` refer to the same filesystem path across case/Unicode differences."""
-    if not left or not right:
+    if not left or not right or _has_nul(left) or _has_nul(right):
         return False
     pl, pr = canonical_disk_path(left), canonical_disk_path(right)
     if pl == pr:
@@ -268,7 +274,7 @@ def same_path(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bo
 
 def path_within(path: str | os.PathLike[str], directory: str | os.PathLike[str]) -> bool:
     """True when `path` equals `directory` or lies inside it across case/Unicode differences."""
-    if not path or not directory:
+    if not path or not directory or _has_nul(path) or _has_nul(directory):
         return False
     pp, pd = canonical_disk_path(path), canonical_disk_path(directory)
     if pp.is_relative_to(pd) or lies_in(pp, pd):
@@ -294,7 +300,7 @@ def match_registered_root(candidate: str | os.PathLike[str], root_paths: Iterabl
 
 def relative_path_within(path: str | os.PathLike[str], root: str | os.PathLike[str]) -> str | None:
     """POSIX relative path of `path` inside `root` across case/Unicode differences, even if missing on disk."""
-    if not path or not root:
+    if not path or not root or _has_nul(path) or _has_nul(root):
         return None
     pp, pd = canonical_disk_path(path), canonical_disk_path(root)
     try:
@@ -316,9 +322,12 @@ def resolve_under_roots(
     Returns ``(deepest_matching_canonical_root, posix_relative_path)`` with on-disk spelling for
     each existing segment below the owning root, or ``None`` if `path` lies outside every root.
     """
-    if not path:
+    if not path or _has_nul(path):
         return None
-    canon_roots = sorted({canonical_disk_path(root) for root in roots if root}, key=lambda p: len(p.parts))
+    canon_roots = sorted(
+        {canonical_disk_path(root) for root in roots if root and not _has_nul(root)},
+        key=lambda p: len(p.parts),
+    )
     if not canon_roots:
         return None
     try:

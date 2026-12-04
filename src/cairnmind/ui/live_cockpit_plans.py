@@ -13,10 +13,14 @@ from fastapi import HTTPException
 from cairnmind.memory.memory_paths import (
     bound_metadata,
     foreign_memory_bindings,
+    has_control_chars,
     imported_source_ids,
     is_reserved_memory,
     memory_bindings,
+    normalize_file_uri_path,
+    origin_relative_parts,
     record_is_imported,
+    source_expected_sha256,
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
 from cairnmind.pal.private_files import is_link
@@ -141,12 +145,16 @@ def safe_display_rel_path(
 ) -> str:
     """Validate an unreadable/deleted candidate relative path without traversing outside `root_path`."""
     for cand_disp in candidates:
-        if not isinstance(cand_disp, str) or "\0" in cand_disp or not cand_disp.strip():
+        if not isinstance(cand_disp, str) or has_control_chars(cand_disp) or not cand_disp.strip():
             continue
         raw_disp = cand_disp.strip()
         native_disp = Path(raw_disp)
         if native_disp.is_absolute():
-            rel_cand = relative_path_within(native_disp, root_path) if root_path.is_dir() else None
+            rel_cand = (
+                relative_path_within(native_disp, root_path)
+                if (root_path.is_dir() or (not root_path.exists() and not is_link(root_path)))
+                else None
+            )
             if not rel_cand or rel_cand == ".":
                 continue
             disp_rel = PurePosixPath(rel_cand)
@@ -214,7 +222,7 @@ def _roots_for_target(
 ) -> list[tuple[Path, Any]]:
     pref_canon = (
         canonical_disk_path(preferred_root)
-        if isinstance(preferred_root, str) and preferred_root.strip()
+        if isinstance(preferred_root, str) and preferred_root.strip() and "\x00" not in preferred_root
         else None
     )
     ordered = list(roots)
@@ -223,13 +231,17 @@ def _roots_for_target(
         if matched_pref:
             ordered = matched_pref
     raw = target_path.strip()
+    if "\x00" in raw:
+        return ordered[:1]
     if raw and Path(raw).is_absolute():
         nat = Path(raw)
         in_roots = [
             item
             for item in ordered
-            if item[0].is_dir() and relative_path_within(nat, item[0]) not in (None, ".")
+            if (item[0].is_dir() or (not item[0].exists() and not is_link(item[0])))
+            and relative_path_within(nat, item[0]) not in (None, ".")
         ]
+        in_roots.sort(key=lambda item: (-len(item[0].parts), str(item[0])))
         return in_roots or ordered[:1]
     return ordered
 
@@ -351,6 +363,77 @@ def _effective_binding_state(
     return eff_bindings, eff_for_bindings, eff_imported
 
 
+def _source_raw_fs_path(smeta: Mapping[str, Any], src: Mapping[str, Any]) -> tuple[str, bool]:
+    """Return `(fs_path, blocked_uri)` for a file source, decoding `file://` URIs when `metadata.path` is absent."""
+    meta_root = smeta.get("root")
+    if isinstance(meta_root, str) and has_control_chars(meta_root):
+        return "", True
+    meta_path = smeta.get("path")
+    if isinstance(meta_path, str) and meta_path:
+        if has_control_chars(meta_path):
+            return "", True
+        if meta_path.strip():
+            return meta_path, False
+    raw_uri = src.get("uri")
+    if not isinstance(raw_uri, str) or not raw_uri:
+        return "", False
+    if has_control_chars(raw_uri):
+        return "", True
+    if not raw_uri.strip():
+        return "", False
+    if "://" in raw_uri:
+        decoded = normalize_file_uri_path(raw_uri)
+        if isinstance(decoded, str) and decoded.strip() and not has_control_chars(decoded):
+            return decoded, False
+        return "", True
+    return raw_uri, False
+
+
+def _match_registered_root_for_path(
+    store: Any,
+    pid: str,
+    fs_path: str,
+    *,
+    roots: Sequence[tuple[Path, Any]] | None = None,
+) -> str | None:
+    """Resolve the deepest registered project root containing absolute `fs_path`, if any."""
+    if not fs_path or "\x00" in fs_path or not Path(fs_path).is_absolute():
+        return None
+    canon_fs = str(canonical_disk_path(fs_path))
+    raw_roots: list[str] = []
+    if roots is not None:
+        raw_roots = [str(item[0]) for item in roots]
+    else:
+        if store is None:
+            return None
+        try:
+            rows = db_find(store, "project_roots", {"project_id": pid}, columns=["path"])
+            raw_roots.extend(row["path"] for row in rows if isinstance(row.get("path"), str) and row["path"].strip())
+            proj = db_find_one(store, "projects", {"id": pid}, columns=["root"])
+            if isinstance(proj, dict) and isinstance(proj.get("root"), str) and proj["root"].strip():
+                raw_roots.append(proj["root"])
+        except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+            return None
+    candidates: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw_root in raw_roots:
+        if "\x00" in raw_root:
+            continue
+        canon_root = str(canonical_disk_path(raw_root)) if Path(raw_root).is_absolute() else raw_root
+        if canon_root in seen:
+            continue
+        seen.add(canon_root)
+        candidates.append((raw_root, canon_root))
+    candidates.sort(key=lambda item: (-len(Path(item[1]).parts), item[1]))
+    for raw_root, canon_root in candidates:
+        if (
+            origin_relative_parts(fs_path, raw_root) is not None
+            or origin_relative_parts(canon_fs, canon_root) is not None
+        ):
+            return canon_root
+    return None
+
+
 def preferred_claim_root(
     store: Any,
     pid: str,
@@ -369,19 +452,28 @@ def preferred_claim_root(
         raw_smeta = src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
         src_id = src.get("id")
-        src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
-        if src_b:
-            bound_src = bound_metadata(
-                store,
-                pid,
-                {"path": smeta.get("path") or src.get("uri") or "", "root": smeta.get("root")},
-                bindings=src_b,
-            )
-            pref_root = bound_src.get("root") or smeta.get("root")
-        else:
-            pref_root = smeta.get("root")
-        if isinstance(pref_root, str) and pref_root.strip():
-            return pref_root.strip()
+        raw_target, blocked_uri = _source_raw_fs_path(smeta, src)
+        if not blocked_uri:
+            src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
+            if src_b:
+                bound_src = bound_metadata(
+                    store,
+                    pid,
+                    {"path": raw_target, "root": smeta.get("root")},
+                    bindings=src_b,
+                )
+                pref_root = bound_src.get("root") or smeta.get("root")
+                if not (isinstance(pref_root, str) and pref_root.strip()) and raw_target:
+                    for origin, local in src_b:
+                        if origin_relative_parts(raw_target, origin) is not None:
+                            pref_root = str(local)
+                            break
+            else:
+                pref_root = smeta.get("root")
+            if not (isinstance(pref_root, str) and pref_root.strip()) and raw_target:
+                pref_root = _match_registered_root_for_path(store, pid, raw_target)
+            if isinstance(pref_root, str) and pref_root.strip() and not has_control_chars(pref_root):
+                return pref_root.strip()
     rec_b = eff_bindings if record_is_imported(rec, eff_imported) else eff_for_bindings
     if rec_b:
         bound_meta = bound_metadata(
@@ -393,7 +485,7 @@ def preferred_claim_root(
         pref_meta = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
     else:
         pref_meta = meta.get("root") or meta.get("worktree")
-    if isinstance(pref_meta, str) and pref_meta.strip():
+    if isinstance(pref_meta, str) and pref_meta.strip() and not has_control_chars(pref_meta):
         return pref_meta.strip()
     return None
 
@@ -454,27 +546,37 @@ def _resolve_claim_source_details_with_root(
         raw_smeta = file_src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
         src_id = file_src.get("id")
-        raw_target = smeta.get("path") or file_src.get("uri") or ""
-        src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
-        if src_b:
-            bound_src = bound_metadata(
-                store,
-                pid,
-                {"path": raw_target, "root": smeta.get("root")},
-                bindings=src_b,
-            )
-            target_path = str(bound_src.get("path") or "")
-            pref_root = bound_src.get("root") or smeta.get("root")
+        raw_target, blocked_uri = _source_raw_fs_path(smeta, file_src)
+        recorded_sha = source_expected_sha256(file_src)
+        if blocked_uri:
+            disk_status, rel_path, raw_bytes, matched_root = "blocked", "", None, None
         else:
-            target_path = str(raw_target)
-            pref_root = smeta.get("root")
-        recorded_sha = str(file_src.get("sha256") or "")
-        disk_status, rel_path, raw_bytes, matched_root = _inspect_claim_target_with_root(
-            roots,
-            target_path,
-            preferred_root=pref_root if isinstance(pref_root, str) else None,
-            fallback_candidates=(smeta.get("relative_path"),),
-        )
+            src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
+            if src_b:
+                bound_src = bound_metadata(
+                    store,
+                    pid,
+                    {"path": raw_target, "root": smeta.get("root")},
+                    bindings=src_b,
+                )
+                target_path = str(bound_src.get("path") or "")
+                pref_root = bound_src.get("root") or smeta.get("root")
+                if not (isinstance(pref_root, str) and pref_root.strip()) and raw_target:
+                    for origin, local in src_b:
+                        if origin_relative_parts(raw_target, origin) is not None:
+                            pref_root = str(local)
+                            break
+            else:
+                target_path = str(raw_target)
+                pref_root = smeta.get("root")
+            if not (isinstance(pref_root, str) and pref_root.strip()) and target_path:
+                pref_root = _match_registered_root_for_path(store, pid, target_path, roots=roots)
+            disk_status, rel_path, raw_bytes, matched_root = _inspect_claim_target_with_root(
+                roots,
+                target_path,
+                preferred_root=pref_root if isinstance(pref_root, str) else None,
+                fallback_candidates=(smeta.get("relative_path"),),
+            )
         if disk_status == "ok" and raw_bytes is not None:
             disk_sha = _sha256_bytes(raw_bytes)
             text = raw_bytes.decode("utf-8", errors="replace")

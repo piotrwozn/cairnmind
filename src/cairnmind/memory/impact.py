@@ -137,7 +137,7 @@ def _symbol_changes(root, commit, changed):
 
 def _relative(path, root, roots):
     """A stored absolute path as a path relative to ``root``, or None when it belongs to another registered root."""
-    if not isinstance(path, str) or not path or not Path(path).is_absolute():
+    if not isinstance(path, str) or not path or "\x00" in path or not Path(path).is_absolute():
         return None
     resolved = resolve_under_roots(path, roots)
     if resolved is None or not same_path(resolved[0], root):
@@ -175,7 +175,9 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         imported_source_ids,
         memory_bindings,
         nested_reserved,
+        normalize_file_uri_path,
         record_is_imported,
+        source_expected_sha256,
     )
     from cairnmind.memory.verification import _root
     project = store.resolve_project(project_id)
@@ -196,14 +198,32 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     for_b = foreign_memory_bindings(store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
     imp = imported_source_ids(store, project["id"]) if all_b else set()
 
-    def local_name(path, *, imported: bool = False):
-        name = _relative(path, root, roots)
+    def local_name(path, *, imported: bool = False, meta_root=None):
         eff_b = all_b if imported else for_b
-        if name is None and eff_b and isinstance(path, str):
-            # A snapshot imported from another machine keeps that machine's path; bind it to the local root.
-            name = _relative(bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path"),
-                             root, roots)
-        return name
+        if isinstance(meta_root, str) and meta_root:
+            if "\x00" in meta_root:
+                return None
+            if meta_root.strip():
+                eff_root = (
+                    bound_metadata(store, project["id"], {"root": meta_root}, bindings=eff_b).get("root")
+                    if eff_b
+                    else meta_root
+                )
+                if isinstance(eff_root, str) and eff_root.strip() and not same_path(eff_root, root):
+                    return None
+        if not isinstance(path, str) or not path or "\x00" in path:
+            return None
+        if "://" in path:
+            path = normalize_file_uri_path(path)
+            if not isinstance(path, str) or not path:
+                return None
+        if eff_b:
+            # Apply memory bindings before local-root resolution so bound imported sources never
+            # fall back onto an identically structured local root (#766).
+            mapped = bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path")
+            if isinstance(mapped, str) and mapped:
+                path = mapped
+        return _relative(path, root, roots)
 
     records = {record["id"]: record for record in _scoped_records(store, project["id"], root)
                if record.get("status") != "superseded"}
@@ -237,7 +257,16 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
                 or record_is_imported(records[rec_id], imp)
             )
         )
-        name = local_name(_metadata(node).get("path") or node.get("label"), imported=is_imp)
+        n_meta = _metadata(node)
+        raw_npath = n_meta.get("path")
+        if isinstance(raw_npath, str) and raw_npath:
+            if "\x00" in raw_npath:
+                continue
+            if not raw_npath.strip():
+                raw_npath = node.get("label")
+        else:
+            raw_npath = node.get("label")
+        name = local_name(raw_npath, imported=is_imp, meta_root=n_meta.get("root"))
         if name not in changed:
             continue
         link = {"via": "relates_to", "path": name, "change": _change_text(changed[name]),
@@ -273,10 +302,19 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
             source = sources.get(source_id) if isinstance(source_id, str) else None
             if source is None:
                 continue
-            name = local_name(_metadata(source).get("path") or source.get("uri"), imported=source_id in imp)
+            s_meta = _metadata(source)
+            raw_spath = s_meta.get("path")
+            if isinstance(raw_spath, str) and raw_spath:
+                if "\x00" in raw_spath:
+                    continue
+                if not raw_spath.strip():
+                    raw_spath = source.get("uri")
+            else:
+                raw_spath = source.get("uri")
+            name = local_name(raw_spath, imported=source_id in imp, meta_root=s_meta.get("root"))
             if name not in changed:
                 continue
-            if "renamed_to" not in changed[name] and source.get("sha256") == worktree_digest(name):
+            if "renamed_to" not in changed[name] and source_expected_sha256(source) == worktree_digest(name):
                 continue  # the record was written from the file as it is now: there is nothing newer to check
             add(record["id"], {"via": "supported_by", "path": name, "change": _change_text(changed[name]),
                                "snapshot": str(source.get("created_at") or "")[:10],

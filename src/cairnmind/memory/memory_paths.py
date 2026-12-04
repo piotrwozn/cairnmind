@@ -212,12 +212,14 @@ def is_under_origin(value: str | PurePath | None, origin: str | PurePath | None)
 
 def memory_bindings(store, project_id: str) -> list[tuple[PurePath, Path]]:
     """Return unambiguous, project-scoped mappings into registered local roots."""
+    rows = db_find(store, "memory_bindings", {"project_id": project_id}, columns=("origin_root", "local_root"))
+    if not rows:
+        return []
     registered = [
         canonical_disk_path(row["path"])
         for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
         if isinstance(row.get("path"), str) and row["path"]
     ]
-    rows = db_find(store, "memory_bindings", {"project_id": project_id}, columns=("origin_root", "local_root"))
     candidates: dict[PurePath, set[Path]] = {}
     for row in rows:
         origin, local = _origin_absolute(row.get("origin_root")), _absolute(row.get("local_root"))
@@ -228,13 +230,20 @@ def memory_bindings(store, project_id: str) -> list[tuple[PurePath, Path]]:
                    if len(locals_) == 1), key=lambda pair: (-len(pair[0].parts), str(pair[0]), str(pair[1])))
 
 
+def has_control_chars(value: str) -> bool:
+    """True when `value` contains any ASCII or Unicode Cc control character (NUL, LF, CR, ESC, DEL, C1)."""
+    return any(unicodedata.category(ch) == "Cc" for ch in value)
+
+
 def normalize_file_uri_path(raw_uri: str) -> str | None:
     """Decode an RFC 8089 `file://` URI to a local/origin filesystem path string, or None if invalid/remote."""
+    if not isinstance(raw_uri, str) or not raw_uri or has_control_chars(raw_uri):
+        return None
     parsed = urlparse(raw_uri)
     if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
         return None
     path = url2pathname(parsed.path)
-    if not path:
+    if not path or has_control_chars(path):
         return None
     if (
         os.name != "nt"
@@ -359,3 +368,23 @@ def bound_metadata(store, project_id: str, metadata, *, bindings=None) -> dict:
                 result[field] = str(Path(local).joinpath(*rel_parts))
                 break
     return result
+
+
+def source_expected_sha256(source: Mapping[str, Any]) -> str:
+    """Expected content SHA-256 of a `sources` row, reading `metadata.portable_ref.content_sha256` on unhydrated stubs."""
+    content = source.get("content")
+    if not isinstance(content, str) or content == "":
+        meta = source.get("metadata")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta)
+            except (TypeError, ValueError):
+                meta = None
+        if isinstance(meta, Mapping):
+            pref = meta.get("portable_ref")
+            if isinstance(pref, Mapping):
+                orig_sha = pref.get("content_sha256")
+                if isinstance(orig_sha, str) and orig_sha:
+                    return orig_sha
+    sha = source.get("sha256")
+    return sha if isinstance(sha, str) else ""
