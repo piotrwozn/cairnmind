@@ -374,8 +374,24 @@ def doctor(settings: Settings) -> dict[str, Any]:
     return result
 
 
+def _assert_inside_root(root: Path, path: Path) -> None:
+    rel = path.relative_to(root)
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if is_link(cur):
+            raise ValueError(f"{cur} must not be a symbolic link; original file left unchanged")
+    real_root = root.resolve()
+    if (path.parent.exists() and not path.parent.resolve().is_relative_to(real_root)) or (
+        path.exists() and not path.resolve().is_relative_to(real_root)
+    ):
+        raise ValueError(f"{path} resolves outside {root}; original file left unchanged")
+
+
 def _write_changed(path: Path, text: str, *, new_mode: int = 0o666) -> bool:
     """Back up original content once per change, then atomically replace it."""
+    if is_link(path):
+        raise ValueError(f"{path} must not be a symbolic link; original file left unchanged")
     previous = path.read_bytes() if path.exists() else None
     encoded = text.encode("utf-8")
     if previous == encoded:
@@ -801,6 +817,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
             continue
         instructions = root / ("AGENTS.md" if client == "codex" else "CLAUDE.md")
         try:
+            _assert_inside_root(root, instructions)
             if _merge_instructions(instructions, project, settings):
                 results["changed"].append(str(instructions))
             info["instructions_configured"] = True
@@ -818,6 +835,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
                     results["warnings"].append(note)
         for operation, path in operations:
             try:
+                _assert_inside_root(root, path)
                 if operation(path, settings):
                     results["changed"].append(str(path))
                 info["mcp_configured"] = True
@@ -826,6 +844,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
         if info["hooks"]:
             path = root / ".codex" / "hooks.json" if client == "codex" else root / ".claude" / "settings.local.json"
             try:
+                _assert_inside_root(root, path)
                 if _merge_hooks(path, settings, client):
                     results["changed"].append(str(path))
                 info["hooks_configured"] = True

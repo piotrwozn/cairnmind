@@ -43,7 +43,7 @@ from cairnmind.scip.scip_registry import (
     detect_project_languages,
     indexers_for_languages,
 )
-from cairnmind.storage.storage_query import col, db_find, db_update_where, eq, is_in
+from cairnmind.storage.storage_query import col, db_find, db_update_where, eq, is_in, is_null
 
 SCIP_ANALYSIS_PREFIX = "scip-v1:"
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -324,10 +324,19 @@ def _validate_registered_root(store, project_id: str, root: Path) -> Path:
 
 def stale_scip_files(store) -> dict[str, int]:
     """Per project, the files edited since an indexer described them: no SCIP symbols or edges until it runs again."""
+    active = {
+        row["id"]
+        for row in db_find(store, "projects", [is_null("removed_at")], columns=("id",))
+        if isinstance(row.get("id"), str)
+    }
+    if not active:
+        return {}
     counts: dict[str, int] = {}
     for row in db_find(store, "sources", (eq("is_current", True), eq("metadata.scip_stale", True)),
                        columns=("project_id",)):
-        counts[row["project_id"]] = counts.get(row["project_id"], 0) + 1
+        pid = row.get("project_id")
+        if isinstance(pid, str) and pid in active:
+            counts[pid] = counts.get(pid, 0) + 1
     return counts
 
 

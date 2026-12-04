@@ -43,7 +43,7 @@ from uuid import uuid4
 
 import httpx
 
-from cairnmind.config import Settings, resolved_backend, session_value, sqlite_db_path, tls_verify
+from cairnmind.config import Settings, env_names, resolved_backend, sqlite_db_path, tls_verify
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import migration_messages as messages
@@ -510,9 +510,13 @@ def _wipe_existing_target(settings: Settings, backend: str, **open_kwargs: Any) 
         t_store.close()
 
 
+def _in_coding_session() -> bool:
+    return any(os.environ.get(key) for name in ("SESSION_ID", "PACKET_ID") for key in env_names(name))
+
+
 def abort_migration(settings: Settings) -> dict[str, Any]:
     """Abort an interrupted migration, cleaning partial target state while keeping source & config untouched."""
-    if session_value("SESSION_ID", strict=False):
+    if _in_coding_session():
         raise MigrationRefused(Said(messages.ABORT_IN_SESSION), code="in_session")
     data_dir = settings.data_dir
     state = load_migration_state(data_dir)
@@ -647,7 +651,7 @@ def migrate(
     on_batch_written: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any]:
     """Migrate all 28 collections losslessly between embedded SQLite and ArcadeDB server."""
-    if session_value("SESSION_ID", strict=False):
+    if _in_coding_session():
         raise MigrationRefused(Said(messages.IN_SESSION), code="in_session")
     if batch_size < 1:
         raise MigrationRefused(Said(messages.INVALID_BATCH_SIZE), code="invalid_batch_size")

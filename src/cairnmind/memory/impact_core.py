@@ -4,7 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
+import stat
+from contextlib import suppress
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.scip.parsing import analyze_code
@@ -77,13 +80,73 @@ def _definitions(name, text):
     return {key: sorted(value) for key, value in found.items()}
 
 
-def _new_text(root, name):
-    path = root / name
+def _safe_rel_parts(name: Any) -> tuple[str, ...] | None:
+    if (
+        not isinstance(name, str)
+        or not name
+        or "\x00" in name
+        or "\\" in name
+        or Path(name).is_absolute()
+        or PurePosixPath(name).is_absolute()
+        or PureWindowsPath(name).drive
+        or PureWindowsPath(name).root
+    ):
+        return None
+    parts = PurePosixPath(name).parts
+    if not parts or any(part in ("", ".", "..") or part.startswith("/") for part in parts):
+        return None
+    return parts
+
+
+def _has_parent_link_or_escapes(root: Path, parts: tuple[str, ...]) -> bool:
+    if is_link(root):
+        return True
+    cur = root
+    for part in parts[:-1]:
+        cur = cur / part
+        if is_link(cur):
+            return True
     try:
-        if is_link(path) or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+        return not root.joinpath(*parts).parent.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return True
+
+
+def _open_no_follow_under_root(root: Path, parts: tuple[str, ...]) -> int:
+    o_dir = getattr(os, "O_DIRECTORY", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_cloexec = getattr(os, "O_CLOEXEC", 0)
+    if o_dir and o_nofollow:
+        dir_fd = os.open(root, os.O_RDONLY | o_dir | o_cloexec)
+        try:
+            for part in parts[:-1]:
+                next_fd = os.open(part, os.O_RDONLY | o_dir | o_nofollow | o_cloexec, dir_fd=dir_fd)
+                os.close(dir_fd)
+                dir_fd = next_fd
+            return os.open(parts[-1], os.O_RDONLY | o_nofollow | o_cloexec, dir_fd=dir_fd)
+        finally:
+            with suppress(OSError):
+                os.close(dir_fd)
+    if _has_parent_link_or_escapes(root, parts):
+        raise PermissionError(f"{'/'.join(parts)} traverses a link or escapes {root}")
+    return open_no_follow(root.joinpath(*parts), os.O_RDONLY, private_on_create=False)
+
+
+def _new_text(root, name):
+    root = Path(root)
+    parts = _safe_rel_parts(name)
+    if parts is None or _has_parent_link_or_escapes(root, parts):
+        return None
+    try:
+        fd = _open_no_follow_under_root(root, parts)
+        with os.fdopen(fd, "rb") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
+                return None
+            raw = handle.read(MAX_FILE_BYTES + 1)
+        if len(raw) > MAX_FILE_BYTES or b"\0" in raw:
             return None
-        raw = path.read_bytes()
-        return None if b"\0" in raw else raw.decode("utf-8")
+        return raw.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -104,23 +167,46 @@ def is_verdict_source(row):
 
 def _on_disk(root, name):
     """``(marker, text or None)`` for what is at ``name`` now, read without following a link or leaving root."""
-    path = root / name
+    root = Path(root)
+    parts = _safe_rel_parts(name)
+    if parts is None:
+        return "outside", None
+    path = root.joinpath(*parts)
     try:
-        if not path.parent.resolve().is_relative_to(root.resolve()):
+        if _has_parent_link_or_escapes(root, parts):
             return "outside", None
         if is_link(path):
             return "link:" + _sha(os.readlink(path)), None
         if not os.path.lexists(path):
             return "removed", None
-        if not path.is_file():
-            return "not-a-file", None
-        digest = hashlib.sha256()
-        with os.fdopen(open_no_follow(path, os.O_RDONLY, private_on_create=False), "rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(block)
+        fd = _open_no_follow_under_root(root, parts)
+    except (FileNotFoundError, NotADirectoryError):
+        return "removed", None
+    except IsADirectoryError:
+        return "not-a-file", None
     except OSError:
         return "unreadable", None
-    return "bytes:" + digest.hexdigest(), _new_text(root, name)
+    digest = hashlib.sha256()
+    buf = bytearray()
+    total = 0
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return "not-a-file", None
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+                if total <= MAX_FILE_BYTES:
+                    buf.extend(block)
+                total += len(block)
+    except OSError:
+        return "unreadable", None
+    text = None
+    if total <= MAX_FILE_BYTES and b"\0" not in buf:
+        try:
+            text = buf.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+    return "bytes:" + digest.hexdigest(), text
 
 
 def fingerprints(root, changed, records, rows):

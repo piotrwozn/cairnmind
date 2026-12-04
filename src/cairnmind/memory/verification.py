@@ -40,7 +40,7 @@ from cairnmind.memory.git_worktree import (
 from cairnmind.memory.memory_paths import git_pathspec, is_reserved_below, is_reserved_memory, nested_reserved
 from cairnmind.pal import kill_log
 from cairnmind.pal.path_spelling import lies_in
-from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private
+from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.storage.sql import clean_row, json_text, utc_now
@@ -599,8 +599,11 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
             source_ids, total, rendered_total = {}, 0, 0
             for name in ("stdout", "stderr"):
                 log = path.parent / name
-                with log.open("rb") if log.exists() else open(os.devnull, "rb") as stream:
-                    data = stream.read(MAX_OUTPUT_BYTES - total)
+                data = b""
+                if os.path.lexists(log) and not is_link(log):
+                    with os.fdopen(open_no_follow(log, os.O_RDONLY, private_on_create=False), "rb") as stream:
+                        if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                            data = stream.read(MAX_OUTPUT_BYTES - total)
                 total += len(data)
                 source_ids[name], rendered_size = _output_source(store, active["project_id"], active["id"],
                     name, data, MAX_OUTPUT_BYTES - rendered_total, interrupted=True)

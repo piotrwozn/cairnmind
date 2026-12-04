@@ -8,6 +8,8 @@ terminal catalog.
 """
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -15,7 +17,7 @@ from uuid import uuid4
 
 from cairnmind.cli_cmds.first_start import UNKNOWN_PROJECT_NEXT
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, insert_document, utc_now
 from cairnmind.storage.storage_query import (
@@ -370,20 +372,39 @@ def require_idle(settings, store, project: dict) -> None:
 
 def _folder_files(root: str) -> list[str]:
     from cairnmind.memory.memory_paths import RESERVED_DIRECTORIES
+    base = Path(root)
+    real_base = base.resolve()
     found = []
     for relative in INSTALLED_FILES:
-        path = Path(root) / relative
-        if is_link(path) or not path.is_file():
+        rel = Path(relative)
+        cur = base
+        linked = False
+        for part in rel.parts:
+            cur = cur / part
+            if is_link(cur):
+                linked = True
+                break
+        if linked:
+            continue
+        path = base / rel
+        if (
+            not path.parent.exists()
+            or not path.parent.resolve().is_relative_to(real_base)
+            or not os.path.lexists(path)
+            or not path.is_file()
+        ):
             continue
         try:
-            with path.open("rb") as handle:
+            with os.fdopen(open_no_follow(path, os.O_RDONLY, private_on_create=False), "rb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    continue
                 text = handle.read(1 << 20).lower()
         except OSError:
             found.append(str(path))  # not readable: named rather than assumed to be ours
             continue
         if b"cairnmind" in text or b"devbrain" in text:
             found.append(str(path))
-    found.extend(str(Path(root) / d) for d in RESERVED_DIRECTORIES if (Path(root) / d).exists())
+    found.extend(str(base / d) for d in RESERVED_DIRECTORIES if os.path.lexists(base / d))
     return found
 
 

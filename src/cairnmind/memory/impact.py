@@ -560,8 +560,11 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
 
     def worktree_digest(name):
         if name not in digests:
-            text = _new_text(root, changed[name].get("renamed_to", name))
-            digests[name] = None if text is None else hashlib.sha256(text.encode()).hexdigest()
+            if changed[name].get("change") == "deleted":
+                digests[name] = None
+            else:
+                text = _new_text(root, changed[name].get("renamed_to", name))
+                digests[name] = None if text is None else hashlib.sha256(text.encode()).hexdigest()
         return digests[name]
 
     for record in records.values():

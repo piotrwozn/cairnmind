@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -55,7 +57,7 @@ from cairnmind.memory.sessions_packets import (
     format_packet as format_packet,
 )
 from cairnmind.pal.path_spelling import match_registered_root, same_path
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.storage.domain_types import (
     MemoryRecord,
     ProjectRecord,
@@ -246,21 +248,42 @@ def _empty_scope(
                ".claude/settings.json", ".claude/settings.local.json", RECORDER_PATH}
     paths, inventory, eligible = set(), [], True
     try:
+        real_root = Path(root).resolve()
         for child in sorted(Path(root).iterdir()):
             if child.name == ".git":
                 continue
-            candidates = list(child.iterdir()) if child.is_dir() and child.name in {".codex", ".claude"} else [child]
+            candidates = (
+                list(child.iterdir())
+                if child.name in {".codex", ".claude"} and not is_link(child) and child.is_dir()
+                else [child]
+            )
             # The recorder subagent's folder (#376): only its own file in it is allowed.
             agents = child / "agents"
-            if child.name == ".claude" and agents.is_dir() and not is_link(agents):
+            if child.name == ".claude" and not is_link(child) and agents.is_dir() and not is_link(agents):
                 candidates = [path for path in candidates if path != agents] + list(agents.iterdir())
             for path in sorted(candidates):
                 relative = path.relative_to(root).as_posix()
-                if is_link(path) or not path.is_file() or relative not in allowed or path.stat().st_size > 1048576:
+                if (
+                    is_link(path)
+                    or not path.is_file()
+                    or relative not in allowed
+                    or path.stat().st_size > 1048576
+                    or not path.resolve().is_relative_to(real_root)
+                ):
                     eligible = False
                     inventory.append([relative, "not-an-empty-managed-scope"])
                     continue
-                raw = path.read_bytes()
+                with os.fdopen(open_no_follow(path, os.O_RDONLY, private_on_create=False), "rb") as handle:
+                    st = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+                        eligible = False
+                        inventory.append([relative, "not-an-empty-managed-scope"])
+                        continue
+                    raw = handle.read(1048577)
+                if len(raw) > 1048576:
+                    eligible = False
+                    inventory.append([relative, "not-an-empty-managed-scope"])
+                    continue
                 if not _managed_empty_file(relative, raw, settings, project):
                     eligible = False
                 inventory.append([relative, hashlib.sha256(raw).hexdigest()])
