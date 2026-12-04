@@ -6,11 +6,17 @@ import os
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 from uuid import uuid4
 
-from cairnmind.memory.memory_paths import is_reserved_memory, origin_relative_parts
+from cairnmind.memory.memory_paths import (
+    has_control_chars,
+    is_reserved_memory,
+    normalize_file_uri_path,
+    origin_relative_parts,
+)
 from cairnmind.memory.quote_healing_git import (
     _FILE_KINDS,
     HEAL_AUDIT_ORIGIN,
@@ -67,30 +73,105 @@ def _matches_origin_root(candidate_root: Any, origin_roots: list[str]) -> bool:
     return False
 
 
+def _is_os_absolute(path: str) -> bool:
+    win = PureWindowsPath(path)
+    return (
+        Path(path).is_absolute()
+        or PurePosixPath(path).is_absolute()
+        or win.is_absolute()
+        or bool(win.drive)
+        or bool(win.root)
+    )
+
+
+def _clean_rel_posix(raw: Any) -> str | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    if has_control_chars(raw) or "://" in raw or _is_os_absolute(raw):
+        return None
+    candidate = PurePosixPath(raw.strip().replace("\\", "/"))
+    if (
+        candidate.is_absolute()
+        or not candidate.parts
+        or candidate.as_posix() == "."
+        or ".." in candidate.parts
+        or is_reserved_memory(candidate.as_posix())
+    ):
+        return None
+    return candidate.as_posix()
+
+
+def _decode_path_or_file_uri(raw: str) -> str | None:
+    stripped = raw.strip()
+    if "://" in stripped:
+        if has_control_chars(unquote(stripped)):
+            return None
+        return normalize_file_uri_path(stripped)
+    return stripped
+
+
+def _resolve_origin_rel(raw: str, origin_roots: list[str]) -> str | None:
+    decoded = _decode_path_or_file_uri(raw)
+    if decoded is None:
+        return None
+    if _is_os_absolute(decoded):
+        for base in origin_roots:
+            if not isinstance(base, str) or not base.strip():
+                continue
+            rel_parts = origin_relative_parts(decoded, base)
+            if rel_parts:
+                cleaned = _clean_rel_posix(PurePosixPath(*rel_parts).as_posix())
+                if cleaned is not None:
+                    return cleaned
+        return None
+    return _clean_rel_posix(decoded)
+
+
 def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> str | None:
     """Resolve a file source's project-relative POSIX path without touching foreign host symlinks."""
     raw_meta = source.get("metadata")
     metadata = raw_meta if isinstance(raw_meta, dict) else {}
     src_root = metadata.get("root")
-    if isinstance(src_root, str) and src_root.strip() and not _matches_origin_root(src_root, origin_roots):
+    if src_root is not None:
+        if not isinstance(src_root, str) or has_control_chars(src_root):
+            return None
+        if src_root.strip() and not _matches_origin_root(src_root, origin_roots):
+            return None
+    meta_path = metadata.get("path")
+    if meta_path is not None and not isinstance(meta_path, str):
         return None
-    rel = metadata.get("relative_path")
-    if isinstance(rel, str) and rel.strip():
-        candidate = PurePosixPath(rel.replace("\\", "/"))
-        if not candidate.is_absolute() and ".." not in candidate.parts and not is_reserved_memory(candidate.as_posix()):
-            return candidate.as_posix()
-    raw_path = metadata.get("path") or source.get("uri")
-    if not isinstance(raw_path, str) or not raw_path.strip() or "://" in raw_path:
+    raw_uri = source.get("uri")
+    if raw_uri is not None and not isinstance(raw_uri, str):
         return None
-    for base in origin_roots:
-        if not isinstance(base, str) or not base.strip():
-            continue
-        rel_parts = origin_relative_parts(raw_path, base)
-        if rel_parts:
-            p = PurePosixPath(*rel_parts)
-            if not p.is_absolute() and ".." not in p.parts and not is_reserved_memory(p.as_posix()):
-                return p.as_posix()
-    return None
+    if isinstance(meta_path, str) and has_control_chars(meta_path):
+        return None
+    if isinstance(raw_uri, str) and has_control_chars(raw_uri):
+        return None
+
+    raw_rel = metadata.get("relative_path")
+    if raw_rel is not None and not isinstance(raw_rel, str):
+        return None
+    cleaned_rel: str | None = None
+    if isinstance(raw_rel, str) and raw_rel.strip():
+        cleaned_rel = _clean_rel_posix(raw_rel)
+        if cleaned_rel is None:
+            return None
+
+    rel_meta = _resolve_origin_rel(meta_path, origin_roots) if isinstance(meta_path, str) and meta_path.strip() else None
+    if isinstance(meta_path, str) and meta_path.strip() and rel_meta is None:
+        return None
+    rel_uri = _resolve_origin_rel(raw_uri, origin_roots) if isinstance(raw_uri, str) and raw_uri.strip() else None
+    if isinstance(raw_uri, str) and raw_uri.strip() and rel_uri is None:
+        return None
+    if rel_meta is not None and rel_uri is not None and rel_meta != rel_uri:
+        return None
+
+    resolved = rel_meta if rel_meta is not None else rel_uri
+    if resolved is not None:
+        if cleaned_rel is not None and cleaned_rel != resolved:
+            return None
+        return resolved
+    return cleaned_rel
 
 
 def _select_quote_source(

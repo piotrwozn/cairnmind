@@ -49,6 +49,7 @@ from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import migration_messages as messages
 from cairnmind.storage import store_writer
 from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT
+from cairnmind.storage.database_credentials import DATABASE_NAME
 from cairnmind.storage.graph_transactions import await_vertices
 from cairnmind.storage.restore_claims import BackupClaims
 from cairnmind.storage.restore_staged import MARK
@@ -720,8 +721,12 @@ def migrate(
     ):
         raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
 
-    if target_namespace and not target_namespace.replace("_", "").replace("-", "").isalnum():
-        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=target_namespace), code="invalid_namespace")
+    if target_namespace and (not isinstance(target_namespace, str) or not DATABASE_NAME.fullmatch(target_namespace)):
+        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(target_namespace)), code="invalid_namespace")
+
+    effective_ns = target_namespace or settings.arcade_database
+    if target_backend == "arcade" and (not isinstance(effective_ns, str) or not DATABASE_NAME.fullmatch(effective_ns)):
+        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(effective_ns)), code="invalid_namespace")
 
     # Lock exclusively so two migrations cannot overlap.
     lock_path = data_dir / MIGRATION_LOCK_FILE
@@ -729,7 +734,6 @@ def migrate(
     source_store = None
     target_store = None
     target_db_path_str = ""
-    effective_ns = target_namespace or settings.arcade_database
     created_target_sqlite = bool(existing_state.get("created_target_sqlite")) if existing_state else False
     created_target_arcade_db = bool(existing_state.get("created_target_database")) if existing_state else False
     started_fresh_without_checkpoint = not resume

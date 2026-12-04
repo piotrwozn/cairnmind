@@ -199,10 +199,13 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
             elif cur_reason == "blocked" and "blocked" in out and not out["blocked"]:
                 out["reason"] = "no_ready_task"
                 changed = True
+        if "project" in held and "warnings" in out:
+            out.pop("warnings", None)
+            changed = True
         prior_hb = out.get("held_back") if isinstance(out.get("held_back"), dict) else None
         if not count and not changed and prior_hb is None and not cleaned_helper:
             return result
-        if plan_held or task_held or count or prior_hb is not None:
+        if plan_held or task_held or count or prior_hb is not None or "project" in held:
             out.pop("warnings", None)
         prior_records = int(prior_hb.get("records", 0)) if prior_hb and isinstance(prior_hb.get("records"), int) else 0
         total_records = count + prior_records

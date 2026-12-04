@@ -6,7 +6,6 @@ addresses are allowed is decided in database_credentials.
 from __future__ import annotations
 
 import os
-import re
 import ssl
 import threading
 import time
@@ -19,7 +18,7 @@ import httpx
 
 from cairnmind.config import Settings
 from cairnmind.storage import connect_messages
-from cairnmind.storage.database_credentials import problem, require_safe_database, tls_context
+from cairnmind.storage.database_credentials import DATABASE_NAME, problem, require_safe_database, tls_context
 from cairnmind.storage.database_mode import connect_only, missing_database, sign_in_refused, unavailable
 from cairnmind.storage.said import Said
 
@@ -106,7 +105,7 @@ class ArcadeClient:
         refused = problem(replace(settings, arcade_user="cairnmind") if administrator else settings)
         if refused:
             raise ValueError(refused)
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,100}", settings.arcade_database):
+        if not isinstance(settings.arcade_database, str) or not DATABASE_NAME.fullmatch(settings.arcade_database):
             raise ValueError("Invalid ArcadeDB database name")
         # Bind credentials and endpoint for this client and its transactions.
         # Mutating the caller's settings must not redirect an existing session.

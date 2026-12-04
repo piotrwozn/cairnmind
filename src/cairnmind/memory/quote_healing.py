@@ -24,9 +24,14 @@ from __future__ import annotations
 import json
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote
 
+from cairnmind.memory.memory_paths import has_control_chars, normalize_file_uri_path
 from cairnmind.memory.quote_healing_apply import (
     _ensure_healed_file_source as _ensure_healed_file_source,
+)
+from cairnmind.memory.quote_healing_apply import (
+    _is_os_absolute as _is_os_absolute,
 )
 from cairnmind.memory.quote_healing_apply import (
     _plan_records_healing as _plan_records_healing,
@@ -385,28 +390,101 @@ def heal_project_quotes(
     def _source_rel_in_scope(source: dict[str, Any]) -> str | None:
         raw_s_meta = source.get("metadata")
         s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
-        src_is_imp = bool(bindings and isinstance(source.get("id"), str) and source["id"] in imported_ids)
-        if src_is_imp:
-            eff_meta = bound_metadata(
-                store,
-                pid,
-                {"path": s_meta.get("path") or source.get("uri"), "root": s_meta.get("root")},
-                bindings=bindings,
-            )
-            roots_for_src = bound_origin_roots
-        else:
-            eff_meta = {"path": s_meta.get("path") or source.get("uri"), "root": s_meta.get("root")}
-            roots_for_src = local_origin_roots
-        b_path = eff_meta.get("path")
-        if isinstance(b_path, str) and b_path and "://" not in b_path and Path(b_path).is_absolute():
-            owned = resolve_under_roots(b_path, registered_roots)
-            if owned is None or not same_path(owned[0], canon_root):
-                return None
-            rel = owned[1]
-            return rel if rel != "." and _rel_in_scope(rel) else None
-        b_root = eff_meta.get("root")
-        if isinstance(b_root, str) and b_root and not same_path(b_root, canon_root):
+        src_is_imp = bool(isinstance(source.get("id"), str) and source["id"] in imported_ids)
+        raw_meta_path = s_meta.get("path")
+        if raw_meta_path is not None and not isinstance(raw_meta_path, str):
             return None
+        raw_uri = source.get("uri")
+        if raw_uri is not None and not isinstance(raw_uri, str):
+            return None
+        if isinstance(raw_meta_path, str) and has_control_chars(raw_meta_path):
+            return None
+        if isinstance(raw_uri, str) and has_control_chars(raw_uri):
+            return None
+
+        raw_rel = s_meta.get("relative_path")
+        if raw_rel is not None:
+            if not isinstance(raw_rel, str) or has_control_chars(raw_rel):
+                return None
+            if raw_rel.strip() and ("://" in raw_rel or _is_os_absolute(raw_rel)):
+                return None
+        rel_clean = (
+            PurePosixPath(raw_rel.strip().replace("\\", "/")).as_posix()
+            if isinstance(raw_rel, str) and raw_rel.strip()
+            else None
+        )
+
+        roots_for_src = bound_origin_roots if (src_is_imp and bindings) else local_origin_roots
+        raw_root_meta = bound_metadata(
+            store, pid, {"root": s_meta.get("root")}, bindings=bindings
+        ).get("root") if (src_is_imp and bindings) else s_meta.get("root")
+        if raw_root_meta is not None:
+            if not isinstance(raw_root_meta, str) or has_control_chars(raw_root_meta):
+                return None
+            if raw_root_meta.strip() and (not Path(raw_root_meta).is_absolute() or not same_path(raw_root_meta, canon_root)):
+                return None
+
+        def _decode_val(raw: Any) -> str | None:
+            if not isinstance(raw, str) or not raw.strip():
+                return None
+            stripped = raw.strip()
+            if "://" in stripped:
+                if has_control_chars(unquote(stripped)):
+                    return None
+                return normalize_file_uri_path(stripped)
+            return stripped
+
+        resolved_rels: list[str] = []
+        has_abs = False
+        for raw_val in (raw_meta_path, raw_uri):
+            if not (isinstance(raw_val, str) and raw_val.strip()):
+                continue
+            cand = _decode_val(raw_val)
+            if cand is None:
+                return None
+            eff = bound_metadata(store, pid, {"path": cand}, bindings=bindings).get("path") if (src_is_imp and bindings) else cand
+            if isinstance(eff, str) and eff and _is_os_absolute(eff):
+                has_abs = True
+                if not Path(eff).is_absolute():
+                    return None
+                owned = resolve_under_roots(eff, registered_roots)
+                if owned is None or not same_path(owned[0], canon_root):
+                    return None
+                rel_p = owned[1]
+                if rel_p == "." or not _rel_in_scope(rel_p):
+                    return None
+                resolved_rels.append(rel_p)
+            else:
+                rel_s = _relative_source_path(
+                    {"uri": raw_val, "metadata": {"root": s_meta.get("root")}},
+                    roots_for_src,
+                )
+                if rel_s is None or not _rel_in_scope(rel_s):
+                    return None
+                resolved_rels.append(rel_s)
+
+        if resolved_rels:
+            if len(set(resolved_rels)) != 1:
+                return None
+            chosen = resolved_rels[0]
+            if rel_clean is not None and rel_clean != chosen:
+                return None
+            if not has_abs and not (isinstance(raw_root_meta, str) and raw_root_meta.strip()):
+                if src_is_imp and bindings:
+                    locals_ = {canonical_disk_path(local) for _, local in bindings}
+                    if len(locals_) != 1 or not same_path(next(iter(locals_)), canon_root):
+                        return None
+                elif len(registered_roots) != 1:
+                    return None
+            return chosen
+
+        if not (isinstance(raw_root_meta, str) and raw_root_meta.strip()):
+            if src_is_imp and bindings:
+                locals_ = {canonical_disk_path(local) for _, local in bindings}
+                if len(locals_) != 1 or not same_path(next(iter(locals_)), canon_root):
+                    return None
+            elif len(registered_roots) != 1:
+                return None
         rel = _relative_source_path(source, roots_for_src)
         return rel if rel is not None and _rel_in_scope(rel) else None
 
