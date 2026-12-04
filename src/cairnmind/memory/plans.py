@@ -271,7 +271,9 @@ class PlanManager:
         request_id = _digest([project_id, idempotency_key])
         from cairnmind.memory.verification import completion_preflight_for_plan
         with (
-            completion_preflight_for_plan(self.store, project_id, steps, worktree),
+            completion_preflight_for_plan(
+                self.store, project_id, steps, worktree, plan_id=plan.get("id")
+            ),
             self.store.transaction() as tx,
         ):
             self.store._require_project(tx, project_id)
@@ -450,7 +452,7 @@ class PlanManager:
                 # what it stores, so a field the write drops counts too); an unchanged step keeps its own.
                 try:
                     saved[key] = self.store._remember(tx, project_id, record, sources, managed_batch=True,
-                                                      mark_only_changes=True)
+                                                      mark_only_changes=True, completion_worktree=worktree)
                 except VerdictKept as refusal:
                     # A step a person confirmed is changed only by a person (#177): the step is named.
                     raise ConfirmationRefused(kept_step_refusal(key, refusal, bool(adoption),

@@ -876,7 +876,10 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         def _preflight_plan(pre_scope: str | None) -> AbstractContextManager[Any]:
             if pre_scope and body.worktree and not same_path(body.worktree, pre_scope):
                 return nullcontext()
-            return completion_preflight_for_plan(ctx.store, pid, body.steps, pre_scope or body.worktree)
+            plan_id = body.plan.get("id") if isinstance(body.plan, dict) else None
+            return completion_preflight_for_plan(
+                ctx.store, pid, body.steps, pre_scope or body.worktree, plan_id=plan_id
+            )
 
         result = await asyncio.to_thread(
             write_scoped,

@@ -1112,15 +1112,57 @@ def preflight_completion(
     }
 
 
-def _needs_completion_preflight(store, project_id: str, record: dict) -> tuple[bool, list[str] | None]:
+def _find_preflight_task_meta(store, project_id: str, record: dict, plan_id: str | None) -> dict:
+    if isinstance(record.get("id"), str) and record["id"]:
+        existing = db_find_one(store, "records", {"id": record["id"], "project_id": project_id}, columns=("metadata",))
+    elif plan_id and isinstance(record.get("key"), str) and record["key"]:
+        from cairnmind.storage.storage_query import eq, ne
+        existing = db_find_one(
+            store,
+            "records",
+            [
+                eq("project_id", project_id),
+                eq("key", f"plan:{plan_id}:{record['key']}"),
+                eq("kind", "task"),
+                ne("status", "superseded"),
+            ],
+            columns=("metadata",),
+        )
+    else:
+        return {}
+    existing_meta = (existing or {}).get("metadata")
+    return existing_meta if isinstance(existing_meta, dict) else {}
+
+
+def _needs_completion_preflight(
+    store,
+    project_id: str,
+    record: dict,
+    *,
+    plan_id: str | None = None,
+) -> tuple[bool, list[str] | None]:
     meta = record.get("metadata")
-    if not isinstance(meta, dict) or meta.get("state") != "done":
+    if not isinstance(meta, dict):
         return False, None
+    state = meta.get("state")
+    if state != "done":
+        if state is not None or not meta.get("requires_test"):
+            return False, None
+        existing_meta = _find_preflight_task_meta(store, project_id, record, plan_id)
+        if existing_meta.get("state") != "done" or existing_meta.get("requires_test"):
+            return False, None
+        req_profiles = meta.get("required_profiles")
+        if req_profiles is None:
+            req_profiles = existing_meta.get("required_profiles")
+        if isinstance(req_profiles, list) and all(isinstance(p, str) and p for p in req_profiles):
+            return True, list(req_profiles)
+        return True, None
     requires_test = meta.get("requires_test")
     req_profiles = meta.get("required_profiles")
-    if (requires_test is None or req_profiles is None) and isinstance(record.get("id"), str):
-        existing = db_find_one(store, "records", {"id": record["id"], "project_id": project_id}, columns=("metadata",))
-        existing_meta = (existing or {}).get("metadata") or {}
+    if (requires_test is None or req_profiles is None) and (
+        isinstance(record.get("id"), str) or (plan_id and isinstance(record.get("key"), str))
+    ):
+        existing_meta = _find_preflight_task_meta(store, project_id, record, plan_id)
         if requires_test is None:
             requires_test = existing_meta.get("requires_test")
         if req_profiles is None:
@@ -1156,7 +1198,7 @@ def completion_preflight_for_record(store, project_id: str, record, worktree=Non
 
 
 @contextmanager
-def completion_preflight_for_plan(store, project_id: str, steps, worktree=None):
+def completion_preflight_for_plan(store, project_id: str, steps, worktree=None, *, plan_id: str | None = None):
     """Run check-state capture before opening a writer transaction when a plan step marks done."""
     if getattr(getattr(store, "_local", None), "transaction", None) or not isinstance(steps, list):
         yield
@@ -1166,7 +1208,7 @@ def completion_preflight_for_plan(store, project_id: str, steps, worktree=None):
     for step in steps:
         if not isinstance(step, dict):
             continue
-        needs, req_profiles = _needs_completion_preflight(store, project_id, step)
+        needs, req_profiles = _needs_completion_preflight(store, project_id, step, plan_id=plan_id)
         if needs:
             any_needs = True
             if req_profiles and len(req_profiles) > 1:

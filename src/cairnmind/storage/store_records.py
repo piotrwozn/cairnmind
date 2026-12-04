@@ -497,6 +497,7 @@ class _StoreRecordsMixin:
         adr_anchor: Any = None,
         trailer_anchor: Any = None,
         quote_ref: Any = None,
+        completion_worktree: Path | str | None = None,
     ) -> MemoryRecord:
         """Write one record version.
 
@@ -709,8 +710,10 @@ class _StoreRecordsMixin:
                 record_id,
                 metadata,
                 sources,
-                assert_completion=explicit_completion,
-                validate_dependencies=not managed_batch and status != "superseded",  # retiring needs none
+                assert_completion=status != "superseded" and (
+                    explicit_completion or (metadata.get("state") == "done" and proof_changed)
+                ),
+                validate_dependencies=status != "superseded",  # retiring needs none
                 inspector=inspector,
                 parsed_scope=parsed_scope,
             )
@@ -823,9 +826,26 @@ class _StoreRecordsMixin:
             "updated_at": now,
             "active_key": active_key,
         }
-        if explicit_completion and metadata.get("requires_test"):
+        requires_test_enabled = (
+            kind == "task"
+            and metadata.get("state") == "done"
+            and bool(old)
+            and not old.get("metadata", {}).get("requires_test")
+            and bool(metadata.get("requires_test"))
+        )
+        if status != "superseded" and metadata.get("requires_test") and (explicit_completion or requires_test_enabled):
             from cairnmind.memory.verification import validate_completion
-            validate_completion(self, tx, project_id, {**result, "_completion_worktree": record.get("worktree")})
+            validate_completion(
+                self,
+                tx,
+                project_id,
+                {
+                    **result,
+                    "_completion_worktree": (
+                        completion_worktree if completion_worktree is not None else record.get("worktree")
+                    ),
+                },
+            )
         if old:
             updated = db_update_where(
                 tx, "records", set_fields=result, where={"id": record_id, "version": old["version"]}

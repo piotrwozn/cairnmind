@@ -173,6 +173,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.memory.verification import completion_preflight_for_plan
         # A save is never a person's act (#214): the store refuses one that changes or removes a step a person
         # confirmed, with the step named.
+        plan_doc = document.get("plan")
+        plan_id = plan_doc.get("id") if isinstance(plan_doc, dict) else None
         with _io.actor_write(
             store,
             ctx.obj,
@@ -183,6 +185,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 pid,
                 document.get("steps", []),
                 pre_scope if pre_scope is not None else _io.actor_scope(store, pid, worktree),
+                plan_id=plan_id,
             ),
         ) as scope:
             result = PlanManager(store).save(pid, document.get("plan", {}), document.get("steps", []),
