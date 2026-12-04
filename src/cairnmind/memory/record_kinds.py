@@ -124,7 +124,12 @@ def _entries(value, limit=MAX_ACCEPTED) -> list[dict]:
 
 
 def _project_row(reader, project_id) -> dict:
-    row = db_find_one(reader, "projects", {"id": project_id}, columns=("id", "name", FIELD, WITHDRAWN_FIELD))
+    row = db_find_one(
+        reader,
+        "projects",
+        [eq("id", project_id), is_null("removed_at")],
+        columns=("id", "name", FIELD, WITHDRAWN_FIELD),
+    )
     if row is None:
         raise ValueError("Unknown project")
     return row

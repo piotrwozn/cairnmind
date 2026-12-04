@@ -128,6 +128,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             def read():
                 selected = _io.resolve_project(store, project)
+                _io.actor_scope(store, selected["id"])
                 current = get_decision_source(store, selected["id"])
                 return selected["id"], {
                     "project_id": selected["id"],
@@ -138,6 +139,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             result = store.read_consistently(read, _io.READ_KINDS["memory decisions"])
         else:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot change code decision settings; a person runs this command.")
             ctx.obj = _io.initialize_settings(ctx)
             store = _io.store_for(ctx.obj)
             result = {**set_decision_source(store, project, source), "allowed_sources": list(DECISION_SOURCES)}
@@ -178,6 +181,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             selected = _io.resolve_project(store, project)
+            _io.actor_scope(store, selected["id"])
             return selected["id"], extraction_stats(store, selected["id"])
 
         stats = store.read_consistently(read, _io.READ_KINDS["memory extraction-stats"])

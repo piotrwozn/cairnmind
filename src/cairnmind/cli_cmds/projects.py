@@ -503,6 +503,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             selected = _io.resolve_project(store, project)
+            _io.actor_scope(store, selected["id"])
             return selected["id"], selected
 
         found = store.read_consistently(read, _io.READ_KINDS["usage"])
@@ -593,7 +594,14 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             pid = _io.resolve_project(store, project)["id"]
-            return pid, store.list_records(pid, include_history=history)
+            scope = _io.actor_scope(store, pid)
+            rows = store.list_records(pid, include_history=history)
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                parsed = inspector._scope(pid, scope)
+                rows = [row for row in rows if inspector._matches(parsed, row)]
+            return pid, rows
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["records"]))
 
@@ -627,7 +635,25 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @app.command()
     def source(ctx: typer.Context, source_id: SourceIdArg):
         """Read the stored snapshot of a source, even when the original no longer exists."""
-        _io.output(_io.store_for_read(ctx.obj).get_source(source_id))
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            row = store.get_source(source_id)
+            pid = row.get("project_id")
+            if pid is None:
+                if _io.session_value("SESSION_ID"):
+                    raise ValueError("resume_required: source does not belong to the session project")
+                return None, row
+            selected = _io.resolve_project(store, pid)
+            scope = _io.actor_scope(store, selected["id"])
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                if not inspector._matches(inspector._scope(selected["id"], scope), row, source=True):
+                    raise ValueError("Source is outside the session worktree")
+            return selected["id"], row
+
+        _io.output(store.read_consistently(read, _io.READ_KINDS["source"]))
 
     @app.command()
     @initialized

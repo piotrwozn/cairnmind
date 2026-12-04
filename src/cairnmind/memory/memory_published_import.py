@@ -27,7 +27,7 @@ from cairnmind.memory.memory_published_format import (
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.storage.sql import clean_row, evidence_time, insert_document, json_text, utc_now
-from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_update_where, is_in, ne
+from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_update_where, eq, is_in, is_null, ne
 
 
 class _DryRun(Exception):
@@ -174,9 +174,9 @@ class PublishedImporter:
 
     def _apply(self, tx, tree, project_id, bind, take, result, directory=None):
         from cairnmind.memory.memory import MemoryConflict
-        project = db_find_one(tx, "projects", {"id": project_id}, required=True)
+        project = db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")])
         if project is None:
-            raise LookupError(f"Unknown project: {project_id}")
+            raise ValueError(f"Unknown project: {project_id}")
         # Another project's directory first (#239): no binding or ID check could make it this project's.
         _own_directory(tx, directory, project_id)
         identity = project.get("publication_id")

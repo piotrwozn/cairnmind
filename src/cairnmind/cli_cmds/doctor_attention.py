@@ -51,7 +51,7 @@ from cairnmind.cli_cmds.first_start import (
 from cairnmind.pal import platform_hints
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.engine_docker import DOCKER_ATTENTION
-from cairnmind.storage.graph_duplicates import IN_PROJECT
+from cairnmind.storage.graph_duplicates import IN_PROJECT, IN_REMOVED_PROJECT
 
 # Keys every doctor report has; an object without all of them (`cairnmind init` prints one with data_dir alone)
 # is not a report that found nothing.
@@ -280,8 +280,24 @@ def summary(report: dict) -> list[str]:
     # A project folder this machine cannot read (#371): a note, never a fault; the exit code does not change.
     folders = [e["message"] for e in report.get("project_folders") or []
                if isinstance(e, dict) and isinstance(e.get("message"), str)]
-    twice = [IN_PROJECT.format(project=shlex.quote(safe_text(row["project"])), vertices=row.get("vertices", 0), edges=row.get("edges", 0))
-             for row in report.get("graphs_stored_twice") or [] if isinstance(row, dict) and isinstance(row.get("project"), str)]  # #456
+    twice = [
+        (
+            IN_REMOVED_PROJECT.format(
+                project=safe_text(row["project"]),
+                id=safe_text(str(row.get("id") or row["project"])),
+                vertices=row.get("vertices", 0),
+                edges=row.get("edges", 0),
+            )
+            if row.get("removed")
+            else IN_PROJECT.format(
+                project=shlex.quote(safe_text(row["project"])),
+                vertices=row.get("vertices", 0),
+                edges=row.get("edges", 0),
+            )
+        )
+        for row in report.get("graphs_stored_twice") or []
+        if isinstance(row, dict) and isinstance(row.get("project"), str)
+    ]  # #456
     sqlite_warnings = [
         str(w) for w in ((report.get("sqlite") or {}).get("warnings") or []) if isinstance(w, str) and w
     ]

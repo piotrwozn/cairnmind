@@ -47,7 +47,7 @@ from cairnmind.memory.memory_paths import (
     source_expected_sha256,
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
-from cairnmind.storage.storage_query import db_find, eq, is_in
+from cairnmind.storage.storage_query import db_find, eq, is_in, is_null
 from cairnmind.store import degraded_origin
 
 STATES = ("anchored", "evidence_replaced", "orphaned", "unverified", "degraded")
@@ -304,7 +304,7 @@ def _load_registered_roots(
     if not raw_roots:
         raw_roots = [
             row["root"]
-            for row in db_find(store, "projects", {"id": project_id}, columns=("root",), limit=1)
+            for row in db_find(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("root",), limit=1)
             if isinstance(row.get("root"), str) and row["root"].strip()
         ]
     seen: set[str] = set()

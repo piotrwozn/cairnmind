@@ -217,6 +217,7 @@ READ_KINDS = {
     "usage": _RESOLVE,
     "proposed": _RESOLVE | {"record", "source", "memory"},
     "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory", "session"},
+    "source": _RESOLVE | {"source", "memory", "session"},
 }
 
 
@@ -226,9 +227,11 @@ def actor_scope(store, project_id: str, worktree: Path | str | None = None):
 
     session_id = session_value("SESSION_ID")
     if session_id:
-        session = db_find_one(store, "sessions", {"id": session_id}, columns=["project_id", "worktree"])
+        session = db_find_one(store, "sessions", {"id": session_id}, columns=["project_id", "worktree", "status"])
         if not session or session["project_id"] != project_id:
             raise ValueError("resume_required: command project differs from the session")
+        if session.get("status") == "dropped":
+            raise ValueError("Session has been dropped")
         if worktree and not same_path(worktree, session["worktree"]):
             raise ValueError("resume_required: command worktree differs from the session")
         return session["worktree"]

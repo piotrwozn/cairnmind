@@ -230,6 +230,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.memory.memory_models import from_settings
         from cairnmind.service import schedule_embeddings
         settings = ctx.obj
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot rebuild vectors; a person runs this command.")
         from cairnmind.agents.knowledge_mode import needs_models
         why = needs_models(settings, "cairnmind rebuild-vectors")
         if why:
@@ -252,7 +254,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         namespace, fingerprint = asyncio.run(identity())
         store.delete_embeddings(pid)
         held: dict = {}
-        count = schedule_embeddings(store, namespace, settings=settings, report=held)
+        count = schedule_embeddings(store, namespace, project_ids=[pid], settings=settings, report=held)
         result = {"project": pid, "missing_vectors_queued": count, "namespace": namespace, "sources_preserved": True}
         if fingerprint is not None:
             result["embedding_fingerprint"] = fingerprint
@@ -265,6 +267,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def export(ctx: typer.Context, destination: ExportArg, project: str | None = None, markdown: bool = False):
         """Write the records and sources, of one project or all, as JSON or Markdown for reading. Not a backup."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot export the store; a person runs this command.")
         store = _io.store_for(ctx.obj, notice=False)  # it only reads, so a reader is not shown the refusal-like notice
         pid = _io.resolve_project(store, project)["id"] if project else None
         data = store.export(pid)
@@ -288,6 +292,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                                         "folder and is created when missing.")]):
         """Write a compressed, checksummed backup of the whole store. Reads only: also works on a reader."""
         # Taken as typed: a Path would drop the trailing slash that says the destination is a folder (#244).
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot back up the store; a person runs this command.")
         target = Path(destination).expanduser()
         if destination.endswith(("/", os.sep)):
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -302,6 +308,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         A person's confirmations in the backup are kept only while the workspace is open; otherwise each becomes the backup's claim and accepted record kinds are withdrawn."""
         # A missing path or a folder is refused while the arguments are read, before the store or engine is touched.
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot restore the store; a person runs this command.")
         with _io._service_stopped(ctx.obj, "Run cairnmind stop first; the service still holds the store lock",
                               "Run cairnmind stop first; restoring requires a stopped service"):
             from cairnmind.storage.restore_claims import checked_restore

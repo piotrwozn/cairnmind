@@ -1348,7 +1348,7 @@ class Retriever:
 
     async def embed_pending(self, job: dict) -> None:
         payload = json_value(job.get("payload"), {})
-        if not db_find(self.store, "projects", {"id": job["project_id"]}, columns=("id",), limit=1):
+        if not db_find(self.store, "projects", [eq("id", job["project_id"]), is_null("removed_at")], columns=("id",), limit=1):
             return
         chunks = db_find(
             self.store,
@@ -1361,7 +1361,7 @@ class Retriever:
         try:
             source = self.store.get_source(chunk["source_id"])
         except ValueError:
-            if not db_find(self.store, "projects", {"id": job["project_id"]}, columns=("id",), limit=1):
+            if not db_find(self.store, "projects", [eq("id", job["project_id"]), is_null("removed_at")], columns=("id",), limit=1):
                 return
             raise
         if source["project_id"] != job["project_id"]:

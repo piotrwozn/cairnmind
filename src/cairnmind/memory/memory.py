@@ -820,7 +820,7 @@ class MemoryManager:
 
     def _scope(self, project_id, worktree=None, reader=None) -> tuple[dict, Path]:
         reader = reader or self.store
-        project = db_find_one(reader, "projects", {"id": project_id}, required=True)
+        project = db_find_one(reader, "projects", [eq("id", project_id), is_null("removed_at")])
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
         requested = worktree if worktree is not None else project["root"]

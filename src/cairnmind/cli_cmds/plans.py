@@ -160,6 +160,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             pid = _io.resolve_project(store, project)["id"]
+            _io.actor_scope(store, pid)
             return pid, PlanManager(store).list(pid)
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["plan list"]))
@@ -171,6 +172,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             pid = _io.resolve_project(store, project)["id"]
+            _io.actor_scope(store, pid)
             return pid, PlanManager(store).get(pid, plan_id)
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["plan show"]))
