@@ -357,9 +357,31 @@ def test_live_adapter_snapshot_scopes_task_checks_to_task_worktree(tmp_path: Pat
             [s1["id"]],
         )
 
-        # Run passing check on wt2 only; wt1 task must remain MISSING.
-        chk_wt2 = verification.run_check(store, store.settings, pid, "unit", task_wt1["id"], worktree=str(wt2))
+        # Direct run_check on wt2 is refused for a wt1-scoped task; a wt2 check run row must leave wt1 task MISSING.
+        with pytest.raises(ValueError, match="Check task must be an active task in the project"):
+            verification.run_check(store, store.settings, pid, "unit", task_wt1["id"], worktree=str(wt2))
+
+        probe_wt2 = store.remember(
+            pid,
+            {
+                "kind": "task",
+                "key": "t-probe-wt2",
+                "content": "Unscoped probe",
+                "metadata": {"state": "in_progress", "required_profiles": ["unit"]},
+            },
+            [s1["id"]],
+        )
+        chk_wt2 = verification.run_check(store, store.settings, pid, "unit", probe_wt2["id"], worktree=str(wt2))
         assert chk_wt2["passed"] is True
+        verification._insert_run(
+            store,
+            {
+                **chk_wt2,
+                "id": str(uuid4()),
+                "task_id": task_wt1["id"],
+                "task_definition_hash": verification.task_definition_hash(task_wt1),
+            },
+        )
 
         adapter = LiveUiAdapter(store, store.settings, UiEventBus())
         snap1 = adapter.snapshot(pid)
