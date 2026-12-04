@@ -771,10 +771,6 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
         scope, authorize = await asyncio.to_thread(
             memory_write_authorization, ctx, pid, body.worktree, body.session_id, body.packet_id
         )
-        if authorize is not None:
-            if hasattr(authorize, "refresh"):
-                await asyncio.to_thread(authorize.refresh)
-            await asyncio.to_thread(authorize)
         result = await asyncio.to_thread(
             heal_project_quotes,
             ctx.store,
@@ -786,6 +782,8 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
             expected_snapshot_id=body.expected_snapshot_id,
             record_ids=body.record_ids,
             actor=body.session_id or "service_api",
+            authorize=authorize,
+            session_id=body.session_id,
         )
         ctx.cache.clear()
         return result

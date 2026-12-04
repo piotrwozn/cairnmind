@@ -290,6 +290,8 @@ def heal_project_quotes(
     expected_snapshot_id: str | None = None,
     record_ids: list[str] | tuple[str, ...] | None = None,
     actor: str = "self_healing_engine",
+    authorize: Any = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Run quote self-healing on a project's stored records against `target_commit`.
 
@@ -517,24 +519,32 @@ def heal_project_quotes(
         hold_moves_the_index_lacks(plan)
         return {"project_id": pid, "worktree": str(canon_root), "dry_run": True, **plan.preview()}
 
-    # Validate explicit expected_versions even when no actions remain (strict CAS check).
+    # Validate explicit expected_versions and session ACK inside the write transaction (#801).
+    if authorize is not None and hasattr(authorize, "refresh"):
+        authorize.refresh()
     with store.transaction() as tx:
-        if expected_versions:
-            for rec_id, exp_ver in expected_versions.items():
-                current = db_find_one(
-                    tx, "records", {"id": rec_id, "project_id": pid}, columns=("version",),
-                )
-                if not current or current["version"] != exp_ver:
-                    raise QuoteCASConflict(
-                        f"Optimistic concurrency CAS conflict for record {rec_id}: "
-                        f"expected version {exp_ver}, found {current['version'] if current else 'missing'}."
+        if authorize is not None:
+            authorize()
+        from cairnmind.memory.sessions import session_write_mark
+
+        _, mark = session_write_mark(store, pid, session_id)
+        with store.write_origin(mark), store.session_write(session_id):
+            if expected_versions:
+                for rec_id, exp_ver in expected_versions.items():
+                    current = db_find_one(
+                        tx, "records", {"id": rec_id, "project_id": pid}, columns=("version",),
                     )
-        applied = apply_healing_plan(
-            store, tx, pid, plan,
-            expected_versions=expected_versions,
-            expected_snapshot_id=expected_snapshot_id,
-            actor=actor,
-        )
+                    if not current or current["version"] != exp_ver:
+                        raise QuoteCASConflict(
+                            f"Optimistic concurrency CAS conflict for record {rec_id}: "
+                            f"expected version {exp_ver}, found {current['version'] if current else 'missing'}."
+                        )
+            applied = apply_healing_plan(
+                store, tx, pid, plan,
+                expected_versions=expected_versions,
+                expected_snapshot_id=expected_snapshot_id,
+                actor=actor,
+            )
     from cairnmind.scip.ingest import forget_index_signature
     forget_index_signature(store, pid)  # a source healing wrote is read again by the next indexing
     return {"project_id": pid, "worktree": str(root), "dry_run": False, **applied}

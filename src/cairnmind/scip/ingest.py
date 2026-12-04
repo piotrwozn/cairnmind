@@ -865,9 +865,12 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         for row in rows
         if row.get("path")
         and row["path"] not in seen
+        and resolved_map[row["id"]][0] is not None
+        and resolved_map[row["id"]][1] is not None
+        and not resolved_map[row["id"]][2]
         and resolved_map[row["id"]][0] not in seen_canon
         and row["id"] not in gone
-        and str(canonical_disk_path(row.get("root") or project["root"])) in registered
+        and str(resolved_map[row["id"]][1]) in registered
     ]
     analyses = _stored_analyses(store, [row["id"] for row in kept])
     graph: dict = {}
@@ -876,16 +879,20 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         # analysed again: rebuilding would drop it, so the graph stays as it is and the result says so.
         stuck = [row for row in kept if analyses[row["id"]] is None]
         counts["errors"].append(project_folders.GRAPH_KEPT.format(project=safe_text(project["name"]), count=len(stuck)))
-        if state is not None and all(str(canonical_disk_path(row.get("root") or project["root"])) in away for row in stuck):
+        if state is not None and all(str(resolved_map[row["id"]][1]) in away_canon for row in stuck):
             # Only folders that are away hold them: nothing changes until the signature does (a folder comes
             # back or this machine's parser changes), so the next idle round may skip and repeat the sentence.
             state["graph_kept"] = counts["errors"][-1]
         counts.update(_graph_markers(store, project_id))
     else:
         for row in kept:
-            indexed[Path(row["path"])] = {
-                "source": {"id": row["id"], "uri": row["uri"], "kind": row["kind"]}, "analysis": analyses[row["id"]],
-                "root": Path(row.get("root") or project["root"])}
+            cand_fs, owner_canon, _ = resolved_map[row["id"]]
+            if cand_fs is not None and owner_canon is not None:
+                indexed[cand_fs] = {
+                    "source": {"id": row["id"], "uri": row["uri"], "kind": row["kind"]},
+                    "analysis": analyses[row["id"]],
+                    "root": owner_canon,
+                }
         counts.update(_build_graph(store, project_id, indexed, previous.get("graph") if previous else None, graph,
                                     False, tuple(links)))
         if counts.get("graph_unchanged") and graph_duplicates.stored_twice(store, project_id):

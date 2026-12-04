@@ -547,6 +547,10 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
     roots_for_rel: dict[str, set[str]] = {}
 
     def register_current(row):
+        if row.get("id") in imported and is_file_backed_source(row):
+            return
+        if _source_cand_path_and_blocked(row)[1] or _has_unresolvable_scheme_uri(row):
+            return
         by_id[row["id"]] = row
         meta = _metadata(row)
         rel = meta.get("relative_path")
@@ -554,8 +558,8 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             norm = posix_path(rel)
             by_rel.setdefault(norm, row)
             root = meta.get("root")
-            if isinstance(root, str) and root and "\x00" not in root:
-                canon_r = str(canonical_disk_path(root)) if Path(root).is_absolute() else root
+            if isinstance(root, str) and root.strip() and "\x00" not in root and Path(root).is_absolute():
+                canon_r = str(canonical_disk_path(root))
                 by_rel_root[(norm, root)] = row
                 by_rel_root[(norm, canon_r)] = row
                 roots_for_rel.setdefault(norm, set()).add(canon_r)
@@ -600,23 +604,33 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         seen_pref: set[str] = set()
 
         def _add_pref(candidate: object) -> None:
-            if not isinstance(candidate, str) or not candidate or "\x00" in candidate:
+            if (
+                not isinstance(candidate, str)
+                or not candidate.strip()
+                or "\x00" in candidate
+                or not Path(candidate).is_absolute()
+            ):
                 return
-            canon = str(canonical_disk_path(candidate)) if Path(candidate).is_absolute() else candidate
+            canon = str(canonical_disk_path(candidate))
             for item in (candidate, canon):
                 if item not in seen_pref:
                     seen_pref.add(item)
                     preferred_roots.append(item)
 
         eff_rec_b = all_b if (all_b and record_is_imported(record, imported)) else for_b
-        if eff_rec_b:
-            bound_own = bound_metadata(store, project_id, own, bindings=eff_rec_b)
-            for field in ("root", "worktree", "worktree_root"):
-                _add_pref(bound_own.get(field))
-        else:
-            for field in ("root", "worktree", "worktree_root"):
-                _add_pref(own.get(field))
+        scope_own = bound_metadata(store, project_id, own, bindings=eff_rec_b) if eff_rec_b else own
+        for field in ("root", "worktree", "worktree_root"):
+            rec_val = scope_own.get(field)
+            if rec_val is None:
+                continue
+            if not isinstance(rec_val, str) or has_control_chars(rec_val):
+                return None
+            if rec_val.strip():
+                if not Path(rec_val).is_absolute():
+                    return None
+                _add_pref(rec_val)
         unmapped_foreign = False
+        has_valid_local_source = False
         for source_id in record.get("source_ids") or []:
             src = cited_sources.get(source_id)
             if src is not None:
@@ -632,31 +646,50 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                             s_meta = _metadata(src)
                             eff_src_b = all_b if (all_b and source_id in imported) else for_b
                             if isinstance(s_meta.get("root"), str) and s_meta.get("root"):
-                                if eff_src_b:
-                                    bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=eff_src_b)
-                                    _add_pref(bound_src.get("root"))
+                                target_root = (
+                                    bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=eff_src_b).get("root")
+                                    if eff_src_b
+                                    else s_meta.get("root")
+                                )
+                                if isinstance(target_root, str) and Path(target_root).is_absolute() and (
+                                    _match_reg_root(target_root, _load_registered_roots(store, project_id, binding_cache))
+                                    is not None
+                                ):
+                                    _add_pref(target_root)
+                                    has_valid_local_source = True
                                 else:
-                                    _add_pref(s_meta.get("root"))
+                                    unmapped_foreign = True
                             elif _safe_rel_source_path(src, None) is not None:
                                 if source_id in imported and eff_src_b:
                                     locals_ = {str(canonical_disk_path(local)) for _, local in eff_src_b}
                                     if len(locals_) == 1:
                                         _add_pref(next(iter(locals_)))
+                                        has_valid_local_source = True
                                     else:
                                         unmapped_foreign = True
                                 else:
                                     regs = _load_registered_roots(store, project_id, binding_cache)
                                     if len(regs) != 1:
                                         unmapped_foreign = True
+                                    else:
+                                        has_valid_local_source = True
                     continue
                 s_meta = _metadata(src)
                 eff_src_b = all_b if (all_b and source_id in imported) else for_b
                 if isinstance(s_meta.get("root"), str) and s_meta.get("root"):
-                    if eff_src_b:
-                        bound_src = bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=eff_src_b)
-                        _add_pref(bound_src.get("root"))
+                    target_root = (
+                        bound_metadata(store, project_id, {"root": s_meta.get("root")}, bindings=eff_src_b).get("root")
+                        if eff_src_b
+                        else s_meta.get("root")
+                    )
+                    if isinstance(target_root, str) and Path(target_root).is_absolute() and (
+                        _match_reg_root(target_root, _load_registered_roots(store, project_id, binding_cache))
+                        is not None
+                    ):
+                        _add_pref(target_root)
+                        has_valid_local_source = True
                     else:
-                        _add_pref(s_meta.get("root"))
+                        unmapped_foreign = True
                 else:
                     matched_b = False
                     if eff_src_b and isinstance(cand_path, str) and cand_path:
@@ -664,6 +697,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                             if origin_relative_parts(cand_path, origin) is not None:
                                 _add_pref(str(local))
                                 matched_b = True
+                                has_valid_local_source = True
                                 break
                     if not matched_b and isinstance(cand_path, str) and cand_path:
                         if Path(cand_path).is_absolute():
@@ -673,6 +707,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                             )
                             if matched_root is not None:
                                 _add_pref(matched_root)
+                                has_valid_local_source = True
                             else:
                                 unmapped_foreign = True
                         elif _is_os_absolute(cand_path):
@@ -682,12 +717,15 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                                 locals_ = {str(canonical_disk_path(local)) for _, local in eff_src_b}
                                 if len(locals_) == 1:
                                     _add_pref(next(iter(locals_)))
+                                    has_valid_local_source = True
                                 else:
                                     unmapped_foreign = True
                             else:
                                 regs = _load_registered_roots(store, project_id, binding_cache)
                                 if len(regs) != 1:
                                     unmapped_foreign = True
+                                else:
+                                    has_valid_local_source = True
 
         if not preferred_roots and not unmapped_foreign and record_is_imported(record, imported) and all_b:
             locals_ = {str(canonical_disk_path(local)) for _, local in all_b}
@@ -695,6 +733,9 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                 _add_pref(next(iter(locals_)))
             else:
                 unmapped_foreign = True
+
+        if unmapped_foreign and not has_valid_local_source:
+            return None
 
         for root in preferred_roots:
             hit = by_rel_root.get((target_path, root))
@@ -711,13 +752,18 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                 if eff_row_b
                 else [r_meta.get("root")]
             )
-            str_cands = [v for v in cands if isinstance(v, str) and v and "\x00" not in v]
+            if any(
+                v is not None and (not isinstance(v, str) or has_control_chars(v) or (v.strip() and not Path(v).is_absolute()))
+                for v in cands
+            ):
+                return False
+            str_cands = [v for v in cands if isinstance(v, str) and v.strip()]
             if not str_cands:
                 return True
             expanded = {
                 item
                 for c in str_cands
-                for item in (c, str(canonical_disk_path(c)) if Path(c).is_absolute() else c)
+                for item in (c, str(canonical_disk_path(c)))
             }
             return bool(expanded & seen_pref)
 

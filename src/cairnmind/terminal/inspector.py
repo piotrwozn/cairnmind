@@ -122,6 +122,7 @@ class Inspector:
             row.get("uri") if source else None,
             file_path=is_file_src,
             roots=roots,
+            kind=row.get("kind") if source else None,
         )
         return Retriever._matches_scope(bound_metadata(self.store, project["id"], metadata, bindings=bindings),
             root, roots, file_path=is_file_src)

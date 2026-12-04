@@ -27,6 +27,7 @@ from cairnmind.memory.memory_paths import (
     imported_source_ids,
     memory_bindings,
     normalize_file_uri_path,
+    origin_relative_parts,
     record_is_imported,
 )
 from cairnmind.pal.path_spelling import (
@@ -324,7 +325,9 @@ class Retriever:
         return project["id"], canonical_disk_path(matched), roots
 
     @staticmethod
-    def _prepare_source_scope_metadata(metadata, uri: Any = None, *, file_path: bool = False, roots: Any = None):
+    def _prepare_source_scope_metadata(
+        metadata, uri: Any = None, *, file_path: bool = False, roots: Any = None, kind: str | None = None
+    ):
         metadata = json_value(metadata, {})
         if not isinstance(metadata, dict) or not file_path:
             return metadata
@@ -364,19 +367,44 @@ class Retriever:
                             return {**metadata, "path": ""}
                     elif m_val.replace("\\", "/").casefold() != u_val.replace("\\", "/").casefold():
                         return {**metadata, "path": ""}
-                elif m_abs and not u_abs:
-                    u_posix = PurePosixPath(u_val.replace("\\", "/"))
-                    if u_posix.is_absolute() or not u_posix.parts or ".." in u_posix.parts or u_posix.as_posix() == ".":
+                elif m_abs != u_abs:
+                    abs_v, rel_v = (m_val, u_val) if m_abs else (u_val, m_val)
+                    rel_posix = PurePosixPath(rel_v.replace("\\", "/"))
+                    if (
+                        rel_posix.is_absolute()
+                        or not rel_posix.parts
+                        or ".." in rel_posix.parts
+                        or rel_posix.as_posix() == "."
+                    ):
                         return {**metadata, "path": ""}
-                    m_parts = PurePosixPath(m_val.replace("\\", "/")).parts
-                    if len(m_parts) < len(u_posix.parts) or tuple(p.casefold() for p in m_parts[-len(u_posix.parts):]) != tuple(p.casefold() for p in u_posix.parts):
+                    meta_root = metadata.get("root")
+                    if meta_root is not None and not isinstance(meta_root, str):
                         return {**metadata, "path": ""}
-                elif not m_abs and u_abs:
-                    m_posix = PurePosixPath(m_val.replace("\\", "/"))
-                    if m_posix.is_absolute() or not m_posix.parts or ".." in m_posix.parts or m_posix.as_posix() == ".":
-                        return {**metadata, "path": ""}
-                    u_parts = PurePosixPath(u_val.replace("\\", "/")).parts
-                    if len(u_parts) < len(m_posix.parts) or tuple(p.casefold() for p in u_parts[-len(m_posix.parts):]) != tuple(p.casefold() for p in m_posix.parts):
+                    if isinstance(meta_root, str) and meta_root.strip():
+                        if has_control_chars(meta_root):
+                            return {**metadata, "path": ""}
+                        orig_parts = origin_relative_parts(abs_v, meta_root)
+                        if orig_parts is not None:
+                            if tuple(p.casefold() for p in orig_parts) != tuple(
+                                p.casefold() for p in rel_posix.parts
+                            ):
+                                return {**metadata, "path": ""}
+                        elif Path(meta_root).is_absolute() and Path(abs_v).is_absolute():
+                            if not same_path(
+                                canonical_disk_path(Path(meta_root) / rel_posix),
+                                canonical_disk_path(abs_v),
+                            ):
+                                return {**metadata, "path": ""}
+                        else:
+                            return {**metadata, "path": ""}
+                    elif roots is not None and len(roots) == 1 and Path(abs_v).is_absolute():
+                        single_root = canonical_disk_path(next(iter(roots)))
+                        if not same_path(
+                            canonical_disk_path(single_root / rel_posix),
+                            canonical_disk_path(abs_v),
+                        ):
+                            return {**metadata, "path": ""}
+                    else:
                         return {**metadata, "path": ""}
                 else:
                     m_posix = PurePosixPath(m_val.replace("\\", "/"))
@@ -427,21 +455,19 @@ class Retriever:
                     return metadata
                 return {**metadata, "path": ""}
             if has_file_ref_meta:
-                if not has_explicit_root and multi_root:
-                    return {**metadata, "path": ""}
                 rel_cand = metadata.get("relative_path")
-                if not (isinstance(rel_cand, str) and rel_cand.strip()):
-                    for rk in ("evidence_ref", "portable_ref"):
-                        rv = metadata.get(rk)
-                        if isinstance(rv, Mapping) and isinstance(rv.get("file_path"), str) and rv["file_path"].strip():
-                            rel_cand = rv["file_path"]
-                            break
-                if isinstance(rel_cand, str) and rel_cand.strip():
-                    if has_control_chars(rel_cand):
-                        return {**metadata, "path": ""}
-                    rp = PurePosixPath(rel_cand.strip().replace("\\", "/"))
-                    if rp.is_absolute() or not rp.parts or rp.as_posix() == "." or ".." in rp.parts:
-                        return {**metadata, "path": ""}
+                if not (isinstance(rel_cand, str) and rel_cand.strip()) or has_control_chars(rel_cand):
+                    return {**metadata, "path": ""}
+                rp = PurePosixPath(rel_cand.strip().replace("\\", "/"))
+                if rp.is_absolute() or not rp.parts or rp.as_posix() == "." or ".." in rp.parts:
+                    return {**metadata, "path": ""}
+                if not (
+                    scheme in {"notes", "note"}
+                    and not multi_root
+                    and not has_explicit_root
+                    and (kind is None or kind == "document")
+                ):
+                    return {**metadata, "path": ""}
             return metadata
         win_u = PureWindowsPath(uri)
         if Path(uri).is_absolute() or win_u.is_absolute() or bool(win_u.drive) or bool(win_u.root):
@@ -513,6 +539,7 @@ class Retriever:
             source.get("uri"),
             file_path=is_file,
             roots=roots,
+            kind=source.get("kind"),
         )
         eff_b = all_b if source.get("id") in imp else for_b
         return source.get("project_id") == project_id and isinstance(metadata, dict) and self._matches_scope(
@@ -553,6 +580,7 @@ class Retriever:
                 row.get("uri"),
                 file_path=is_file,
                 roots=roots,
+                kind=row.get("kind"),
             )
             eff_b = all_b if row.get("id") in imp else for_b
             if self._matches_scope(
@@ -583,6 +611,7 @@ class Retriever:
             source.get("uri"),
             file_path=is_file,
             roots=roots,
+            kind=source.get("kind"),
         )
         if not (source.get("project_id") == project_id and bool(source.get("is_current")) and isinstance(metadata, dict)):
             return False
@@ -1005,6 +1034,7 @@ class Retriever:
                     cand.get("uri"),
                     file_path=is_file,
                     roots=roots,
+                    kind=cand.get("kind"),
                 )
                 eff_b = all_b if cand.get("id") in imp else for_b
                 return (

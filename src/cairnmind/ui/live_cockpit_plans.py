@@ -32,7 +32,9 @@ from cairnmind.storage.storage_query import (
     db_find,
     db_find_one,
     desc,
+    eq,
     is_in,
+    is_null,
 )
 from cairnmind.ui.graph import _sha256_bytes, find_quote_lines_in_text
 from cairnmind.ui.schemas import (
@@ -413,7 +415,7 @@ def _match_registered_root_for_path(
         try:
             rows = db_find(store, "project_roots", {"project_id": pid}, columns=["path"])
             raw_roots.extend(row["path"] for row in rows if isinstance(row.get("path"), str) and row["path"].strip())
-            proj = db_find_one(store, "projects", {"id": pid}, columns=["root"])
+            proj = db_find_one(store, "projects", [eq("id", pid), is_null("removed_at")], columns=["root"])
             if isinstance(proj, dict) and isinstance(proj.get("root"), str) and proj["root"].strip():
                 raw_roots.append(proj["root"])
         except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):

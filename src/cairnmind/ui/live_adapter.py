@@ -29,6 +29,7 @@ from cairnmind.storage.storage_query import (
     desc,
     eq,
     is_in,
+    is_null,
     ne,
 )
 from cairnmind.storage.store_validation import degraded_origin
@@ -141,7 +142,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 return self.store.resolve_project(selected)
             except ValueError as exc:
                 raise HTTPException(404, str(exc)) from None
-        row = db_find_one(self.store, "projects", order_by=[desc("updated_at"), asc("id")])
+        row = db_find_one(self.store, "projects", [is_null("removed_at")], order_by=[desc("updated_at"), asc("id")])
         if not row:
             raise HTTPException(404, "No projects registered in Cairnmind store. Run `cairnmind ui --mock` to preview.")
         return row
