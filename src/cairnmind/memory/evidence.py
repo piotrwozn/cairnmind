@@ -46,7 +46,7 @@ from cairnmind.memory.memory_paths import (
     record_is_imported,
     source_expected_sha256,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.storage.storage_query import db_find, eq, is_in
 from cairnmind.store import degraded_origin
 
@@ -100,39 +100,112 @@ def _load_binding_ctx(
 
 
 def _canon_root_str(val: Any) -> str | None:
-    if not isinstance(val, str) or not val or "\x00" in val:
+    if not isinstance(val, str) or not val.strip() or "\x00" in val or not _is_os_absolute(val.strip()):
         return None
     return str(canonical_disk_path(val)) if Path(val).is_absolute() else val
+
+
+def _same_path_val(a: str, b: str) -> bool:
+    if Path(a).is_absolute() and Path(b).is_absolute():
+        return same_path(a, b)
+    return a.strip().replace("\\", "/").casefold() == b.strip().replace("\\", "/").casefold()
+
+
+def _under_meta_root(abs_path: str, m_root: str) -> bool:
+    if origin_relative_parts(abs_path, m_root) is not None:
+        return True
+    return (
+        Path(abs_path).is_absolute()
+        and Path(m_root).is_absolute()
+        and path_within(canonical_disk_path(abs_path), canonical_disk_path(m_root))
+    )
 
 
 def _source_cand_path_and_blocked(source: dict[str, Any]) -> tuple[str | None, bool]:
     meta = _metadata(source)
     meta_root = meta.get("root")
-    if isinstance(meta_root, str) and "\x00" in meta_root:
+    if meta_root is not None and (
+        not isinstance(meta_root, str)
+        or has_control_chars(meta_root)
+        or (meta_root.strip() and not _is_os_absolute(meta_root.strip()))
+    ):
         return None, True
     meta_path = meta.get("path")
-    if isinstance(meta_path, str) and meta_path:
-        if "\x00" in meta_path:
-            return None, True
-        if meta_path.strip():
-            return meta_path, False
-    raw_uri = source.get("uri")
-    if not isinstance(raw_uri, str) or not raw_uri:
-        return None, False
-    if "\x00" in raw_uri:
+    if meta_path is not None and (not isinstance(meta_path, str) or has_control_chars(meta_path)):
         return None, True
-    if "://" in raw_uri:
-        if has_control_chars(raw_uri):
+    raw_uri = source.get("uri")
+    if raw_uri is not None and (not isinstance(raw_uri, str) or has_control_chars(raw_uri)):
+        return None, True
+
+    if isinstance(meta_path, str) and meta_path.strip():
+        if "://" in meta_path:
+            if has_control_chars(unquote(meta_path)):
+                return None, True
+            m_val = normalize_file_uri_path(meta_path)
+            if m_val is None:
+                return None, True
+        else:
+            m_val = meta_path.strip()
+
+        if isinstance(raw_uri, str) and raw_uri.strip():
+            if "://" in raw_uri:
+                if has_control_chars(unquote(raw_uri)):
+                    return None, True
+                u_val = normalize_file_uri_path(raw_uri)
+                if u_val is None:
+                    return None, True
+            else:
+                u_val = raw_uri.strip()
+            m_abs = _is_os_absolute(m_val)
+            u_abs = _is_os_absolute(u_val)
+            if m_abs and u_abs:
+                if not _same_path_val(m_val, u_val):
+                    return None, True
+            elif m_abs != u_abs:
+                abs_v, rel_v = (m_val, u_val) if m_abs else (u_val, m_val)
+                rel_norm = PurePosixPath(rel_v.strip().replace("\\", "/"))
+                if (
+                    rel_norm.is_absolute()
+                    or not rel_norm.parts
+                    or ".." in rel_norm.parts
+                    or rel_norm.as_posix() == "."
+                ):
+                    return None, True
+                if not (isinstance(meta_root, str) and meta_root.strip()):
+                    return None, True
+                orig_parts = origin_relative_parts(abs_v, meta_root)
+                if orig_parts is not None:
+                    if tuple(p.casefold() for p in orig_parts) != tuple(p.casefold() for p in rel_norm.parts):
+                        return None, True
+                elif Path(abs_v).is_absolute() and Path(meta_root).is_absolute():
+                    if not same_path(canonical_disk_path(Path(meta_root) / rel_norm), canonical_disk_path(abs_v)):
+                        return None, True
+                else:
+                    return None, True
+            elif (
+                PurePosixPath(m_val.replace("\\", "/")).as_posix()
+                != PurePosixPath(u_val.replace("\\", "/")).as_posix()
+            ):
+                return None, True
+        if _is_os_absolute(m_val) and isinstance(meta_root, str) and meta_root.strip() and not _under_meta_root(m_val, meta_root):
             return None, True
+        return m_val, False
+
+    if not isinstance(raw_uri, str) or not raw_uri.strip():
+        return None, False
+    if "://" in raw_uri:
         decoded = normalize_file_uri_path(raw_uri)
         if decoded is not None:
+            if _is_os_absolute(decoded) and isinstance(meta_root, str) and meta_root.strip() and not _under_meta_root(decoded, meta_root):
+                return None, True
             return decoded, False
         if has_control_chars(unquote(raw_uri)):
             return None, True
         return None, False
-    if not raw_uri.strip():
-        return None, False
-    return raw_uri, False
+    u_stripped = raw_uri.strip()
+    if _is_os_absolute(u_stripped) and isinstance(meta_root, str) and meta_root.strip() and not _under_meta_root(u_stripped, meta_root):
+        return None, True
+    return u_stripped, False
 
 
 def _source_cand_path(source: dict[str, Any]) -> str | None:
@@ -151,10 +224,6 @@ def _is_os_absolute(path: str) -> bool:
 
 
 def _has_unresolvable_scheme_uri(source: dict[str, Any]) -> bool:
-    meta = _metadata(source)
-    meta_path = meta.get("path")
-    if isinstance(meta_path, str) and meta_path.strip():
-        return False
     raw_uri = source.get("uri")
     return isinstance(raw_uri, str) and "://" in raw_uri and normalize_file_uri_path(raw_uri) is None
 
@@ -307,7 +376,7 @@ def _file_verdicts(store, project_id, stale, *, binding_cache: dict[str, Any] | 
                     eff_b=eff_b,
                     binding_cache=binding_cache,
                 )
-                if owner_root:
+                if owner_root and Path(owner_root).is_absolute():
                     full_local = Path(owner_root) / PurePosixPath(rel_path)
                     uris.append(str(full_local))
                     uris.append(str(canonical_disk_path(full_local)))
@@ -347,7 +416,9 @@ def _file_verdicts(store, project_id, stale, *, binding_cache: dict[str, Any] | 
         # A moved or renamed file keeps its content: identical current content elsewhere in the
         # same root still stands. Another worktree's copy of the file is not this evidence.
         def home(source_id, source):
-            cand_path = _source_cand_path(source)
+            cand_path, is_blocked = _source_cand_path_and_blocked(source)
+            if is_blocked:
+                return None
             eff_b = all_b if source_id in imported else for_b
             if cand_path is None:
                 if _safe_rel_source_path(source, None) is None:

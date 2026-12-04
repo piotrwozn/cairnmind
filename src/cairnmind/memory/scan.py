@@ -22,22 +22,20 @@ from cairnmind.memory.impact import (
     _batches,
     _change_text,
     _changes,
+    _local_name,
     _new_text,
     _old_text,
-    _relative,
     _resolve_source_local_rel,
     _source_in_root,
 )
 from cairnmind.memory.impact_docs import written_as_code
 from cairnmind.memory.memory_paths import (
-    bound_metadata,
     foreign_memory_bindings,
     git_pathspec,
     imported_source_ids,
     is_file_backed_source,
     memory_bindings,
     nested_reserved,
-    normalize_file_uri_path,
     record_is_imported,
 )
 from cairnmind.memory.symbol_anchor import (
@@ -145,29 +143,17 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
     imp = imported_source_ids(store, project["id"]) if all_b else set()
 
     def local_name(path: Any, *, imported: bool = False, meta_root: Any = None) -> str | None:
-        eff_b = all_b if imported else for_b
-        if isinstance(meta_root, str) and meta_root:
-            if "\x00" in meta_root:
-                return None
-            if meta_root.strip():
-                eff_root = (
-                    bound_metadata(store, project["id"], {"root": meta_root}, bindings=eff_b).get("root")
-                    if eff_b
-                    else meta_root
-                )
-                if isinstance(eff_root, str) and eff_root.strip() and not same_path(eff_root, root):
-                    return None
-        if not isinstance(path, str) or not path or "\x00" in path:
-            return None
-        if "://" in path:
-            path = normalize_file_uri_path(path)
-            if not isinstance(path, str) or not path:
-                return None
-        if eff_b:
-            mapped = bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path")
-            if isinstance(mapped, str) and mapped:
-                path = mapped
-        return _relative(path, root, roots)
+        return _local_name(
+            store,
+            project["id"],
+            root,
+            roots,
+            all_b,
+            for_b,
+            path,
+            imported=imported,
+            meta_root=meta_root,
+        )
 
     # Lazily parse old & new versions of touched files only when referenced by at least one record.
     old_cache: dict[str, dict[str, Any] | None] = {}

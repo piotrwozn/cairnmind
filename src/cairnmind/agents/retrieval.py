@@ -329,11 +329,63 @@ class Retriever:
         if not isinstance(metadata, dict) or not file_path:
             return metadata
         meta_path = metadata.get("path")
-        if isinstance(meta_path, str) and meta_path:
-            if "\x00" in meta_path:
+        if meta_path is not None and not isinstance(meta_path, str):
+            return {**metadata, "path": ""}
+        if isinstance(meta_path, str) and meta_path.strip():
+            if has_control_chars(meta_path):
                 return {**metadata, "path": ""}
-            if meta_path.strip():
-                return metadata
+            if "://" in meta_path:
+                if has_control_chars(unquote(meta_path)):
+                    return {**metadata, "path": ""}
+                m_val = normalize_file_uri_path(meta_path)
+                if m_val is None:
+                    return {**metadata, "path": ""}
+            else:
+                m_val = meta_path.strip()
+            if uri is not None and not isinstance(uri, str):
+                return {**metadata, "path": ""}
+            if isinstance(uri, str) and uri.strip():
+                if has_control_chars(uri):
+                    return {**metadata, "path": ""}
+                if "://" in uri:
+                    if has_control_chars(unquote(uri)):
+                        return {**metadata, "path": ""}
+                    u_val = normalize_file_uri_path(uri)
+                    if u_val is None:
+                        return {**metadata, "path": ""}
+                else:
+                    u_val = uri.strip()
+                m_win, u_win = PureWindowsPath(m_val), PureWindowsPath(u_val)
+                m_abs = Path(m_val).is_absolute() or PurePosixPath(m_val).is_absolute() or m_win.is_absolute() or bool(m_win.drive) or bool(m_win.root)
+                u_abs = Path(u_val).is_absolute() or PurePosixPath(u_val).is_absolute() or u_win.is_absolute() or bool(u_win.drive) or bool(u_win.root)
+                if m_abs and u_abs:
+                    if Path(m_val).is_absolute() and Path(u_val).is_absolute():
+                        if not same_path(m_val, u_val):
+                            return {**metadata, "path": ""}
+                    elif m_val.replace("\\", "/").casefold() != u_val.replace("\\", "/").casefold():
+                        return {**metadata, "path": ""}
+                elif m_abs and not u_abs:
+                    u_posix = PurePosixPath(u_val.replace("\\", "/"))
+                    if u_posix.is_absolute() or not u_posix.parts or ".." in u_posix.parts or u_posix.as_posix() == ".":
+                        return {**metadata, "path": ""}
+                    m_parts = PurePosixPath(m_val.replace("\\", "/")).parts
+                    if len(m_parts) < len(u_posix.parts) or tuple(p.casefold() for p in m_parts[-len(u_posix.parts):]) != tuple(p.casefold() for p in u_posix.parts):
+                        return {**metadata, "path": ""}
+                elif not m_abs and u_abs:
+                    m_posix = PurePosixPath(m_val.replace("\\", "/"))
+                    if m_posix.is_absolute() or not m_posix.parts or ".." in m_posix.parts or m_posix.as_posix() == ".":
+                        return {**metadata, "path": ""}
+                    u_parts = PurePosixPath(u_val.replace("\\", "/")).parts
+                    if len(u_parts) < len(m_posix.parts) or tuple(p.casefold() for p in u_parts[-len(m_posix.parts):]) != tuple(p.casefold() for p in m_posix.parts):
+                        return {**metadata, "path": ""}
+                else:
+                    m_posix = PurePosixPath(m_val.replace("\\", "/"))
+                    u_posix = PurePosixPath(u_val.replace("\\", "/"))
+                    if m_posix.as_posix() != u_posix.as_posix():
+                        return {**metadata, "path": ""}
+            return {**metadata, "path": m_val}
+        if isinstance(meta_path, str) and has_control_chars(meta_path):
+            return {**metadata, "path": ""}
         has_explicit_root = any(
             isinstance(val := metadata.get(f), str) and bool(val.strip())
             for f in ("root", "worktree", "worktree_root")
@@ -349,12 +401,12 @@ class Retriever:
         )
         multi_root = roots is not None and len(roots) > 1
         if not isinstance(uri, str) or not uri.strip():
-            if isinstance(uri, str) and "\x00" in uri:
+            if isinstance(uri, str) and has_control_chars(uri):
                 return {**metadata, "path": ""}
             if has_file_ref_meta and not has_explicit_root and multi_root:
                 return {**metadata, "path": ""}
             return metadata
-        if "\x00" in uri:
+        if has_control_chars(uri):
             return {**metadata, "path": ""}
         if "://" in uri:
             if has_control_chars(uri) or has_control_chars(unquote(uri)):
@@ -417,7 +469,10 @@ class Retriever:
         for field in ("root", "worktree", "worktree_root"):
             value = metadata.get(field)
             if value is not None and (
-                not isinstance(value, str) or not value or not same_path(value, canon_root)
+                not isinstance(value, str)
+                or not value
+                or not Path(value).is_absolute()
+                or not same_path(value, canon_root)
             ):
                 return False
         path = metadata.get("path")

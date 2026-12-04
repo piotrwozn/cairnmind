@@ -23,6 +23,7 @@ from cairnmind.memory.memory_paths import (
     is_under_origin,
     memory_bindings,
     normalize_file_uri_path,
+    origin_relative_parts,
 )
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa: F401
 from cairnmind.pal import memory_release
@@ -719,7 +720,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     seen_canon = set(indexed_canon.keys())
 
     def _safe_rel(val: str) -> PurePosixPath | None:
-        if "\x00" in val or not val.strip():
+        if has_control_chars(val) or not val.strip():
             return None
         norm = val.strip().replace("\\", "/")
         p = PurePosixPath(norm)
@@ -736,42 +737,50 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         r_root = row.get("root")
         r_rel = row.get("relative_path")
         matched_reg: Path | None = None
-        if isinstance(r_root, str) and r_root.strip():
-            if "\x00" in r_root:
+        if r_root is not None:
+            if not isinstance(r_root, str) or has_control_chars(r_root):
                 return None, None, False
-            matched_reg = next((cr for cr in canon_registered_roots if same_path(r_root, cr)), None)
-            if matched_reg is None:
-                return None, None, False
-        raw_fs: Path | None = None
-        if isinstance(r_path, str) and r_path.strip():
-            if "\x00" in r_path:
-                return None, None, False
-            if Path(r_path).is_absolute():
-                raw_fs = Path(os.path.normpath(r_path))
-            else:
-                owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
-                sr = _safe_rel(r_path)
-                if owner_hint is not None and sr is not None:
-                    raw_fs = Path(os.path.normpath(owner_hint / sr))
-        elif isinstance(r_uri, str) and r_uri.strip():
-            if "\x00" in r_uri:
-                return None, None, False
-            if "://" in r_uri:
-                decoded = normalize_file_uri_path(r_uri)
-                if decoded is not None and Path(decoded).is_absolute():
-                    raw_fs = Path(os.path.normpath(decoded))
-                else:
+            if r_root.strip():
+                if not Path(r_root).is_absolute():
                     return None, None, False
-            elif Path(r_uri).is_absolute():
-                raw_fs = Path(os.path.normpath(r_uri))
-            else:
-                owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
-                sr = _safe_rel(r_uri)
-                if owner_hint is not None and sr is not None:
-                    raw_fs = Path(os.path.normpath(owner_hint / sr))
-        elif isinstance(r_rel, str) and r_rel.strip():
-            if isinstance(r_uri, str) and "://" in r_uri and normalize_file_uri_path(r_uri) is None:
-                return None, None, False
+                matched_reg = next((cr for cr in canon_registered_roots if same_path(r_root, cr)), None)
+                if matched_reg is None:
+                    return None, None, False
+
+        def _decode_local(raw: Any) -> tuple[Path | None, bool]:
+            if raw is None:
+                return None, False
+            if not isinstance(raw, str) or has_control_chars(raw):
+                return None, True
+            if not raw.strip():
+                return None, False
+            if "://" in raw:
+                if has_control_chars(unquote(raw)):
+                    return None, True
+                decoded = normalize_file_uri_path(raw)
+                if decoded is None or not Path(decoded).is_absolute():
+                    return None, True
+                return Path(os.path.normpath(decoded)), False
+            if Path(raw).is_absolute():
+                return Path(os.path.normpath(raw)), False
+            owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
+            sr = _safe_rel(raw)
+            if owner_hint is None or sr is None:
+                return None, True
+            return Path(os.path.normpath(owner_hint / sr)), False
+
+        fs_path, bad_path = _decode_local(r_path)
+        fs_uri, bad_uri = _decode_local(r_uri)
+        if bad_path or bad_uri:
+            return None, None, False
+        if (
+            fs_path is not None
+            and fs_uri is not None
+            and not (same_path(fs_path, fs_uri) or canonical_disk_path(fs_path) == canonical_disk_path(fs_uri))
+        ):
+            return None, None, False
+        raw_fs: Path | None = fs_path if fs_path is not None else fs_uri
+        if raw_fs is None and isinstance(r_rel, str) and r_rel.strip():
             owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
             sr = _safe_rel(r_rel)
             if owner_hint is not None and sr is not None:
@@ -788,6 +797,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     break
         if lex_pairs:
             owner_canon, base_r, lex_path = max(lex_pairs, key=lambda pair: len(pair[0].parts))
+            if matched_reg is not None and not same_path(owner_canon, matched_reg):
+                return None, None, False
             if _has_link_below(lex_path, base_r):
                 return lex_path, owner_canon, True
         cand_fs = canonical_disk_path(raw_fs)
@@ -795,6 +806,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         if not owners:
             return None, None, False
         owner_canon = max(owners, key=lambda cr: len(cr.parts))
+        if matched_reg is not None and not same_path(owner_canon, matched_reg):
+            return None, None, False
         return cand_fs, owner_canon, False
 
     resolved_map: dict[str, tuple[Path | None, Path | None, bool]] = {
@@ -916,44 +929,59 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     if source["kind"] not in {"code", "document", "file"}:
         return source
     meta_root = metadata.get("root")
-    if isinstance(meta_root, str) and "\x00" in meta_root:
+    if meta_root is not None and (not isinstance(meta_root, str) or has_control_chars(meta_root)):
         raise ValueError("Source path is outside registered roots or excluded")
     meta_path = metadata.get("path")
-    if isinstance(meta_path, str) and meta_path:
-        if "\x00" in meta_path:
-            raise ValueError("Source path is outside registered roots or excluded")
-        raw_fs_path: str | None = meta_path if meta_path.strip() else None
-    else:
-        raw_fs_path = None
-    if raw_fs_path is None:
-        ev_rel = metadata.get("relative_path")
-        for ref_key in ("evidence_ref", "portable_ref"):
-            if not (isinstance(ev_rel, str) and ev_rel.strip()):
-                ref_val = metadata.get(ref_key)
-                if isinstance(ref_val, dict):
-                    ev_rel = ref_val.get("file_path")
-        raw_uri = source.get("uri")
-        if isinstance(raw_uri, str) and "://" in raw_uri:
+    if meta_path is not None and (not isinstance(meta_path, str) or has_control_chars(meta_path)):
+        raise ValueError("Source path is outside registered roots or excluded")
+    raw_fs_path: str | None = None
+    if isinstance(meta_path, str) and meta_path.strip():
+        if "://" in meta_path:
+            if has_control_chars(unquote(meta_path)):
+                raise ValueError("Source path is outside registered roots or excluded")
+            decoded_meta = normalize_file_uri_path(meta_path)
+            if decoded_meta is None:
+                raise ValueError("Source path is outside registered roots or excluded")
+            raw_fs_path = decoded_meta
+        else:
+            raw_fs_path = meta_path.strip()
+
+    ev_rel = metadata.get("relative_path")
+    for ref_key in ("evidence_ref", "portable_ref"):
+        if not (isinstance(ev_rel, str) and ev_rel.strip()):
+            ref_val = metadata.get(ref_key)
+            if isinstance(ref_val, dict):
+                ev_rel = ref_val.get("file_path")
+
+    raw_uri = source.get("uri")
+    if raw_uri is not None and (not isinstance(raw_uri, str) or has_control_chars(raw_uri)):
+        raise ValueError("Source path is outside registered roots or excluded")
+    uri_fs_path: str | None = None
+    if isinstance(raw_uri, str) and raw_uri.strip():
+        if "://" in raw_uri:
             scheme = raw_uri.split("://", 1)[0].strip().lower()
             if scheme != "file":
-                if has_control_chars(raw_uri) or has_control_chars(unquote(raw_uri)):
+                if has_control_chars(unquote(raw_uri)) or raw_fs_path is not None:
                     raise ValueError("Source path is outside registered roots or excluded")
                 return source
-            else:
-                decoded = normalize_file_uri_path(raw_uri)
-                if decoded is None:
-                    raise ValueError("Source path is outside registered roots or excluded")
-                raw_fs_path = decoded
-        elif isinstance(raw_uri, str) and raw_uri.strip():
-            if "\x00" in raw_uri:
+            decoded_uri = normalize_file_uri_path(raw_uri)
+            if decoded_uri is None:
                 raise ValueError("Source path is outside registered roots or excluded")
-            raw_fs_path = raw_uri
-        if raw_fs_path is None and isinstance(ev_rel, str) and ev_rel.strip():
-            if "\x00" in ev_rel:
+            uri_fs_path = decoded_uri
+        else:
+            uri_fs_path = raw_uri.strip()
+
+    has_meta_and_uri = raw_fs_path is not None and uri_fs_path is not None
+    if raw_fs_path is None:
+        if uri_fs_path is not None:
+            raw_fs_path = uri_fs_path
+        elif isinstance(ev_rel, str) and ev_rel.strip():
+            if has_control_chars(ev_rel):
                 raise ValueError("Source path is outside registered roots or excluded")
             raw_fs_path = ev_rel
-        if raw_fs_path is None:
+        else:
             return source
+
     if scope is not None and scope.project["id"] != source["project_id"]:
         scope = None  # another project's: read its own
     project = scope.project if scope else store.resolve_project(source["project_id"])
@@ -962,9 +990,93 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     roots = [canonical_disk_path(folder["root"]) for folder in folders]
     bindings = scope.bindings if scope else memory_bindings(store, project["id"])
     imported = source_id in (scope.imported if scope else imported_source_ids(store, project["id"]))
-    win_fs = PureWindowsPath(raw_fs_path)
+
+    def _is_abs_str(cand: str) -> bool:
+        w = PureWindowsPath(cand)
+        return Path(cand).is_absolute() or w.is_absolute() or bool(w.drive) or bool(w.root)
+
+    def _same_cmp_paths(p1: str, p2: str) -> bool:
+        if imported and bindings:
+            p1 = str(bound_metadata(store, project["id"], {"path": p1}, bindings=bindings)["path"])
+            p2 = str(bound_metadata(store, project["id"], {"path": p2}, bindings=bindings)["path"])
+        if Path(p1).is_absolute() and Path(p2).is_absolute():
+            return same_path(p1, p2)
+        return p1.replace("\\", "/").casefold() == p2.replace("\\", "/").casefold()
+
+    bound_root_val = (
+        bound_metadata(store, project["id"], {"root": meta_root}, bindings=bindings).get("root")
+        if (imported and bindings and isinstance(meta_root, str) and meta_root.strip())
+        else meta_root
+    )
+    bound_from_orig = bool(
+        imported
+        and bindings
+        and isinstance(meta_root, str)
+        and meta_root.strip()
+        and (
+            bound_root_val != meta_root
+            or any(is_under_origin(meta_root, origin) for origin, _ in bindings)
+        )
+    )
+
+    if isinstance(meta_root, str) and meta_root.strip() and not _is_abs_str(meta_root):
+        raise ValueError("Source path is outside registered roots or excluded")
+
+    if has_meta_and_uri and uri_fs_path is not None:
+        meta_abs = _is_abs_str(raw_fs_path)
+        uri_abs = _is_abs_str(uri_fs_path)
+        if meta_abs and uri_abs:
+            if not _same_cmp_paths(raw_fs_path, uri_fs_path):
+                raise ValueError("Source path is outside registered roots or excluded")
+        elif meta_abs != uri_abs:
+            abs_v, rel_v = (raw_fs_path, uri_fs_path) if meta_abs else (uri_fs_path, raw_fs_path)
+            rel_norm = PurePosixPath(rel_v.strip().replace("\\", "/"))
+            if (
+                rel_norm.is_absolute()
+                or not rel_norm.parts
+                or rel_norm.as_posix() == "."
+                or ".." in rel_norm.parts
+            ):
+                raise ValueError("Source path is outside registered roots or excluded")
+            if isinstance(meta_root, str) and meta_root.strip():
+                orig_parts = origin_relative_parts(abs_v, meta_root)
+                if orig_parts is not None:
+                    if tuple(p.casefold() for p in orig_parts) != tuple(p.casefold() for p in rel_norm.parts):
+                        raise ValueError("Source path is outside registered roots or excluded")
+                elif Path(meta_root).is_absolute() and Path(abs_v).is_absolute():
+                    if not same_path(str(canonical_disk_path(meta_root) / rel_norm.as_posix()), abs_v):
+                        raise ValueError("Source path is outside registered roots or excluded")
+                else:
+                    raise ValueError("Source path is outside registered roots or excluded")
+            else:
+                owner_hint: Path | None = None
+                if imported:
+                    locals_ = {canonical_disk_path(local) for _, local in bindings} if bindings else set()
+                    if len(locals_) == 1:
+                        owner_hint = next(iter(locals_))
+                    elif len(roots) == 1:
+                        owner_hint = roots[0]
+                elif len(roots) == 1:
+                    owner_hint = roots[0]
+                if owner_hint is None or not _same_cmp_paths(str(owner_hint / rel_norm.as_posix()), abs_v):
+                    raise ValueError("Source path is outside registered roots or excluded")
+        else:
+            rel_m = PurePosixPath(raw_fs_path.strip().replace("\\", "/"))
+            rel_u = PurePosixPath(uri_fs_path.strip().replace("\\", "/"))
+            if rel_m.as_posix() != rel_u.as_posix():
+                raise ValueError("Source path is outside registered roots or excluded")
+
+    if _is_abs_str(raw_fs_path) and isinstance(meta_root, str) and meta_root.strip():
+        in_meta_root = origin_relative_parts(raw_fs_path, meta_root) is not None or (
+            Path(raw_fs_path).is_absolute()
+            and Path(meta_root).is_absolute()
+            and path_within(canonical_disk_path(raw_fs_path), canonical_disk_path(meta_root))
+        )
+        if not in_meta_root:
+            raise ValueError("Source path is outside registered roots or excluded")
+
     rel_bound_from_origin = False
-    if not Path(raw_fs_path).is_absolute() and not win_fs.is_absolute() and not bool(win_fs.drive):
+    if not _is_abs_str(raw_fs_path):
         rel_posix = PurePosixPath(raw_fs_path.strip().replace("\\", "/"))
         if (
             rel_posix.is_absolute()
@@ -974,44 +1086,38 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         ):
             raise ValueError("Source path is outside registered roots or excluded")
         rel_str = rel_posix.as_posix()
-        bound_root_val = (
-            bound_metadata(store, project["id"], {"root": meta_root}, bindings=bindings).get("root")
-            if (imported and bindings and isinstance(meta_root, str) and meta_root.strip())
-            else meta_root
-        )
-        owner_root: Path | None = None
+        owner_r: Path | None = None
         if isinstance(bound_root_val, str) and bound_root_val.strip():
-            owner_root = canonical_disk_path(bound_root_val)
-            rel_bound_from_origin = bool(
-                imported
-                and bindings
-                and isinstance(meta_root, str)
-                and meta_root.strip()
-                and (
-                    bound_root_val != meta_root
-                    or any(is_under_origin(meta_root, origin) for origin, _ in bindings)
-                )
-            )
+            if not Path(bound_root_val).is_absolute():
+                if imported and _is_abs_str(bound_root_val):
+                    return {
+                        **source,
+                        "is_current": False,
+                        "freshness_warning": "Imported file snapshot is historical until the local checkout is indexed",
+                    }
+                raise ValueError("Source path is outside registered roots or excluded")
+            owner_r = canonical_disk_path(bound_root_val)
+            rel_bound_from_origin = bound_from_orig
         elif imported:
             locals_ = {canonical_disk_path(local) for _, local in bindings} if bindings else set()
             if len(locals_) == 1:
-                owner_root = next(iter(locals_))
+                owner_r = next(iter(locals_))
             elif len(roots) == 1:
-                owner_root = roots[0]
-            if owner_root is not None:
-                latest = _source_before(store, project["id"], str(owner_root / rel_str))
-                if latest and latest["id"] != source_id:
-                    return current_source(store, latest["id"], scope)
+                owner_r = roots[0]
+            if owner_r is not None:
+                latest_hit = _source_before(store, project["id"], str(owner_r / rel_str))
+                if latest_hit and latest_hit["id"] != source_id:
+                    return current_source(store, latest_hit["id"], scope)
             return {
                 **source,
                 "is_current": False,
                 "freshness_warning": "Imported file snapshot is historical until the local checkout is indexed",
             }
         elif len(roots) == 1:
-            owner_root = roots[0]
+            owner_r = roots[0]
         else:
             return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}
-        raw_fs_path = str(owner_root / rel_str)
+        raw_fs_path = str(owner_r / rel_str)
     eff_meta = {**metadata, "path": raw_fs_path}
     path = Path(os.path.normpath(raw_fs_path))
     spelled_path = system_spelling(path)
@@ -1052,6 +1158,10 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         and resolved.is_relative_to(root)
         and path_within(real_resolved, root.resolve())
     ]
+    if isinstance(meta_root, str) and meta_root.strip():
+        if not Path(meta_root).is_absolute():
+            raise ValueError("Source path is outside registered roots or excluded")
+        allowed_pairs = [(r, rooted) for r, rooted in allowed_pairs if same_path(r, meta_root)]
     allowed_roots = [root for root, _ in allowed_pairs]
 
     def _in_excluded_parts(candidate: Path, root: Path) -> bool:

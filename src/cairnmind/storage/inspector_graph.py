@@ -232,11 +232,18 @@ def held(inspector, scope, watermark=None):
             out = [value for number, value in enumerate(out) if value not in out[:number]]  # each value once, whatever it is
             if out:
                 result.bad[(table, name)] = out
-    paths = [row["value"] for row in db_find(
+    path_pairs = db_find(
         store, "sources", [project, is_in("kind", FILE_KINDS), is_not_null("metadata.path")],
-        columns=[col("metadata.path", "value")], distinct=True)]
-    if any(not isinstance(value, str) or (not value.strip() and "\x00" not in value) for value in paths):
+        columns=[col("metadata.path", "value"), "uri"], distinct=True)
+    if any(not isinstance(row.get("value"), str) or (not row["value"].strip() and "\x00" not in row["value"]) for row in path_pairs):
         return None
+    if any(
+        inspector._matches(scope, {"kind": "code", "uri": row.get("uri"), "metadata": {"path": row["value"]}}, source=True)
+        != inspector._matches(scope, {"kind": "code", "metadata": {"path": row["value"]}}, source=True)
+        for row in path_pairs
+    ):
+        return None
+    paths = list(dict.fromkeys(row["value"] for row in path_pairs))
     out = [value for value in paths if not inspector._matches(scope, {"kind": "code", "metadata": {"path": value}}, source=True)]
     if out:
         result.bad[("sources", "path")] = out

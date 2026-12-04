@@ -29,6 +29,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 
 from cairnmind.memory.brief import _git_out, _line, _scoped_records, _title
 from cairnmind.memory.evidence import _FILE_KINDS, _QUOTE, THIRD_PARTY_WRITTEN, _metadata, evidence_states
@@ -47,6 +48,7 @@ from cairnmind.memory.memory_paths import (
     bound_metadata,
     foreign_memory_bindings,
     git_pathspec,
+    has_control_chars,
     imported_source_ids,
     is_file_backed_source,
     memory_bindings,
@@ -221,8 +223,8 @@ def _resolve_source_local_rel(
     eff_b = all_b if src_imp else for_b
     meta_root = src_meta.get("root")
     root_matches = False
-    if isinstance(meta_root, str) and meta_root:
-        if "\x00" in meta_root:
+    if meta_root is not None:
+        if not isinstance(meta_root, str) or has_control_chars(meta_root):
             return None
         if meta_root.strip():
             eff_root = (
@@ -230,44 +232,61 @@ def _resolve_source_local_rel(
                 if eff_b
                 else meta_root
             )
-            if isinstance(eff_root, str) and eff_root.strip():
-                if not same_path(eff_root, root):
-                    return None
-                root_matches = True
-
-    raw_p: str | None = None
-    mp = src_meta.get("path")
-    if isinstance(mp, str) and mp:
-        if "\x00" in mp:
-            return None
-        if mp.strip():
-            raw_p = mp
-    if raw_p is None:
-        u = src.get("uri")
-        if isinstance(u, str) and u:
-            if "\x00" in u:
+            if not isinstance(eff_root, str) or not eff_root.strip() or not Path(eff_root).is_absolute() or not same_path(eff_root, root):
                 return None
-            if "://" in u:
-                raw_p = normalize_file_uri_path(u)
-                if raw_p is None:
-                    return None
-            elif u.strip():
-                raw_p = u
+            root_matches = True
 
-    if isinstance(raw_p, str) and raw_p:
-        win_p = PureWindowsPath(raw_p)
+    mp = src_meta.get("path")
+    if mp is not None and (not isinstance(mp, str) or has_control_chars(mp)):
+        return None
+    u = src.get("uri")
+    if u is not None and (not isinstance(u, str) or has_control_chars(u)):
+        return None
+
+    def _resolve_val(raw_val: str) -> tuple[str | None, bool]:
+        if "://" in raw_val:
+            if has_control_chars(unquote(raw_val)):
+                return None, False
+            dec = normalize_file_uri_path(raw_val)
+            if dec is None:
+                return None, False
+            val = dec
+        else:
+            val = raw_val.strip()
+        win_p = PureWindowsPath(val)
         is_abs = (
-            Path(raw_p).is_absolute()
-            or PurePosixPath(raw_p).is_absolute()
+            Path(val).is_absolute()
+            or PurePosixPath(val).is_absolute()
             or win_p.is_absolute()
             or bool(win_p.drive)
             or bool(win_p.root)
         )
         if is_abs:
-            rel = local_name_fn(raw_p, imported=src_imp, meta_root=meta_root)
-            return posix_path(rel) if isinstance(rel, str) and rel else None
+            rel = local_name_fn(val, imported=src_imp, meta_root=meta_root)
+            return (posix_path(rel), True) if isinstance(rel, str) and rel else (None, True)
+        return _safe_rel_cand(val), False
 
-    rel_candidates: list[Any] = [raw_p, src_meta.get("relative_path")]
+    rel_mp, abs_mp = _resolve_val(mp) if isinstance(mp, str) and mp.strip() else (None, False)
+    if isinstance(mp, str) and mp.strip() and rel_mp is None:
+        return None
+    rel_u, abs_u = _resolve_val(u) if isinstance(u, str) and u.strip() else (None, False)
+    if isinstance(u, str) and u.strip() and rel_u is None:
+        return None
+    if rel_mp is not None and rel_u is not None and rel_mp != rel_u:
+        return None
+
+    chosen = rel_mp if rel_mp is not None else rel_u
+    if chosen is not None:
+        if abs_mp or abs_u:
+            return chosen
+        if root_matches:
+            return chosen
+        if src_imp and eff_b:
+            local_targets = {canonical_disk_path(loc) for _, loc in eff_b}
+            return chosen if len(local_targets) == 1 and same_path(next(iter(local_targets)), root) else None
+        return chosen if len(roots) == 1 and same_path(next(iter(roots)), root) else None
+
+    rel_candidates: list[Any] = [src_meta.get("relative_path")]
     for ref_key in ("evidence_ref", "portable_ref"):
         ref_val = src_meta.get(ref_key)
         if isinstance(ref_val, dict):
@@ -342,6 +361,52 @@ def _source_in_root(
     return True if saw_scope else None
 
 
+def _local_name(
+    store: Any,
+    project_id: str,
+    root: Path,
+    roots: set[Path],
+    all_b: list[Any],
+    for_b: list[Any],
+    path: Any,
+    *,
+    imported: bool = False,
+    meta_root: Any = None,
+) -> str | None:
+    """Resolve a path or file URI to a relative path under ``root`` after applying memory bindings."""
+    eff_b = all_b if imported else for_b
+    if meta_root is not None:
+        if not isinstance(meta_root, str) or "\x00" in meta_root:
+            return None
+        if meta_root.strip():
+            eff_root = (
+                bound_metadata(store, project_id, {"root": meta_root}, bindings=eff_b).get("root")
+                if eff_b
+                else meta_root
+            )
+            if not isinstance(eff_root, str) or "\x00" in eff_root:
+                return None
+            if eff_root.strip() and (not Path(eff_root).is_absolute() or not same_path(eff_root, root)):
+                return None
+    if not isinstance(path, str) or not path or "\x00" in path:
+        return None
+    if "://" in path:
+        if "\x00" in unquote(path):
+            return None
+        path = normalize_file_uri_path(path)
+        if not isinstance(path, str) or not path or "\x00" in path:
+            return None
+    if eff_b:
+        # Apply memory bindings before local-root resolution so bound imported sources never
+        # fall back onto an identically structured local root (#766).
+        mapped = bound_metadata(store, project_id, {"path": path}, bindings=eff_b).get("path")
+        if isinstance(mapped, str) and mapped:
+            if "\x00" in mapped:
+                return None
+            path = mapped
+    return _relative(path, root, roots)
+
+
 def build_impact(store, project_id, since, worktree=None, *, pending=False):
     """The records linked to what changed in the worktree since commit ``since``, as rows and as text.
 
@@ -367,32 +432,18 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     for_b = foreign_memory_bindings(store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
     imp = imported_source_ids(store, project["id"]) if all_b else set()
 
-    def local_name(path, *, imported: bool = False, meta_root=None):
-        eff_b = all_b if imported else for_b
-        if isinstance(meta_root, str) and meta_root:
-            if "\x00" in meta_root:
-                return None
-            if meta_root.strip():
-                eff_root = (
-                    bound_metadata(store, project["id"], {"root": meta_root}, bindings=eff_b).get("root")
-                    if eff_b
-                    else meta_root
-                )
-                if isinstance(eff_root, str) and eff_root.strip() and not same_path(eff_root, root):
-                    return None
-        if not isinstance(path, str) or not path or "\x00" in path:
-            return None
-        if "://" in path:
-            path = normalize_file_uri_path(path)
-            if not isinstance(path, str) or not path:
-                return None
-        if eff_b:
-            # Apply memory bindings before local-root resolution so bound imported sources never
-            # fall back onto an identically structured local root (#766).
-            mapped = bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path")
-            if isinstance(mapped, str) and mapped:
-                path = mapped
-        return _relative(path, root, roots)
+    def local_name(path: Any, *, imported: bool = False, meta_root: Any = None) -> str | None:
+        return _local_name(
+            store,
+            project["id"],
+            root,
+            roots,
+            all_b,
+            for_b,
+            path,
+            imported=imported,
+            meta_root=meta_root,
+        )
 
     records = {record["id"]: record for record in _scoped_records(store, project["id"], root)
                if record.get("status") != "superseded"}
@@ -516,16 +567,19 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
             source = sources.get(source_id) if isinstance(source_id, str) else None
             if source is None:
                 continue
-            s_meta = _metadata(source)
-            raw_spath = s_meta.get("path")
-            if isinstance(raw_spath, str) and raw_spath:
-                if "\x00" in raw_spath:
-                    continue
-                if not raw_spath.strip():
-                    raw_spath = source.get("uri")
-            else:
-                raw_spath = source.get("uri")
-            name = local_name(raw_spath, imported=source_id in imp, meta_root=s_meta.get("root"))
+            name = _resolve_source_local_rel(
+                store,
+                project["id"],
+                record,
+                source,
+                root=root,
+                roots=roots,
+                all_b=all_b,
+                for_b=for_b,
+                imp=imp,
+                local_name_fn=local_name,
+                metadata_fn=_metadata,
+            )
             if name not in changed:
                 continue
             if "renamed_to" not in changed[name] and source_expected_sha256(source) == worktree_digest(name):
