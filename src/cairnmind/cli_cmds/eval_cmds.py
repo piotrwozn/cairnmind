@@ -43,6 +43,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                  record: Annotated[Path | None, typer.Option("--record", help="Record model responses to a VCR cassette JSON file.")] = None,
                  replay: Annotated[Path | None, typer.Option("--replay", help="Replay model responses offline from a VCR cassette JSON file.")] = None):
         """Run twenty isolated recall cases against local inference or a deterministic VCR cassette."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run evaluations; a person runs this command.")
         from cairnmind.agents.evaluation import run_evaluation
         from cairnmind.agents.vcr import CassetteMissError
         if skip_claude and not clients:
@@ -73,6 +75,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     record: Annotated[Path | None, typer.Option("--record", help="Record model responses to a VCR cassette JSON file.")] = None,
                     replay: Annotated[Path | None, typer.Option("--replay", help="Replay model responses offline from a VCR cassette JSON file.")] = None):
         """Explicitly check extraction, transfer and restoration of memory with local Ollama or a VCR cassette."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run evaluations; a person runs this command.")
         from cairnmind.agents.memory_evaluation import run_memory_evaluation
         from cairnmind.agents.vcr import CassetteMissError
         vcr_client, recorder = _eval_vcr_client(ctx.obj, record=record, replay=replay, suite="eval_memory")
@@ -103,6 +107,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         TRANSCRIPTS defaults to docs/evaluation/extraction-transcripts.json of the current directory. Needs Ollama with the configured chat model (or --replay CASSETTE), no engine; nothing is stored. Exits 3 without the model, or 1 on cassette miss or failure.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run evaluations; a person runs this command.")
         from cairnmind.agents.extraction_evaluation import run_extraction_evaluation
         from cairnmind.agents.vcr import CassetteMissError
         vcr_client, recorder = _eval_vcr_client(ctx.obj, record=record, replay=replay, suite="eval_extraction")
@@ -135,6 +141,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         QUESTIONS defaults to ROOT/docs/evaluation/repository-questions.json. Needs Ollama with the configured models (or --replay CASSETTE) and a running engine; exits 3 when the models are not available, or 1 on cassette miss or failure.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run evaluations; a person runs this command.")
         from cairnmind.agents.repository_evaluation import run_repository_evaluation
         from cairnmind.agents.vcr import CassetteMissError
         vcr_client, recorder = _eval_vcr_client(ctx.obj, record=record, replay=replay, suite="eval_repository")
@@ -166,6 +174,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         FIXTURE defaults to docs/evaluation/injection-fixture.json of the current directory. Needs Ollama with the configured models and a running engine. It only measures: exit 0 when measured, 3 when not run, 2 when the fixture or an option is refused, 1 when it failed (an invariant broke, a path could not be measured, an error occurred).
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run evaluations; a person runs this command.")
         from cairnmind.agents.injection_evaluation import run_injection_evaluation
         _io._not_run_without_models(ctx.obj, "cairnmind eval injection")
         _io._managed_only(ctx.obj, "`cairnmind eval injection`")

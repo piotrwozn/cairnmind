@@ -502,6 +502,13 @@ class _StoreRecordsMixin:
         source_rows = self._load_checked_sources(tx, project_id, sources)
         if not isinstance(record, dict):
             raise RecordRefused("record must be an object")
+        scope_wt = record.get("worktree")
+        inspector = None
+        parsed_scope = None
+        if isinstance(scope_wt, str) and scope_wt.strip():
+            from cairnmind.terminal.inspector import Inspector
+            inspector = Inspector(self)
+            parsed_scope = inspector._scope(project_id, scope_wt)
         old = None
         if record.get("id"):
             old = db_find_one(tx, "records", {"id": record["id"], "project_id": project_id})
@@ -513,6 +520,18 @@ class _StoreRecordsMixin:
                 raise ValueError("New managed records must not provide expected_version")
             if old and old["status"] == "superseded" and not managed_batch:
                 raise ValueError("A superseded record is immutable; create a new record")
+        if inspector is not None and parsed_scope is not None:
+            if old is not None and not inspector._matches(parsed_scope, old):
+                raise ValueError("Record belongs to a different worktree")
+            prior_sources: set[str] = set()
+            if old is not None:
+                raw_old = old.get("source_ids") or []
+                if isinstance(raw_old, str):
+                    raw_old = json.loads(raw_old)
+                prior_sources = {s for s in raw_old if isinstance(s, str)}
+            for sid in sources:
+                if sid not in prior_sources and not inspector._matches(parsed_scope, source_rows[sid], source=True):
+                    raise ValueError("Sources must belong to the active worktree")
         if new_id is not None and (old is not None or record.get("id")):
             raise ValueError("new_id names a new record; it cannot update one")
         # A write that is not a person's act and reaches a record a person confirmed (it can only leave the
@@ -698,6 +717,8 @@ class _StoreRecordsMixin:
             previous = db_find_one(tx, "records", {"id": supersedes, "project_id": project_id})
             if not previous or previous["id"] == record_id or previous["status"] == "superseded":
                 raise ValueError("supersedes must identify an active record in the same project")
+            if inspector is not None and parsed_scope is not None and not inspector._matches(parsed_scope, previous):
+                raise ValueError("supersedes must identify an active record in the same worktree")
             if previous["kind"] != kind:
                 raise ValueError("Replacement and replaced record must have the same kind")
             if previous["kind"] == "task" and previous.get("metadata", {}).get("plan_ref") and not managed_batch:
@@ -757,6 +778,10 @@ class _StoreRecordsMixin:
         metadata.pop(MARK, None)
         if confirmation:
             metadata[MARK] = confirmation
+        if inspector is not None and parsed_scope is not None and not inspector._matches(
+            parsed_scope, {"kind": kind, "metadata": metadata, "source_ids": list(dict.fromkeys(sources))}
+        ):
+            raise ValueError("Record metadata scope differs from active worktree")
         active_key = json_text([project_id, kind, key]) if status != "superseded" else None
         collision = db_find_one(tx, "records", {"active_key": active_key}, columns=("id",)) if active_key else None
         if collision and collision["id"] != record_id:
@@ -854,9 +879,17 @@ class _StoreRecordsMixin:
                 ),
             )
 
-    def checkpoint(self, project_id: str, state: Any) -> MemoryRecord:
+    def checkpoint(self, project_id: str, state: Any, *, worktree: str | None = None) -> MemoryRecord:
         if not isinstance(state, dict):
             raise ValueError("Checkpoint state must be an object")
+        inspector = None
+        parsed_scope = None
+        if isinstance(worktree, str) and worktree.strip():
+            from cairnmind.terminal.inspector import Inspector
+            inspector = Inspector(self)
+            parsed_scope = inspector._scope(project_id, worktree)
+            if not inspector._matches(parsed_scope, {"kind": "checkpoint", "metadata": state, "source_ids": []}):
+                raise ValueError("Checkpoint metadata scope differs from active worktree")
         content = json_text(state)
         from cairnmind.memory.secret_mask import (
             note_metadata,  # indexed with its known secrets replaced (#182)
@@ -874,7 +907,11 @@ class _StoreRecordsMixin:
                 "records",
                 [eq("project_id", project_id), eq("kind", "checkpoint"), eq("key", "latest"), ne("status", "superseded")],
             )
-            record = {"kind": "checkpoint", "key": "latest", "content": content, "metadata": state}
+            if inspector is not None and parsed_scope is not None and old is not None and not inspector._matches(parsed_scope, old):
+                raise ValueError("Checkpoint belongs to a different worktree")
+            record: dict[str, Any] = {"kind": "checkpoint", "key": "latest", "content": content, "metadata": state}
+            if isinstance(worktree, str) and worktree.strip():
+                record["worktree"] = worktree
             if old:
                 record.update(id=old["id"], expected_version=old["version"])
             # The record's metadata accumulates the fields of earlier checkpoints. When a writer that is not

@@ -1458,7 +1458,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             pid,
             body.session_id,
             body.packet_id,
-            lambda scope: ctx.store.checkpoint(pid, body.state),
+            lambda scope: ctx.store.checkpoint(pid, body.state, worktree=scope),
         )
         ctx.cache.clear()
         return await asyncio.to_thread(with_dropped, ctx, result) if body.name_dropped else result

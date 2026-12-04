@@ -688,8 +688,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
         pid = _io.resolve_project(store, project)["id"]
         from cairnmind.store import KeyTaken
         try:
-            with _io.actor_write(store, ctx.obj, pid):
-                record = {"kind": kind, "content": content, "status": "proposed"}
+            with _io.actor_write(store, ctx.obj, pid) as scope:
+                record: dict[str, object] = {"kind": kind, "content": content, "status": "proposed"}
+                if scope is not None:
+                    record["worktree"] = scope
                 if key is not None:
                     record["key"] = key
                 # Known secrets are replaced in the note's indexed view (#182); the note itself is kept as typed.

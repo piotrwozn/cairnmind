@@ -45,7 +45,7 @@ _EVIDENCE_FIELDS = {
     "acceptance_passed", "acceptance_source_ids", "check_run_ids",
     "verification_status", "verified", "machine_verified",
 }
-_MANAGED_FIELDS = {"plan_ref", "step_key", "step_index", "plan_context_hash", "plan_archived", "worktree"}
+_MANAGED_FIELDS = {"plan_ref", "step_key", "step_index", "plan_context_hash", "plan_archived", "worktree", "root", "worktree_root"}
 
 
 def _digest(value: Any) -> str:
@@ -390,9 +390,9 @@ class PlanManager:
             # collide with the old ownership while records are being rewritten.
             for task in existing_by_id.values():
                 fields: dict[str, Any] = {"active_key": None}
-                if "worktree" in task["metadata"]:
+                if any(k in task["metadata"] for k in ("worktree", "root", "worktree_root")):
                     fields["metadata"] = {key: value for key, value in task["metadata"].items()
-                                          if key != "worktree"}
+                                          if key not in {"worktree", "root", "worktree_root"}}
                 db_update_where(tx, "records", set_fields=fields, where={"id": task["id"]})
             saved: dict[str, Any] = {}
             changed_steps = False
@@ -512,6 +512,12 @@ class PlanManager:
                     if payload.get("adoption") == group and payload["plan"] == expected_plan and payload["task_versions"] == task_versions and payload["worktree"] == (str(worktree) if worktree is not None else None) and payload["activate"] == activate:
                         return {**deepcopy(request["result"]), "replayed": True}
                 raise ValueError("Legacy group is empty or already managed")
+            if worktree is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(self.store)
+                parsed_scope = inspector._scope(project_id, worktree)
+                if any(not inspector._matches(parsed_scope, task) for task in tasks):
+                    raise ValueError("Legacy group contains tasks belonging to a different worktree")
             tasks.sort(key=_legacy_order)
             by_id = {task["id"]: dict(task) for task in tasks}
             keys = {task["id"]: task["key"] for task in tasks}

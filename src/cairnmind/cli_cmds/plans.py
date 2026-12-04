@@ -80,8 +80,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     check_run: Annotated[list[str] | None, typer.Option("--check-run")] = None):
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
-        _io.actor_scope(store, pid, worktree)
+        scope = _io.actor_scope(store, pid, worktree)
         task = next((r for r in store.list_records(pid) if r["id"] == task_id and r["kind"] == "task"), None)
+        if task is not None and scope is not None:
+            from cairnmind.terminal.inspector import Inspector
+            inspector = Inspector(store)
+            if not inspector._matches(inspector._scope(pid, scope), task):
+                task = None
         if task is None:
             raise ValueError("Task does not exist in this project")  # as the store says a missing row (#244)
         sources = task["source_ids"]

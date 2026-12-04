@@ -170,6 +170,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         root: Annotated[Path | None, typer.Option("--root", help="The folder the index was built from; default: here.")] = None,
     ):
         """Write INDEX_FILE.manifest.json beside the index: the SHA-256 of each file it names, for `scip import --manifest`. Run it right after the indexer."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot write a SCIP manifest; a person runs this command.")
         from cairnmind.scip.scip_ingest import write_manifest
         try:
             written, count = write_manifest(index_file.expanduser().resolve(), root if root is not None else Path.cwd())

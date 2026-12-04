@@ -264,5 +264,7 @@ def register(memory_app, initialized):
 
         Resolves branch conflicts in .memory/cairnmind/ without a store, service or model. Raises a conflict if both sides edited the same entity at the same version with different content.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot merge memory snapshots; a person runs this command.")
         from cairnmind.memory.snapshot_privacy import merge_snapshots
         _io.output(merge_snapshots(ours, theirs, output_dir))

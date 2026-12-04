@@ -642,6 +642,11 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
         "records",
         [eq("id", task_id), eq("project_id", project_id), eq("kind", "task"), ne("status", "superseded")],
     )
+    if task is not None:
+        from cairnmind.terminal.inspector import Inspector
+        inspector = Inspector(store)
+        if not inspector._matches(inspector._scope(project_id, root), task):
+            task = None
     if task is None:
         raise ValueError("Check task must be an active task in the project")
     profiles = load_profiles(store, project_id, root)

@@ -36,6 +36,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def engine_install(ctx: typer.Context, distribution: Path | None = None):
         """Download the pinned ArcadeDB engine and verify its SHA-256 (about 87 MB)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot install the database engine; a person runs this command.")
         from cairnmind.storage.engine import install_engine
         with _io._engine_command():
             path = install_engine(ctx.obj, distribution)
@@ -52,6 +54,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 "--build", help="With --docker: build the image on this machine from the files shipped with "
                                 "Cairnmind, instead of downloading it.")] = False):
         """Start the database engine in its saved mode, or in the one --docker or --native names."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot start the database engine; a person runs this command.")
         if docker and native:
             raise typer.BadParameter("Choose one of --docker and --native.")
         if build and not docker:
@@ -76,6 +80,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def engine_stop(ctx: typer.Context, as_json: JSON_FLAG = False):
         """Stop the database engine; a Docker engine's container is removed, the data stays, and `engine start` runs it again."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot stop the database engine; a person runs this command.")
         from cairnmind.storage.database_mode import connect_only
         from cairnmind.storage.engine import local_process_recorded, stop_engine
         from cairnmind.storage.engine_docker import container_recorded
@@ -106,6 +112,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         The new user's password is the one configured for it: CAIRNMIND_ARCADE_PASSWORD or arcade_password_file.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot create database users; a person runs this command.")
         from cairnmind.storage.database_credentials import admin_password, create_user
         admin = admin_password(str(admin_password_file.expanduser().absolute()))
         _io.output(create_user(ctx.obj, admin))
@@ -373,6 +381,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @autostart_app.command("install")
     def service_autostart_install(ctx: typer.Context):
         """Register per-user Windows Task Scheduler autostart (LogonTrigger + RestartOnFailure)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot change service autostart; a person runs this command.")
         from cairnmind.pal.service_autostart import install as autostart_install
         try:
             _io.output(autostart_install(ctx.obj))
@@ -382,6 +392,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @autostart_app.command("remove")
     def service_autostart_remove(ctx: typer.Context):
         """Remove per-user Windows Task Scheduler autostart for this data directory."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot change service autostart; a person runs this command.")
         from cairnmind.pal.service_autostart import remove as autostart_remove
         try:
             _io.output(autostart_remove(ctx.obj))
