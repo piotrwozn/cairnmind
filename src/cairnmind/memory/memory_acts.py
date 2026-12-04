@@ -23,6 +23,7 @@ from cairnmind.memory.memory_published_format import (
     row_definition_hash,
     sha256_text,
 )
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_null
@@ -181,8 +182,18 @@ def confirm_plan(store, project_id, plan_id, expected_plan_version, reason=None,
                                        for task in tasks},
                  "identity_sha256": {task["id"]: record_identity(task) for task in tasks},
                  "evidence_sha256": {task["id"]: record_evidence(task) for task in tasks}}
-        source = store.snapshot(project_id, "review://" + str(uuid4()), J(audit), "manual",
-                                {"origin": "local_user_review", "role": "user", "plan_id": plan_id})
+        audit_text = J(audit)
+        source = store.snapshot(
+            project_id,
+            "review://" + str(uuid4()),
+            audit_text,
+            "manual",
+            note_metadata(
+                store.settings,
+                audit_text,
+                {"origin": "local_user_review", "role": "user", "plan_id": plan_id},
+            ),
+        )
         version, saved = plan["version"], []
         for task in tasks:
             # Each step write moves the plan version on (note_task_mutation), so the next one names it.

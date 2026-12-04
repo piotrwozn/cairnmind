@@ -31,6 +31,7 @@ from cairnmind.memory.memory_published_secrets import (
     release_problem,
     scan_text,
 )
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import all_of, any_of, db_find, eq
@@ -227,7 +228,12 @@ def release(store, project_id, record_id, reason, worktree=None):
         raise ValueError(f"The release cannot be written: it {problem}")
     if not present():
         raise ConfirmationRefused(PROOF_MISSING)  # a person's act needs the workspace's key (#306)
-    source = store.snapshot(project_id, "release://" + str(uuid4()), passage, "manual",
-                            {"origin": RELEASE_ORIGIN, "role": "user", "record_id": record_id})
+    source = store.snapshot(
+        project_id,
+        "release://" + str(uuid4()),
+        passage,
+        "manual",
+        note_metadata(store.settings, passage, {"origin": RELEASE_ORIGIN, "role": "user", "record_id": record_id}),
+    )
     return {"record_id": record_id, "path": path, "release_source_id": source["id"],
             "released": [described(hit) for hit in hits], "reason": reason}

@@ -22,6 +22,7 @@ from cairnmind.memory.confirmation import (
     kept_step_refusal,
     kept_verdict,
 )
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.pal.path_spelling import match_registered_root
 from cairnmind.storage.domain_types import PlanRecord, TaskRecord
 from cairnmind.storage.sql import clean_row, json_text, unregistered_root, utc_now
@@ -382,9 +383,18 @@ class PlanManager:
                 for row in db_find(tx, "records", _active_tasks_where(project_id)):
                     if row["id"] not in existing_by_id and set(row["metadata"].get("depends_on", [])).intersection(removed):
                         raise ValueError("Cannot archive a step still required by an active task outside this plan")
-            source = self.store.snapshot(project_id, f"plan://{plan_id}", json_text(payload),
-                                         "plan", {"origin": "plan_request", "plan_id": plan_id,
-                                                  "idempotency_key": idempotency_key})
+            plan_text = json_text(payload)
+            source = self.store.snapshot(
+                project_id,
+                f"plan://{plan_id}",
+                plan_text,
+                "plan",
+                note_metadata(
+                    self.store.settings,
+                    plan_text,
+                    {"origin": "plan_request", "plan_id": plan_id, "idempotency_key": idempotency_key},
+                ),
+            )
             context_hash = _digest({"title": title, "goal": goal, "constraints": constraints})
             # Final keys are unique, but a valid simultaneous key swap must not
             # collide with the old ownership while records are being rewritten.

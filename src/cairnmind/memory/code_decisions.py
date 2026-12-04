@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.memory.symbol_anchor import (
     COMMENT_TAGS,
     find_symbol_in_analysis,
@@ -625,13 +626,17 @@ def _ingest_trailers(store, project_id: str, roots: list[Path]) -> dict[str, Any
                     f"git://commit/{item['commit']}{uri_suffix}",
                     commit_text,
                     "manual",
-                    {
-                        "origin": "git_trailer",
-                        "role": "git",
-                        "git_commit": item["commit"],
-                        "source_timestamp": item["committed_at"],
-                        "root": canon_root_str,
-                    },
+                    note_metadata(
+                        store.settings,
+                        commit_text,
+                        {
+                            "origin": "git_trailer",
+                            "role": "git",
+                            "git_commit": item["commit"],
+                            "source_timestamp": item["committed_at"],
+                            "root": canon_root_str,
+                        },
+                    ),
                 )
                 store.remember(
                     project_id,

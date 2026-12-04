@@ -45,6 +45,7 @@ from cairnmind.memory.memory_paths import (
     nested_reserved,
     strip_relative_prefix,
 )
+from cairnmind.memory.secret_mask import indexed_note_metadata
 from cairnmind.pal import kill_log
 from cairnmind.pal.path_spelling import ignores_case, lies_in, relative_path_within
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
@@ -599,15 +600,25 @@ def _write_active(path, state):
     fsync_directory(path.parent)
 
 
-def _output_source(store, project_id, run_id, name, data, remaining, **metadata):
+def _output_source(store, project_id, run_id, name, data, remaining, *, settings=None, **metadata):
     # Invalid UTF-8 expands when replaced.  Bound the persisted UTF-8 text too,
     # rather than accidentally storing up to three times the raw-output limit.
     rendered = bytes(data).decode("utf-8", errors="replace").replace("\r\n", "\n").encode("utf-8")
     text = rendered[:remaining].decode("utf-8", errors="ignore")
-    source = store.snapshot(project_id, f"check://{run_id}/{name}", text, "check_output",
-        {"run_id": run_id, "stream": name, "raw_bytes": len(data),
-         "raw_sha256": hashlib.sha256(data).hexdigest(),
-         "rendered_truncated": len(rendered) > remaining, **metadata})
+    effective_settings = settings if settings is not None else store.settings
+    meta = indexed_note_metadata(
+        effective_settings,
+        text,
+        {
+            "run_id": run_id,
+            "stream": name,
+            "raw_bytes": len(data),
+            "raw_sha256": hashlib.sha256(data).hexdigest(),
+            "rendered_truncated": len(rendered) > remaining,
+            **metadata,
+        },
+    )
+    source = store.snapshot(project_id, f"check://{run_id}/{name}", text, "check_output", meta)
     return source["id"], len(text.encode("utf-8"))
 
 
@@ -658,7 +669,7 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
                 for name in ("stdout", "stderr"):
                     source_ids[name], rendered_size = _output_source(
                         store, active["project_id"], active["id"], name, raw_outputs[name],
-                        MAX_OUTPUT_BYTES - rendered_total, interrupted=True,
+                        MAX_OUTPUT_BYTES - rendered_total, settings=settings, interrupted=True,
                     )
                     rendered_total += rendered_size
                 run = {key: active[key] for key in ("id", "project_id", "task_id", "worktree", "origin",
@@ -712,7 +723,14 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     output_dir = output_root / run_id
     output_dir.mkdir(parents=True, mode=0o700)
     before = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
-    profile_source = store.snapshot(project_id, f"check://{run_id}/profile", json_text(profile), "check_profile", {"run_id": run_id})
+    profile_text = json_text(profile)
+    profile_source = store.snapshot(
+        project_id,
+        f"check://{run_id}/profile",
+        profile_text,
+        "check_profile",
+        indexed_note_metadata(settings, profile_text, {"run_id": run_id}),
+    )
     definition_hash = task_definition_hash(task)
     active = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),
               "origin": "local_runner", "profile_id": profile_id, "profile_hash": profile["hash"],
@@ -728,7 +746,7 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
 
     outcome, returncode, error, buffers = _execute(profile, root, output_dir, on_start)
     try:
-        run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers)
+        run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers, settings=settings)
     except ValueError as exc:
         if (
             not isinstance(exc, _RunReferencesGone)
@@ -746,7 +764,7 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     return run
 
 
-def _finish_run(store, root, profile, active, outcome, returncode, error, buffers):
+def _finish_run(store, root, profile, active, outcome, returncode, error, buffers, *, settings=None):
     project_id, task_id, run_id = active["project_id"], active["task_id"], active["id"]
     before, definition_hash, started_at = active["code_before"], active["task_definition_hash"], active["started_at"]
     profile_id = active["profile_id"]
@@ -770,7 +788,7 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
     source_ids, rendered_total = {}, 0
     for name, data in buffers.items():
         source_ids[name], rendered_size = _output_source(store, project_id, run_id, name, data,
-            profile["output_limit_bytes"] - rendered_total, truncated=outcome == "output_limit")
+            profile["output_limit_bytes"] - rendered_total, settings=settings, truncated=outcome == "output_limit")
         rendered_total += rendered_size
     ended_at = utc_now()
     run = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),

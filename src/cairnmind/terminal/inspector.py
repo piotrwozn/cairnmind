@@ -22,6 +22,7 @@ from cairnmind.memory.memory_paths import (
     memory_bindings,
     record_is_imported,
 )
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.memory.sensitivity import record_classes, source_sensitivity
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
@@ -482,8 +483,18 @@ class Inspector:
             audit = {"actor": "local_user", **context, "action": action, "record_id": record_id, "previous_version": expected_version,
                 "previous_status": old["status"], "status": status, "reason": (reason or "").strip(), "at": utc_now(),
                 "content_sha256": hashlib.sha256(old["content"].encode()).hexdigest(), **definition_fields(old)}
-            source = self.store.snapshot(pid, "review://" + str(uuid4()), json_text(audit), "manual",
-                                         {"origin": "local_user_review", "role": "user", "record_id": record_id})
+            audit_text = json_text(audit)
+            source = self.store.snapshot(
+                pid,
+                "review://" + str(uuid4()),
+                audit_text,
+                "manual",
+                note_metadata(
+                    self.store.settings,
+                    audit_text,
+                    {"origin": "local_user_review", "role": "user", "record_id": record_id},
+                ),
+            )
             update = {"id": record_id, "expected_version": expected_version, "status": status,
                       **({"expected_plan_version": expected_plan_version} if plan_id else {})}
             with self.store.person_act("inspector_review", source["id"]):  # The person's act (#177).
