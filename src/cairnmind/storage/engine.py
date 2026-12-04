@@ -13,9 +13,11 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from cairnmind.cli_cmds.first_start import (
     ENGINE_EXITED,
@@ -32,6 +34,7 @@ from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
     ensure_private_dir,
+    fsync_directory,
     is_link,
     is_reparse_point,
     make_private,
@@ -180,21 +183,54 @@ class ConnectOnly(ArcadeError):
     """An engine command on an installation that only connects to its database (#68): nothing was done."""
 
 
+def _place_engine_dir(staged: Path, destination: Path) -> None:
+    """Atomically stage `staged` into `destination`, clearing any partial prior directory."""
+    if is_link(destination) or is_reparse_point(destination):
+        raise ValueError(f"{destination} must not be a symbolic link")
+    previous: Path | None = None
+    if os.path.lexists(destination):
+        previous = destination.parent / f".stale-{destination.name}-{uuid4().hex}"
+        os.replace(destination, previous)
+    try:
+        os.replace(staged, destination)
+    except BaseException:
+        if previous is not None and os.path.lexists(previous) and not os.path.lexists(destination):
+            with suppress(OSError):
+                os.replace(previous, destination)
+        raise
+    if previous is not None and os.path.lexists(previous):
+        if previous.is_dir() and not is_link(previous):
+            shutil.rmtree(previous)
+        else:
+            previous.unlink(missing_ok=True)
+    with suppress(OSError):
+        fsync_directory(destination.parent)
+
+
 def install_engine(settings: Settings, distribution: Path | None = None) -> Path:
     if connect_only(settings):
         raise ConnectOnly(refusal(settings, "install an engine"))
     destination = runtime_dir(settings)
+    if is_link(destination) or is_reparse_point(destination):
+        raise ValueError(f"{destination} must not be a symbolic link")
     if (destination / "lib").is_dir():
         return destination
     ensure_private_dir(destination.parent)
     with locked_path(destination.parent / "install.lock"):
+        if is_link(destination) or is_reparse_point(destination):
+            raise ValueError(f"{destination} must not be a symbolic link")
         if (destination / "lib").is_dir():
             return destination
         if distribution is not None:
             distribution = distribution.resolve(strict=True)
             if not (distribution / "lib").is_dir():
                 raise ValueError("ArcadeDB distribution must contain lib/")
-            shutil.copytree(distribution, destination)
+            with tempfile.TemporaryDirectory(prefix="arcade-install-", dir=destination.parent) as temp:
+                staged = Path(temp) / destination.name
+                shutil.copytree(distribution, staged)
+                if not (staged / "lib").is_dir():
+                    raise ArcadeError("ArcadeDB distribution copy has no server libraries")
+                _place_engine_dir(staged, destination)
             return destination
         version = settings.arcade_version
         if not version.replace(".", "").isdigit():
@@ -223,7 +259,7 @@ def install_engine(settings: Settings, distribution: Path | None = None) -> Path
             extracted = temp / "unpacked" / f"arcadedb-{version}"
             if not (extracted / "lib").is_dir():
                 raise ArcadeError("ArcadeDB release has no server libraries")
-            atomic_replace(extracted, destination)
+            _place_engine_dir(extracted, destination)
     return destination
 
 

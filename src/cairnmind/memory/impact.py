@@ -27,6 +27,7 @@ import hashlib
 import os
 import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import unquote
@@ -62,6 +63,8 @@ from cairnmind.memory.memory_paths import (
 from cairnmind.memory.symbol_anchor import posix_path
 from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
+from cairnmind.scip.ignore_rules import IgnoreMatcher
+from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
 _STATUS = {"A": "added", "M": "modified", "D": "deleted", "T": "modified", "R": "renamed", "C": "added"}
@@ -70,7 +73,101 @@ _SYMBOL = {"modified": "its definition changed", "removed": "it is no longer def
            None: "its definition could not be compared"}
 
 
-def _changes(root, commit, nested=()):
+def _excluded_diff_paths(
+    root_path: Path,
+    candidates: Iterable[str],
+    nested=(),
+    *,
+    ignore_matcher: Any = None,
+) -> set[str]:
+    """Return the subset of `candidates` excluded by reserved, secret, dir, or ignore rules (batched)."""
+    excluded: set[str] = set()
+    norm_by_raw: dict[str, str] = {}
+    for p in candidates:
+        if (
+            is_reserved_memory(p)
+            or is_reserved_below(p, nested, root=root_path)
+            or is_excluded_rel_path(root_path, p, check_ignore=False)
+        ):
+            excluded.add(p)
+            continue
+        norm = normalize_safe_rel_path(p)
+        if norm is None:
+            excluded.add(p)
+            continue
+        norm_by_raw[p] = norm
+    if norm_by_raw:
+        matcher = ignore_matcher if ignore_matcher is not None else IgnoreMatcher(root_path)
+        ignored = matcher.ignored_set(list(norm_by_raw.values()))
+        for raw_p, norm in norm_by_raw.items():
+            if norm in ignored:
+                excluded.add(raw_p)
+    return excluded
+
+
+def _apply_git_diff_entries(
+    raw: str,
+    root_path: Path,
+    nested=(),
+    *,
+    loose: set[str] | None = None,
+    ignore_matcher: Any = None,
+) -> dict[str, dict[str, Any]]:
+    """Parse `git diff --name-status -M -z` output while filtering excluded/ignored paths in one batch."""
+    parts = [part for part in raw.split("\0") if part]
+    ops: list[tuple[str, str, str | None]] = []
+    candidates: list[str] = []
+    index = 0
+    while index < len(parts):
+        code = parts[index][:1]
+        if code in "RC" and index + 2 < len(parts):
+            old, new = parts[index + 1], parts[index + 2]
+            ops.append((code, old, new))
+            candidates.extend((old, new))
+            index += 3
+        elif index + 1 < len(parts):
+            name = parts[index + 1]
+            ops.append((code, name, None))
+            candidates.append(name)
+            index += 2
+        else:
+            break
+    if loose:
+        candidates.extend(loose)
+
+    excluded = _excluded_diff_paths(root_path, candidates, nested, ignore_matcher=ignore_matcher)
+    changed: dict[str, dict[str, Any]] = {}
+    for code, first, second in ops:
+        if code in "RC" and second is not None:
+            old, new = first, second
+            if code == "R":
+                old_exc, new_exc = old in excluded, new in excluded
+                if not old_exc and not new_exc:
+                    changed[old] = {"change": "renamed", "renamed_to": new}
+                    changed[new] = {"change": "renamed", "renamed_from": old}
+                elif old_exc and not new_exc:
+                    changed[new] = {"change": "added"}
+                elif not old_exc and new_exc:
+                    changed[old] = {"change": "deleted"}
+            elif second not in excluded:
+                changed[second] = {"change": "added"}
+        elif first not in excluded:
+            changed[first] = {"change": _STATUS.get(code, "modified")}
+
+    if loose is not None:
+        visible_loose = {name for name in loose if name not in excluded}
+        for name in visible_loose:
+            changed.setdefault(name, {"change": "added", "untracked": True})
+        for name, entry in list(changed.items()):
+            # Git compares its index: a path it calls deleted or renamed away can exist again as an untracked file.
+            if name in visible_loose and (entry["change"] == "deleted" or "renamed_to" in entry):
+                if "renamed_to" in entry:
+                    changed[entry["renamed_to"]] = {"change": "added"}
+                changed[name] = {"change": "modified", "untracked": True}
+    return changed
+
+
+def _changes(root, commit, nested=(), *, ignore_matcher=None):
     """``{path relative to root: {"change", ...}}``: tracked differences with renames detected, and untracked files."""
     # A published memory snapshot is Cairnmind's own state, not a change to the code (#158), and so is
     # the memory of a project registered below this root (``nested``, #174).
@@ -80,46 +177,9 @@ def _changes(root, commit, nested=()):
     untracked = _git_out(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec)
     if raw is None or untracked is None:
         raise ValueError("Cannot compare the worktree with that commit")
-
-    def _reserved(p: str) -> bool:
-        return is_reserved_memory(p) or is_reserved_below(p, nested, root=root_path)
-
-    parts = [part for part in raw.split("\0") if part]
-    changed, index = {}, 0
-    while index < len(parts):
-        code = parts[index][:1]
-        if code in "RC" and index + 2 < len(parts):
-            old, new = parts[index + 1], parts[index + 2]
-            if code == "R":
-                old_res, new_res = _reserved(old), _reserved(new)
-                if not old_res and not new_res:
-                    changed[old] = {"change": "renamed", "renamed_to": new}
-                    changed[new] = {"change": "renamed", "renamed_from": old}
-                elif old_res and not new_res:
-                    changed[new] = {"change": "added"}
-                elif not old_res and new_res:
-                    changed[old] = {"change": "deleted"}
-            elif not _reserved(new):
-                changed[new] = {"change": "added"}
-            index += 3
-        elif index + 1 < len(parts):
-            name = parts[index + 1]
-            if not _reserved(name):
-                changed[name] = {"change": _STATUS.get(code, "modified")}
-            index += 2
-        else:
-            break
     # A nested repository is listed as one directory; what changed inside it is not this comparison's to say.
-    loose = {name for name in untracked.split("\0") if name and not name.endswith("/") and not _reserved(name)}
-    for name in loose:
-        changed.setdefault(name, {"change": "added", "untracked": True})
-    for name, entry in list(changed.items()):
-        # Git compares its index: a path it calls deleted or renamed away can exist again as an untracked file.
-        if name in loose and (entry["change"] == "deleted" or "renamed_to" in entry):
-            if "renamed_to" in entry:
-                changed[entry["renamed_to"]] = {"change": "added"}
-            changed[name] = {"change": "modified", "untracked": True}
-    return changed
+    loose = {name for name in untracked.split("\0") if name and not name.endswith("/")}
+    return _apply_git_diff_entries(raw, root_path, nested, loose=loose, ignore_matcher=ignore_matcher)
 
 
 def _old_text(root, commit, name):
@@ -441,7 +501,8 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
     # Anything but one object name (a negated revision, a range) would make the reads below mean something else.
     if not commit or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
         raise ValueError(f"Git does not know the commit {_line(since, 80)!r} in {_line(root)}")
-    changed = _changes(root, commit, nested_reserved(store, root))
+    ignore_matcher = IgnoreMatcher(root)
+    changed = _changes(root, commit, nested_reserved(store, root), ignore_matcher=ignore_matcher)
     symbols = _symbol_changes(root, commit, changed)
     roots = {canonical_disk_path(row["path"]) for row in db_find(
         store, "project_roots", {"project_id": project["id"]}, columns=("path",))} | {canonical_disk_path(root)}
@@ -665,7 +726,7 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         if checked:
             lines.append(checked)
     # Pages no record points at: documentation that mentions a definition changed in this range.
-    documentation = documentation_mentions(root, changed, symbols)
+    documentation = documentation_mentions(root, changed, symbols, ignore_matcher=ignore_matcher)
     lines += documentation_lines(documentation)
     if changed and rows:
         rest = len(files) - len(linked_files)

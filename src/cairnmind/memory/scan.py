@@ -18,7 +18,7 @@ from typing import Any
 from cairnmind.memory.brief import _git_out, _line, _scoped_records, _title
 from cairnmind.memory.evidence import _metadata
 from cairnmind.memory.impact import (
-    _STATUS,
+    _apply_git_diff_entries,
     _batches,
     _change_text,
     _changes,
@@ -34,8 +34,6 @@ from cairnmind.memory.memory_paths import (
     git_pathspec,
     imported_source_ids,
     is_file_backed_source,
-    is_reserved_below,
-    is_reserved_memory,
     memory_bindings,
     nested_reserved,
     record_is_imported,
@@ -62,43 +60,13 @@ def _resolve_commit(root: Path, ref: str, label: str = "revision") -> str:
     return commit
 
 
-def _diff_commits(root: Path, base: str, target: str, nested=()) -> dict[str, dict[str, Any]]:
+def _diff_commits(root: Path, base: str, target: str, nested=(), *, ignore_matcher=None) -> dict[str, dict[str, Any]]:
     """Diff two committed trees ``base`` -> ``target`` with rename detection."""
     pathspec = git_pathspec(nested, root=root)
     raw = _git_out(root, "diff", "--name-status", "-M", "-z", "--relative", base, target, *pathspec)
     if raw is None:
         raise ValueError("Cannot compare those Git revisions")
-
-    def _reserved(p: str) -> bool:
-        return is_reserved_memory(p) or is_reserved_below(p, nested, root=root)
-
-    parts = [part for part in raw.split("\0") if part]
-    changed: dict[str, dict[str, Any]] = {}
-    index = 0
-    while index < len(parts):
-        code = parts[index][:1]
-        if code in "RC" and index + 2 < len(parts):
-            old, new = parts[index + 1], parts[index + 2]
-            if code == "R":
-                old_res, new_res = _reserved(old), _reserved(new)
-                if not old_res and not new_res:
-                    changed[old] = {"change": "renamed", "renamed_to": new}
-                    changed[new] = {"change": "renamed", "renamed_from": old}
-                elif old_res and not new_res:
-                    changed[new] = {"change": "added"}
-                elif not old_res and new_res:
-                    changed[old] = {"change": "deleted"}
-            elif not _reserved(new):
-                changed[new] = {"change": "added"}
-            index += 3
-        elif index + 1 < len(parts):
-            name = parts[index + 1]
-            if not _reserved(name):
-                changed[name] = {"change": _STATUS.get(code, "modified")}
-            index += 2
-        else:
-            break
-    return changed
+    return _apply_git_diff_entries(raw, root, nested, loose=None, ignore_matcher=ignore_matcher)
 
 
 def _parse_diff_spec(root: Path, diff_rev: str) -> tuple[str, str | None]:

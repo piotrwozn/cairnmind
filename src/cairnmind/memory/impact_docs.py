@@ -41,7 +41,9 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from cairnmind.memory.brief import _line
+from cairnmind.scip.ignore_rules import IgnoreMatcher
 from cairnmind.scip.ingest import _is_secret, excluded_directory
+from cairnmind.scip.ingest_walk import normalize_safe_rel_path
 
 DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt")
 FENCED_SUFFIXES = (".md", ".mdx")
@@ -75,7 +77,7 @@ def _shown(name):
     return _line(os.fsencode(name).decode("utf-8", "backslashreplace"), 300)
 
 
-def _doc_names(root):
+def _doc_names(root, *, ignore_matcher=None):
     """Documentation paths of the worktree: tracked, or untracked and not ignored. None when Git failed."""
     listed = _git_bytes(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--")
     if listed is None:
@@ -89,6 +91,12 @@ def _doc_names(root):
         if not RESERVED & {part.lower() for part in parts} and not any(map(excluded_directory, parts[:-1])) \
                 and not _is_secret(Path(name)):
             names.append(name)
+    if names:
+        matcher = ignore_matcher if ignore_matcher is not None else IgnoreMatcher(Path(root))
+        norm_map = {n: normalize_safe_rel_path(n) for n in names}
+        check_norms = [norm for norm in norm_map.values() if norm is not None]
+        ignored = matcher.ignored_set(check_norms) if check_norms else set()
+        names = [n for n in names if norm_map[n] is None or norm_map[n] not in ignored]
     return sorted(names, key=lambda name: PurePosixPath(name).parts)
 
 
@@ -178,13 +186,13 @@ def _mentions(text, pattern, fenced=True):
     return found
 
 
-def documentation_mentions(root, changed, symbols):
+def documentation_mentions(root, changed, symbols, *, ignore_matcher=None):
     """Documents that mention a changed definition, bounded; also the counters of what was not looked at."""
     names = _names(symbols)
     result = {"documents": [], "omitted_documents": 0, "omitted_lines": 0, "skipped_documents": 0,
               "not_scanned": 0, "names_not_searched": max(len(names) - MAX_NAMES, 0), "unavailable": False}
     names = names[:MAX_NAMES]
-    docs = _doc_names(root) if names else []
+    docs = _doc_names(root, ignore_matcher=ignore_matcher) if names else []
     if docs is None:
         result["unavailable"] = True
         return result
