@@ -18,6 +18,7 @@ from cairnmind.config import ENV_PREFIXES, Settings, tls_verify
 from cairnmind.mcp.mcp_servers import MAX_SERVERS
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.private_files import ensure_private_dir, is_link, is_private_stat, open_no_follow
+from cairnmind.pal.url_paths import safe_path_segment
 
 AGENT_CLIENTS = {"api", "copilot"}
 NATIVE_CLIENTS = {"codex", "claude"}
@@ -370,7 +371,7 @@ def cli_stage_readiness(settings: Settings):
             except (BrokerError, OSError, httpx.HTTPError):
                 return dict(_NOT_CHECKED)
             try:
-                status = broker.request("GET", "/api/profiles/" + profile["id"] + "/status",
+                status = broker.request("GET", "/api/profiles/" + safe_path_segment(profile["id"], "profile_id") + "/status",
                                         timeout=STATUS_TIMEOUT)
             except BrokerUnreachable:
                 return dict(_NOT_CHECKED)
@@ -406,7 +407,7 @@ def coding_profiles_status(settings: Settings) -> dict:
             row = {key: profile[key] for key in ("id", "client", "label", "provider", "model") if key in profile}
             if broker is not None:
                 try:
-                    row["status"] = broker.request("GET", "/api/profiles/" + profile["id"] + "/status", timeout=5)
+                    row["status"] = broker.request("GET", "/api/profiles/" + safe_path_segment(profile["id"], "profile_id") + "/status", timeout=5)
                 except (ValueError, httpx.HTTPError):
                     row["status"] = {"code": "unavailable"}
             elif profile["client"] in AGENT_CLIENTS:

@@ -31,6 +31,7 @@ from cairnmind.memory.memory_published_secrets import MAX_RELEASE_REASON
 from cairnmind.memory.record_replace import SAME_TEXT
 from cairnmind.pal import person_pipe
 from cairnmind.pal.terminal_safe import plain, safe_text
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal import person_proof, terminal_setup_change, terminal_theme
 from cairnmind.terminal.terminal_client import BrokerClient, BrokerError
 from cairnmind.terminal.terminal_i18n import tr
@@ -232,7 +233,7 @@ class StandaloneWorkspaceApp(App[int]):
         await self._load_graph(pid)
 
     async def _load_inspector(self, pid: str) -> None:
-        endpoint = f"/api/inspector/{self.inspector_view}"
+        endpoint = f"/api/inspector/{safe_path_segment(self.inspector_view, 'collection')}"
         params: dict[str, str | int] = (
             {"project": pid, "since": DEFAULT_SINCE}
             if self.inspector_view == "impact"
@@ -552,7 +553,7 @@ class StandaloneWorkspaceApp(App[int]):
         prompt = f"{self.t('Title: {title}', title=title)}\nv{version}\n\n{reason}".strip()
         if not await agreed(self, self.t("Confirm this plan?"), prompt, self.t("Confirm plan")):
             return False
-        await self._req("POST", f"/api/inspector/plans/{rid}/confirm", json={
+        await self._req("POST", f"/api/inspector/plans/{safe_path_segment(rid, 'plan_id')}/confirm", json={
             "project": pid,
             "expected_plan_version": version,
             "reason": reason,
@@ -637,7 +638,7 @@ class StandaloneWorkspaceApp(App[int]):
         }
         if plan_version is not None:
             payload["expected_plan_version"] = plan_version
-        await self._req("POST", f"/api/inspector/records/{rid}/review", json=payload)
+        await self._req("POST", f"/api/inspector/records/{safe_path_segment(rid, 'record_id')}/review", json=payload)
         return True
 
     async def _replace_record_row(self, pid: str, rid: str, row: dict, extra_wt: dict[str, str]) -> bool:
@@ -683,7 +684,7 @@ class StandaloneWorkspaceApp(App[int]):
             self.t("Replace"),
         ):
             return False
-        await self._req("POST", f"/api/inspector/records/{rid}/replace", json={
+        await self._req("POST", f"/api/inspector/records/{safe_path_segment(rid, 'record_id')}/replace", json={
             "project": pid,
             "content": form["content"],
             "expected_version": version,
@@ -721,7 +722,7 @@ class StandaloneWorkspaceApp(App[int]):
             self.t("Release"),
         ):
             return False
-        await self._req("POST", f"/api/inspector/records/{rid}/release", json={
+        await self._req("POST", f"/api/inspector/records/{safe_path_segment(rid, 'record_id')}/release", json={
             "project": pid,
             "reason": reason,
             **extra_wt,

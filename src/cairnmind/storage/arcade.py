@@ -17,6 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from cairnmind.config import Settings
+from cairnmind.pal.url_paths import validate_relative_api_path
 from cairnmind.storage import connect_messages
 from cairnmind.storage.database_credentials import DATABASE_NAME, problem, require_safe_database, tls_context
 from cairnmind.storage.database_mode import connect_only, missing_database, sign_in_refused, unavailable
@@ -129,6 +130,7 @@ class ArcadeClient:
         if (not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
                 or "\\" in path or any(ord(char) < 32 for char in path)):
             raise ValueError("ArcadeDB requests require a relative endpoint path")
+        validate_relative_api_path(path, allow_query=True)
         if any(marker in path for marker in ("?", "#", ":", "@")):
             target = httpx.URL(path)
             base = getattr(self, "_parsed_base", None) or httpx.URL(self._base_url)

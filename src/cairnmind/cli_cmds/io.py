@@ -29,6 +29,7 @@ from cairnmind.pal.service_token import (
     foreign_service_text,
     refused_token,
 )
+from cairnmind.pal.url_paths import validate_relative_api_path
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.said import Said
 
@@ -706,6 +707,7 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
     # session=False sends no session of the launched agent (a replay asks for the logged scope, #15);
     # raise_refusal=True raises ServiceRefusal instead of ending the command; matched=True: the caller matched the
     # service by instance id and it is reached whatever its version (stop, #319).
+    validate_relative_api_path(path)
     if start_service:
         if not matched:
             _ensure_service_or_refuse(settings)
@@ -713,7 +715,8 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
         refuse("No existing Cairnmind configuration; run `cairnmind init` explicitly.")
     else:
         _refuse_other_version(settings)  # a diagnostic starts nothing and sends nothing to another version (#319)
-    retry_job = path.startswith("/jobs/") and path.endswith("/retry")
+    parts = path[1:].split("/")
+    retry_job = len(parts) == 3 and parts[0] == "jobs" and parts[2] == "retry"
     if not session:
         pass
     elif method.upper() == "POST" and path == "/sessions/prepare":

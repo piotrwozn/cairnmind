@@ -48,6 +48,7 @@ from cairnmind.pal.private_files import (
 )
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.runtime_sockets import MAX_SOCKET_PATH, prepare_socket_base, socket_directory
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal.runtime_selection import resolve_tmux
 
 LIVE = {"starting", "running", "stopping"}
@@ -304,7 +305,8 @@ class NativeRuntime:
         if not row.get("session_id"):
             return {}
         try:
-            result = httpx.get(self.settings.url + "/sessions/" + row["session_id"],
+            sid_seg = safe_path_segment(row["session_id"], "session_id")
+            result = httpx.get(self.settings.url + "/sessions/" + sid_seg,
                 headers={"Authorization": f"Bearer {self.settings.token}"}, timeout=2, trust_env=False,
                 verify=tls_verify(self.settings.url))
             result.raise_for_status()

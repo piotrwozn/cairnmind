@@ -24,7 +24,15 @@ from cairnmind.cli_cmds.cli_arguments import (
 )
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
 from cairnmind.config import Settings
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.storage.arcade import ArcadeError
+
+
+def _path_segment(value: str, label: str) -> str:
+    try:
+        return safe_path_segment(value, label)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from None
 
 _CLONE_OPT = Annotated[str | None, typer.Option(
     "--clone", help="Clone a Git repository (owner/repo, HTTPS or SSH URL) before registering.")]
@@ -566,7 +574,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @jobs_app.command("show")
     def jobs_show(ctx: typer.Context, project: ProjectArg, job_id: JobIdArg):
         """Read a job that belongs to the given project."""
-        _io.output(_io.request(ctx.obj, "GET", f"/jobs/{job_id}", start_service=False, params={"project": project}))
+        _io.output(_io.request(ctx.obj, "GET", f"/jobs/{_path_segment(job_id, 'job_id')}",
+                               start_service=False, params={"project": project}))
 
     @jobs_app.command("retry")
     @initialized
@@ -579,7 +588,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         payload = {"project": project, "expected_attempts": expected_attempts}
         if include_omissions:
             payload["include_omissions"] = True
-        _io.output(_io.request(ctx.obj, "POST", f"/jobs/{job_id}/retry", json=payload))
+        _io.output(_io.request(ctx.obj, "POST", f"/jobs/{_path_segment(job_id, 'job_id')}/retry", json=payload))
 
     @app.command("retry-jobs")
     @initialized

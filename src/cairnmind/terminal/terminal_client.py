@@ -18,6 +18,7 @@ from websockets.exceptions import InvalidStatus
 
 from cairnmind.config import tls_verify
 from cairnmind.pal.service_token import foreign_service, foreign_service_text, refused_token
+from cairnmind.pal.url_paths import safe_path_segment, validate_relative_api_path
 from cairnmind.terminal import person_proof
 
 
@@ -133,8 +134,9 @@ class BrokerClient:
                 self._authenticate()
 
     def request(self, method, path, *, params=None, json=None, timeout=20):
-        if not isinstance(path, str) or not (path.startswith("/api/") or path == "/auth/session") or path.startswith("//"):
+        if not isinstance(path, str) or not (path.startswith("/api/") or path == "/auth/session"):
             raise ValueError("Broker request requires a relative API path")
+        validate_relative_api_path(path, allow_query=True)
         if isinstance(params, dict):
             # Optional filters are absent, not explicit empty identifiers.
             # False, zero, empty strings and JSON nulls retain their meaning.
@@ -203,7 +205,8 @@ class BrokerClient:
         websocket = None
         for attempt in range(2):
             url, headers = await asyncio.to_thread(self._session, attempt == 1)
-            endpoint = url.replace("http://", "ws://", 1) + "/api/client-runs/" + run_id + "/terminal?" + urlencode({"generation": generation})
+            endpoint = (url.replace("http://", "ws://", 1) + "/api/client-runs/"
+                        + safe_path_segment(run_id, "run_id") + "/terminal?" + urlencode({"generation": generation}))
             try:
                 websocket = await connect(endpoint, additional_headers=headers, proxy=None,
                     max_size=256 * 1024, max_queue=16, open_timeout=10, close_timeout=3)

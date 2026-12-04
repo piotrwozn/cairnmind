@@ -28,6 +28,7 @@ from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.service_token import refused_token
+from cairnmind.pal.url_paths import safe_path_segment, validate_relative_api_path
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.cockpit_state import CockpitState, ProjectDiscovery, _snapshot, normalize_path
 
@@ -171,8 +172,9 @@ async def enrich_run(ctx: CockpitContext, run: dict) -> dict:
         result["memory"] = cached[1]
         return result
     try:
-        response = await ctx.upstream_fn("GET", "/sessions/" + sid)
-    except HTTPException:
+        sid_seg = safe_path_segment(sid, "session_id")
+        response = await ctx.upstream_fn("GET", "/sessions/" + sid_seg)
+    except (HTTPException, ValueError):
         response = None
     if response is not None and response.is_success:
         value = response.json()
@@ -855,6 +857,10 @@ def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
         session_for(ctx, request)
         if not re.fullmatch(r"[A-Za-z0-9_:/-]+", path) or ".." in path:
             raise HTTPException(404)
+        try:
+            validate_relative_api_path("/inspector/" + path)
+        except ValueError:
+            raise HTTPException(404) from None
         # The person's decisions are the only writes: a review, a conflict decision, an impact verdict, and
         # accepting or withdrawing an unknown transcript record kind (#210), confirming a plan (#214), and
         # releasing a record's false alarms of the secrets gate (#306), adopting an old task group (#305), and
@@ -965,7 +971,11 @@ def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
     @app.get("/api/plans/{plan_id}")
     async def plan_detail(request: Request, plan_id: str):
         session_for(ctx, request)
-        return forward_response(await ctx.upstream_fn("GET", "/plans/" + plan_id, params=request.query_params))
+        try:
+            plan_seg = safe_path_segment(plan_id, "plan_id")
+        except ValueError:
+            raise HTTPException(400, "Invalid plan identifier.") from None
+        return forward_response(await ctx.upstream_fn("GET", "/plans/" + plan_seg, params=request.query_params))
 
     @app.get("/api/events")
     async def event_proxy(request: Request):

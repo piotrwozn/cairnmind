@@ -24,6 +24,7 @@ from cairnmind.cli_cmds.cli_arguments import (
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
 from cairnmind.config import MCP_PROBE_MAX_TIMEOUT, MCP_PROBE_TIMEOUT, Settings
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
+from cairnmind.pal.url_paths import safe_path_segment
 
 _log = logging.getLogger(__name__)
 
@@ -50,7 +51,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
         actor = _io.session_value("SESSION_ID")
         if actor and actor != session_id:
             raise typer.BadParameter("Another session cannot be inspected")
-        _io.output(_io.request(ctx.obj, "GET", f"/sessions/{session_id}"))
+        try:
+            sid_seg = safe_path_segment(session_id, "session_id")
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from None
+        _io.output(_io.request(ctx.obj, "GET", f"/sessions/{sid_seg}"))
 
     @sessions_app.command("context")
     @initialized

@@ -8,6 +8,7 @@ the inspector read; the inspector route checks it, and the workspace's key trave
 from __future__ import annotations
 
 from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal.terminal_notices import about
 from cairnmind.terminal.terminal_person_act import agreed, refused, reloaded, tell_saved, typed
 
@@ -51,7 +52,7 @@ async def confirm_plan(app):
     payload = {"project": project_id, "expected_plan_version": plan["version"], "reason": form["reason"],
                "worktree": app.workspace_data.get("worktree")}
     try:
-        await app.request("POST", f"/api/inspector/plans/{plan['id']}/confirm", json=payload)
+        await app.request("POST", f"/api/inspector/plans/{safe_path_segment(plan['id'], 'plan_id')}/confirm", json=payload)
     except (OSError, ValueError, RuntimeError) as exc:
         shown = scope == app._scope_version and await reloaded(lambda: app.open_entity(plan["id"], "plans"))
         if refused(exc):
