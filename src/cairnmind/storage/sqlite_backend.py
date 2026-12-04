@@ -85,6 +85,7 @@ from cairnmind.storage.sqlite_vectors import (
 from cairnmind.storage.sqlite_vectors import (
     unpack_vector as unpack_vector,
 )
+from cairnmind.storage.storage_query import eq, is_null
 
 log = logging.getLogger(__name__)
 
@@ -536,7 +537,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         if not 1 <= dimension <= _vec.VEC0_MAX_DIM:
             raise ValueError("Unsupported embedding dimension")
         conn = self._conn()
-        if not conn.execute("SELECT id FROM projects WHERE id=?", (project_id,)).fetchone():
+        if not conn.execute("SELECT id FROM projects WHERE id=? AND removed_at IS NULL", (project_id,)).fetchone():
             return None
         type_name = _vec.vector_type_name(project_id, namespace, dimension)
         values: VectorIndexRecord = {
@@ -552,7 +553,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         with self.transaction() as tx:
             if hasattr(tx, "require_fence"):
                 tx.require_fence()
-            if not self._find_one_row(conn, "projects", {"id": project_id}, columns=("id",)):
+            if not self._find_one_row(conn, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",)):
                 return None
             self.upsert_document(tx, "vector_indexes", cast(dict[str, Any], values), key_field="id")
             if self._sqlite_vec_available and not self.read_only:

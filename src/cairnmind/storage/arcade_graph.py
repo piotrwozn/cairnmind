@@ -123,10 +123,11 @@ class _ArcadeGraphMixin:
     ) -> dict[str, Any] | None:
         if not 1 <= dimension <= 8192:
             raise ValueError("Unsupported embedding dimension")
-        if not self._store.query("SELECT id FROM projects WHERE id=:id", {"id": project_id}):
-            return None
         type_name = vector_type_name(project_id, namespace, dimension)
         index_name = f"{type_name}[vector]"
+        if not self._store.query("SELECT id FROM projects WHERE id=:id AND removed_at IS NULL", {"id": project_id}):
+            self._vector_indexes.pop(type_name, None)
+            return None
         if type_name in self._vector_indexes:
             if self._store.query("SELECT id FROM vector_indexes WHERE id=:id", {"id": type_name}):
                 return self._vector_indexes[type_name]
@@ -152,6 +153,7 @@ class _ArcadeGraphMixin:
             try:
                 self._store._require_project(tx, project_id)
             except ValueError:
+                self._vector_indexes.pop(type_name, None)
                 return None
             self.upsert_document(tx, "vector_indexes", values, key_field="id")
         self._vector_indexes[type_name] = values

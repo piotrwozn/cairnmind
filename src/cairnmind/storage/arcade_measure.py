@@ -398,13 +398,21 @@ class _ArcadeMeasureMixin:
             self._import_migration_batch_once(collection, rows, ids)
 
         if collection == "vector_indexes":
+            registries: list[dict[str, Any]] = []
             for row in rows:
                 pid = row.get("project_id")
                 ns = row.get("namespace")
                 dim = row.get("dimension")
-                model = row.get("model") or ""
-                if pid and ns and isinstance(dim, int) and dim > 0:
-                    self.ensure_vector_index(pid, ns, dim, model)
+                tname = row.get("type_name")
+                if pid and ns and type(dim) is int and dim > 0:
+                    registries.append(
+                        {
+                            "type_name": tname if isinstance(tname, str) and tname else vector_type_name(pid, ns, dim),
+                            "dimension": dim,
+                        }
+                    )
+            if registries:
+                self.ensure_restored_vector_types(registries)
         elif collection == "embeddings":
             existing_types = self.list_collections(self._client)
             with self._fenced_measure_tx(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
