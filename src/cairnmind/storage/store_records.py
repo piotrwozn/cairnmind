@@ -518,6 +518,8 @@ class _StoreRecordsMixin:
         if not isinstance(record, dict):
             raise RecordRefused("record must be an object")
         scope_wt = record.get("worktree")
+        if scope_wt is not None and not isinstance(scope_wt, str):
+            raise RecordRefused("Record worktree must be a string")
         inspector = None
         parsed_scope = None
         if isinstance(scope_wt, str) and scope_wt.strip():
@@ -878,6 +880,11 @@ class _StoreRecordsMixin:
         trailer_anchor: Any = None,
     ) -> dict[str, Any]:
         from cairnmind.memory.verification import completion_preflight_for_record
+        if not isinstance(record, dict):
+            raise RecordRefused("record must be an object")
+        scope_wt = record.get("worktree")
+        if scope_wt is not None and not isinstance(scope_wt, str):
+            raise RecordRefused("Record worktree must be a string")
         with completion_preflight_for_record(self, project_id, record), self.transaction() as tx:
             return cast(
                 dict[str, Any],

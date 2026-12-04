@@ -235,7 +235,14 @@ def check_files(files, rules=None, *, secrets=True, whole=True):
         except (ValueError, PublishedFormatError, AttributeError):
             errors.append(("FORMAT.json", f"not {FORMAT} version {VERSION}"))
     for name, expected in ((".gitattributes", GITATTRIBUTES), (".gitignore", GITIGNORE)):
-        if name in files and decode(files[name]).encode() != expected:
+        if name not in files:
+            continue
+        try:
+            actual = decode(files[name]).encode()
+        except PublishedFormatError as exc:
+            errors.append((name, str(exc)))
+            continue
+        if actual != expected:
             errors.append((name, "differs from what the format writes"))
     records, plans, paths = {}, {}, {}
     for path, raw in sorted(files.items()):

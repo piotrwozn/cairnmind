@@ -1416,6 +1416,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             record = dict(body.record)
             if scope:
                 requested = record.get("worktree")
+                if requested is not None and not isinstance(requested, str):
+                    raise ValueError("worktree must be a string")
                 if requested and not same_path(requested, scope):
                     raise ValueError("resume_required: completion scope differs from session")
                 record["worktree"] = scope

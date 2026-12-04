@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -121,7 +122,7 @@ class RuntimeSupervisor(NativeRuntime):
                         raise ValueError("profile_invalid: select a registered profile")
                     run = self.start_agent(current, profile, slot_id=slot["id"], resume=resume)
                 runs.append(run)
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 code = str(exc).partition(":")[0]
                 allowed = {"login_required", "client_missing", "client_unsupported", "native_resume_unavailable",
                            "native_resume_unsupported", "tmux_missing_or_unsupported", "credential_missing",

@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -819,7 +820,7 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
                 await websocket.close(code=1008)
                 return
             attachment = await ctx.runtime.subscribe(run_id, run.get("generation"), uuid4().hex)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             await websocket.close(code=1008)
             return
         accepted = False

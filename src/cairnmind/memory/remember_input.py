@@ -35,6 +35,8 @@ def record_error(record) -> str | None:
         return "record must be an object"
     unknown = sorted((name for name in record if name not in RECORD_FIELDS), key=str)
     if not unknown:
+        if record.get("worktree") is not None and not isinstance(record["worktree"], str):
+            return "Nothing was saved: 'worktree' must be a string."
         return None
     hints = []
     for name in unknown[:8]:

@@ -63,6 +63,9 @@ def request_messages(messages: list[dict]) -> list[dict]:
 
 def ollama_reply(data: dict) -> dict:
     """A Chat Completions reply in the shape of Ollama's /api/chat."""
+    if not isinstance(data, dict):
+        raise OllamaUnavailable("Model server returned no chat message", endpoint="/chat/completions",
+                                error_code="invalid_response")
     choices = data.get("choices")
     choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
     message = choice.get("message") if choice else None
@@ -70,9 +73,16 @@ def ollama_reply(data: dict) -> dict:
         raise OllamaUnavailable("Model server returned no chat message", endpoint="/chat/completions",
                                 error_code="invalid_response")
     content = message.get("content")
-    result_message: dict[str, Any] = {"role": "assistant", "content": content if isinstance(content, str) else ""}
+    if content is not None and not isinstance(content, str):
+        raise OllamaUnavailable("Model server returned an invalid content field", endpoint="/chat/completions",
+                                error_code="invalid_response")
+    result_message: dict[str, Any] = {"role": "assistant", "content": content or ""}
+    raw_calls = message.get("tool_calls")
+    if raw_calls is not None and not isinstance(raw_calls, list):
+        raise OllamaUnavailable("Model server returned invalid tool calls", endpoint="/chat/completions",
+                                error_code="invalid_response")
     calls = []
-    for call in message.get("tool_calls") or []:
+    for call in raw_calls or []:
         function = call.get("function") if isinstance(call, dict) else None
         if not isinstance(function, dict):
             calls.append({})  # the agent reports a broken tool protocol; nothing is invented here
@@ -80,12 +90,18 @@ def ollama_reply(data: dict) -> dict:
         arguments = function.get("arguments")
         if arguments is None:
             arguments = {}
-        if isinstance(arguments, str):
+        elif isinstance(arguments, str):
             # Kept as text on invalid JSON so the agent answers the call with an error.
-            with contextlib.suppress(ValueError):
+            with contextlib.suppress(ValueError, RecursionError):
                 arguments = json.loads(arguments) if arguments.strip() else {}
+        elif not isinstance(arguments, dict):
+            raise OllamaUnavailable("Model server returned invalid tool arguments", endpoint="/chat/completions",
+                                    error_code="invalid_response")
         fn_name = function.get("name")
-        converted = {"function": {"name": fn_name if isinstance(fn_name, str) else "", "arguments": arguments}}
+        if fn_name is not None and not isinstance(fn_name, str):
+            raise OllamaUnavailable("Model server returned an invalid tool name", endpoint="/chat/completions",
+                                    error_code="invalid_response")
+        converted = {"function": {"name": fn_name or "", "arguments": arguments}}
         if isinstance(call.get("id"), str):
             converted = {"id": call["id"], **converted}
         calls.append(converted)
@@ -93,6 +109,9 @@ def ollama_reply(data: dict) -> dict:
         result_message["tool_calls"] = calls
     reply: dict[str, Any] = {"message": result_message}
     reason = choice.get("finish_reason")
+    if reason is not None and not isinstance(reason, str):
+        raise OllamaUnavailable("Model server returned an invalid finish reason", endpoint="/chat/completions",
+                                error_code="invalid_response")
     if isinstance(reason, str):
         reply["done_reason"] = FINISH_REASONS.get(reason, reason)
     raw_usage = data.get("usage")
@@ -140,8 +159,12 @@ class OpenAICompatible(Ollama):
         if schema is not None:
             payload["response_format"] = {"type": "json_schema",
                                           "json_schema": {"name": "cairnmind_response", "schema": schema}}
-        return ollama_reply(await self._request("POST", "/chat/completions", json=payload,
-                                                  read_timeout=read_timeout))
+        reply = await self._request("POST", "/chat/completions", json=payload, read_timeout=read_timeout)
+        try:
+            return ollama_reply(reply)
+        except (ValueError, TypeError):
+            raise OllamaUnavailable("Model server returned an invalid response", endpoint="/chat/completions",
+                                    error_code="invalid_response") from None
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:

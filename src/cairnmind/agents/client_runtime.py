@@ -346,7 +346,7 @@ class NativeRuntime:
                 runs.append(self.start(project, slot["client"], slot_id=slot["id"],
                                        resume=resume, installation=installation, model=slot.get("model"),
                                        profile_id=slot.get("profile_id")))
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 # Classifications are fixed; raw native/auth output is never retained.
                 code = str(exc).partition(":")[0]
                 allowed = {"login_required", "client_missing", "client_unsupported", "native_resume_unavailable",
@@ -547,11 +547,15 @@ class NativeRuntime:
         channel.attachments[connection_id] = attachment
         if channel.controller is None:
             channel.controller = connection_id
-        attachment.queue.put_nowait({"type": "status", "run": row})
-        # tmux owns the VT screen. It redraws after reconnect rather than
-        # replaying an incomplete byte ring as if it were a complete screen.
-        if channel.process.poll() is None:
-            await asyncio.to_thread(self._tmux, "refresh-client", "-t", channel.tty, check=False)
+        try:
+            attachment.queue.put_nowait({"type": "status", "run": row})
+            # tmux owns the VT screen. It redraws after reconnect rather than
+            # replaying an incomplete byte ring as if it were a complete screen.
+            if channel.process.poll() is None:
+                await asyncio.to_thread(self._tmux, "refresh-client", "-t", channel.tty, check=False)
+        except BaseException:
+            await asyncio.shield(attachment.close())
+            raise
         return attachment
 
     async def aclose(self):
