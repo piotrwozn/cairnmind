@@ -12,7 +12,7 @@ from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT, ArcadeError
 from cairnmind.storage.arcade_graph import vector_type_name
 from cairnmind.storage.graph_transactions import await_vertices
 from cairnmind.storage.said import Said
-from cairnmind.storage.sql import clean_row, json_text, quote_name
+from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text, quote_name
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS
 
 
@@ -236,7 +236,13 @@ class _ArcadeMeasureMixin:
         self._check_measure_writable()
         for registry in vector_indexes:
             name, dimension = registry.get("type_name"), registry.get("dimension")
-            if not isinstance(name, str) or not name.startswith("vector_") or type(dimension) is not int or dimension <= 0:
+            if (
+                not isinstance(name, str)
+                or not name.startswith("vector_")
+                or not IDENTIFIER.fullmatch(name)
+                or type(dimension) is not int
+                or dimension <= 0
+            ):
                 raise ValueError("Invalid vector namespace in backup")
             self._store.command(f"CREATE DOCUMENT TYPE {quote_name(name)} IF NOT EXISTS")
             self._store.command(f"CREATE PROPERTY {quote_name(name)}.id IF NOT EXISTS STRING")

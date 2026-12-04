@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.graph_transactions import await_vertices
-from cairnmind.storage.sql import insert_documents, json_text
+from cairnmind.storage.sql import IDENTIFIER, insert_documents, json_text
 from cairnmind.store import GRAPH_ROWS_PER_REQUEST
 
 # A request carries rows of at most about this much JSON text; a single larger row goes alone. It keeps
@@ -155,7 +155,7 @@ def write_restored(store, batches, source, claims=None):
             edges.add(row)
             continue
         edges.flush()
-        if not isinstance(name, str) or not name.startswith("vector_"):
+        if not isinstance(name, str) or not name.startswith("vector_") or not IDENTIFIER.fullmatch(name):
             raise ValueError("Invalid vector type in backup")
         if row is not None and store.backend.backend_kind != "sqlite":
             documents.add(name, row)

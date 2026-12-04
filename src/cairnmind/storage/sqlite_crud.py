@@ -352,22 +352,52 @@ class _SQLiteCrudMixin:
         *,
         count_alias: str = "total",
     ) -> list[dict[str, Any]]:
-        from cairnmind.storage.storage_query import compile_sqlite_where, normalize_columns, sqlite_field_expr
+        from cairnmind.storage.storage_query import (
+            compile_sqlite_where,
+            normalize_columns,
+            sqlite_field_expr,
+            validate_field_path,
+        )
         table_cols = _table_column_names(collection)
         where_sql, params = compile_sqlite_where(conn, table_cols, where)
         specs = normalize_columns(group_by) or ()  # a field, or (field, alias) to name a nested field's column
-        exprs = [sqlite_field_expr(table_cols, spec.field) for spec in specs]
-        out_names = [spec.alias or spec.field.split(".")[-1] for spec in specs]
-        select_expr = ", ".join(f'{expr} AS "{name}"' for expr, name in zip(exprs, out_names, strict=True))
-        group_expr = ", ".join(exprs)
+        select_parts: list[str] = []
+        group_parts: list[str] = []
+        decoders: list[tuple[str, int, bool]] = []
+        col_idx = 0
+        for spec in specs:
+            name = spec.alias or spec.field.split(".")[-1]
+            if "." not in spec.field and spec.field in table_cols and spec.field != "is_current":
+                expr = sqlite_field_expr(table_cols, spec.field)
+                select_parts.append(f'{expr} AS "{name}"')
+                group_parts.append(expr)
+                decoders.append((name, col_idx, False))
+                col_idx += 1
+            else:
+                validate_field_path(spec.field)
+                path = f"'$.{spec.field}'"
+                val_expr = f"json_extract(doc, {path})"
+                type_expr = f"NULLIF(json_type(doc, {path}), 'null')"
+                select_parts.append(f"{val_expr}, {type_expr}")
+                group_parts.extend((val_expr, type_expr))
+                decoders.append((name, col_idx, True))
+                col_idx += 2
+        select_sql = (", ".join(select_parts) + ", ") if select_parts else ""
+        group_sql = f" GROUP BY {', '.join(group_parts)}" if group_parts else ""
         sql = (
-            f'SELECT {select_expr}, count(*) AS "{count_alias}" FROM "{collection}"'
+            f'SELECT {select_sql}count(*) AS "{count_alias}" FROM "{collection}"'
             + (f" WHERE {where_sql}" if where_sql else "")
-            + f" GROUP BY {group_expr}"
+            + group_sql
         )
         rows = conn.execute(sql, params).fetchall()
         return [
-            {**{out_names[i]: row[i] for i in range(len(out_names))}, count_alias: int(row[len(out_names)])}
+            {
+                **{
+                    name: (_json_value(row[pos], row[pos + 1]) if is_json else row[pos])
+                    for name, pos, is_json in decoders
+                },
+                count_alias: int(row[col_idx]),
+            }
             for row in rows
         ]
 

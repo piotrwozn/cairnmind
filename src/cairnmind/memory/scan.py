@@ -12,7 +12,7 @@ Exit codes (enforced by the CLI command):
 from __future__ import annotations
 
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from cairnmind.memory.brief import _git_out, _line, _scoped_records, _title
@@ -24,6 +24,7 @@ from cairnmind.memory.memory_paths import (
     foreign_memory_bindings,
     git_pathspec,
     imported_source_ids,
+    is_file_backed_source,
     memory_bindings,
     nested_reserved,
     normalize_file_uri_path,
@@ -195,6 +196,123 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
     handled_record_ids: set[str] = set()
 
     # 1. Records with an explicit normalised symbol_anchor (#411, #412).
+    anchor_source_ids: set[str] = set()
+    for rec in records.values():
+        rec_own = _metadata(rec)
+        if validate_symbol_anchor(rec_own.get("symbol_anchor")) is None:
+            continue
+        for sid in rec.get("source_ids") or []:
+            if isinstance(sid, str) and sid:
+                anchor_source_ids.add(sid)
+        rec_qref = rec_own.get("quote_ref")
+        if isinstance(rec_qref, dict):
+            qsid = rec_qref.get("source_id")
+            if isinstance(qsid, str) and qsid:
+                anchor_source_ids.add(qsid)
+    anchor_sources: dict[str, dict[str, Any]] = {}
+    for batch in _batches(sorted(anchor_source_ids)):
+        anchor_sources.update({
+            row["id"]: row
+            for row in db_find(
+                store,
+                "sources",
+                [eq("project_id", project["id"]), is_in("id", batch)],
+                columns=("id", "uri", "kind", "metadata", "origin"),
+            )
+        })
+
+    def _safe_rel_cand(cand: Any) -> str | None:
+        if not isinstance(cand, str) or "\x00" in cand or not cand.strip():
+            return None
+        norm = cand.strip().replace("\\", "/")
+        p = PurePosixPath(norm)
+        w = PureWindowsPath(norm)
+        if (
+            p.is_absolute()
+            or not p.parts
+            or ".." in p.parts
+            or w.is_absolute()
+            or bool(w.drive)
+            or bool(w.root)
+        ):
+            return None
+        out = p.as_posix()
+        return None if not out or out == "." else out
+
+    def _cited_source_local_rel(record: dict[str, Any], src: dict[str, Any]) -> str | None:
+        src_meta = _metadata(src)
+        src_imp = bool(
+            all_b
+            and (
+                src["id"] in imp
+                or src.get("origin") == "portable_import"
+                or record_is_imported(record, imp)
+            )
+        )
+        eff_b = all_b if src_imp else for_b
+        meta_root = src_meta.get("root")
+        root_matches = False
+        if isinstance(meta_root, str) and meta_root:
+            if "\x00" in meta_root:
+                return None
+            if meta_root.strip():
+                eff_root = (
+                    bound_metadata(store, project["id"], {"root": meta_root}, bindings=eff_b).get("root")
+                    if eff_b
+                    else meta_root
+                )
+                if isinstance(eff_root, str) and eff_root.strip():
+                    if not same_path(eff_root, root):
+                        return None
+                    root_matches = True
+
+        raw_p: str | None = None
+        mp = src_meta.get("path")
+        if isinstance(mp, str) and mp:
+            if "\x00" in mp:
+                return None
+            if mp.strip():
+                raw_p = mp
+        if raw_p is None:
+            u = src.get("uri")
+            if isinstance(u, str) and u:
+                if "\x00" in u:
+                    return None
+                if "://" in u:
+                    raw_p = normalize_file_uri_path(u)
+                    if raw_p is None:
+                        return None
+                elif u.strip():
+                    raw_p = u
+
+        if isinstance(raw_p, str) and raw_p:
+            win_p = PureWindowsPath(raw_p)
+            is_abs = (
+                Path(raw_p).is_absolute()
+                or PurePosixPath(raw_p).is_absolute()
+                or win_p.is_absolute()
+                or bool(win_p.drive)
+                or bool(win_p.root)
+            )
+            if is_abs:
+                rel = local_name(raw_p, imported=src_imp, meta_root=meta_root)
+                return posix_path(rel) if isinstance(rel, str) and rel else None
+
+        rel_candidates: list[Any] = [raw_p, src_meta.get("relative_path")]
+        for ref_key in ("evidence_ref", "portable_ref"):
+            ref_val = src_meta.get(ref_key)
+            if isinstance(ref_val, dict):
+                rel_candidates.append(ref_val.get("file_path"))
+        safe_rel = next((r for r in (_safe_rel_cand(c) for c in rel_candidates) if r is not None), None)
+        if safe_rel is None:
+            return None
+        if root_matches:
+            return safe_rel
+        if src_imp and eff_b:
+            local_targets = {canonical_disk_path(loc) for _, loc in eff_b}
+            return safe_rel if len(local_targets) == 1 and same_path(next(iter(local_targets)), root) else None
+        return safe_rel if len(roots) == 1 and same_path(next(iter(roots)), root) else None
+
     for record_id in sorted(records, key=lambda rid: (records[rid]["kind"], rid)):
         record = records[record_id]
         own = _metadata(record)
@@ -202,6 +320,35 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         if anchor is None:
             continue
         path = posix_path(anchor["path"])
+        cited_ids = list(dict.fromkeys([
+            *(sid for sid in (record.get("source_ids") or []) if isinstance(sid, str) and sid),
+            *(
+                [qsid]
+                if isinstance(qref := own.get("quote_ref"), dict) and isinstance(qsid := qref.get("source_id"), str) and qsid
+                else []
+            ),
+        ]))
+        cited_rows = [anchor_sources[sid] for sid in cited_ids if sid in anchor_sources]
+        file_cited = [
+            s
+            for s in cited_rows
+            if s.get("kind") in ("code", "document", "file") and is_file_backed_source(s)
+        ]
+        has_explicit_rec_scope = any(
+            isinstance(own.get(field), str) and own[field].strip()
+            for field in ("root", "worktree", "worktree_root")
+        )
+        if file_cited:
+            resolved_rels = [(s, _cited_source_local_rel(record, s)) for s in file_cited]
+            has_exact_match = any(rel == path for _, rel in resolved_rels)
+            has_code_cited = any(s.get("kind") in ("code", "file") for s in file_cited)
+            has_doc_in_root = (not has_code_cited) and any(rel is not None for _, rel in resolved_rels)
+            if not (has_exact_match or has_doc_in_root):
+                continue
+        elif not has_explicit_rec_scope and record_is_imported(record, imp) and all_b:
+            local_targets = {canonical_disk_path(loc) for _, loc in all_b}
+            if not any(same_path(loc, root) for loc in local_targets):
+                continue
         if path not in changed:
             continue
         handled_record_ids.add(record_id)

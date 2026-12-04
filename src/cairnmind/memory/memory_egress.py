@@ -115,26 +115,99 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
     if name == "next_task":
         out = dict(result)
         count = 0
+        plan_held = False
+        task_held = False
+        changed = False
+        cleaned_helper = False
         for field in ("plan", "task"):
             item = out.get(field)
             if item is None:
+                continue
+            if isinstance(item, dict) and item.get("held_back") is True:
+                if field == "plan":
+                    plan_held = True
+                else:
+                    task_held = True
+                changed = True
                 continue
             item_dict = item if isinstance(item, dict) else {}
             if item_dict.get("sensitivity") in CLASSES and item_dict["sensitivity"] not in held:
                 continue
             count += 1
+            changed = True
+            if field == "plan":
+                plan_held = True
+            else:
+                task_held = True
             out[field] = {
                 key: item_dict[key]
                 for key in ("id", "version", "kind", "status", "sensitivity")
                 if key in item_dict
             } | {"held_back": True}
-        if not count:
+        if "blocked" in out:
+            raw_blocked = out.get("blocked")
+            if plan_held:
+                if raw_blocked:
+                    changed = True
+                out["blocked"] = []
+            elif not isinstance(raw_blocked, list):
+                out["blocked"] = []
+                changed = True
+            else:
+                kept_b: list[dict[str, Any]] = []
+                for b in raw_blocked:
+                    b_dict = b if isinstance(b, dict) else {}
+                    b_sens = b_dict.get("sensitivity")
+                    if b_sens not in CLASSES or b_sens in held:
+                        count += 1
+                        changed = True
+                        continue
+                    raw_deps = b_dict.get("dependency_ids")
+                    deps_list = raw_deps if isinstance(raw_deps, list) else []
+                    dep_sens = b_dict.get("dependency_sensitivities")
+                    dep_map = dep_sens if isinstance(dep_sens, dict) else {}
+                    kept_deps = [
+                        did
+                        for did in deps_list
+                        if isinstance(did, str) and dep_map.get(did) in CLASSES and dep_map[did] not in held
+                    ]
+                    if len(kept_deps) != len(deps_list) or not isinstance(raw_deps, list):
+                        changed = True
+                    if "dependency_sensitivities" in b_dict:
+                        cleaned_helper = True
+                    kept_b.append(
+                        {
+                            k: v
+                            for k, v in b_dict.items()
+                            if k != "dependency_sensitivities"
+                        }
+                        | {"dependency_ids": kept_deps}
+                    )
+                out["blocked"] = kept_b
+        if "reason" in out:
+            cur_reason = out.get("reason")
+            if plan_held:
+                if cur_reason != "no_active_plan":
+                    out["reason"] = "no_active_plan"
+                    changed = True
+            elif task_held:
+                new_reason = "blocked" if out.get("blocked") else "no_ready_task"
+                if cur_reason != new_reason:
+                    out["reason"] = new_reason
+                    changed = True
+            elif cur_reason == "blocked" and "blocked" in out and not out["blocked"]:
+                out["reason"] = "no_ready_task"
+                changed = True
+        prior_hb = out.get("held_back") if isinstance(out.get("held_back"), dict) else None
+        if not count and not changed and prior_hb is None and not cleaned_helper:
             return result
-        out.pop("warnings", None)
-        return {
-            **out,
-            "held_back": {"classes": ordered(held), "records": count, "message": HOSTED_RECORDS_HELD},
-        }
+        if plan_held or task_held or count or prior_hb is not None:
+            out.pop("warnings", None)
+        prior_records = int(prior_hb.get("records", 0)) if prior_hb and isinstance(prior_hb.get("records"), int) else 0
+        total_records = count + prior_records
+        if total_records > 0 or prior_hb is not None:
+            out["held_back"] = {"classes": ordered(held), "records": total_records, "message": HOSTED_RECORDS_HELD}
+        return out
     items = result.get("items")
     if not isinstance(items, list):
         return refused("conversation")

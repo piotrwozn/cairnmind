@@ -139,12 +139,24 @@ def _source_cand_path(source: dict[str, Any]) -> str | None:
     return _source_cand_path_and_blocked(source)[0]
 
 
+def _is_os_absolute(path: str) -> bool:
+    win = PureWindowsPath(path)
+    return (
+        Path(path).is_absolute()
+        or PurePosixPath(path).is_absolute()
+        or win.is_absolute()
+        or bool(win.drive)
+        or bool(win.root)
+    )
+
+
 def _safe_rel_source_path(source: dict[str, Any], cand_path: str | None) -> str | None:
     meta = _metadata(source)
     candidates: list[Any] = []
     if isinstance(cand_path, str) and cand_path.strip():
-        win_c = PureWindowsPath(cand_path)
-        if not Path(cand_path).is_absolute() and not win_c.is_absolute() and not win_c.drive and "://" not in cand_path:
+        if _is_os_absolute(cand_path):
+            return None
+        if "://" not in cand_path:
             candidates.append(cand_path)
     candidates.append(meta.get("relative_path"))
     for key in ("evidence_ref", "portable_ref"):
@@ -271,7 +283,7 @@ def _file_verdicts(store, project_id, stale, *, binding_cache: dict[str, Any] | 
             uris: list[str] = []
             rel_path = (
                 _safe_rel_source_path(source, cand_path)
-                if (cand_path is None or not Path(cand_path).is_absolute())
+                if (cand_path is None or not _is_os_absolute(cand_path))
                 else None
             )
             if rel_path:
@@ -349,10 +361,11 @@ def _file_verdicts(store, project_id, stale, *, binding_cache: dict[str, Any] | 
                 for origin, local in eff_b:
                     if origin_relative_parts(cand_path, origin) is not None:
                         return _canon_root_str(str(local))
-            matched = _match_reg_root(cand_path, _load_registered_roots(store, project_id, binding_cache))
-            if matched is not None:
-                return matched
-            if _safe_rel_source_path(source, cand_path) is not None:
+            if Path(cand_path).is_absolute():
+                matched = _match_reg_root(cand_path, _load_registered_roots(store, project_id, binding_cache))
+                if matched is not None:
+                    return matched
+            if not _is_os_absolute(cand_path) and _safe_rel_source_path(source, cand_path) is not None:
                 return _resolve_rel_owner_root(
                     store,
                     project_id,
@@ -521,6 +534,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         else:
             for field in ("root", "worktree", "worktree_root"):
                 _add_pref(own.get(field))
+        unmapped_foreign = False
         for source_id in record.get("source_ids") or []:
             src = cited_sources.get(source_id)
             if src is not None:
@@ -543,13 +557,18 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                                 _add_pref(str(local))
                                 matched_b = True
                                 break
-                    if not matched_b and isinstance(cand_path, str) and cand_path and Path(cand_path).is_absolute():
-                        matched_root = _match_reg_root(
-                            cand_path,
-                            _load_registered_roots(store, project_id, binding_cache),
-                        )
-                        if matched_root is not None:
-                            _add_pref(matched_root)
+                    if not matched_b and isinstance(cand_path, str) and cand_path:
+                        if Path(cand_path).is_absolute():
+                            matched_root = _match_reg_root(
+                                cand_path,
+                                _load_registered_roots(store, project_id, binding_cache),
+                            )
+                            if matched_root is not None:
+                                _add_pref(matched_root)
+                            else:
+                                unmapped_foreign = True
+                        elif _is_os_absolute(cand_path):
+                            unmapped_foreign = True
 
         for root in preferred_roots:
             hit = by_rel_root.get((target_path, root))
@@ -558,7 +577,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
 
         def _matches_preferred(row: dict) -> bool:
             if not preferred_roots:
-                return True
+                return not unmapped_foreign
             r_meta = _metadata(row)
             eff_row_b = all_b if (all_b and row.get("id") in imported) else for_b
             cands: list[Any] = (
@@ -587,7 +606,7 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                 meta = _metadata(src)
                 if posix_path(meta.get("relative_path") or "") == target_path and _matches_preferred(src):
                     return src
-        if preferred_roots:
+        if preferred_roots or unmapped_foreign:
             return None
         if len(roots_for_rel.get(target_path, ())) <= 1:
             return by_rel.get(target_path)

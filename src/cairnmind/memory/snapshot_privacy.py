@@ -133,11 +133,12 @@ def _batch_read_blobs(root: Path, oids: list[str]) -> dict[str, bytes]:
 
 
 def _blob_at_commit(root: Path, commit_sha: str, rel_posix: str) -> bytes | None:
-    if not _COMMIT_SHA.fullmatch(commit_sha) or not _safe_rel_posix(rel_posix):
+    norm_rel = _normalize_rel_posix(rel_posix)
+    if not _COMMIT_SHA.fullmatch(commit_sha) or norm_rel is None:
         return None
     prefix_raw = _git_bytes(root, "rev-parse", "--show-prefix")
     prefix = prefix_raw.decode("utf-8", "surrogateescape").strip("\n") if prefix_raw else ""
-    tree_raw = _git_bytes(root, "ls-tree", "-z", "--full-tree", commit_sha, "--", f"{prefix}{rel_posix}")
+    tree_raw = _git_bytes(root, "ls-tree", "-z", "--full-tree", commit_sha, "--", f"{prefix}{norm_rel}")
     if tree_raw is None:
         return None
     entries = [entry for entry in tree_raw.split(b"\0") if entry]
@@ -146,22 +147,38 @@ def _blob_at_commit(root: Path, commit_sha: str, rel_posix: str) -> bytes | None
     meta = entries[0].partition(b"\t")[0].decode("ascii", "replace").split()
     if len(meta) < 3 or meta[1] != "blob" or meta[0] == "120000" or meta[0] not in ("100644", "100755"):
         return None
-    spec = f"{commit_sha}:{prefix}{rel_posix}"
+    spec = f"{commit_sha}:{prefix}{norm_rel}"
     return _git_bytes(root, "cat-file", "-p", spec)
 
 
-def _safe_rel_posix(rel_path: str) -> bool:
-    if not isinstance(rel_path, str) or not rel_path or rel_path == "." or "\x00" in rel_path or "\\" in rel_path:
-        return False
+def _normalize_rel_posix(rel_path: str) -> str | None:
+    if (
+        not isinstance(rel_path, str)
+        or not rel_path
+        or not rel_path.strip()
+        or "\x00" in rel_path
+        or "\\" in rel_path
+    ):
+        return None
     p = PurePosixPath(rel_path)
     w = PureWindowsPath(rel_path)
-    return (
-        not p.is_absolute()
-        and ".." not in p.parts
-        and not w.is_absolute()
-        and not bool(w.drive)
-        and not bool(w.root)
-    )
+    if (
+        p.is_absolute()
+        or not p.parts
+        or ".." in p.parts
+        or w.is_absolute()
+        or bool(w.drive)
+        or bool(w.root)
+    ):
+        return None
+    norm = p.as_posix()
+    if not norm or norm == ".":
+        return None
+    return norm
+
+
+def _safe_rel_posix(rel_path: str) -> bool:
+    return _normalize_rel_posix(rel_path) is not None
 
 
 
@@ -189,11 +206,12 @@ def _rel_under_target_or_alias(cand: str, canon_root: Path, alias: str | Path | 
             if rel is None:
                 parts = origin_relative_parts(cand, str(alias))
                 rel = PurePosixPath(*parts).as_posix() if parts else None
-    if rel is None or not _safe_rel_posix(rel):
+    norm_rel = _normalize_rel_posix(rel) if isinstance(rel, str) else None
+    if norm_rel is None:
         return None
-    if canon_root.is_dir() and escapes_root(canon_root / rel, canon_root):
+    if canon_root.is_dir() and escapes_root(canon_root / norm_rel, canon_root):
         return None
-    return rel
+    return norm_rel
 
 
 def _source_rel_path(
@@ -253,8 +271,8 @@ def _source_rel_path(
                 if rel_cand is None:
                     return None
             else:
-                norm_cand = raw_cand.replace("\\", "/")
-                if not _safe_rel_posix(norm_cand):
+                norm_cand = _normalize_rel_posix(raw_cand.replace("\\", "/"))
+                if norm_cand is None:
                     return None
                 if canon_root.is_dir() and escapes_root(canon_root / norm_cand, canon_root):
                     return None
@@ -264,13 +282,14 @@ def _source_rel_path(
 
     rel_meta = meta.get("relative_path")
     if isinstance(rel_meta, str):
-        if not _safe_rel_posix(rel_meta):
+        norm_meta = _normalize_rel_posix(rel_meta)
+        if norm_meta is None:
             return None
-        if rel_cand is not None and not same_path(canon_root / rel_meta, canon_root / rel_cand):
+        if rel_cand is not None and norm_meta != rel_cand and not same_path(canon_root / norm_meta, canon_root / rel_cand):
             return None
-        if canon_root.is_dir() and escapes_root(canon_root / rel_meta, canon_root):
+        if canon_root.is_dir() and escapes_root(canon_root / norm_meta, canon_root):
             return None
-        return rel_meta
+        return norm_meta
     return rel_cand
 
 

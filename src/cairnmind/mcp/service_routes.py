@@ -900,36 +900,124 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             if body.session_id:
                 session = ctx.sessions._session(body.session_id)
                 if session.get("held_classes"):
+                    from cairnmind.memory.memory_egress import (
+                        HOSTED_RECORDS_HELD,
+                        Gate,
+                        filter_workflow_for_gate,
+                        ordered,
+                    )
                     from cairnmind.memory.sensitivity import (
                         earlier_source_ids,
                         record_sensitivity,
                         source_rows,
                     )
+                    from cairnmind.storage.storage_query import db_find, is_in
 
-                    items = [item for field in ("plan", "task") if isinstance(item := result.get(field), dict)]
-                    if items:
-                        earlier = earlier_source_ids(ctx.store, [item["id"] for item in items if "id" in item])
+                    held_set = frozenset(session["held_classes"])
+                    gate = Gate(ctx.store, held_set)
+                    orig_plan = result.get("plan")
+                    orig_task = result.get("task")
+                    orig_blocked = list(result.get("blocked") or [])
+                    plan_row = orig_plan if isinstance(orig_plan, dict) else None
+                    task_row = orig_task if isinstance(orig_task, dict) else None
+                    known_rows: dict[str, dict[str, Any]] = {}
+                    for row in (plan_row, task_row):
+                        if row is not None and isinstance(row.get("id"), str):
+                            known_rows[row["id"]] = row
+                    blocked_ids = [
+                        ident
+                        for item in orig_blocked
+                        for ident in (item.get("task_id"), *(item.get("dependency_ids") or []))
+                        if isinstance(ident, str) and ident not in known_rows
+                    ]
+                    if blocked_ids:
+                        for row in db_find(
+                            ctx.store,
+                            "records",
+                            is_in("id", list(dict.fromkeys(blocked_ids))),
+                        ):
+                            known_rows[row["id"]] = row
+
+                    shown_plan, shown_task, workflow_reason, kept_blocked = filter_workflow_for_gate(
+                        ctx.store,
+                        gate,
+                        plan=plan_row,
+                        task=task_row,
+                        reason=str(result.get("reason") or "no_active_plan"),
+                        blocked=orig_blocked,
+                        known_rows=known_rows,
+                    )
+
+                    annotate_rows: list[dict[str, Any]] = []
+                    if isinstance(shown_plan, dict):
+                        annotate_rows.append(shown_plan)
+                    if isinstance(shown_task, dict):
+                        annotate_rows.append(shown_task)
+                    for item in kept_blocked:
+                        btid = item.get("task_id")
+                        if isinstance(btid, str) and btid in known_rows:
+                            annotate_rows.append(known_rows[btid])
+                        for did in item.get("dependency_ids") or []:
+                            if isinstance(did, str) and did in known_rows:
+                                annotate_rows.append(known_rows[did])
+
+                    sens_by_id: dict[str, str] = {}
+                    if annotate_rows:
+                        annotate_ids = list(
+                            dict.fromkeys(r["id"] for r in annotate_rows if isinstance(r.get("id"), str))
+                        )
+                        earlier = earlier_source_ids(ctx.store, annotate_ids)
                         all_sids = [
                             sid
-                            for item in items
-                            for sid in [*(item.get("source_ids") or []), *earlier.get(item.get("id", ""), ())]
+                            for r in annotate_rows
+                            for sid in [*(r.get("source_ids") or []), *earlier.get(r.get("id", ""), ())]
                         ]
                         sources = source_rows(ctx.store, all_sids)
-                        for field in ("plan", "task"):
-                            item = result.get(field)
-                            if isinstance(item, dict):
-                                result[field] = {
-                                    **item,
-                                    "sensitivity": record_sensitivity(
-                                        item, sources, earlier.get(item.get("id", ""), ())
-                                    ),
-                                }
-                    held_set = frozenset(session["held_classes"])
-                    if any(
-                        isinstance(item := result.get(field), dict) and item.get("sensitivity") in held_set
-                        for field in ("plan", "task")
+                        for r in annotate_rows:
+                            rid = r.get("id")
+                            if isinstance(rid, str) and rid not in sens_by_id:
+                                sens_by_id[rid] = record_sensitivity(r, sources, earlier.get(rid, ()))
+
+                    if isinstance(shown_plan, dict):
+                        pid_val = shown_plan.get("id")
+                        if isinstance(pid_val, str) and pid_val in sens_by_id:
+                            shown_plan = {**shown_plan, "sensitivity": sens_by_id[pid_val]}
+                    if isinstance(shown_task, dict):
+                        tid_val = shown_task.get("id")
+                        if isinstance(tid_val, str) and tid_val in sens_by_id:
+                            shown_task = {**shown_task, "sensitivity": sens_by_id[tid_val]}
+                    enriched_blocked: list[dict[str, Any]] = []
+                    for item in kept_blocked:
+                        entry = dict(item)
+                        btid = entry.get("task_id")
+                        if isinstance(btid, str) and btid in sens_by_id:
+                            entry["sensitivity"] = sens_by_id[btid]
+                        dep_sens = {
+                            did: sens_by_id[did]
+                            for did in entry.get("dependency_ids") or []
+                            if isinstance(did, str) and did in sens_by_id
+                        }
+                        if dep_sens:
+                            entry["dependency_sensitivities"] = dep_sens
+                        enriched_blocked.append(entry)
+
+                    result["plan"] = shown_plan
+                    result["task"] = shown_task
+                    result["reason"] = workflow_reason
+                    result["blocked"] = enriched_blocked
+                    if (
+                        (plan_row is not None and shown_plan is None)
+                        or (task_row is not None and shown_task is None)
+                        or gate.records
                     ):
                         result.pop("warnings", None)
+                    if gate.records:
+                        hb = gate.summary()
+                        result["held_back"] = {
+                            "classes": hb["classes"] if hb is not None else ordered(held_set),
+                            "records": len(gate.records),
+                            "message": HOSTED_RECORDS_HELD,
+                        }
             return result
 
         return await asyncio.to_thread(read)

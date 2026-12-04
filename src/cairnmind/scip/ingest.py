@@ -479,9 +479,11 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         "sources",
         {"project_id": project_id, "is_current": True},
         columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"), col("metadata.root", "root"),
+                 col("metadata.relative_path", "relative_path"),
                  col("metadata.analysis_version", "analysis_version"), col("metadata.scip_stale", "scip_stale")),
     )
-    rows = [row for row in every if row.get("kind") in ("code", "document")]
+    file_rows = [row for row in every if row.get("kind") in ("code", "document", "file")]
+    rows = [row for row in file_rows if row.get("kind") in ("code", "document")]
     # Sources an indexer described, or that are still marked stale since it did: when one of them is replaced by an
     # edit, what the indexer knew of it is stale (#9005).
     scip_sources = {row["id"] for row in every
@@ -493,6 +495,10 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     # and jobs can be written together with those of its neighbours. So does a path whose current
     # source has other content: it is replaced in a group, which checks that this source is still current.
     present = {row["uri"]: (row["id"], row.get("sha256")) for row in every}
+    indexed_canon: dict[Path, tuple[str, str | None]] = {}
+    canon_registered_roots = [canonical_disk_path(r) for r in registered_roots]
+    canon_project_root = canonical_disk_path(project["root"])
+    away_canon = {str(canonical_disk_path(folder["root"])) for folder in folders if folder["state"] != "available"}
     waiting: list[dict] = []
 
     def finish(path, root, name, identity, settled, source, analysis, chunks: int, extract: bool):
@@ -501,6 +507,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         # Only what the graph needs is kept; the content stays in the database.
         entry = {"source": {"id": source["id"], "uri": source["uri"], "kind": source["kind"]}, "analysis": analysis}
         indexed[resolved] = {**entry, "root": root}
+        indexed_canon[canonical_disk_path(resolved)] = (source["id"], source.get("sha256"))
         # The path has a current source from here on: reached again through another root, it is looked up.
         present[name] = (source["id"], source.get("sha256"))
         # Idempotent enqueue also repairs a crash between source write and
@@ -610,6 +617,10 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     counts["files"] += 1
                     counts["unchanged"] += 1
                     indexed[remembered["resolved"]] = {**entry, "root": owner_root}
+                    indexed_canon[canonical_disk_path(remembered["resolved"])] = (
+                        entry["source"]["id"],
+                        present.get(name, (None, None))[1],
+                    )
                     continue
             try:
                 if status.st_size > MAX_FILE_BYTES or not path.is_file():
@@ -705,25 +716,107 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         counts["scip_stale"] = len(stale)
     counts["errors"].extend(f"Cannot list {error.filename}: {error.strerror or error}" for error in walk_errors)
     seen = {str(p) for p in indexed}
+    seen_canon = set(indexed_canon.keys())
+
+    def _safe_rel(val: str) -> PurePosixPath | None:
+        if "\x00" in val or not val.strip():
+            return None
+        norm = val.strip().replace("\\", "/")
+        p = PurePosixPath(norm)
+        w = PureWindowsPath(norm)
+        if p.is_absolute() or not p.parts or ".." in p.parts or w.is_absolute() or bool(w.drive) or bool(w.root):
+            return None
+        if p.as_posix() == ".":
+            return None
+        return p
+
+    def _resolve_local_file_row(row: dict[str, Any]) -> tuple[Path | None, Path | None]:
+        r_path = row.get("path")
+        r_uri = row.get("uri")
+        r_root = row.get("root")
+        r_rel = row.get("relative_path")
+        matched_reg: Path | None = None
+        if isinstance(r_root, str) and r_root.strip():
+            if "\x00" in r_root:
+                return None, None
+            matched_reg = next((cr for cr in canon_registered_roots if same_path(r_root, cr)), None)
+            if matched_reg is None:
+                return None, None
+        cand_fs: Path | None = None
+        if isinstance(r_path, str) and r_path.strip():
+            if "\x00" in r_path:
+                return None, None
+            if Path(r_path).is_absolute():
+                cand_fs = canonical_disk_path(r_path)
+            else:
+                owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
+                sr = _safe_rel(r_path)
+                if owner_hint is not None and sr is not None:
+                    cand_fs = canonical_disk_path(owner_hint / sr)
+        elif isinstance(r_uri, str) and r_uri.strip():
+            if "\x00" in r_uri:
+                return None, None
+            if "://" in r_uri:
+                decoded = normalize_file_uri_path(r_uri)
+                if decoded is not None and Path(decoded).is_absolute():
+                    cand_fs = canonical_disk_path(decoded)
+                else:
+                    return None, None
+            elif Path(r_uri).is_absolute():
+                cand_fs = canonical_disk_path(r_uri)
+            else:
+                owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
+                sr = _safe_rel(r_uri)
+                if owner_hint is not None and sr is not None:
+                    cand_fs = canonical_disk_path(owner_hint / sr)
+        elif isinstance(r_rel, str) and r_rel.strip():
+            if isinstance(r_uri, str) and "://" in r_uri and normalize_file_uri_path(r_uri) is None:
+                return None, None
+            owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
+            sr = _safe_rel(r_rel)
+            if owner_hint is not None and sr is not None:
+                cand_fs = canonical_disk_path(owner_hint / sr)
+        if cand_fs is None:
+            return None, None
+        owners = [cr for cr in canon_registered_roots if path_within(cand_fs, cr)]
+        if not owners:
+            return None, None
+        owner_canon = max(owners, key=lambda cr: len(cr.parts))
+        return cand_fs, owner_canon
+
+    resolved_map: dict[str, tuple[Path | None, Path | None]] = {
+        row["id"]: _resolve_local_file_row(row) for row in file_rows
+    }
     # A directory that could not be listed says nothing about its files: do not deactivate anything.
-    deleted = []
-    for row in rows if not walk_errors else []:
-        path = row.get("path")
-        if path and path not in seen:
-            # Do not call a temporarily unavailable root a project-wide deletion.
-            # Roots are compared as folder_states resolves them: a path through a symlink spells differently.
-            root = Path(row.get("root") or project["root"])
-            if str(canonical_disk_path(root)) not in away and root.is_dir():
+    deleted: list[str] = []
+    superseded_aliases: list[str] = []
+    for row in file_rows:
+        cand_fs, owner_canon = resolved_map[row["id"]]
+        if cand_fs is None or owner_canon is None:
+            continue
+        if cand_fs in seen_canon:
+            canon_sid, canon_sha = indexed_canon[cand_fs]
+            if row["id"] != canon_sid and canon_sha is not None and row.get("sha256") != canon_sha:
+                superseded_aliases.append(row["id"])
+        elif not walk_errors:
+            if str(owner_canon) not in away_canon and owner_canon.is_dir():
                 deleted.append(row["id"])
-    _deactivate_sources(store, deleted)
+    _deactivate_sources(store, [*deleted, *superseded_aliases])
     counts["deleted"] += len(deleted)
     # The graph follows every current file source of the registered folders, not only the files this run read:
     # a folder that is away or a subfolder that could not be listed keeps its files in the graph, from the
     # analysis stored with their source (#371). A file whose read failed is deactivated above, as before.
     registered = {str(canonical_disk_path(root)) for root in registered_roots}
-    gone = set(deleted)
-    kept = [row for row in rows if row.get("path") and row["path"] not in seen and row["id"] not in gone
-            and str(canonical_disk_path(row.get("root") or project["root"])) in registered]
+    gone = set(deleted) | set(superseded_aliases)
+    kept = [
+        row
+        for row in rows
+        if row.get("path")
+        and row["path"] not in seen
+        and resolved_map[row["id"]][0] not in seen_canon
+        and row["id"] not in gone
+        and str(canonical_disk_path(row.get("root") or project["root"])) in registered
+    ]
     analyses = _stored_analyses(store, [row["id"] for row in kept])
     graph: dict = {}
     if any(analyses[row["id"]] is None for row in kept):

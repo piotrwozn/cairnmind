@@ -321,20 +321,98 @@ def compile_sqlite_where(
             return f"{expr} IS NULL"
         if op == "is_not_null":
             return f"{expr} IS NOT NULL"
+        is_json_field = "." in node.field or node.field not in table_cols
+        prefix = f"{table_alias}." if table_alias else ""
+        type_expr = f"json_type({prefix}doc, '$.{node.field}')" if is_json_field else ""
         if op in {"in", "not_in"}:
-            slot = temp_slot[0]
-            temp_slot[0] += 1
-            clause, extra_params = sqlite_id_filter_sql(
-                conn, expr, list(node.value or ()), negated=(op == "not_in"), slot=slot
-            )
-            params.extend(extra_params)
-            return clause
+            items = list(node.value or ())
+            if not is_json_field:
+                slot = temp_slot[0]
+                temp_slot[0] += 1
+                clause, extra_params = sqlite_id_filter_sql(
+                    conn, expr, items, negated=(op == "not_in"), slot=slot
+                )
+                params.extend(extra_params)
+                return clause
+            if not items:
+                return "1=1" if op == "not_in" else "0=1"
+            bools = [v for v in items if isinstance(v, bool)]
+            dicts = [json_text(v) for v in items if isinstance(v, dict)]
+            lists = [json_text(v) for v in items if isinstance(v, list)]
+            ints = [v for v in items if type(v) is int]
+            floats = [v for v in items if isinstance(v, float)]
+            strs = [v for v in items if isinstance(v, str)]
+            or_clauses: list[str] = []
+            for bval in dict.fromkeys(bools):
+                params.append("true" if bval else "false")
+                or_clauses.append(f"{type_expr} = ?")
+            for jtype, group_vals in (
+                ("object", dicts),
+                ("array", lists),
+                ("integer", ints),
+                ("real", floats),
+                ("text", strs),
+            ):
+                if group_vals:
+                    slot = temp_slot[0]
+                    temp_slot[0] += 1
+                    clause, extra_params = sqlite_id_filter_sql(
+                        conn, expr, group_vals, negated=False, slot=slot
+                    )
+                    params.extend(extra_params)
+                    or_clauses.append(f"({type_expr} = '{jtype}' AND {clause})")
+            if not or_clauses:
+                return "1=1" if op == "not_in" else "0=1"
+            combined = "(" + " OR ".join(or_clauses) + ")"
+            if op == "in":
+                return combined
+            return f"({expr} IS NOT NULL AND NOT {combined})"
         if op == "like":
             params.append(_sqlite_param_val(node.value))
             return f"{expr} LIKE ?"
         if isinstance(node.value, FieldRef):
             rhs = sqlite_field_expr(table_cols, node.value.field, table_alias=table_alias)
             return f"{expr} {op} {rhs}"
+        if is_json_field and op in ("=", "!="):
+            val = node.value
+            if isinstance(val, bool):
+                params.append("true" if val else "false")
+                return f"{type_expr} = ?" if op == "=" else f"({expr} IS NOT NULL AND {type_expr} != ?)"
+            if isinstance(val, dict):
+                params.append(json_text(val))
+                return (
+                    f"({type_expr} = 'object' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'object' OR {expr} != ?))"
+                )
+            if isinstance(val, list):
+                params.append(json_text(val))
+                return (
+                    f"({type_expr} = 'array' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'array' OR {expr} != ?))"
+                )
+            if type(val) is int:
+                params.append(val)
+                return (
+                    f"({type_expr} = 'integer' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'integer' OR {expr} != ?))"
+                )
+            if isinstance(val, float):
+                params.append(val)
+                return (
+                    f"({type_expr} = 'real' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'real' OR {expr} != ?))"
+                )
+            if isinstance(val, str):
+                params.append(val)
+                return (
+                    f"({type_expr} = 'text' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'text' OR {expr} != ?))"
+                )
         if op == "!=":
             params.append(_sqlite_param_val(node.value))
             return f"{expr} != ?"

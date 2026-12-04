@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage import sqlite_vectors as _vec
-from cairnmind.storage.sql import clean_row, json_text
+from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text
 from cairnmind.storage.sqlite_schema import _table_column_names
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS, META_COLLECTION
 
@@ -140,7 +140,13 @@ class _SQLiteMeasureMixin:
         validated: list[tuple[str, int]] = []
         for registry in vector_indexes:
             name, dimension = registry.get("type_name"), registry.get("dimension")
-            if not isinstance(name, str) or not name.startswith("vector_") or type(dimension) is not int or dimension <= 0:
+            if (
+                not isinstance(name, str)
+                or not name.startswith("vector_")
+                or not IDENTIFIER.fullmatch(name)
+                or type(dimension) is not int
+                or dimension <= 0
+            ):
                 raise ValueError("Invalid vector namespace in backup")
             validated.append((name, dimension))
         if not self._sqlite_vec_available:
