@@ -25,6 +25,7 @@ from cairnmind.memory.memory_paths import (
     EARLIER_MEMORY_RELATIVE,
     MEMORY_RELATIVE,
     imported_source_ids,
+    is_file_backed_source,
     memory_bindings,
     snapshot_directory,
 )
@@ -1489,9 +1490,14 @@ class MemoryManager:
             for row in payload["records"]:
                 if row["id"] in existing["records"]:
                     db_update_where(tx, "records", set_fields={"active_key": None}, where={"id": row["id"]})
+            def _is_foreign_file(src_row: dict, src_meta: dict | None = None) -> bool:
+                if src_row.get("kind") not in {"code", "document", "file"}:
+                    return False
+                check_row = src_row if src_meta is None else {**src_row, "metadata": src_meta}
+                return is_file_backed_source(check_row)
+
             for row in payload["sources"]:
-                if (row["id"] in existing["sources"] and not (row["kind"] in {"code", "document", "file"}
-                        and isinstance(row["metadata"].get("path"), str))):
+                if row["id"] in existing["sources"] and not _is_foreign_file(row):
                     db_update_where(tx, "sources", set_fields={"current_key": None}, where={"id": row["id"]})
             for table in TABLES:
                 for original in payload[table]:
@@ -1510,10 +1516,7 @@ class MemoryManager:
                                     for k, v in (row.get("metadata") or {}).items()
                                     if k != "portable_ref"
                                 }
-                                foreign_file = (
-                                    row["kind"] in {"code", "document", "file"}
-                                    and isinstance(clean_meta.get("path"), str)
-                                )
+                                foreign_file = _is_foreign_file(row, clean_meta)
                                 upgrade_fields = {
                                     "content": incoming_content,
                                     "sha256": incoming_sha,
@@ -1528,8 +1531,7 @@ class MemoryManager:
                                 if not foreign_file and not row["is_current"]:
                                     self.store.drop_chunks(tx, [row["id"]])
                                     self.store._delete_old_vectors(tx, [row["id"]])
-                            elif not (row["kind"] in {"code", "document", "file"}
-                                      and isinstance(row["metadata"].get("path"), str)):
+                            elif not _is_foreign_file(row):
                                 db_update_where(
                                     tx,
                                     "sources",
@@ -1545,7 +1547,7 @@ class MemoryManager:
                                     self.store.drop_chunks(tx, [row["id"]])
                                     self.store._delete_old_vectors(tx, [row["id"]])
                             continue
-                        foreign_file = row["kind"] in {"code", "document", "file"} and isinstance(row["metadata"].get("path"), str)
+                        foreign_file = _is_foreign_file(row)
                         current_source = row["is_current"] and not foreign_file
                         content_str = str(row.get("content") or "")
                         content_sha = hashlib.sha256(content_str.encode()).hexdigest()

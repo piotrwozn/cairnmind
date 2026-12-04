@@ -47,7 +47,7 @@ FIELDS = {
     "edges": "id,from_id,to_id,kind,source_id,is_current,status",
 }
 KEEP_FIELDS = {  # what Held.keeps reads of a row
-    "sources": "id,kind,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
+    "sources": "id,kind,uri,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
     "records": "id,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root",
     "nodes": "id,source_id,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root",
     "record_revisions": "id,record_id,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
@@ -144,8 +144,11 @@ class Held:
         bad, sources, records = self._sets
         if any(row.get(name) in bad.get((table, name), ()) for name in ("root", "worktree", "worktree_root")):
             return False
-        if table == "sources" and row["kind"] in FILE_KINDS and row.get("path") in bad.get(("sources", "path"), ()):
-            return False
+        if table == "sources" and row["kind"] in FILE_KINDS:
+            if row.get("path") in bad.get(("sources", "path"), ()):
+                return False
+            if row.get("path") is None and row.get("uri") in bad.get(("sources", "uri"), ()):
+                return False
         return not (row.get("source_id") in sources if table in ("nodes", "edges") else
                     row["record_id"] in records if table == "record_revisions" else False)
 
@@ -167,6 +170,10 @@ def _checks(held, table):
         bad = held.bad[(table, "path")]
         out.append(all_of(is_in("kind", FILE_KINDS), is_in("metadata.path", bad)))
         keep.append(any_of(not_in("kind", FILE_KINDS), is_null("metadata.path"), not_in("metadata.path", bad)))
+    if (table, "uri") in held.bad:
+        bad_u = held.bad[(table, "uri")]
+        out.append(all_of(is_in("kind", FILE_KINDS), is_null("metadata.path"), is_in("uri", bad_u)))
+        keep.append(any_of(not_in("kind", FILE_KINDS), is_not_null("metadata.path"), is_null("uri"), not_in("uri", bad_u)))
     return out, keep
 
 
@@ -228,9 +235,20 @@ def held(inspector, scope, watermark=None):
     paths = [row["value"] for row in db_find(
         store, "sources", [project, is_in("kind", FILE_KINDS), is_not_null("metadata.path")],
         columns=[col("metadata.path", "value")], distinct=True)]
+    if any(not isinstance(value, str) or (not value.strip() and "\x00" not in value) for value in paths):
+        return None
     out = [value for value in paths if not inspector._matches(scope, {"kind": "code", "metadata": {"path": value}}, source=True)]
     if out:
         result.bad[("sources", "path")] = out
+    uris = [row["value"] for row in db_find(
+        store, "sources", [project, is_in("kind", FILE_KINDS), is_null("metadata.path"), is_not_null("uri")],
+        columns=[col("uri", "value")], distinct=True)]
+    out_uri = [
+        value for value in uris
+        if not inspector._matches(scope, {"kind": "code", "uri": value, "metadata": {}}, source=True)
+    ]
+    if out_uri:
+        result.bad[("sources", "uri")] = out_uri
     if any(not isinstance(value, str) for values in result.bad.values() for value in values):
         return None
     for table in ("sources", "records"):

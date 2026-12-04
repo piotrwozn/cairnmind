@@ -116,9 +116,14 @@ class Inspector:
             else record_is_imported(row, imp)
         ) if all_b else False
         bindings = all_b if is_imp else for_b
-        metadata = row.get("metadata") or {}
+        is_file_src = bool(source and row.get("kind") in {"code", "document", "file"})
+        metadata = Retriever._prepare_source_scope_metadata(
+            row.get("metadata") or {},
+            row.get("uri") if source else None,
+            file_path=is_file_src,
+        )
         return Retriever._matches_scope(bound_metadata(self.store, project["id"], metadata, bindings=bindings),
-            root, roots, file_path=source and row.get("kind") in {"code", "document", "file"})
+            root, roots, file_path=is_file_src)
 
     @staticmethod
     def _header(row):
@@ -159,6 +164,8 @@ class Inspector:
                     col("metadata.worktree_root", "worktree_root"), col("metadata.path", "path")]
             if collection == "records":
                 cols.extend(("origin", "source_ids", col("metadata.quote_ref", "quote_ref")))
+            elif collection == "sources":
+                cols.append("uri")
             elif collection == "check_runs":
                 cols.extend(("origin", "source_ids", "profile_source_id"))
             rows = db_find(
@@ -171,6 +178,7 @@ class Inspector:
             ids = [row["id"] for row in rows if self._matches(scope, {
                 "id": row.get("id"),
                 "kind": row.get("kind"),
+                "uri": row.get("uri"),
                 "origin": row.get("origin"),
                 "profile_source_id": row.get("profile_source_id"),
                 "source_ids": row.get("source_ids"),
@@ -501,6 +509,7 @@ class Inspector:
                 match_row: dict[str, Any] = {
                     "id": row.get("id"),
                     "kind": row.get("kind"),
+                    "uri": row.get("uri"),
                     "origin": row.get("origin"),
                     "source_id": row.get("source_id"),
                     "source_ids": row.get("source_ids"),

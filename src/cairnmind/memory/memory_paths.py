@@ -388,3 +388,34 @@ def source_expected_sha256(source: Mapping[str, Any]) -> str:
                     return orig_sha
     sha = source.get("sha256")
     return sha if isinstance(sha, str) else ""
+
+
+def is_file_backed_source(source: Mapping[str, Any]) -> bool:
+    """True when a file-kind source row refers to an on-disk path, file:// URI, or portable file ref."""
+    raw_meta = source.get("metadata")
+    if isinstance(raw_meta, str):
+        try:
+            raw_meta = json.loads(raw_meta)
+        except (TypeError, ValueError):
+            raw_meta = None
+    meta: Mapping[str, Any] = raw_meta if isinstance(raw_meta, Mapping) else {}
+    if isinstance(meta.get("path"), str) and meta["path"].strip():
+        return True
+    if isinstance(meta.get("relative_path"), str) and meta["relative_path"].strip():
+        return True
+    if isinstance(meta.get("evidence_ref"), Mapping):
+        return True
+    portable_ref = meta.get("portable_ref")
+    if (
+        isinstance(portable_ref, Mapping)
+        and portable_ref.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}
+    ):
+        return True
+    if source.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}:
+        return True
+    uri = source.get("uri")
+    if not isinstance(uri, str) or not uri.strip():
+        return False
+    if "://" in uri:
+        return urlparse(uri).scheme.strip().lower() == "file"
+    return True

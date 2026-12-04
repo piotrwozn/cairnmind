@@ -11,9 +11,14 @@ from collections.abc import Iterable, Mapping
 from copy import copy, deepcopy
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
-from urllib.parse import urlparse
 
-from cairnmind.memory.memory_paths import normalize_file_uri_path, origin_relative_parts
+from cairnmind.memory.memory_paths import (
+    is_file_backed_source as _is_file_backed_source,
+)
+from cairnmind.memory.memory_paths import (
+    normalize_file_uri_path,
+    origin_relative_parts,
+)
 from cairnmind.memory.memory_published_release import CONFIG, config_text, registered_secrets
 from cairnmind.memory.memory_published_secrets import (
     HIGH_ENTROPY,
@@ -159,19 +164,6 @@ def _safe_rel_posix(rel_path: str) -> bool:
     )
 
 
-def _is_file_backed_source(source: dict[str, Any]) -> bool:
-    """True when a FILE_SOURCE_KINDS row refers to an on-disk path or file:// URI rather than a synthetic URI."""
-    meta = source.get("metadata") or {}
-    if isinstance(meta.get("path"), str) and meta["path"].strip():
-        return True
-    if isinstance(meta.get("relative_path"), str) and meta["relative_path"].strip():
-        return True
-    uri = source.get("uri")
-    if not isinstance(uri, str) or not uri.strip():
-        return False
-    if "://" in uri:
-        return urlparse(uri).scheme.lower() == "file"
-    return True
 
 
 def _matches_alias_root(cand: str, alias: str | Path) -> bool:

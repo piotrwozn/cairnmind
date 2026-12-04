@@ -10,16 +10,19 @@ import os
 import subprocess  # noqa: F401 - kept on module for tests patching ingest.subprocess.run
 import time
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import (
     bound_metadata,
+    has_control_chars,
     imported_source_ids,
     is_memory_path,
     is_under_origin,
     memory_bindings,
+    normalize_file_uri_path,
 )
 from cairnmind.memory.secret_mask import ingest_masker, masked_metadata  # noqa: F401
 from cairnmind.pal import memory_release
@@ -791,25 +794,120 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     as ``store.get_source`` returns it, when the caller has read it already."""
     source = dict(row) if row is not None else store.get_source(source_id)
     metadata = _metadata(source.get("metadata"))
-    if source["kind"] not in {"code", "document", "file"} or not metadata.get("path"):
+    if source["kind"] not in {"code", "document", "file"}:
         return source
+    meta_root = metadata.get("root")
+    if isinstance(meta_root, str) and "\x00" in meta_root:
+        raise ValueError("Source path is outside registered roots or excluded")
+    meta_path = metadata.get("path")
+    if isinstance(meta_path, str) and meta_path:
+        if "\x00" in meta_path:
+            raise ValueError("Source path is outside registered roots or excluded")
+        raw_fs_path: str | None = meta_path if meta_path.strip() else None
+    else:
+        raw_fs_path = None
+    if raw_fs_path is None:
+        ev_rel = metadata.get("relative_path")
+        for ref_key in ("evidence_ref", "portable_ref"):
+            if not (isinstance(ev_rel, str) and ev_rel.strip()):
+                ref_val = metadata.get(ref_key)
+                if isinstance(ref_val, dict):
+                    ev_rel = ref_val.get("file_path")
+        raw_uri = source.get("uri")
+        if isinstance(raw_uri, str) and "://" in raw_uri:
+            scheme = raw_uri.split("://", 1)[0].strip().lower()
+            if scheme != "file":
+                if has_control_chars(raw_uri) or has_control_chars(unquote(raw_uri)):
+                    raise ValueError("Source path is outside registered roots or excluded")
+                if not (isinstance(ev_rel, str) and ev_rel.strip()):
+                    return source
+            else:
+                decoded = normalize_file_uri_path(raw_uri)
+                if decoded is None:
+                    raise ValueError("Source path is outside registered roots or excluded")
+                raw_fs_path = decoded
+        elif isinstance(raw_uri, str) and raw_uri.strip():
+            if "\x00" in raw_uri:
+                raise ValueError("Source path is outside registered roots or excluded")
+            raw_fs_path = raw_uri
+        if raw_fs_path is None and isinstance(ev_rel, str) and ev_rel.strip():
+            if "\x00" in ev_rel:
+                raise ValueError("Source path is outside registered roots or excluded")
+            raw_fs_path = ev_rel
+        if raw_fs_path is None:
+            return source
     if scope is not None and scope.project["id"] != source["project_id"]:
         scope = None  # another project's: read its own
     project = scope.project if scope else store.resolve_project(source["project_id"])
     # the registered folders, as _roots lists them
     folders = scope.folders if scope else project_folders.folder_states(store, project)
     roots = [canonical_disk_path(folder["root"]) for folder in folders]
-    path = Path(os.path.normpath(metadata["path"]))
-    spelled_path = system_spelling(path)
     bindings = scope.bindings if scope else memory_bindings(store, project["id"])
-    local = bound_metadata(store, project["id"], metadata, bindings=bindings)
-    mapped_path = Path(local["path"])
     imported = source_id in (scope.imported if scope else imported_source_ids(store, project["id"]))
+    win_fs = PureWindowsPath(raw_fs_path)
+    rel_bound_from_origin = False
+    if not Path(raw_fs_path).is_absolute() and not win_fs.is_absolute() and not bool(win_fs.drive):
+        rel_posix = PurePosixPath(raw_fs_path.strip().replace("\\", "/"))
+        if (
+            rel_posix.is_absolute()
+            or not rel_posix.parts
+            or rel_posix.as_posix() == "."
+            or ".." in rel_posix.parts
+        ):
+            raise ValueError("Source path is outside registered roots or excluded")
+        rel_str = rel_posix.as_posix()
+        bound_root_val = (
+            bound_metadata(store, project["id"], {"root": meta_root}, bindings=bindings).get("root")
+            if (imported and bindings and isinstance(meta_root, str) and meta_root.strip())
+            else meta_root
+        )
+        owner_root: Path | None = None
+        if isinstance(bound_root_val, str) and bound_root_val.strip():
+            owner_root = canonical_disk_path(bound_root_val)
+            rel_bound_from_origin = bool(
+                imported
+                and bindings
+                and isinstance(meta_root, str)
+                and meta_root.strip()
+                and (
+                    bound_root_val != meta_root
+                    or any(is_under_origin(meta_root, origin) for origin, _ in bindings)
+                )
+            )
+        elif imported:
+            locals_ = {canonical_disk_path(local) for _, local in bindings} if bindings else set()
+            if len(locals_) == 1:
+                owner_root = next(iter(locals_))
+            elif len(roots) == 1:
+                owner_root = roots[0]
+            if owner_root is not None:
+                latest = _source_before(store, project["id"], str(owner_root / rel_str))
+                if latest and latest["id"] != source_id:
+                    return current_source(store, latest["id"], scope)
+            return {
+                **source,
+                "is_current": False,
+                "freshness_warning": "Imported file snapshot is historical until the local checkout is indexed",
+            }
+        elif len(roots) == 1:
+            owner_root = roots[0]
+        else:
+            return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}
+        raw_fs_path = str(owner_root / rel_str)
+    eff_meta = {**metadata, "path": raw_fs_path}
+    path = Path(os.path.normpath(raw_fs_path))
+    spelled_path = system_spelling(path)
+    local = bound_metadata(store, project["id"], eff_meta, bindings=bindings)
+    mapped_path = Path(local["path"])
     if imported:
         # A saved foreign URI is provenance, never a request to read that host
         # path. Only the actual local index can establish a current file source.
         latest = None
-        if mapped_path != path or any(is_under_origin(metadata["path"], origin) for origin, _ in bindings):
+        if (
+            mapped_path != path
+            or rel_bound_from_origin
+            or any(is_under_origin(raw_fs_path, origin) for origin, _ in bindings)
+        ):
             for candidate_uri in dict.fromkeys((str(canonical_disk_path(mapped_path)), str(mapped_path))):
                 latest = _source_before(store, project["id"], candidate_uri)
                 if latest:

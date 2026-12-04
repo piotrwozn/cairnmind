@@ -26,6 +26,7 @@ from cairnmind.memory.memory_paths import (
     imported_source_ids,
     memory_bindings,
     nested_reserved,
+    normalize_file_uri_path,
     record_is_imported,
 )
 from cairnmind.memory.symbol_anchor import (
@@ -34,7 +35,7 @@ from cairnmind.memory.symbol_anchor import (
     posix_path,
     validate_symbol_anchor,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.path_spelling import canonical_disk_path, same_path
 from cairnmind.scip.parsing import analyze_code
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -132,16 +133,30 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
     for_b = foreign_memory_bindings(store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
     imp = imported_source_ids(store, project["id"]) if all_b else set()
 
-    def local_name(path: Any, *, imported: bool = False) -> str | None:
-        name = _relative(path, root, roots)
+    def local_name(path: Any, *, imported: bool = False, meta_root: Any = None) -> str | None:
         eff_b = all_b if imported else for_b
-        if name is None and eff_b and isinstance(path, str):
-            name = _relative(
-                bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path"),
-                root,
-                roots,
-            )
-        return name
+        if isinstance(meta_root, str) and meta_root:
+            if "\x00" in meta_root:
+                return None
+            if meta_root.strip():
+                eff_root = (
+                    bound_metadata(store, project["id"], {"root": meta_root}, bindings=eff_b).get("root")
+                    if eff_b
+                    else meta_root
+                )
+                if isinstance(eff_root, str) and eff_root.strip() and not same_path(eff_root, root):
+                    return None
+        if not isinstance(path, str) or not path or "\x00" in path:
+            return None
+        if "://" in path:
+            path = normalize_file_uri_path(path)
+            if not isinstance(path, str) or not path:
+                return None
+        if eff_b:
+            mapped = bound_metadata(store, project["id"], {"path": path}, bindings=eff_b).get("path")
+            if isinstance(mapped, str) and mapped:
+                path = mapped
+        return _relative(path, root, roots)
 
     # Lazily parse old & new versions of touched files only when referenced by at least one record.
     old_cache: dict[str, dict[str, Any] | None] = {}
@@ -274,7 +289,15 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
                 or record_is_imported(record, imp)
             )
         )
-        name = local_name(node_meta.get("path") or node.get("label"), imported=is_imp)
+        raw_npath = node_meta.get("path")
+        if isinstance(raw_npath, str) and raw_npath:
+            if "\x00" in raw_npath:
+                continue
+            if not raw_npath.strip():
+                raw_npath = node.get("label")
+        else:
+            raw_npath = node.get("label")
+        name = local_name(raw_npath, imported=is_imp, meta_root=node_meta.get("root"))
         if not isinstance(name, str) or name not in changed:
             continue
         sym_label = str(node.get("label") or "")

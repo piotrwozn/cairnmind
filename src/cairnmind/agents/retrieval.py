@@ -6,8 +6,9 @@ import hashlib
 import json
 import math
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 
 from cairnmind.agents.context_selection import context_place, select_entries
 from cairnmind.agents.ollama import OllamaUnavailable
@@ -21,8 +22,10 @@ from cairnmind.memory.memory_models import from_settings
 from cairnmind.memory.memory_paths import (
     bound_metadata,
     foreign_memory_bindings,
+    has_control_chars,
     imported_source_ids,
     memory_bindings,
+    normalize_file_uri_path,
     record_is_imported,
 )
 from cairnmind.pal.path_spelling import (
@@ -320,6 +323,35 @@ class Retriever:
         return project["id"], canonical_disk_path(matched), roots
 
     @staticmethod
+    def _prepare_source_scope_metadata(metadata, uri: Any = None, *, file_path: bool = False):
+        metadata = json_value(metadata, {})
+        if not isinstance(metadata, dict) or not file_path:
+            return metadata
+        meta_path = metadata.get("path")
+        if isinstance(meta_path, str) and meta_path:
+            if "\x00" in meta_path:
+                return {**metadata, "path": ""}
+            if meta_path.strip():
+                return metadata
+        if not isinstance(uri, str) or not uri:
+            return metadata
+        if "\x00" in uri:
+            return {**metadata, "path": ""}
+        if not uri.strip():
+            return metadata
+        if "://" in uri:
+            if has_control_chars(uri) or has_control_chars(unquote(uri)):
+                return {**metadata, "path": ""}
+            decoded = normalize_file_uri_path(uri)
+            if decoded is not None:
+                return {**metadata, "path": decoded}
+            return metadata
+        win_u = PureWindowsPath(uri)
+        if Path(uri).is_absolute() or win_u.is_absolute() or bool(win_u.drive) or bool(win_u.root):
+            return {**metadata, "path": uri}
+        return metadata
+
+    @staticmethod
     def _matches_scope(metadata, root, roots, *, file_path=False):
         metadata = json_value(metadata, {})
         if not isinstance(metadata, dict):
@@ -363,13 +395,18 @@ class Retriever:
             all_b, imp, for_b = self._binding_state(
                 project_id, roots, bindings=scope.bindings, imported=scope.imported
             )
-        metadata = json_value(source.get("metadata"), {})
+        is_file = source.get("kind") in {"code", "document", "file"}
+        metadata = self._prepare_source_scope_metadata(
+            source.get("metadata"),
+            source.get("uri"),
+            file_path=is_file,
+        )
         eff_b = all_b if source.get("id") in imp else for_b
         return source.get("project_id") == project_id and isinstance(metadata, dict) and self._matches_scope(
             bound_metadata(self.store, project_id, metadata, bindings=eff_b) if eff_b else metadata,
             root,
             roots,
-            file_path=source.get("kind") in {"code", "document", "file"},
+            file_path=is_file,
         )
 
     def _source_ids(self, project_id, root, roots, *, include_history=False):
@@ -382,6 +419,7 @@ class Retriever:
             columns=(
                 "id",
                 "kind",
+                "uri",
                 col("metadata.root", "root"),
                 col("metadata.worktree", "worktree"),
                 col("metadata.worktree_root", "worktree_root"),
@@ -390,13 +428,18 @@ class Retriever:
         )
         out: set[str] = set()
         for row in rows:
-            raw_meta = {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")}
+            is_file = row.get("kind") in {"code", "document", "file"}
+            raw_meta = self._prepare_source_scope_metadata(
+                {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")},
+                row.get("uri"),
+                file_path=is_file,
+            )
             eff_b = all_b if row.get("id") in imp else for_b
             if self._matches_scope(
                 bound_metadata(self.store, project_id, raw_meta, bindings=eff_b) if eff_b else raw_meta,
                 root,
                 roots,
-                file_path=row.get("kind") in {"code", "document", "file"},
+                file_path=is_file,
             ):
                 out.add(row["id"])
         return out
@@ -414,7 +457,12 @@ class Retriever:
     ) -> bool:
         """Whether this source row is a current source of the project within the worktree: what `_source_ids`
         decides from its list of every current source, decided for the one row (the same rule)."""
-        metadata = json_value(source.get("metadata"), {})
+        is_file = source.get("kind") in {"code", "document", "file"}
+        metadata = self._prepare_source_scope_metadata(
+            source.get("metadata"),
+            source.get("uri"),
+            file_path=is_file,
+        )
         if not (source.get("project_id") == project_id and bool(source.get("is_current")) and isinstance(metadata, dict)):
             return False
         all_b, imp, for_b = self._binding_state(
@@ -425,7 +473,7 @@ class Retriever:
             bound_metadata(self.store, project_id, metadata, bindings=eff_b) if eff_b else metadata,
             root,
             roots,
-            file_path=source.get("kind") in {"code", "document", "file"},
+            file_path=is_file,
         )
 
     def _current_in_scope(
@@ -830,7 +878,12 @@ class Retriever:
             file_kinds = {"code", "document", "file"}
 
             def _record_source_in_scope(cand: dict) -> bool:
-                cmeta = json_value(cand.get("metadata"), {})
+                is_file = cand.get("kind") in file_kinds
+                cmeta = self._prepare_source_scope_metadata(
+                    cand.get("metadata"),
+                    cand.get("uri"),
+                    file_path=is_file,
+                )
                 eff_b = all_b if cand.get("id") in imp else for_b
                 return (
                     cand.get("project_id") == project_id
@@ -839,7 +892,7 @@ class Retriever:
                         bound_metadata(self.store, project_id, cmeta, bindings=eff_b) if eff_b else cmeta,
                         root,
                         roots,
-                        file_path=cand.get("kind") in file_kinds,
+                        file_path=is_file,
                     )
                 )
 
