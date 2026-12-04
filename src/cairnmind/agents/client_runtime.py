@@ -629,7 +629,7 @@ class _Channel:
                 with suppress(OSError):
                     os.close(slave)
             if reader_added:
-                with suppress(Exception):
+                with suppress(OSError, RuntimeError, ValueError):
                     self.loop.remove_reader(master)
             with suppress(OSError):
                 os.close(master)

@@ -321,7 +321,9 @@ def record_graph(
 
     node_id = f"record:{record['id']}"
     record_meta = record.get("metadata") or {}
-    dep_ids = [f"record:{dependency}" for dependency in (record_meta.get("depends_on") or [])]
+    raw_deps = record_meta.get("depends_on") if isinstance(record_meta, Mapping) else None
+    dependencies = list(dict.fromkeys(d for d in raw_deps if isinstance(d, str))) if isinstance(raw_deps, list) else []
+    dep_ids = [f"record:{dependency}" for dependency in dependencies]
     supersedes_val = record.get("supersedes") if isinstance(record, Mapping) else None
     sup_ids = [f"record:{supersedes_val}"] if supersedes_val else []
     source_node_ids = [f"source:{source_id}" for source_id in resolved_sources]
@@ -368,11 +370,15 @@ def record_graph(
                     "edges",
                     [eq("from_id", node_id), is_in("kind", ("supported_by", "depends_on", "supersedes"))],
                 )
+            if has_known and tx.known is not None:
+                for eid, row in list(tx.known["edges"].items()):
+                    if isinstance(row, dict) and row.get("from_id") == node_id:
+                        tx.known["edges"].pop(eid, None)
 
         def edge(target: str, kind: str, source_id: str) -> None:
             eid = hashlib.sha256(f"{node_id}\0{kind}\0{target}".encode()).hexdigest()
             if has_known and tx.known is not None:
-                tx.known["edges"][eid] = None
+                tx.known["edges"].setdefault(eid, None)
             store.upsert_edge(
                 {
                     "id": eid,
@@ -386,7 +392,7 @@ def record_graph(
                 tx,
             )
 
-        for source_id in record["source_ids"]:
+        for source_id in dict.fromkeys(record["source_ids"]):
             source = resolved_sources[source_id]
             target = f"source:{source_id}"
             desired: dict[str, Any] = {
@@ -411,7 +417,7 @@ def record_graph(
                 store.upsert_node(desired, tx)
                 existing_nodes[target] = desired
             edge(target, "supported_by", source_id)
-        for dependency in record_meta.get("depends_on") or []:
+        for dependency in dependencies:
             target = f"record:{dependency}"
             if target in existing_nodes:
                 edge(target, "depends_on", record["source_ids"][0])

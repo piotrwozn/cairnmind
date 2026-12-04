@@ -102,6 +102,7 @@ def _extraction_failure_reason(error: Exception) -> str:
             return "task_state_invalid"
         if message in {
             "Task depends_on must be a list of task IDs",
+            "Task depends_on must not contain duplicates",
             "Task dependencies must be active tasks from the same project",
             "Task dependencies must not contain a cycle",
         }:

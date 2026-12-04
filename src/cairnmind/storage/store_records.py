@@ -335,6 +335,8 @@ class _StoreRecordsMixin:
         validate_task_state(metadata["state"])
         if not isinstance(metadata["depends_on"], list) or not all(isinstance(x, str) for x in metadata["depends_on"]):
             raise ValueError("Task depends_on must be a list of task IDs")
+        if len(set(metadata["depends_on"])) != len(metadata["depends_on"]):
+            raise ValueError("Task depends_on must not contain duplicates")
         criteria = metadata["acceptance_criteria"]
         if not isinstance(criteria, list) or not all(isinstance(x, str) and x.strip() for x in criteria):
             raise ValueError("acceptance_criteria must be a list of nonempty strings")
