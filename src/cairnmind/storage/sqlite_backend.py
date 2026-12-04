@@ -255,41 +255,41 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             else:
                 self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-            conn.execute("PRAGMA foreign_keys=ON")
             try:
+                conn.row_factory = sqlite3.Row
+                conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+                conn.execute("PRAGMA foreign_keys=ON")
                 refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
+                if self._read_only:
+                    conn.execute("PRAGMA query_only=ON")
+                else:
+                    if not self._is_memory:
+                        # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
+                        # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
+                        # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
+                        # of a database file drops the POSIX locks this process holds on it, and writes are lost.
+                        with suppress(OSError):
+                            make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
+                        conn.execute("PRAGMA journal_mode=WAL")
+                        for suffix in ("", "-wal", "-shm"):
+                            with suppress(OSError):
+                                make_private(str(self.db_path) + suffix)
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
+                try:
+                    import sqlite_vec  # type: ignore[import-not-found]
+                    conn.enable_load_extension(True)
+                    sqlite_vec.load(conn)
+                    conn.enable_load_extension(False)
+                    self._sqlite_vec_available = True
+                except (ImportError, OSError, sqlite3.Error, AttributeError) as exc:
+                    log.debug("Optional sqlite-vec extension unavailable: %s", exc)
+                self._all_conns.append(conn)
+                if opened_ro_uri:
+                    self._ro_uri_conns.add(id(conn))
             except BaseException:
                 conn.close()
                 raise
-            if self._read_only:
-                conn.execute("PRAGMA query_only=ON")
-            else:
-                if not self._is_memory:
-                    # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
-                    # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
-                    # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
-                    # of a database file drops the POSIX locks this process holds on it, and writes are lost.
-                    with suppress(OSError):
-                        make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
-                    conn.execute("PRAGMA journal_mode=WAL")
-                    for suffix in ("", "-wal", "-shm"):
-                        with suppress(OSError):
-                            make_private(str(self.db_path) + suffix)
-                conn.execute("PRAGMA synchronous=NORMAL")
-            # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
-            try:
-                import sqlite_vec  # type: ignore[import-not-found]
-                conn.enable_load_extension(True)
-                sqlite_vec.load(conn)
-                conn.enable_load_extension(False)
-                self._sqlite_vec_available = True
-            except (ImportError, OSError, sqlite3.Error, AttributeError) as exc:
-                log.debug("Optional sqlite-vec extension unavailable: %s", exc)
-            self._all_conns.append(conn)
-            if opened_ro_uri:
-                self._ro_uri_conns.add(id(conn))
             return conn
 
     def _conn(self) -> sqlite3.Connection:

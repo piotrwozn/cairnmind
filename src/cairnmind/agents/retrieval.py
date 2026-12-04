@@ -669,6 +669,20 @@ class Retriever:
             if wanted_source_ids:
                 sources.update(self.store.get_sources(sorted(wanted_source_ids)))
             file_kinds = {"code", "document", "file"}
+
+            def _record_source_in_scope(cand: dict) -> bool:
+                cmeta = json_value(cand.get("metadata"), {})
+                return (
+                    cand.get("project_id") == project_id
+                    and isinstance(cmeta, dict)
+                    and self._matches_scope(
+                        bound_metadata(self.store, project_id, cmeta, bindings=bindings),
+                        root,
+                        roots,
+                        file_path=cand.get("kind") in file_kinds,
+                    )
+                )
+
             for record in [*records, *keyed]:
                 ids = json_value(record.get("source_ids"), [])
                 if record["id"] in seen or not ids:
@@ -680,13 +694,21 @@ class Retriever:
                 qref = rmeta.get("quote_ref") if isinstance(rmeta, dict) else None
                 qsid = qref.get("source_id") if isinstance(qref, dict) else None
                 source = None
-                if isinstance(qsid, str) and qsid in sources and sources[qsid].get("kind") in file_kinds:
+                if (
+                    isinstance(qsid, str)
+                    and qsid in sources
+                    and sources[qsid].get("kind") in file_kinds
+                    and _record_source_in_scope(sources[qsid])
+                ):
                     source = sources[qsid]
                 if source is None:
                     fsrcs = [
                         sources[sid]
                         for sid in ids
-                        if isinstance(sid, str) and sid in sources and sources[sid].get("kind") in file_kinds
+                        if isinstance(sid, str)
+                        and sid in sources
+                        and sources[sid].get("kind") in file_kinds
+                        and _record_source_in_scope(sources[sid])
                     ]
                     for cand in reversed(fsrcs):
                         if cand.get("is_current"):
@@ -695,8 +717,18 @@ class Retriever:
                     if source is None and fsrcs:
                         source = fsrcs[-1]
                 if source is None:
-                    source = sources.get(ids[0]) or self.store.get_source(ids[0])  # raises for a source that does not exist
-                if source["project_id"] != project_id:
+                    existing = [sources[sid] for sid in ids if isinstance(sid, str) and sid in sources]
+                    if not existing:
+                        source = self.store.get_source(ids[0])  # raises for a source that does not exist
+                    else:
+                        in_scope_other = [cand for cand in existing if _record_source_in_scope(cand)]
+                        for cand in in_scope_other:
+                            if cand.get("is_current"):
+                                source = cand
+                                break
+                        if source is None and in_scope_other:
+                            source = in_scope_other[0]
+                if source is None or not _record_source_in_scope(source):
                     continue
                 record_hits.append({
                     "id": f"record:{record['id']}", "record_id": record["id"], "project_id": project_id,

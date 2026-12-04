@@ -201,6 +201,9 @@ class LiveUiAdapter(LiveCockpitMixin):
                 latest_ack_by_session[sid] = row
 
         sessions_out: list[dict[str, Any]] = []
+        session_manager: Any = None
+        session_code_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        real_session_store = hasattr(self.store, "list_records")
         for s in session_rows:
             if s.get("status") == "dropped":
                 continue
@@ -213,13 +216,39 @@ class LiveUiAdapter(LiveCockpitMixin):
                 or (ack.get("packet_id") if ack else None)
             )
             synced = bool(active_pkt and acked_pkt and active_pkt == acked_pkt)
-            ack_rev = state_rev if synced else max(0, state_rev - 1)
+            if synced and real_session_store and ("ack_id" in s or "epoch" in s):
+                if session_manager is None:
+                    from cairnmind.memory.sessions import SessionManager
+
+                    session_manager = SessionManager(self.store, self.settings)
+                try:
+                    if session_manager._write_refusal(s, None) is not None or session_manager._own_continuity(s):
+                        synced = False
+                    else:
+                        scope_key = (str(s.get("project_id") or pid), str(s.get("worktree") or proj["root"]))
+                        if scope_key not in session_code_cache:
+                            s_for_code = {**s, "project_id": scope_key[0], "worktree": scope_key[1]}
+                            session_code_cache[scope_key] = session_manager._code(s_for_code)
+                        session_manager._acknowledged_state(sid, None, session_code_cache[scope_key])
+                except (
+                    ArcadeError,
+                    OSError,
+                    ValueError,
+                    LookupError,
+                    TypeError,
+                    RuntimeError,
+                    KeyError,
+                    AttributeError,
+                ):
+                    synced = False
+            cur_rev = state_rev if synced else max(1, state_rev)
+            ack_rev = cur_rev if synced else max(0, cur_rev - 1)
             sessions_out.append({
                 "id": sid,
                 "client": str(s.get("client") or "external"),
                 "worktree": str(s.get("worktree") or proj["root"]),
                 "acknowledged_rev": ack_rev,
-                "current_state_rev": state_rev,
+                "current_state_rev": cur_rev,
                 "sync_status": "SYNCED" if synced else "OUTDATED_ACK",
                 "packet_id": acked_pkt or active_pkt or "",
                 "packet_hash": str((ack or {}).get("packet_hash") or "")[:16],

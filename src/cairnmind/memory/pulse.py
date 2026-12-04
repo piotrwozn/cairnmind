@@ -20,7 +20,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from cairnmind.config import Settings
@@ -28,9 +28,12 @@ from cairnmind.memory.evidence import evidence_states, third_party_origin
 from cairnmind.memory.memory_paths import (
     MEMORY_DIRECTORIES,
     MEMORY_RELATIVE,
+    bound_metadata,
     git_pathspec,
+    imported_source_ids,
     is_reserved_below,
     is_reserved_memory,
+    memory_bindings,
     nested_reserved,
     snapshot_directory,
 )
@@ -511,23 +514,45 @@ def _latest_baseline(store: Store, project_id: str, root: Path) -> dict[str, Any
     return None
 
 
-def _source_relative_path(source: dict[str, Any], root: Path) -> str | None:
+def _source_relative_path(
+    source: dict[str, Any],
+    root: Path,
+    *,
+    store: Store | None = None,
+    project_id: str | None = None,
+    imported: set[str] | None = None,
+    bindings: Any = None,
+) -> str | None:
     """Resolve a file source's path relative to `root` without escaping `root`."""
     raw_meta = source.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     raw_path = meta.get("path") or source.get("uri")
     if not isinstance(raw_path, str) or not raw_path or "://" in raw_path:
         return None
+    sid = source.get("id")
+    if (
+        store is not None
+        and project_id is not None
+        and bindings
+        and isinstance(sid, str)
+        and (imported is None or sid in imported)
+    ):
+        mapped = bound_metadata(store, project_id, {"path": raw_path}, bindings=bindings).get("path")
+        if isinstance(mapped, str) and mapped:
+            raw_path = mapped
     candidate = Path(raw_path)
+    win_cand = PureWindowsPath(raw_path)
     if candidate.is_absolute():
         if not path_within(candidate.resolve(), root.resolve()):
             return None
         rel = relative_path_within(candidate, root)
         if rel is None or rel == ".":
             return None
+    elif win_cand.is_absolute() or bool(win_cand.drive) or bool(win_cand.root):
+        return None
     else:
         rel = _strip_dot_slash(candidate.as_posix())
-    if not rel or rel.startswith("../") or is_reserved_memory(rel) or is_managed_config_path(rel):
+    if not rel or rel.startswith(("/", "../")) or is_reserved_memory(rel) or is_managed_config_path(rel):
         return None
     return rel
 
@@ -626,9 +651,14 @@ def _check_file_drift(
         for src in chosen:
             effective_sources[src["id"]] = src
 
+    imported = imported_source_ids(store, project_id) if (effective_sources or not git["available"]) else set()
+    bindings = memory_bindings(store, project_id) if imported else []
+
     checked_paths: set[str] = set()
     for source in effective_sources.values():
-        rel = _source_relative_path(source, root)
+        rel = _source_relative_path(
+            source, root, store=store, project_id=project_id, imported=imported, bindings=bindings
+        )
         if not rel:
             continue
         checked_paths.add(rel)
@@ -652,7 +682,9 @@ def _check_file_drift(
             limit=_NO_GIT_SOURCE_LIMIT,
         )
         for source in current_files:
-            rel = _source_relative_path(source, root)
+            rel = _source_relative_path(
+                source, root, store=store, project_id=project_id, imported=imported, bindings=bindings
+            )
             if not rel or rel in checked_paths:
                 continue
             checked_paths.add(rel)
@@ -670,7 +702,8 @@ def _check_file_drift(
             stored_mtime = meta.get("mtime_ns")
             stored_size = meta.get("size")
             if (
-                isinstance(stored_mtime, int)
+                source.get("id") not in imported
+                and isinstance(stored_mtime, int)
                 and isinstance(stored_size, int)
                 and st.st_mtime_ns == stored_mtime
                 and st.st_size == stored_size
