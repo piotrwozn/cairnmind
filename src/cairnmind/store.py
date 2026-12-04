@@ -705,13 +705,24 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             self.backend._lookup_indexes(self, recorded)
 
     @staticmethod
-    def _require_project(tx: Any, project_id: str | None) -> None:
+    def _require_project(tx: Any, project_id: str | None, *, allow_removed: bool = False) -> None:
+        if project_id is None:
+            return
         known = getattr(tx, "known", None)
+        if allow_removed:
+            any_projects = known.setdefault("any_projects", set()) if known is not None else None
+            if any_projects is not None and project_id in any_projects:
+                return
+            if not db_find_one(tx, "projects", {"id": project_id}, columns=("id",)):
+                raise ValueError(f"Unknown project: {project_id}")
+            if any_projects is not None:
+                any_projects.add(project_id)
+            return
         if known is not None and project_id in known["projects"]:
             return
-        if project_id is not None and not db_find_one(tx, "projects", {"id": project_id}, columns=("id",)):
+        if not db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",)):
             raise ValueError(f"Unknown project: {project_id}")
-        if known is not None and project_id is not None:
+        if known is not None:
             known["projects"].add(project_id)
 
     @staticmethod
@@ -851,11 +862,18 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             if path_within(path, r["path"])
         ]
         if candidates:
-            selected = max(candidates, key=lambda row: len(canonical_disk_path(row["path"]).parts))
-            found = db_find_one(self, "projects", {"id": selected["project_id"]}, required=True)
-            if found is None:
-                raise ValueError(f"Unknown project: {selected['project_id']}")
-            return found
+            checked: dict[str, dict[str, Any] | None] = {}
+            for row in sorted(
+                candidates,
+                key=lambda item: len(canonical_disk_path(item["path"]).parts),
+                reverse=True,
+            ):
+                pid = row["project_id"]
+                if pid not in checked:
+                    checked[pid] = db_find_one(self, "projects", [eq("id", pid), is_null("removed_at")])
+                found = checked[pid]
+                if found is not None:
+                    return found
         removed = find_removed(self, value, path)
         if removed:
             raise unknown_removed(value, removed, self.data_dir)

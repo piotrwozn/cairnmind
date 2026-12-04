@@ -80,7 +80,7 @@ class _StoreBackupMixin:
         ) -> dict[str, Any] | None: ...
 
         @staticmethod
-        def _require_project(tx: Any, project_id: Any) -> None: ...
+        def _require_project(tx: Any, project_id: Any, *, allow_removed: bool = False) -> None: ...
 
         def _delete_old_vectors(self, tx: Any, source_ids: Any) -> None: ...
 
@@ -152,7 +152,7 @@ class _StoreBackupMixin:
         format_version: int,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {"format_version": format_version, "backend": "arcadedb", "exported_at": utc_now()}
-        self._require_project(tx, project_id)
+        self._require_project(tx, project_id, allow_removed=True)
         for collection in collections:
             field = "id" if collection == "projects" else "project_id"
             result[collection] = [] if collection in VECTOR_COLLECTIONS or (collection == "ingestion_inbox" and project_id) else [
@@ -337,7 +337,7 @@ class _StoreBackupMixin:
         if not present():
             raise ConfirmationRefused(FORGET_REFUSED)  # only the workspace's route deletes a project (#347)
         with self.transaction() as tx:
-            self._require_project(tx, project_id)
+            self._require_project(tx, project_id, allow_removed=True)
             from cairnmind.storage.journal import Journal
             Journal.reset(tx, reason="forget")
             self._delete_old_vectors(

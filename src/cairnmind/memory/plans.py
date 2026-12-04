@@ -35,6 +35,7 @@ from cairnmind.storage.storage_query import (
     db_update_where,
     eq,
     is_in,
+    is_null,
     ne,
 )
 from cairnmind.store import ORIGIN_METADATA, outcome_changed
@@ -183,7 +184,7 @@ class PlanManager:
         self.store = store
 
     def _worktree(self, tx: Any, project_id: str, worktree: Path | str | None) -> str:
-        project = db_find_one(tx, "projects", {"id": project_id}, required=True)
+        project = db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")])
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
         requested = worktree if worktree is not None else project["root"]

@@ -102,7 +102,7 @@ def checked_node(
     for key in ("id", "project_id", "kind", "label"):
         if not isinstance(out.get(key), str):
             raise ValueError(f"Graph vertex requires {key}")
-    store._require_project(tx, out["project_id"])
+    store._require_project(tx, out["project_id"], allow_removed=bool(getattr(tx, "allow_removed_projects", False)))
     source = None
     if out.get("source_id"):
         source = store._remembered(

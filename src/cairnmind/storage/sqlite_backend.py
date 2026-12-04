@@ -293,6 +293,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                                 conn.setconfig(dqs_flag, False)
                 conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
                 conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA case_sensitive_like=ON")
                 refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
                 if self._read_only:
                     conn.execute("PRAGMA query_only=ON")

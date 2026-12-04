@@ -676,7 +676,7 @@ def caller_path(project: str, registered=lambda: frozenset()) -> str:
     id or name wins over a local folder of the same spelling (a project called ``web/api``), as it does in
     Store.resolve_project and the MCP server; when the service cannot tell, the value is sent as given and
     the service decides (it refuses a relative path rather than guessing)."""
-    if project.startswith((".", "~")) or "/" in project:
+    if project.startswith((".", "~")) or "/" in project or os.sep in project:
         local = Path(project).expanduser()
         if local.exists():
             known = registered()
