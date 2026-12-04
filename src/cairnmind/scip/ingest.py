@@ -730,7 +730,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             return None
         return p
 
-    def _resolve_local_file_row(row: dict[str, Any]) -> tuple[Path | None, Path | None]:
+    def _resolve_local_file_row(row: dict[str, Any]) -> tuple[Path | None, Path | None, bool]:
         r_path = row.get("path")
         r_uri = row.get("uri")
         r_root = row.get("root")
@@ -738,69 +738,84 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         matched_reg: Path | None = None
         if isinstance(r_root, str) and r_root.strip():
             if "\x00" in r_root:
-                return None, None
+                return None, None, False
             matched_reg = next((cr for cr in canon_registered_roots if same_path(r_root, cr)), None)
             if matched_reg is None:
-                return None, None
-        cand_fs: Path | None = None
+                return None, None, False
+        raw_fs: Path | None = None
         if isinstance(r_path, str) and r_path.strip():
             if "\x00" in r_path:
-                return None, None
+                return None, None, False
             if Path(r_path).is_absolute():
-                cand_fs = canonical_disk_path(r_path)
+                raw_fs = Path(os.path.normpath(r_path))
             else:
                 owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
                 sr = _safe_rel(r_path)
                 if owner_hint is not None and sr is not None:
-                    cand_fs = canonical_disk_path(owner_hint / sr)
+                    raw_fs = Path(os.path.normpath(owner_hint / sr))
         elif isinstance(r_uri, str) and r_uri.strip():
             if "\x00" in r_uri:
-                return None, None
+                return None, None, False
             if "://" in r_uri:
                 decoded = normalize_file_uri_path(r_uri)
                 if decoded is not None and Path(decoded).is_absolute():
-                    cand_fs = canonical_disk_path(decoded)
+                    raw_fs = Path(os.path.normpath(decoded))
                 else:
-                    return None, None
+                    return None, None, False
             elif Path(r_uri).is_absolute():
-                cand_fs = canonical_disk_path(r_uri)
+                raw_fs = Path(os.path.normpath(r_uri))
             else:
                 owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
                 sr = _safe_rel(r_uri)
                 if owner_hint is not None and sr is not None:
-                    cand_fs = canonical_disk_path(owner_hint / sr)
+                    raw_fs = Path(os.path.normpath(owner_hint / sr))
         elif isinstance(r_rel, str) and r_rel.strip():
             if isinstance(r_uri, str) and "://" in r_uri and normalize_file_uri_path(r_uri) is None:
-                return None, None
+                return None, None, False
             owner_hint = matched_reg or (canon_project_root if len(canon_registered_roots) == 1 else None)
             sr = _safe_rel(r_rel)
             if owner_hint is not None and sr is not None:
-                cand_fs = canonical_disk_path(owner_hint / sr)
-        if cand_fs is None:
-            return None, None
+                raw_fs = Path(os.path.normpath(owner_hint / sr))
+        if raw_fs is None:
+            return None, None, False
+        spelled_fs = system_spelling(raw_fs)
+        lex_pairs: list[tuple[Path, Path, Path]] = []
+        for reg_r, canon_r in zip(registered_roots, canon_registered_roots, strict=True):
+            for base_r in dict.fromkeys((canon_r, system_spelling(reg_r))):
+                lp = _lexical_path_under_root(spelled_fs, base_r)
+                if lp is not None:
+                    lex_pairs.append((canon_r, base_r, lp))
+                    break
+        if lex_pairs:
+            owner_canon, base_r, lex_path = max(lex_pairs, key=lambda pair: len(pair[0].parts))
+            if _has_link_below(lex_path, base_r):
+                return lex_path, owner_canon, True
+        cand_fs = canonical_disk_path(raw_fs)
         owners = [cr for cr in canon_registered_roots if path_within(cand_fs, cr)]
         if not owners:
-            return None, None
+            return None, None, False
         owner_canon = max(owners, key=lambda cr: len(cr.parts))
-        return cand_fs, owner_canon
+        return cand_fs, owner_canon, False
 
-    resolved_map: dict[str, tuple[Path | None, Path | None]] = {
+    resolved_map: dict[str, tuple[Path | None, Path | None, bool]] = {
         row["id"]: _resolve_local_file_row(row) for row in file_rows
     }
     # A directory that could not be listed says nothing about its files: do not deactivate anything.
     deleted: list[str] = []
     superseded_aliases: list[str] = []
     for row in file_rows:
-        cand_fs, owner_canon = resolved_map[row["id"]]
+        cand_fs, owner_canon, is_symlinked = resolved_map[row["id"]]
         if cand_fs is None or owner_canon is None:
             continue
-        if cand_fs in seen_canon:
+        if is_symlinked:
+            if not walk_errors and str(owner_canon) not in away_canon and owner_canon.is_dir():
+                deleted.append(row["id"])
+        elif cand_fs in seen_canon:
             canon_sid, canon_sha = indexed_canon[cand_fs]
             if row["id"] != canon_sid and canon_sha is not None and row.get("sha256") != canon_sha:
                 superseded_aliases.append(row["id"])
-        elif not walk_errors:
-            if str(owner_canon) not in away_canon and owner_canon.is_dir():
-                deleted.append(row["id"])
+        elif not walk_errors and str(owner_canon) not in away_canon and owner_canon.is_dir():
+            deleted.append(row["id"])
     _deactivate_sources(store, [*deleted, *superseded_aliases])
     counts["deleted"] += len(deleted)
     # The graph follows every current file source of the registered folders, not only the files this run read:
@@ -877,6 +892,17 @@ def _lexical_path_under_root(spelled: Path, root: Path) -> Path | None:
     if not same_path(prefix, root):
         return None
     return root.joinpath(*spelled.parts[len(root.parts):])
+
+
+def _has_link_below(candidate: Path, root: Path) -> bool:
+    cur = candidate
+    while cur != root and cur.is_relative_to(root):
+        if is_link(cur):
+            return True
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
 
 
 def current_source(store, source_id: str, scope=None, row: dict | None = None) -> dict:
@@ -1028,16 +1054,6 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         and path_within(real_resolved, root.resolve())
     ]
     allowed_roots = [root for root, _ in allowed_pairs]
-
-    def _has_link_below(candidate: Path, root: Path) -> bool:
-        cur = candidate
-        while cur != root and cur.is_relative_to(root):
-            if is_link(cur):
-                return True
-            if cur.parent == cur:
-                break
-            cur = cur.parent
-        return False
 
     def _in_excluded_parts(candidate: Path, root: Path) -> bool:
         try:

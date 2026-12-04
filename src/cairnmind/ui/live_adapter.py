@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 from uuid import uuid4
 
@@ -424,55 +424,111 @@ class LiveUiAdapter(LiveCockpitMixin):
         foreign_bindings = foreign_memory_bindings(
             self.store, pid, bindings=bindings, registered_roots=registered_root_set
         )
+        wt_states = db_find(self.store, "worktree_states", {"project_id": pid})
+        active_wt_by_plan: dict[str, list[Path]] = {}
+        for ws in wt_states:
+            apid = ws.get("active_plan_id")
+            raw_ws_wt = ws.get("worktree")
+            if isinstance(apid, str) and apid and isinstance(raw_ws_wt, str) and raw_ws_wt.strip() and "\x00" not in raw_ws_wt:
+                win_ws = PureWindowsPath(raw_ws_wt)
+                if not Path(raw_ws_wt).is_absolute() and (win_ws.is_absolute() or bool(win_ws.drive) or bool(win_ws.root)):
+                    continue
+                ws_canon = canonical_disk_path(raw_ws_wt)
+                if ws_canon in registered_root_set and ws_canon not in active_wt_by_plan.get(apid, ()):
+                    active_wt_by_plan.setdefault(apid, []).append(ws_canon)
+
+        def _reg_root_if_local(raw_val: Any) -> Path | None:
+            if not isinstance(raw_val, str) or not raw_val.strip() or "\x00" in raw_val:
+                return None
+            win_val = PureWindowsPath(raw_val)
+            if not Path(raw_val).is_absolute() and (win_val.is_absolute() or bool(win_val.drive) or bool(win_val.root)):
+                return None
+            cand = canonical_disk_path(raw_val)
+            return cand if cand in registered_root_set else None
+
         tasks_out: list[dict[str, Any]] = []
         for task in task_records:
             raw_meta = task.get("metadata")
             meta = raw_meta if isinstance(raw_meta, dict) else {}
             plan_id = meta.get("plan_ref") or ""
             plan = plans_by_id.get(plan_id)
-            task_checks = checks_by_task.get(task["id"], [])
-            latest_check = task_checks[0] if task_checks else None
-            check_root = str(root_path)
             task_is_imp = record_is_imported(task, imported_ids)
-            raw_wt = latest_check.get("worktree") if latest_check else None
-            mapped_chk_wt: str | None = None
-            if isinstance(raw_wt, str) and raw_wt.strip():
-                chk_bindings = (
-                    bindings
-                    if (
-                        isinstance(latest_check, dict)
-                        and latest_check.get("origin") == "portable_import"
+            t_bindings = bindings if task_is_imp else foreign_bindings
+
+            raw_explicit_fields = [meta.get(f) for f in ("root", "worktree", "worktree_root")]
+            has_raw_task_wt = any(isinstance(v, str) and v.strip() for v in raw_explicit_fields)
+            explicit_canon: Path | None = None
+            unregistered_explicit = False
+            if has_raw_task_wt:
+                mapped_tmeta = (
+                    bound_metadata(
+                        self.store,
+                        pid,
+                        {"root": meta.get("root"), "worktree": meta.get("worktree"), "worktree_root": meta.get("worktree_root")},
+                        bindings=t_bindings,
                     )
-                    or task_is_imp
-                    else foreign_bindings
+                    if t_bindings
+                    else meta
                 )
-                mapped_chk_wt = (
-                    str(
-                        bound_metadata(
-                            self.store, pid, {"worktree": raw_wt}, bindings=chk_bindings
-                        ).get("worktree")
-                        or raw_wt
-                    ).strip()
-                    if chk_bindings
-                    else raw_wt.strip()
-                )
-                canon_wt = canonical_disk_path(mapped_chk_wt)
-                if canon_wt in registered_root_set:
-                    check_root = str(canon_wt)
+                for f in ("root", "worktree", "worktree_root"):
+                    fval = mapped_tmeta.get(f)
+                    if isinstance(fval, str) and fval.strip():
+                        cand = _reg_root_if_local(fval)
+                        if cand is not None:
+                            explicit_canon = cand
+                            break
+                        unregistered_explicit = True
+                        break
+            else:
+                plan_wts = active_wt_by_plan.get(plan_id, [])
+                if len(plan_wts) == 1:
+                    explicit_canon = plan_wts[0]
+
+            scoped_checks: list[tuple[dict[str, Any], Path | None]] = []
+            if not unregistered_explicit:
+                for chk in checks_by_task.get(task["id"], []):
+                    raw_wt = chk.get("worktree")
+                    if isinstance(raw_wt, str) and raw_wt.strip():
+                        chk_bindings = (
+                            bindings
+                            if chk.get("origin") == "portable_import" or task_is_imp
+                            else foreign_bindings
+                        )
+                        mapped_chk_wt = (
+                            str(bound_metadata(self.store, pid, {"worktree": raw_wt}, bindings=chk_bindings).get("worktree") or raw_wt).strip()
+                            if chk_bindings
+                            else raw_wt.strip()
+                        )
+                        chk_canon = _reg_root_if_local(mapped_chk_wt)
+                        if chk_canon is None:
+                            continue
+                        if explicit_canon is not None and chk_canon != explicit_canon:
+                            continue
+                        scoped_checks.append((chk, chk_canon))
+                    else:
+                        if explicit_canon is not None:
+                            if len(project_roots) == 1 and explicit_canon == canonical_disk_path(root_path):
+                                scoped_checks.append((chk, None))
+                        elif len(project_roots) == 1:
+                            scoped_checks.append((chk, None))
+
+            latest_check, latest_chk_canon = scoped_checks[0] if scoped_checks else (None, None)
+            check_root = str(explicit_canon or latest_chk_canon or root_path)
             ver = None
-            try:
-                ver = verification_status(self.store, task, check_root)
-            except (
-                ArcadeError,
-                OSError,
-                subprocess.SubprocessError,
-                ValueError,
-                TypeError,
-                RuntimeError,
-                KeyError,
-                AttributeError,
-            ) as exc:
-                log.debug("Verification status unavailable for task %s: %s", task["id"], exc)
+            if not unregistered_explicit:
+                try:
+                    ver = verification_status(self.store, task, check_root)
+                except (
+                    ArcadeError,
+                    OSError,
+                    subprocess.SubprocessError,
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                    KeyError,
+                    AttributeError,
+                ) as exc:
+                    log.debug("Verification status unavailable for task %s: %s", task["id"], exc)
 
             gate_status = "MISSING"
             profile_name = (meta.get("required_profiles") or ["default"])[0]
@@ -500,42 +556,15 @@ class LiveUiAdapter(LiveCockpitMixin):
 
             # Link claims touching overlapping scope/source paths (isolated by explicit worktree when multi-root)
             scope_paths = [str(p) for p in (meta.get("scope") or []) if isinstance(p, str)]
-            t_bindings = bindings if task_is_imp else foreign_bindings
-            if t_bindings:
-                bound_tmeta = bound_metadata(
-                    self.store,
-                    pid,
-                    {
-                        "root": meta.get("root"),
-                        "worktree": meta.get("worktree"),
-                        "worktree_root": meta.get("worktree_root"),
-                    },
-                    bindings=t_bindings,
-                )
-                raw_task_wt = (
-                    bound_tmeta.get("root")
-                    or bound_tmeta.get("worktree")
-                    or bound_tmeta.get("worktree_root")
-                    or mapped_chk_wt
-                )
-            else:
-                raw_task_wt = (
-                    meta.get("root")
-                    or meta.get("worktree")
-                    or meta.get("worktree_root")
-                    or mapped_chk_wt
-                )
-            task_wt: Any = None
-            if len(project_roots) > 1 and isinstance(raw_task_wt, str) and raw_task_wt.strip():
-                cand_wt = canonical_disk_path(raw_task_wt)
-                if cand_wt in registered_root_set:
-                    task_wt = cand_wt
+            eff_task_wt = explicit_canon or latest_chk_canon
+            task_wt: Any = eff_task_wt if (len(project_roots) > 1 and eff_task_wt is not None) else None
             linked_claims: list[str] = []
-            for path_key, entries in claims_by_source_path.items():
-                if any(path_key == sp or path_key.startswith(sp.rstrip("/") + "/") for sp in scope_paths):
-                    for cid, croot in entries:
-                        if task_wt is None or croot is None or croot == task_wt:
-                            linked_claims.append(cid)
+            if not unregistered_explicit:
+                for path_key, entries in claims_by_source_path.items():
+                    if any(path_key == sp or path_key.startswith(sp.rstrip("/") + "/") for sp in scope_paths):
+                        for cid, croot in entries:
+                            if task_wt is None or croot is None or croot == task_wt:
+                                linked_claims.append(cid)
             if not linked_claims:
                 st = states.get(task["id"], {})
                 task_ev_state = st.get("evidence_state")

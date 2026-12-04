@@ -220,16 +220,20 @@ def _roots_for_target(
     target_path: str,
     preferred_root: str | None = None,
 ) -> list[tuple[Path, Any]]:
-    pref_canon = (
-        canonical_disk_path(preferred_root)
-        if isinstance(preferred_root, str) and preferred_root.strip() and "\x00" not in preferred_root
-        else None
-    )
     ordered = list(roots)
-    if pref_canon is not None:
+    if isinstance(preferred_root, str) and preferred_root.strip():
+        if "\x00" in preferred_root:
+            return []
+        win_pref = PureWindowsPath(preferred_root)
+        if not Path(preferred_root).is_absolute() and (
+            win_pref.is_absolute() or bool(win_pref.drive) or bool(win_pref.root)
+        ):
+            return []
+        pref_canon = canonical_disk_path(preferred_root)
         matched_pref = [item for item in ordered if item[0] == pref_canon]
-        if matched_pref:
-            ordered = matched_pref
+        if not matched_pref:
+            return []
+        ordered = matched_pref
     raw = target_path.strip()
     if "\x00" in raw:
         return ordered[:1]

@@ -310,7 +310,7 @@ class _SQLiteCrudMixin:
         # Only the columns asked for are read, each with its JSON type (the value alone cannot tell a boolean from
         # 1, or an object from its text), and DISTINCT and LIMIT are the database's, as ArcadeDB's are (#498).
         paths = [f"'$.{spec.field}'" for spec in col_specs]  # a field path is checked: letters, digits, _ and dots
-        select = ", ".join(f"json_extract(doc, {path}), json_type(doc, {path})" for path in paths)
+        select = ", ".join(f"json_extract(doc, {path}), NULLIF(json_type(doc, {path}), 'null')" for path in paths)
         rows = conn.execute(
             f'SELECT {"DISTINCT " if distinct else ""}{select} FROM "{collection}"' + where_order_limit, params
         ).fetchall()

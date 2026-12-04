@@ -27,7 +27,8 @@ import hashlib
 import os
 import re
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 from cairnmind.memory.brief import _git_out, _line, _scoped_records, _title
 from cairnmind.memory.evidence import _FILE_KINDS, _QUOTE, THIRD_PARTY_WRITTEN, _metadata, evidence_states
@@ -42,7 +43,19 @@ from cairnmind.memory.impact_core import (
     _span as _span,
 )
 from cairnmind.memory.impact_docs import documentation_lines, documentation_mentions, written_as_code
-from cairnmind.memory.memory_paths import git_pathspec
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    git_pathspec,
+    imported_source_ids,
+    is_file_backed_source,
+    memory_bindings,
+    nested_reserved,
+    normalize_file_uri_path,
+    record_is_imported,
+    source_expected_sha256,
+)
+from cairnmind.memory.symbol_anchor import posix_path
 from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
 from cairnmind.storage.storage_query import db_find, eq, is_in
@@ -163,22 +176,178 @@ def _count(number, noun):
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
+def _safe_rel_cand(cand: Any) -> str | None:
+    if not isinstance(cand, str) or "\x00" in cand or not cand.strip():
+        return None
+    norm = cand.strip().replace("\\", "/")
+    p = PurePosixPath(norm)
+    w = PureWindowsPath(norm)
+    if (
+        p.is_absolute()
+        or not p.parts
+        or ".." in p.parts
+        or w.is_absolute()
+        or bool(w.drive)
+        or bool(w.root)
+    ):
+        return None
+    out = p.as_posix()
+    return None if not out or out == "." else out
+
+
+def _resolve_source_local_rel(
+    store: Any,
+    project_id: str,
+    record: Any,
+    src: Any,
+    *,
+    root: Path,
+    roots: set[Path],
+    all_b: list[Any],
+    for_b: list[Any],
+    imp: set[str],
+    local_name_fn: Any,
+    metadata_fn: Any,
+) -> str | None:
+    src_meta = metadata_fn(src)
+    src_imp = bool(
+        all_b
+        and (
+            src.get("id") in imp
+            or src.get("origin") == "portable_import"
+            or record_is_imported(record, imp)
+        )
+    )
+    eff_b = all_b if src_imp else for_b
+    meta_root = src_meta.get("root")
+    root_matches = False
+    if isinstance(meta_root, str) and meta_root:
+        if "\x00" in meta_root:
+            return None
+        if meta_root.strip():
+            eff_root = (
+                bound_metadata(store, project_id, {"root": meta_root}, bindings=eff_b).get("root")
+                if eff_b
+                else meta_root
+            )
+            if isinstance(eff_root, str) and eff_root.strip():
+                if not same_path(eff_root, root):
+                    return None
+                root_matches = True
+
+    raw_p: str | None = None
+    mp = src_meta.get("path")
+    if isinstance(mp, str) and mp:
+        if "\x00" in mp:
+            return None
+        if mp.strip():
+            raw_p = mp
+    if raw_p is None:
+        u = src.get("uri")
+        if isinstance(u, str) and u:
+            if "\x00" in u:
+                return None
+            if "://" in u:
+                raw_p = normalize_file_uri_path(u)
+                if raw_p is None:
+                    return None
+            elif u.strip():
+                raw_p = u
+
+    if isinstance(raw_p, str) and raw_p:
+        win_p = PureWindowsPath(raw_p)
+        is_abs = (
+            Path(raw_p).is_absolute()
+            or PurePosixPath(raw_p).is_absolute()
+            or win_p.is_absolute()
+            or bool(win_p.drive)
+            or bool(win_p.root)
+        )
+        if is_abs:
+            rel = local_name_fn(raw_p, imported=src_imp, meta_root=meta_root)
+            return posix_path(rel) if isinstance(rel, str) and rel else None
+
+    rel_candidates: list[Any] = [raw_p, src_meta.get("relative_path")]
+    for ref_key in ("evidence_ref", "portable_ref"):
+        ref_val = src_meta.get(ref_key)
+        if isinstance(ref_val, dict):
+            rel_candidates.append(ref_val.get("file_path"))
+    safe_rel = next((r for r in (_safe_rel_cand(c) for c in rel_candidates) if r is not None), None)
+    if safe_rel is None:
+        return None
+    if root_matches:
+        return safe_rel
+    if src_imp and eff_b:
+        local_targets = {canonical_disk_path(loc) for _, loc in eff_b}
+        return safe_rel if len(local_targets) == 1 and same_path(next(iter(local_targets)), root) else None
+    return safe_rel if len(roots) == 1 and same_path(next(iter(roots)), root) else None
+
+
+def _source_in_root(
+    store: Any,
+    project_id: str,
+    record: Any,
+    src: Any,
+    *,
+    root: Path,
+    roots: set[Path],
+    all_b: list[Any],
+    for_b: list[Any],
+    imp: set[str],
+    local_name_fn: Any,
+    metadata_fn: Any,
+) -> bool | None:
+    if src.get("kind") in _FILE_KINDS and is_file_backed_source(src):
+        rel = _resolve_source_local_rel(
+            store,
+            project_id,
+            record,
+            src,
+            root=root,
+            roots=roots,
+            all_b=all_b,
+            for_b=for_b,
+            imp=imp,
+            local_name_fn=local_name_fn,
+            metadata_fn=metadata_fn,
+        )
+        return rel is not None
+    src_meta = metadata_fn(src)
+    src_imp = bool(
+        all_b
+        and (
+            src.get("id") in imp
+            or src.get("origin") == "portable_import"
+            or record_is_imported(record, imp)
+        )
+    )
+    eff_b = all_b if src_imp else for_b
+    saw_scope = False
+    for field in ("root", "worktree", "worktree_root"):
+        raw = src_meta.get(field)
+        if isinstance(raw, str) and raw.strip():
+            if "\x00" in raw:
+                return False
+            saw_scope = True
+            eff_val = (
+                bound_metadata(store, project_id, {field: raw}, bindings=eff_b).get(field)
+                if eff_b
+                else raw
+            )
+            if isinstance(eff_val, str) and eff_val.strip():
+                if not same_path(eff_val, root):
+                    return False
+            else:
+                return False
+    return True if saw_scope else None
+
+
 def build_impact(store, project_id, since, worktree=None, *, pending=False):
     """The records linked to what changed in the worktree since commit ``since``, as rows and as text.
 
     Each row carries the ``fingerprint`` of the entry and a person's ``verdict`` on it, or None
     (see ``cairnmind.memory.impact_verdicts``). ``pending`` leaves out the rows that have a verdict.
     """
-    from cairnmind.memory.memory_paths import (
-        bound_metadata,
-        foreign_memory_bindings,
-        imported_source_ids,
-        memory_bindings,
-        nested_reserved,
-        normalize_file_uri_path,
-        record_is_imported,
-        source_expected_sha256,
-    )
     from cairnmind.memory.verification import _root
     project = store.resolve_project(project_id)
     root = _root(store, project["id"], worktree)
@@ -238,6 +407,26 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         store, "edges", {"project_id": project["id"], "kind": "relates_to"},
         columns=("from_id", "to_id", "status", "source_id")) if str(edge.get("from_id", "")).startswith("record:")
         and edge["from_id"][7:] in records]
+    all_cited_ids: set[str] = {
+        source_id
+        for record in records.values()
+        for source_id in record.get("source_ids") or []
+        if isinstance(source_id, str)
+    }
+    for record in records.values():
+        qref = _metadata(record).get("quote_ref")
+        if isinstance(qref, dict) and isinstance(qref.get("source_id"), str) and qref["source_id"]:
+            all_cited_ids.add(qref["source_id"])
+    for edge in edges:
+        esid = edge.get("source_id")
+        if isinstance(esid, str) and esid:
+            all_cited_ids.add(esid)
+    all_sources = {}
+    for batch in _batches(sorted(all_cited_ids)):
+        all_sources.update({row["id"]: row for row in db_find(
+            store, "sources", [eq("project_id", project["id"]), is_in("id", batch)],
+            columns=("id", "uri", "kind", "sha256", "metadata", "is_current", "created_at", "origin"))})
+    sources = {sid: row for sid, row in all_sources.items() if row.get("kind") in _FILE_KINDS}
     nodes = {}
     for batch in _batches(sorted({edge["to_id"] for edge in edges})):
         nodes.update({row["id"]: row for row in db_find(
@@ -248,13 +437,46 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         if not node or node.get("kind") not in ("file", "symbol"):
             continue
         rec_id = edge["from_id"][7:]
+        record = records[rec_id]
+        esid = edge.get("source_id")
+        if isinstance(esid, str) and esid in all_sources:
+            edge_scope = _source_in_root(
+                store, project["id"], record, all_sources[esid],
+                root=root, roots=roots, all_b=all_b, for_b=for_b, imp=imp,
+                local_name_fn=local_name, metadata_fn=_metadata,
+            )
+            if edge_scope is False:
+                continue
+        rec_cited_ids = list(dict.fromkeys([
+            *(sid for sid in (record.get("source_ids") or []) if isinstance(sid, str) and sid),
+            *(
+                [qsid]
+                if isinstance(rqref := _metadata(record).get("quote_ref"), dict)
+                and isinstance(qsid := rqref.get("source_id"), str) and qsid
+                else []
+            ),
+        ]))
+        scoped_statuses = [
+            st
+            for sid in rec_cited_ids
+            if sid in all_sources
+            and (
+                st := _source_in_root(
+                    store, project["id"], record, all_sources[sid],
+                    root=root, roots=roots, all_b=all_b, for_b=for_b, imp=imp,
+                    local_name_fn=local_name, metadata_fn=_metadata,
+                )
+            ) is not None
+        ]
+        if scoped_statuses and not any(scoped_statuses):
+            continue
         is_imp = bool(
             all_b
             and (
                 node.get("source_id") in imp
                 or edge.get("source_id") in imp
                 or node.get("origin") == "portable_import"
-                or record_is_imported(records[rec_id], imp)
+                or record_is_imported(record, imp)
             )
         )
         n_meta = _metadata(node)
@@ -281,14 +503,6 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         add(edge["from_id"][7:], link)
 
     # Records that cite a snapshot of a changed file as their evidence.
-    cited = sorted({source_id for record in records.values() for source_id in record.get("source_ids") or []
-                    if isinstance(source_id, str)})
-    sources = {}
-    for batch in _batches(cited):
-        sources.update({row["id"]: row for row in db_find(
-            store, "sources", [eq("project_id", project["id"]), is_in("id", batch)],
-            columns=("id", "uri", "kind", "sha256", "metadata", "is_current", "created_at"))
-            if row.get("kind") in _FILE_KINDS})
     digests = {}
 
     def worktree_digest(name):

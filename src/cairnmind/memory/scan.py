@@ -12,12 +12,22 @@ Exit codes (enforced by the CLI command):
 from __future__ import annotations
 
 import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cairnmind.memory.brief import _git_out, _line, _scoped_records, _title
 from cairnmind.memory.evidence import _metadata
-from cairnmind.memory.impact import _STATUS, _batches, _change_text, _changes, _new_text, _old_text, _relative
+from cairnmind.memory.impact import (
+    _STATUS,
+    _batches,
+    _change_text,
+    _changes,
+    _new_text,
+    _old_text,
+    _relative,
+    _resolve_source_local_rel,
+    _source_in_root,
+)
 from cairnmind.memory.impact_docs import written_as_code
 from cairnmind.memory.memory_paths import (
     bound_metadata,
@@ -221,97 +231,20 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
             )
         })
 
-    def _safe_rel_cand(cand: Any) -> str | None:
-        if not isinstance(cand, str) or "\x00" in cand or not cand.strip():
-            return None
-        norm = cand.strip().replace("\\", "/")
-        p = PurePosixPath(norm)
-        w = PureWindowsPath(norm)
-        if (
-            p.is_absolute()
-            or not p.parts
-            or ".." in p.parts
-            or w.is_absolute()
-            or bool(w.drive)
-            or bool(w.root)
-        ):
-            return None
-        out = p.as_posix()
-        return None if not out or out == "." else out
-
     def _cited_source_local_rel(record: dict[str, Any], src: dict[str, Any]) -> str | None:
-        src_meta = _metadata(src)
-        src_imp = bool(
-            all_b
-            and (
-                src["id"] in imp
-                or src.get("origin") == "portable_import"
-                or record_is_imported(record, imp)
-            )
+        return _resolve_source_local_rel(
+            store,
+            project["id"],
+            record,
+            src,
+            root=root,
+            roots=roots,
+            all_b=all_b,
+            for_b=for_b,
+            imp=imp,
+            local_name_fn=local_name,
+            metadata_fn=_metadata,
         )
-        eff_b = all_b if src_imp else for_b
-        meta_root = src_meta.get("root")
-        root_matches = False
-        if isinstance(meta_root, str) and meta_root:
-            if "\x00" in meta_root:
-                return None
-            if meta_root.strip():
-                eff_root = (
-                    bound_metadata(store, project["id"], {"root": meta_root}, bindings=eff_b).get("root")
-                    if eff_b
-                    else meta_root
-                )
-                if isinstance(eff_root, str) and eff_root.strip():
-                    if not same_path(eff_root, root):
-                        return None
-                    root_matches = True
-
-        raw_p: str | None = None
-        mp = src_meta.get("path")
-        if isinstance(mp, str) and mp:
-            if "\x00" in mp:
-                return None
-            if mp.strip():
-                raw_p = mp
-        if raw_p is None:
-            u = src.get("uri")
-            if isinstance(u, str) and u:
-                if "\x00" in u:
-                    return None
-                if "://" in u:
-                    raw_p = normalize_file_uri_path(u)
-                    if raw_p is None:
-                        return None
-                elif u.strip():
-                    raw_p = u
-
-        if isinstance(raw_p, str) and raw_p:
-            win_p = PureWindowsPath(raw_p)
-            is_abs = (
-                Path(raw_p).is_absolute()
-                or PurePosixPath(raw_p).is_absolute()
-                or win_p.is_absolute()
-                or bool(win_p.drive)
-                or bool(win_p.root)
-            )
-            if is_abs:
-                rel = local_name(raw_p, imported=src_imp, meta_root=meta_root)
-                return posix_path(rel) if isinstance(rel, str) and rel else None
-
-        rel_candidates: list[Any] = [raw_p, src_meta.get("relative_path")]
-        for ref_key in ("evidence_ref", "portable_ref"):
-            ref_val = src_meta.get(ref_key)
-            if isinstance(ref_val, dict):
-                rel_candidates.append(ref_val.get("file_path"))
-        safe_rel = next((r for r in (_safe_rel_cand(c) for c in rel_candidates) if r is not None), None)
-        if safe_rel is None:
-            return None
-        if root_matches:
-            return safe_rel
-        if src_imp and eff_b:
-            local_targets = {canonical_disk_path(loc) for _, loc in eff_b}
-            return safe_rel if len(local_targets) == 1 and same_path(next(iter(local_targets)), root) else None
-        return safe_rel if len(roots) == 1 and same_path(next(iter(roots)), root) else None
 
     for record_id in sorted(records, key=lambda rid: (records[rid]["kind"], rid)):
         record = records[record_id]
@@ -319,6 +252,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         anchor = validate_symbol_anchor(own.get("symbol_anchor"))
         if anchor is None:
             continue
+        handled_record_ids.add(record_id)
         path = posix_path(anchor["path"])
         cited_ids = list(dict.fromkeys([
             *(sid for sid in (record.get("source_ids") or []) if isinstance(sid, str) and sid),
@@ -351,7 +285,6 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
                 continue
         if path not in changed:
             continue
-        handled_record_ids.add(record_id)
         entry = changed[path]
         target_path = entry.get("renamed_to", path)
         if entry.get("change") == "deleted":
@@ -406,6 +339,29 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         and edge["from_id"][7:] in records
         and edge["from_id"][7:] not in handled_record_ids
     ]
+    all_sources = dict(anchor_sources)
+    extra_source_ids: set[str] = set()
+    for edge in edges:
+        esid = edge.get("source_id")
+        if isinstance(esid, str) and esid and esid not in all_sources:
+            extra_source_ids.add(esid)
+        rec = records[edge["from_id"][7:]]
+        for sid in rec.get("source_ids") or []:
+            if isinstance(sid, str) and sid and sid not in all_sources:
+                extra_source_ids.add(sid)
+        rqref = _metadata(rec).get("quote_ref")
+        if isinstance(rqref, dict) and isinstance(qsid := rqref.get("source_id"), str) and qsid not in all_sources:
+            extra_source_ids.add(qsid)
+    for batch in _batches(sorted(extra_source_ids)):
+        all_sources.update({
+            row["id"]: row
+            for row in db_find(
+                store,
+                "sources",
+                [eq("project_id", project["id"]), is_in("id", batch)],
+                columns=("id", "uri", "kind", "metadata", "origin"),
+            )
+        })
     nodes: dict[str, dict[str, Any]] = {}
     for batch in _batches(sorted({edge["to_id"] for edge in edges})):
         nodes.update({
@@ -427,6 +383,38 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
             continue
         record_id = edge["from_id"][7:]
         record = records[record_id]
+        esid = edge.get("source_id")
+        if isinstance(esid, str) and esid in all_sources:
+            edge_scope = _source_in_root(
+                store, project["id"], record, all_sources[esid],
+                root=root, roots=roots, all_b=all_b, for_b=for_b, imp=imp,
+                local_name_fn=local_name, metadata_fn=_metadata,
+            )
+            if edge_scope is False:
+                continue
+        rec_cited_ids: list[str] = [
+            sid for sid in (record.get("source_ids") or []) if isinstance(sid, str) and sid
+        ]
+        rqref = _metadata(record).get("quote_ref")
+        if isinstance(rqref, dict):
+            qsid = rqref.get("source_id")
+            if isinstance(qsid, str) and qsid:
+                rec_cited_ids.append(qsid)
+        rec_cited_ids = list(dict.fromkeys(rec_cited_ids))
+        scoped_statuses = [
+            st
+            for sid in rec_cited_ids
+            if sid in all_sources
+            and (
+                st := _source_in_root(
+                    store, project["id"], record, all_sources[sid],
+                    root=root, roots=roots, all_b=all_b, for_b=for_b, imp=imp,
+                    local_name_fn=local_name, metadata_fn=_metadata,
+                )
+            ) is not None
+        ]
+        if scoped_statuses and not any(scoped_statuses):
+            continue
         is_imp = bool(
             all_b
             and (

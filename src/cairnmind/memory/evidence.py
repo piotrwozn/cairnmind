@@ -150,7 +150,18 @@ def _is_os_absolute(path: str) -> bool:
     )
 
 
+def _has_unresolvable_scheme_uri(source: dict[str, Any]) -> bool:
+    meta = _metadata(source)
+    meta_path = meta.get("path")
+    if isinstance(meta_path, str) and meta_path.strip():
+        return False
+    raw_uri = source.get("uri")
+    return isinstance(raw_uri, str) and "://" in raw_uri and normalize_file_uri_path(raw_uri) is None
+
+
 def _safe_rel_source_path(source: dict[str, Any], cand_path: str | None) -> str | None:
+    if cand_path is None and _has_unresolvable_scheme_uri(source):
+        return None
     meta = _metadata(source)
     candidates: list[Any] = []
     if isinstance(cand_path, str) and cand_path.strip():
@@ -539,7 +550,12 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             src = cited_sources.get(source_id)
             if src is not None:
                 cand_path, is_blocked = _source_cand_path_and_blocked(src)
-                if is_blocked or cand_path is None:
+                if is_blocked:
+                    unmapped_foreign = True
+                    continue
+                if cand_path is None:
+                    if src.get("kind") in _FILE_KINDS and _has_unresolvable_scheme_uri(src):
+                        unmapped_foreign = True
                     continue
                 s_meta = _metadata(src)
                 eff_src_b = all_b if (all_b and source_id in imported) else for_b

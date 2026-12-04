@@ -1099,6 +1099,14 @@ def register_session_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) 
         return await asyncio.to_thread(ctx.sessions.status, session_id)
 
 
+def _session_held_classes(ctx: ServiceContext, session_id: str | None) -> frozenset[str]:
+    if not session_id:
+        return frozenset()
+    session = ctx.sessions._session(session_id)
+    held = session.get("held_classes")
+    return frozenset(held) if held else frozenset()
+
+
 def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> None:
     @app.get("/context", dependencies=auth)
     async def context(
@@ -1108,7 +1116,23 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
     ) -> dict[str, Any]:
         pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
-        return await asyncio.to_thread(ctx.retriever.context, pid, scope)
+        held = await asyncio.to_thread(_session_held_classes, ctx, session_id)
+        if not held:
+            return await asyncio.to_thread(ctx.retriever.context, pid, scope)
+
+        def read_gated() -> dict[str, Any]:
+            from cairnmind.memory.memory_egress import ASK, Gate
+
+            gate = Gate(ctx.store, held)
+            token = ASK.set(gate)
+            try:
+                result = ctx.retriever.context(pid, scope)
+            finally:
+                ASK.reset(token)
+            summary = gate.summary()
+            return {**result, "held_back": summary} if summary is not None else result
+
+        return await asyncio.to_thread(read_gated)
 
     @app.get("/brief", dependencies=auth)
     async def brief(
@@ -1121,7 +1145,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
 
         pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
-        return await asyncio.to_thread(build_brief, ctx.store, pid, scope)
+        held = await asyncio.to_thread(_session_held_classes, ctx, session_id)
+        return await asyncio.to_thread(build_brief, ctx.store, pid, scope, held_classes=held or None)
 
     @app.get("/checks", dependencies=auth)
     async def checks(
@@ -1269,7 +1294,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         answer_schema = prepare_answer_schema(body.answer_schema)
         contract_key = json.dumps(answer_schema, sort_keys=True, separators=(",", ":"))
         scope = await asyncio.to_thread(read_scope, ctx, pid, body.worktree, body.session_id)
-        also_held = frozenset(body.held_classes or ())
+        session_held = await asyncio.to_thread(_session_held_classes, ctx, body.session_id)
+        also_held = frozenset(body.held_classes or ()) | session_held
         if not ctx.models_on:
             # No model is asked; full-text matches, never an answer: not cached, logged or evaluated (#274).
             indexed = await asyncio.to_thread(index_project_if_changed, ctx.store, pid)
