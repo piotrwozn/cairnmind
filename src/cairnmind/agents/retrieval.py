@@ -6,18 +6,30 @@ import hashlib
 import json
 import math
 import re
-from pathlib import Path
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 from cairnmind.agents.context_selection import context_place, select_entries
 from cairnmind.agents.ollama import OllamaUnavailable
+from cairnmind.agents.vcr import eval_json_len, eval_norm_text, eval_slice
 from cairnmind.config import Settings
 from cairnmind.memory.confirmation import confirmation_text
 from cairnmind.memory.confirmation import confirmed_by as _confirmed_by
 from cairnmind.memory.conflicts import standing_marks
 from cairnmind.memory.memory_egress import ASK, filter_workflow_for_gate, held_back_class
 from cairnmind.memory.memory_models import from_settings
-from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    has_control_chars,
+    imported_source_ids,
+    memory_bindings,
+    normalize_file_uri_path,
+    origin_relative_parts,
+    record_is_imported,
+)
 from cairnmind.pal.path_spelling import (
     canonical_disk_path,
     match_registered_root,
@@ -159,18 +171,30 @@ def public_metadata(value: Any, keys: tuple[str, ...], budget: int = 900) -> dic
         counts = {}
         if isinstance(original, list):
             counts = {f"{key}_total": len(original)}
-            candidate = [item[:180] if isinstance(item, str) else item
-                         for item in original[:5] if item is None or type(item) in (str, int, float, bool)]
+            candidate: Any = []
+            for item in original[:5]:
+                if isinstance(item, str):
+                    shown_item, item_trunc = eval_slice(item, 180)
+                    truncated |= item_trunc
+                    candidate.append(shown_item)
+                elif item is None or type(item) in (int, float, bool):
+                    candidate.append(item)
             truncated |= candidate != original
         elif isinstance(original, str):
-            candidate = original[:180]
-            truncated |= candidate != original
+            candidate, str_trunc = eval_slice(original, 180)
+            truncated |= str_trunc
         elif original is None or type(original) in (int, float, bool):
             candidate = original
         elif key in _FLAT_OBJECT_FIELDS and isinstance(original, dict):
-            candidate = {field: value[:180] if isinstance(value, str) else value
-                         for field, value in original.items()
-                         if field in _FLAT_OBJECT_FIELDS[key] and type(value) in (str, int)}
+            candidate = {}
+            for field, value in original.items():
+                if field in _FLAT_OBJECT_FIELDS[key] and type(value) in (str, int):
+                    if isinstance(value, str):
+                        shown_val, val_trunc = eval_slice(value, 180)
+                        truncated |= val_trunc
+                        candidate[field] = shown_val
+                    else:
+                        candidate[field] = value
             truncated |= candidate != original
         else:
             omitted += 1
@@ -178,15 +202,16 @@ def public_metadata(value: Any, keys: tuple[str, ...], budget: int = 900) -> dic
             continue
         proposed = {**result, key: candidate, **counts}
         # Reserve room for the truthful truncation markers below.
-        while len(json.dumps(proposed, ensure_ascii=False)) > budget - 80:
+        while eval_json_len(proposed) > budget - 80:
             truncated = True
             if isinstance(candidate, list) and candidate:
                 candidate = candidate[:-1]
-            elif isinstance(candidate, str) and len(candidate) > 24:
-                candidate = candidate[:max(24, len(candidate) // 2)]
+            elif isinstance(candidate, str) and len(eval_norm_text(candidate)) > 24:
+                norm_len = len(eval_norm_text(candidate))
+                candidate, _ = eval_slice(candidate, max(24, norm_len // 2))
             else:
                 proposed = {**result, **counts}
-                if len(json.dumps(proposed, ensure_ascii=False)) > budget - 80:
+                if eval_json_len(proposed) > budget - 80:
                     proposed = result
                 omitted += 1
                 break
@@ -266,6 +291,168 @@ def validate_vector(vector: list[float]) -> list[float]:
     return [float(value) for value in vector]
 
 
+def _prepare_source_scope_metadata(
+    metadata, uri: Any = None, *, file_path: bool = False, roots: Any = None, kind: str | None = None
+):
+    metadata = json_value(metadata, {})
+    if not isinstance(metadata, dict) or not file_path:
+        return metadata
+    meta_path = metadata.get("path")
+    if meta_path is not None and not isinstance(meta_path, str):
+        return {**metadata, "path": ""}
+    if isinstance(meta_path, str) and meta_path.strip():
+        if has_control_chars(meta_path):
+            return {**metadata, "path": ""}
+        if "://" in meta_path:
+            if has_control_chars(unquote(meta_path)):
+                return {**metadata, "path": ""}
+            m_val = normalize_file_uri_path(meta_path)
+            if m_val is None:
+                return {**metadata, "path": ""}
+        else:
+            m_val = meta_path.strip()
+        if uri is not None and not isinstance(uri, str):
+            return {**metadata, "path": ""}
+        if isinstance(uri, str) and uri.strip():
+            if has_control_chars(uri):
+                return {**metadata, "path": ""}
+            if "://" in uri:
+                if has_control_chars(unquote(uri)):
+                    return {**metadata, "path": ""}
+                u_val = normalize_file_uri_path(uri)
+                if u_val is None:
+                    return {**metadata, "path": ""}
+            else:
+                u_val = uri.strip()
+            m_win, u_win = PureWindowsPath(m_val), PureWindowsPath(u_val)
+            m_abs = Path(m_val).is_absolute() or PurePosixPath(m_val).is_absolute() or m_win.is_absolute() or bool(m_win.drive) or bool(m_win.root)
+            u_abs = Path(u_val).is_absolute() or PurePosixPath(u_val).is_absolute() or u_win.is_absolute() or bool(u_win.drive) or bool(u_win.root)
+            if m_abs and u_abs:
+                if Path(m_val).is_absolute() and Path(u_val).is_absolute():
+                    if not same_path(m_val, u_val):
+                        return {**metadata, "path": ""}
+                elif m_val.replace("\\", "/").casefold() != u_val.replace("\\", "/").casefold():
+                    return {**metadata, "path": ""}
+            elif m_abs != u_abs:
+                abs_v, rel_v = (m_val, u_val) if m_abs else (u_val, m_val)
+                rel_posix = PurePosixPath(rel_v.replace("\\", "/"))
+                if (
+                    rel_posix.is_absolute()
+                    or not rel_posix.parts
+                    or ".." in rel_posix.parts
+                    or rel_posix.as_posix() == "."
+                ):
+                    return {**metadata, "path": ""}
+                meta_root = metadata.get("root")
+                if meta_root is not None and not isinstance(meta_root, str):
+                    return {**metadata, "path": ""}
+                if isinstance(meta_root, str) and meta_root.strip():
+                    if has_control_chars(meta_root):
+                        return {**metadata, "path": ""}
+                    orig_parts = origin_relative_parts(abs_v, meta_root)
+                    if orig_parts is not None:
+                        if tuple(p.casefold() for p in orig_parts) != tuple(
+                            p.casefold() for p in rel_posix.parts
+                        ):
+                            return {**metadata, "path": ""}
+                    elif Path(meta_root).is_absolute() and Path(abs_v).is_absolute():
+                        if not same_path(
+                            canonical_disk_path(Path(meta_root) / rel_posix),
+                            canonical_disk_path(abs_v),
+                        ):
+                            return {**metadata, "path": ""}
+                    else:
+                        return {**metadata, "path": ""}
+                elif roots is not None and len(roots) == 1 and Path(abs_v).is_absolute():
+                    single_root = canonical_disk_path(next(iter(roots)))
+                    if not same_path(
+                        canonical_disk_path(single_root / rel_posix),
+                        canonical_disk_path(abs_v),
+                    ):
+                        return {**metadata, "path": ""}
+                else:
+                    return {**metadata, "path": ""}
+            else:
+                m_posix = PurePosixPath(m_val.replace("\\", "/"))
+                u_posix = PurePosixPath(u_val.replace("\\", "/"))
+                if m_posix.as_posix() != u_posix.as_posix():
+                    return {**metadata, "path": ""}
+        return {**metadata, "path": m_val}
+    if isinstance(meta_path, str) and has_control_chars(meta_path):
+        return {**metadata, "path": ""}
+    has_explicit_root = any(
+        isinstance(val := metadata.get(f), str) and bool(val.strip())
+        for f in ("root", "worktree", "worktree_root")
+    )
+    portable_ref = metadata.get("portable_ref")
+    has_file_ref_meta = (
+        (isinstance(metadata.get("relative_path"), str) and bool(metadata["relative_path"].strip()))
+        or isinstance(metadata.get("evidence_ref"), Mapping)
+        or (
+            isinstance(portable_ref, Mapping)
+            and portable_ref.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}
+        )
+    )
+    multi_root = roots is not None and len(roots) > 1
+    if not isinstance(uri, str) or not uri.strip():
+        if isinstance(uri, str) and has_control_chars(uri):
+            return {**metadata, "path": ""}
+        if has_file_ref_meta and not has_explicit_root and multi_root:
+            return {**metadata, "path": ""}
+        return metadata
+    if has_control_chars(uri):
+        return {**metadata, "path": ""}
+    if "://" in uri:
+        if has_control_chars(uri) or has_control_chars(unquote(uri)):
+            return {**metadata, "path": ""}
+        parsed = urlparse(uri)
+        scheme = parsed.scheme.strip().lower()
+        if scheme == "file":
+            decoded = normalize_file_uri_path(uri)
+            if decoded is not None:
+                return {**metadata, "path": decoded}
+            if (
+                not multi_root
+                and not parsed.path
+                and not has_file_ref_meta
+                and parsed.netloc
+                and parsed.netloc not in (".", "..")
+            ):
+                return metadata
+            return {**metadata, "path": ""}
+        if has_file_ref_meta:
+            rel_cand = metadata.get("relative_path")
+            if not (isinstance(rel_cand, str) and rel_cand.strip()) or has_control_chars(rel_cand):
+                return {**metadata, "path": ""}
+            rp = PurePosixPath(rel_cand.strip().replace("\\", "/"))
+            if rp.is_absolute() or not rp.parts or rp.as_posix() == "." or ".." in rp.parts:
+                return {**metadata, "path": ""}
+            if not (
+                scheme in {"notes", "note"}
+                and not multi_root
+                and not has_explicit_root
+                and (kind is None or kind == "document")
+            ):
+                return {**metadata, "path": ""}
+        return metadata
+    win_u = PureWindowsPath(uri)
+    if Path(uri).is_absolute() or win_u.is_absolute() or bool(win_u.drive) or bool(win_u.root):
+        return {**metadata, "path": uri}
+    if has_control_chars(uri):
+        return {**metadata, "path": ""}
+    rel_posix = PurePosixPath(uri.strip().replace("\\", "/"))
+    if (
+        rel_posix.is_absolute()
+        or not rel_posix.parts
+        or rel_posix.as_posix() == "."
+        or ".." in rel_posix.parts
+    ):
+        return {**metadata, "path": ""}
+    if not has_explicit_root and multi_root:
+        return {**metadata, "path": ""}
+    return metadata
+
+
 class Retriever:
     def __init__(self, store, settings: Settings, ollama=None):
         self.store = store
@@ -296,8 +483,10 @@ class Retriever:
         requested = worktree if worktree is not None else project["root"]
         matched = match_registered_root(requested, [str(r) for r in roots])
         if matched is None:
-            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+            raise ValueError(unregistered_root(canonical_disk_path(requested), project))
         return project["id"], canonical_disk_path(matched), roots
+
+    _prepare_source_scope_metadata = staticmethod(_prepare_source_scope_metadata)
 
     @staticmethod
     def _matches_scope(metadata, root, roots, *, file_path=False):
@@ -308,7 +497,10 @@ class Retriever:
         for field in ("root", "worktree", "worktree_root"):
             value = metadata.get(field)
             if value is not None and (
-                not isinstance(value, str) or not value or not same_path(value, canon_root)
+                not isinstance(value, str)
+                or not value
+                or not Path(value).is_absolute()
+                or not same_path(value, canon_root)
             ):
                 return False
         path = metadata.get("path")
@@ -320,20 +512,47 @@ class Retriever:
                 return False
         return True
 
+    def _binding_state(self, project_id, roots, *, bindings=None, imported=None, foreign_bindings=None):
+        all_b = memory_bindings(self.store, project_id) if bindings is None else bindings
+        if not all_b:
+            return (), set(), ()
+        imp = imported_source_ids(self.store, project_id) if imported is None else imported
+        for_b = (
+            foreign_memory_bindings(self.store, project_id, bindings=all_b, registered_roots=roots)
+            if foreign_bindings is None
+            else foreign_bindings
+        )
+        return all_b, imp, for_b
+
     def source_in_scope(self, source, project_id, worktree=None, scope=None):
         """``scope``: a ``CheckScope`` made for this question (it names the project and the worktree), instead of
         reading them again."""
         if scope is None:
             project_id, root, roots = self._scope(project_id, worktree)
+            all_b, imp, for_b = self._binding_state(project_id, roots)
         else:
             project_id, root, roots = scope.project["id"], scope.root, scope.roots
-        metadata = json_value(source.get("metadata"), {})
+            all_b, imp, for_b = self._binding_state(
+                project_id, roots, bindings=scope.bindings, imported=scope.imported
+            )
+        is_file = source.get("kind") in {"code", "document", "file"}
+        metadata = self._prepare_source_scope_metadata(
+            source.get("metadata"),
+            source.get("uri"),
+            file_path=is_file,
+            roots=roots,
+            kind=source.get("kind"),
+        )
+        eff_b = all_b if source.get("id") in imp else for_b
         return source.get("project_id") == project_id and isinstance(metadata, dict) and self._matches_scope(
-            bound_metadata(self.store, project_id, metadata, bindings=None if scope is None else scope.bindings), root, roots,
-            file_path=source.get("kind") in {"code", "document", "file"})
+            bound_metadata(self.store, project_id, metadata, bindings=eff_b) if eff_b else metadata,
+            root,
+            roots,
+            file_path=is_file,
+        )
 
     def _source_ids(self, project_id, root, roots, *, include_history=False):
-        bindings = memory_bindings(self.store, project_id)
+        all_b, imp, for_b = self._binding_state(project_id, roots)
         where = {"project_id": project_id} if include_history else {"project_id": project_id, "is_current": True}
         rows = db_find(
             self.store,
@@ -342,71 +561,208 @@ class Retriever:
             columns=(
                 "id",
                 "kind",
+                "uri",
                 col("metadata.root", "root"),
                 col("metadata.worktree", "worktree"),
                 col("metadata.worktree_root", "worktree_root"),
                 col("metadata.path", "path"),
+                col("metadata.relative_path", "relative_path"),
+                col("metadata.evidence_ref", "evidence_ref"),
+                col("metadata.portable_ref", "portable_ref"),
             ),
         )
-        return {row["id"] for row in rows if self._matches_scope(
-            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")},
-                           bindings=bindings), root, roots,
-            file_path=row.get("kind") in {"code", "document", "file"})}
+        out: set[str] = set()
+        for row in rows:
+            is_file = row.get("kind") in {"code", "document", "file"}
+            raw_meta = self._prepare_source_scope_metadata(
+                {
+                    key: row.get(key)
+                    for key in ("root", "worktree", "worktree_root", "path", "relative_path", "evidence_ref", "portable_ref")
+                },
+                row.get("uri"),
+                file_path=is_file,
+                roots=roots,
+                kind=row.get("kind"),
+            )
+            eff_b = all_b if row.get("id") in imp else for_b
+            if self._matches_scope(
+                bound_metadata(self.store, project_id, raw_meta, bindings=eff_b) if eff_b else raw_meta,
+                root,
+                roots,
+                file_path=is_file,
+            ):
+                out.add(row["id"])
+        return out
 
-    def _in_scope(self, source, project_id, root, roots, bindings) -> bool:
+    def _in_scope(
+        self,
+        source,
+        project_id,
+        root,
+        roots,
+        bindings,
+        *,
+        imported=None,
+        foreign_bindings=None,
+    ) -> bool:
         """Whether this source row is a current source of the project within the worktree: what `_source_ids`
         decides from its list of every current source, decided for the one row (the same rule)."""
-        metadata = json_value(source.get("metadata"), {})
-        return (source.get("project_id") == project_id and bool(source.get("is_current")) and isinstance(metadata, dict)
-                and self._matches_scope(bound_metadata(self.store, project_id, metadata, bindings=bindings), root, roots,
-                                        file_path=source.get("kind") in {"code", "document", "file"}))
+        is_file = source.get("kind") in {"code", "document", "file"}
+        metadata = self._prepare_source_scope_metadata(
+            source.get("metadata"),
+            source.get("uri"),
+            file_path=is_file,
+            roots=roots,
+            kind=source.get("kind"),
+        )
+        if not (source.get("project_id") == project_id and bool(source.get("is_current")) and isinstance(metadata, dict)):
+            return False
+        all_b, imp, for_b = self._binding_state(
+            project_id, roots, bindings=bindings, imported=imported, foreign_bindings=foreign_bindings
+        )
+        eff_b = all_b if source.get("id") in imp else for_b
+        return self._matches_scope(
+            bound_metadata(self.store, project_id, metadata, bindings=eff_b) if eff_b else metadata,
+            root,
+            roots,
+            file_path=is_file,
+        )
 
-    def _current_in_scope(self, fetch, wanted: int, sources: dict, project_id, root, roots, bindings) -> list[dict]:
-        """The first `wanted` rows of a ranking, in its order, whose source is current and in the worktree.
-
-        `fetch(count, eligible)` returns the best `count` rows (of the sources in `eligible` when it is given) and
-        whether the ranking holds more. The sources of the rows are read in one request into `sources`. When too few
-        rows qualify, the ranking is read once more, filtered by the list of eligible sources as before: that is the
-        one read a search with a small worktree needs, and it never widens a read over the whole project.
-        """
+    def _current_in_scope(
+        self,
+        fetch,
+        wanted: int,
+        sources: dict,
+        project_id,
+        root,
+        roots,
+        bindings,
+        *,
+        imported=None,
+        foreign_bindings=None,
+    ) -> list[dict]:
+        """The first `wanted` rows of a ranking, in its order, whose source is current and in the worktree."""
+        all_b, imp, for_b = self._binding_state(
+            project_id, roots, bindings=bindings, imported=imported, foreign_bindings=foreign_bindings
+        )
         eligible = None
         while True:
             rows, more = fetch(wanted, eligible)
             sources.update(self.store.get_sources([row["source_id"] for row in rows if row["source_id"] not in sources]))
-            kept = [row for row in rows if row["source_id"] in sources
-                    and self._in_scope(sources[row["source_id"]], project_id, root, roots, bindings)]
+            kept = [
+                row
+                for row in rows
+                if row["source_id"] in sources
+                and self._in_scope(
+                    sources[row["source_id"]],
+                    project_id,
+                    root,
+                    roots,
+                    all_b,
+                    imported=imp,
+                    foreign_bindings=for_b,
+                )
+            ]
             if len(kept) >= wanted or not more or eligible is not None:
                 return kept[:wanted]
             eligible = sorted(self._source_ids(project_id, root, roots))
 
-    def _record_ids(self, project_id, root, roots, bindings=None):
-        bindings = memory_bindings(self.store, project_id) if bindings is None else bindings
+    def _record_ids(
+        self,
+        project_id,
+        root,
+        roots,
+        bindings=None,
+        *,
+        imported=None,
+        foreign_bindings=None,
+    ):
+        all_b, imp, for_b = self._binding_state(
+            project_id, roots, bindings=bindings, imported=imported, foreign_bindings=foreign_bindings
+        )
         rows = db_find(
             self.store,
             "records",
             [eq("project_id", project_id), ne("status", "superseded")],
-            columns=("id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
-                     col("metadata.worktree_root", "worktree_root")),
+            columns=(
+                "id",
+                "origin",
+                "source_ids",
+                col("metadata.quote_ref", "quote_ref"),
+                col("metadata.root", "root"),
+                col("metadata.worktree", "worktree"),
+                col("metadata.worktree_root", "worktree_root"),
+            ),
         )
-        return {row["id"] for row in rows if self._matches_scope(
-            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "worktree_root")},
-                           bindings=bindings), root, roots)}
+        out: set[str] = set()
+        for row in rows:
+            raw_meta = {key: row.get(key) for key in ("root", "worktree", "worktree_root")}
+            is_imp = (all_b != for_b) and record_is_imported(
+                {
+                    "origin": row.get("origin"),
+                    "source_ids": json_value(row.get("source_ids"), []),
+                    "metadata": {"quote_ref": json_value(row.get("quote_ref"), None)},
+                },
+                imp,
+            )
+            eff_b = all_b if is_imp else for_b
+            if self._matches_scope(
+                bound_metadata(self.store, project_id, raw_meta, bindings=eff_b) if eff_b else raw_meta,
+                root,
+                roots,
+            ):
+                out.add(row["id"])
+        return out
 
     def records(self, project_id, include_history=False, worktree=None):
         project_id, root, roots = self._scope(project_id, worktree)
-        bindings = memory_bindings(self.store, project_id)
+        all_b, imp, for_b = self._binding_state(project_id, roots)
         gate = ASK.get()  # set only while an answer is built for a remote chat server (#181)
         rows = self.store.list_records(project_id, include_history)
         if gate:
             gate.prime(rows)
-        return [record for record in rows
-                if self._matches_scope(bound_metadata(self.store, project_id, record.get("metadata"),
-                                                     bindings=bindings), root, roots)
-                and not (gate and gate.record_held(record))]
+        out: list[dict[str, Any]] = []
+        for record in rows:
+            if gate and gate.record_held(record):
+                continue
+            raw_meta = json_value(record.get("metadata"), {})
+            eff_b = all_b if record_is_imported(record, imp) else for_b
+            if self._matches_scope(
+                bound_metadata(self.store, project_id, raw_meta, bindings=eff_b) if eff_b else raw_meta,
+                root,
+                roots,
+            ):
+                out.append(record)
+        return out
 
-    def _graph_ids(self, project_id, root, roots, source_ids):
-        bindings = memory_bindings(self.store, project_id)
+    def _imported_record_ids(self, project_id, imp, *, has_local_bindings: bool = True) -> set[str]:
+        if not has_local_bindings:
+            return set()
+        rows = db_find(
+            self.store,
+            "records",
+            [eq("project_id", project_id), ne("status", "superseded")],
+            columns=("id", "origin", "source_ids", col("metadata.quote_ref", "quote_ref")),
+        )
+        return {
+            row["id"]
+            for row in rows
+            if record_is_imported(
+                {
+                    "origin": row.get("origin"),
+                    "source_ids": json_value(row.get("source_ids"), []),
+                    "metadata": {"quote_ref": json_value(row.get("quote_ref"), None)},
+                },
+                imp,
+            )
+        }
+
+    def _graph_ids(self, project_id, root, roots, source_ids, *, bindings=None, imported=None, foreign_bindings=None):
+        all_b, imp, for_b = self._binding_state(
+            project_id, roots, bindings=bindings, imported=imported, foreign_bindings=foreign_bindings
+        )
         global_kinds = {"decision", "task", "fact", "constraint", "question", "preference", "checkpoint", "plan"}
+        imp_records = self._imported_record_ids(project_id, imp, has_local_bindings=all_b != for_b)
         rows = db_find(
             self.store,
             "nodes",
@@ -415,13 +771,27 @@ class Retriever:
                 eq("is_current", True),
                 any_of(is_null("metadata.status"), ne("metadata.status", "superseded")),
             ],
-            columns=("id", "kind", "source_id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
+            columns=("id", "kind", "origin", "source_id", col("metadata.root", "root"), col("metadata.worktree", "worktree"),
                      col("metadata.worktree_root", "worktree_root")),
         )
-        nodes = {row["id"] for row in rows if self._matches_scope(
-            bound_metadata(self.store, project_id, {key: row.get(key) for key in ("root", "worktree", "worktree_root")},
-                           bindings=bindings), root, roots)
-            and (row["kind"] in global_kinds or not row.get("source_id") or row["source_id"] in source_ids)}
+        nodes: set[str] = set()
+        for row in rows:
+            if not (row["kind"] in global_kinds or not row.get("source_id") or row["source_id"] in source_ids):
+                continue
+            raw_meta = {key: row.get(key) for key in ("root", "worktree", "worktree_root")}
+            nid = row.get("id") or ""
+            is_imp = (
+                row.get("origin") == "portable_import"
+                or row.get("source_id") in imp
+                or (isinstance(nid, str) and nid.startswith("record:") and nid.removeprefix("record:") in imp_records)
+            )
+            eff_b = all_b if is_imp else for_b
+            if self._matches_scope(
+                bound_metadata(self.store, project_id, raw_meta, bindings=eff_b) if eff_b else raw_meta,
+                root,
+                roots,
+            ):
+                nodes.add(row["id"])
         rows = db_find(
             self.store,
             "edges",
@@ -548,19 +918,22 @@ class Retriever:
         preferences at similar relevance; nothing is filtered out.
         """
         project_id, root, roots = self._scope(project_id, worktree)
-        bindings = memory_bindings(self.store, project_id)
-        eligible_records = sorted(self._record_ids(project_id, root, roots, bindings))
+        all_b, imp, for_b = self._binding_state(project_id, roots)
+        eligible_records = sorted(
+            self._record_ids(project_id, root, roots, all_b, imported=imp, foreign_bindings=for_b)
+        )
         limit = max(1, min(limit, 30))
         words = terms(query)
         ranks: list[list[dict]] = []
         # The rows of the sources of every hit, read together; a source is current and in the worktree, or its chunk is no hit.
         sources: dict[str, dict] = {}
-        scope = (project_id, root, roots, bindings)
+        scope = (project_id, root, roots, all_b)
         if words:
             def text_ranking(count, eligible):
                 rows = self.backend.search_chunks_fts(project_id, words, eligible, count)
                 return rows, len(rows) >= count
-            lexical = [hit for row in self._current_in_scope(text_ranking, limit * 3, sources, *scope)
+            lexical = [hit for row in self._current_in_scope(
+                text_ranking, limit * 3, sources, *scope, imported=imp, foreign_bindings=for_b)
                        if (hit := self._chunk_hit(row, sources[row["source_id"]])) is not None]
             self._demote_secondary(lexical)
             ranks.append(lexical)
@@ -592,7 +965,7 @@ class Retriever:
                         for row in neighbors if row["chunk_id"] in by_id], len(neighbors) >= count
             semantic = [
                 hit | {"distance": row["_distance"]} for row in self._current_in_scope(
-                    vector_ranking, limit * 3, sources, *scope)
+                    vector_ranking, limit * 3, sources, *scope, imported=imp, foreign_bindings=for_b)
                 if (hit := self._chunk_hit(row, sources[row["source_id"]])) is not None]
             if found["present"]:
                 if found["warning"]:
@@ -637,9 +1010,46 @@ class Retriever:
             record_hits, seen, gate = [], set(), ASK.get()
             if gate:
                 gate.prime([*records, *keyed])
-            sources.update(self.store.get_sources(
-                [ids[0] for record in [*records, *keyed]
-                 if (ids := json_value(record.get("source_ids"), [])) and ids[0] not in sources]))
+            wanted_source_ids: set[str] = set()
+            for record in [*records, *keyed]:
+                for sid in json_value(record.get("source_ids"), []):
+                    if isinstance(sid, str) and sid not in sources:
+                        wanted_source_ids.add(sid)
+                rmeta = json_value(record.get("metadata"), {})
+                if isinstance(rmeta, dict):
+                    qref = rmeta.get("quote_ref")
+                    if (
+                        isinstance(qref, dict)
+                        and isinstance(qref.get("source_id"), str)
+                        and qref["source_id"]
+                        and qref["source_id"] not in sources
+                    ):
+                        wanted_source_ids.add(qref["source_id"])
+            if wanted_source_ids:
+                sources.update(self.store.get_sources(sorted(wanted_source_ids)))
+            file_kinds = {"code", "document", "file"}
+
+            def _record_source_in_scope(cand: dict) -> bool:
+                is_file = cand.get("kind") in file_kinds
+                cmeta = self._prepare_source_scope_metadata(
+                    cand.get("metadata"),
+                    cand.get("uri"),
+                    file_path=is_file,
+                    roots=roots,
+                    kind=cand.get("kind"),
+                )
+                eff_b = all_b if cand.get("id") in imp else for_b
+                return (
+                    cand.get("project_id") == project_id
+                    and isinstance(cmeta, dict)
+                    and self._matches_scope(
+                        bound_metadata(self.store, project_id, cmeta, bindings=eff_b) if eff_b else cmeta,
+                        root,
+                        roots,
+                        file_path=is_file,
+                    )
+                )
+
             for record in [*records, *keyed]:
                 ids = json_value(record.get("source_ids"), [])
                 if record["id"] in seen or not ids:
@@ -647,8 +1057,62 @@ class Retriever:
                 seen.add(record["id"])
                 if gate and gate.record_held(record):
                     continue
-                source = sources.get(ids[0]) or self.store.get_source(ids[0])  # raises for a source that does not exist
-                if source["project_id"] != project_id:
+                rmeta = json_value(record.get("metadata"), {})
+                qref = rmeta.get("quote_ref") if isinstance(rmeta, dict) else None
+                qsid = qref.get("source_id") if isinstance(qref, dict) else None
+                source = None
+                if (
+                    isinstance(qsid, str)
+                    and qsid in sources
+                    and sources[qsid].get("kind") in file_kinds
+                    and _record_source_in_scope(sources[qsid])
+                ):
+                    source = sources[qsid]
+                if source is None:
+                    primary = sources.get(ids[0]) if isinstance(ids[0], str) else None
+                    if (
+                        primary is not None
+                        and primary.get("kind") not in file_kinds
+                        and primary.get("is_current")
+                        and _record_source_in_scope(primary)
+                    ):
+                        attached_files = [
+                            sources[sid]
+                            for sid in ids
+                            if isinstance(sid, str)
+                            and sid in sources
+                            and sources[sid].get("kind") in file_kinds
+                        ]
+                        if worktree is None or not attached_files or any(_record_source_in_scope(c) for c in attached_files):
+                            source = primary
+                if source is None:
+                    fsrcs = [
+                        sources[sid]
+                        for sid in ids
+                        if isinstance(sid, str)
+                        and sid in sources
+                        and sources[sid].get("kind") in file_kinds
+                        and _record_source_in_scope(sources[sid])
+                    ]
+                    for cand in reversed(fsrcs):
+                        if cand.get("is_current"):
+                            source = cand
+                            break
+                    if source is None and fsrcs:
+                        source = fsrcs[-1]
+                if source is None:
+                    existing = [sources[sid] for sid in ids if isinstance(sid, str) and sid in sources]
+                    if not existing:
+                        source = self.store.get_source(ids[0])  # raises for a source that does not exist
+                    else:
+                        in_scope_other = [cand for cand in existing if _record_source_in_scope(cand)]
+                        for cand in in_scope_other:
+                            if cand.get("is_current"):
+                                source = cand
+                                break
+                        if source is None and in_scope_other:
+                            source = in_scope_other[0]
+                if source is None or not _record_source_in_scope(source):
                     continue
                 record_hits.append({
                     "id": f"record:{record['id']}", "record_id": record["id"], "project_id": project_id,
@@ -730,7 +1194,7 @@ class Retriever:
             node = {key: row.get(key) for key in ("id", "project_id", "kind", "label", "source_id", "distance")}
             if source_id and source_id not in eligible_sources:
                 node.update(source_id=None, provenance_outside_worktree=True)
-            node["label"] = str(node["label"])[:500]
+            node["label"], _ = eval_slice(str(node["label"]), 500)
             node["metadata"] = public_metadata(
                 row.get("metadata"), RECORD_METADATA_KEYS + SOURCE_METADATA_KEYS + (
                     "source_id", "source_kind", "record_id", "status", "line_start", "line_end", "unresolved", "reason",
@@ -738,6 +1202,7 @@ class Retriever:
             )
             nodes.append(node)
         ids = [node["id"] for node in nodes]
+        node_rank = {node["id"]: idx for idx, node in enumerate(nodes)}
         edge_rows = (
             db_find(
                 self.store,
@@ -750,10 +1215,20 @@ class Retriever:
                     is_in("from_id", ids),
                     is_in("to_id", ids),
                 ],
-                limit=limit * 3 + 1,
+                order_by=(asc("kind"), asc("source_id"), asc("id")),
             )
             if ids and eligible_edges
             else []
+        )
+        edge_rows.sort(
+            key=lambda row: (
+                str(row.get("kind") or ""),
+                str(row.get("source_id") or ""),
+                node_rank.get(row.get("from_id"), 0),
+                node_rank.get(row.get("to_id"), 0),
+                str(row.get("status") or ""),
+                str(row.get("id") or ""),
+            )
         )
         truncated |= len(edge_rows) > limit * 3
         edges = []
@@ -846,7 +1321,7 @@ class Retriever:
                    for record in records]
         # 7000 since #177: a confirmed record says who confirmed it and cites that note, about 60 characters
         # each, and the same number of records as before must fit.
-        budget = max(2500, 7000 - len(json.dumps(workflow, ensure_ascii=False)))
+        budget = max(2500, 7000 - eval_json_len(workflow))
         # The stored conflict marks in full, not the bounded view's first five, each resolved to the record
         # that stands for the marked one now: a replaced rule's successor has a new id (#241).
         stored = [json_value(record.get("metadata"), {}) for record in records]
@@ -892,7 +1367,7 @@ class Retriever:
 
     async def embed_pending(self, job: dict) -> None:
         payload = json_value(job.get("payload"), {})
-        if not db_find(self.store, "projects", {"id": job["project_id"]}, columns=("id",), limit=1):
+        if not db_find(self.store, "projects", [eq("id", job["project_id"]), is_null("removed_at")], columns=("id",), limit=1):
             return
         chunks = db_find(
             self.store,
@@ -905,7 +1380,7 @@ class Retriever:
         try:
             source = self.store.get_source(chunk["source_id"])
         except ValueError:
-            if not db_find(self.store, "projects", {"id": job["project_id"]}, columns=("id",), limit=1):
+            if not db_find(self.store, "projects", [eq("id", job["project_id"]), is_null("removed_at")], columns=("id",), limit=1):
                 return
             raise
         if source["project_id"] != job["project_id"]:

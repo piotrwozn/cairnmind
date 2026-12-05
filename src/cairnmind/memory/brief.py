@@ -12,7 +12,7 @@ import json
 import os
 import shlex
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -140,19 +140,36 @@ def _plan(
     root: str,
     by_id: Mapping[str, TaskRecord | MemoryRecord | Mapping[str, Any]],
 ) -> list[tuple[str, str]]:
+    from cairnmind.memory.memory_egress import ASK, filter_workflow_for_gate
+
     result = plans.next_task(project_id, worktree=root)
-    plan, task = result.get("plan"), result.get("task")
+    gate = ASK.get()
+    store = getattr(plans, "store", None)
+    if gate is not None and store is not None:
+        plan, task, reason, blocked = filter_workflow_for_gate(
+            store,
+            gate,
+            plan=result.get("plan"),
+            task=result.get("task"),
+            reason=str(result.get("reason") or "no_active_plan"),
+            blocked=list(result.get("blocked") or []),
+            known_rows={k: dict(v) for k, v in by_id.items()},
+        )
+    else:
+        plan, task = result.get("plan"), result.get("task")
+        reason, blocked = result.get("reason"), result.get("blocked", [])
     if plan is None:
         return [("machine", "No plan is active in this worktree.")]
     lines = [("machine", f"A plan is active (version {plan['version']}, {len(plan['step_ids'])} steps) "
                          f"| plan: {_line(plan['title'], 90)}")]
     if task is not None:
-        lines.append(("machine", f"Next task is {_line(result['reason'], 30).replace('_', ' ')} | task: {_title(task)}"))
-    elif result["reason"] == "completed":
+        lines.append(("machine", f"Next task is {_line(str(reason), 30).replace('_', ' ')} | task: {_title(task)}"))
+    elif reason == "completed":
         lines.append(("machine", "Every step of the active plan is done."))
-    else:
+    elif blocked:
         lines.append(("machine", "No task can start: every remaining step is blocked."))
-    blocked = result.get("blocked", [])
+    else:
+        lines.append(("machine", "No task is ready to start."))
     for entry in blocked[:4]:
         blocked_task = by_id.get(entry["task_id"])
         title = _title(blocked_task) if blocked_task else _line(entry["task_id"])
@@ -257,12 +274,23 @@ def _proposed(records: Sequence[MemoryRecord | Mapping[str, Any]]) -> list[tuple
 def _scoped_records(store: Any, project_id: str, root: Path) -> list[dict[str, Any]]:
     """The same worktree rule as `context`: a record bound to another root is not part of this brief."""
     from cairnmind.agents.retrieval import Retriever
-    from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+    from cairnmind.memory.memory_paths import (
+        bound_metadata,
+        foreign_memory_bindings,
+        imported_source_ids,
+        memory_bindings,
+        record_is_imported,
+    )
     roots = [canonical_disk_path(row["path"]) for row in db_find(
         store, "project_roots", {"project_id": project_id}, columns=("path",))]
-    bindings = memory_bindings(store, project_id)
+    all_b = memory_bindings(store, project_id)
+    for_b = foreign_memory_bindings(store, project_id, bindings=all_b, registered_roots=roots) if all_b else []
+    imp = imported_source_ids(store, project_id) if all_b else set()
     return [record for record in store.list_records(project_id) if Retriever._matches_scope(
-        bound_metadata(store, project_id, record.get("metadata"), bindings=bindings), root, roots)]
+        bound_metadata(
+            store, project_id, record.get("metadata"),
+            bindings=all_b if (all_b and record_is_imported(record, imp)) else for_b,
+        ), root, roots)]
 
 
 def build_brief(
@@ -271,6 +299,7 @@ def build_brief(
     worktree: Path | str | None = None,
     *,
     now: datetime | None = None,
+    held_classes: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Return the brief as marked lines plus ready text; reads only, asks no model."""
     from cairnmind.memory.plans import PlanManager
@@ -279,11 +308,29 @@ def build_brief(
     root = _root(store, project["id"], worktree)
     now = now or datetime.now(UTC)
     records = _scoped_records(store, project["id"], root)
+    gate: Any = None
+    held_set = frozenset(held_classes) if held_classes else frozenset()
+    if held_set:
+        from cairnmind.memory.memory_egress import Gate
+
+        gate = Gate(store, held_set)
+        gate.prime(records)
+        records = [r for r in records if not gate.record_held(r)]
     tasks = [r for r in records if r["kind"] == "task"]
+    from cairnmind.memory.memory_egress import ASK
+
     saved, lines = _checkpoint(store, records, now)
-    lines += _plan(PlanManager(store), project["id"], str(root), {task["id"]: task for task in tasks})
-    lines += _verification(store, tasks, str(root))
-    lines += _commits(root, saved)
+    token = ASK.set(gate)
+    try:
+        lines += _plan(PlanManager(store), project["id"], str(root), {task["id"]: task for task in tasks})
+        lines += _verification(store, tasks, str(root))
+    finally:
+        ASK.reset(token)
+    if gate is not None and "project" in gate.held:
+        if saved is not None:
+            lines.append(("machine", "Repository commits are held back by memory egress settings."))
+    else:
+        lines += _commits(root, saved)
     lines += _proposed(records)
     budget = MAX_LINES - 2
     if len(lines) > budget:
@@ -293,6 +340,14 @@ def build_brief(
             "; ".join(part for key, part in _LEGEND.items() if key in used)]
     marked = [{"basis": basis, "text": text} for basis, text in lines]
     text = "\n".join(head + [f"{'[' + line['basis'] + ']':<10} {line['text']}" for line in marked])
-    return {"project": {"id": project["id"], "name": project["name"]}, "worktree": str(root),
-            "generated_at": now.isoformat(timespec="seconds"), "lines": marked, "text": text,
-            "next": _next(project, records)}
+    out: dict[str, Any] = {
+        "project": {"id": project["id"], "name": project["name"]},
+        "worktree": str(root),
+        "generated_at": now.isoformat(timespec="seconds"),
+        "lines": marked,
+        "text": text,
+        "next": _next(project, records),
+    }
+    if gate is not None and (hb := gate.summary()) is not None:
+        out["held_back"] = hb
+    return out

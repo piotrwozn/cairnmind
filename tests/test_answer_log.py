@@ -231,7 +231,7 @@ def test_cli_asks_with_log_lists_shows_prunes_and_replays(tmp_path, monkeypatch)
     assert runner.invoke(app, [*base, "eval", "replay", "demo", "--report-dir", str(tmp_path / "r")]).exit_code == 3
 
 
-def test_replay_asks_without_the_launched_session_and_keeps_a_refusal_as_its_reason(tmp_path, monkeypatch):
+def test_replay_refuses_launched_session_and_keeps_a_refusal_as_its_reason_for_person(tmp_path, monkeypatch):
     import httpx
 
     from cairnmind import cli
@@ -249,17 +249,23 @@ def test_replay_asks_without_the_launched_session_and_keeps_a_refusal_as_its_rea
     monkeypatch.setattr(cli, "session_value", lambda name: "agent-session-1")
     monkeypatch.setattr(cli, "store_for_read", lambda settings: type(
         "P", (), {"resolve_project": lambda self, value: {"id": "p1"}})())
-    result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "eval", "replay", "demo",
-                                          "--report-dir", str(tmp_path / "r")])
-    assert result.exit_code == 1, result.output
-    # The logged scope is asked for, not the launched agent's session.
-    assert sent == [{"project": "p1", "question": "Logged?", "worktree": "/repo/wt", "log": False}]
-    [row] = json.loads(result.output)["answers"]
-    assert row["verdict"] == "not_asked" and row["reason"] == "Requested read worktree differs from session scope"
+    refused = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "eval", "replay", "demo",
+                                           "--report-dir", str(tmp_path / "r")])
+    assert refused.exit_code != 0 and sent == []
     # Other commands still send the session.
     with pytest.raises(cli.ServiceRefusal):
         cli.request(settings, "POST", "/ask", json={"question": "Q?"}, raise_refusal=True)
     assert sent[-1]["session_id"] == "agent-session-1"
+
+    # A person (no launched session) can replay and keeps any refusal as its reason.
+    sent.clear()
+    monkeypatch.setattr(cli, "session_value", lambda name: None)
+    result = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "eval", "replay", "demo",
+                                          "--report-dir", str(tmp_path / "r")])
+    assert result.exit_code == 1, result.output
+    assert sent == [{"project": "p1", "question": "Logged?", "worktree": "/repo/wt", "log": False}]
+    [row] = json.loads(result.output)["answers"]
+    assert row["verdict"] == "not_asked" and row["reason"] == "Requested read worktree differs from session scope"
 
 
 def test_a_cut_off_last_line_does_not_swallow_the_next_entry(tmp_path):

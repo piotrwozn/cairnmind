@@ -96,7 +96,7 @@ def _arguments(value):
     if isinstance(value, str):
         if len(value.encode("utf-8")) > MAX_LINE_BYTES:
             raise ProviderError("response_too_large")
-        value = _parse(value)
+        value = {} if not value.strip() else _parse(value)
     if not isinstance(value, dict):
         raise ProviderError("invalid_response")
     _json(value)
@@ -248,6 +248,24 @@ def _text_content(value):
         return ""
     if not isinstance(value, str):
         raise ProviderError("unsupported_request")
+    return value
+
+
+def _opt_dict(mapping, key):
+    value = mapping.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ProviderError("invalid_response")
+    return value
+
+
+def _opt_list(mapping, key):
+    value = mapping.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ProviderError("invalid_response")
     return value
 
 
@@ -507,10 +525,14 @@ class Provider:
             raise ProviderError("invalid_response")
         text, calls, continuation = [], [], []
         for item in output:
+            if not isinstance(item, dict):
+                raise ProviderError("invalid_response")
             if item.get("type") == "function_call":
                 calls.append({"id": item.get("call_id"), "name": item.get("name"), "arguments": item.get("arguments")})
             elif item.get("type") == "message":
-                for block in item.get("content", []):
+                for block in _opt_list(item, "content"):
+                    if not isinstance(block, dict):
+                        raise ProviderError("invalid_response")
                     if block.get("type") == "output_text":
                         if not isinstance(block.get("text"), str):
                             raise ProviderError("invalid_response")
@@ -552,34 +574,41 @@ class Provider:
             if not isinstance(choices, list) or not choices:
                 raise ProviderError("invalid_response")
             row = choices[0]
+            if not isinstance(row, dict):
+                raise ProviderError("invalid_response")
             finish = row.get("finish_reason")
             if finish == "length":
                 raise ProviderError("output_limit")
             if finish not in {"stop", "tool_calls"}:
                 raise ProviderError("invalid_response")
-            message = row.get("message", {})
+            message = _opt_dict(row, "message")
             if message.get("refusal"):
                 raise ProviderError("policy_refused")
             text = _text_content(message.get("content"))
-            calls = [{"id": c.get("id"), "name": c.get("function", {}).get("name"),
-                      "arguments": c.get("function", {}).get("arguments")} for c in message.get("tool_calls", [])]
+            calls = []
+            for c in _opt_list(message, "tool_calls"):
+                if not isinstance(c, dict):
+                    raise ProviderError("invalid_response")
+                fn = _opt_dict(c, "function")
+                calls.append({"id": c.get("id"), "name": fn.get("name"), "arguments": fn.get("arguments")})
             await _delta(on_delta, text)
             return {"text": text, "tool_calls": _calls(calls), "usage": _usage(raw.get("usage"), style="chat")}
         text, calls, usage, finish = [], {}, {}, None
         async for event in _sse(response):
             if event is None:
                 continue
-            if "error" in event:
+            if event.get("error"):
                 raise ProviderError(_error_code(400, event))
             if isinstance(event.get("usage"), dict):
                 usage = _usage(event["usage"], style="chat")
-            choices = event.get("choices", [])
-            if not isinstance(choices, list):
-                raise ProviderError("invalid_response")
+            choices = _opt_list(event, "choices")
             for row in choices:
-                if row.get("index", 0) != 0:
+                if not isinstance(row, dict):
+                    raise ProviderError("invalid_response")
+                row_idx = row.get("index")
+                if row_idx is not None and row_idx != 0:
                     continue
-                delta = row.get("delta", {})
+                delta = _opt_dict(row, "delta")
                 if delta.get("refusal"):
                     raise ProviderError("policy_refused")
                 chunk = delta.get("content")
@@ -588,12 +617,14 @@ class Provider:
                         raise ProviderError("invalid_response")
                     text.append(chunk)
                     await _delta(on_delta, chunk)
-                for call in delta.get("tool_calls", []):
+                for call in _opt_list(delta, "tool_calls"):
+                    if not isinstance(call, dict):
+                        raise ProviderError("invalid_response")
                     index = call.get("index")
                     if type(index) is not int or not 0 <= index < MAX_TOOL_CALLS:
                         raise ProviderError("invalid_response")
                     current = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
-                    function = call.get("function", {})
+                    function = _opt_dict(call, "function")
                     for dest, value in (("id", call.get("id")), ("name", function.get("name")),
                                         ("arguments", function.get("arguments"))):
                         if value is not None:
@@ -629,34 +660,48 @@ class Provider:
             if kind == "error":
                 raise ProviderError(_error_code(400, event))
             if kind == "message_start":
-                usage.update(event.get("message", {}).get("usage", {}))
+                usage.update(_opt_dict(_opt_dict(event, "message"), "usage"))
             elif kind == "content_block_start":
                 index = event.get("index")
                 if type(index) is not int or not 0 <= index < MAX_TOOL_CALLS * 4 or index in blocks:
                     raise ProviderError("invalid_response")
-                blocks[index] = dict(event["content_block"])
+                content_block = event.get("content_block")
+                if not isinstance(content_block, dict):
+                    raise ProviderError("invalid_response")
+                blocks[index] = dict(content_block)
             elif kind == "content_block_delta":
-                index, delta = event.get("index"), event.get("delta", {})
-                if index not in blocks:
+                index, delta = event.get("index"), event.get("delta")
+                if index not in blocks or not isinstance(delta, dict):
                     raise ProviderError("invalid_response")
                 block = blocks[index]
                 if delta.get("type") == "text_delta":
                     chunk = delta.get("text")
                     if not isinstance(chunk, str) or block.get("type") != "text":
                         raise ProviderError("invalid_response")
-                    block["text"] = block.get("text", "") + chunk
+                    block["text"] = (block.get("text") or "") + chunk
                     await _delta(on_delta, chunk)
                 elif delta.get("type") == "input_json_delta":
                     if not isinstance(delta.get("partial_json"), str) or block.get("type") != "tool_use":
                         raise ProviderError("invalid_response")
                     partial[index] = partial.get(index, "") + delta["partial_json"]
                 elif delta.get("type") == "thinking_delta":
-                    block["thinking"] = block.get("thinking", "") + delta.get("thinking", "")
+                    tchunk = delta.get("thinking")
+                    if tchunk is not None:
+                        if not isinstance(tchunk, str):
+                            raise ProviderError("invalid_response")
+                        block["thinking"] = (block.get("thinking") or "") + tchunk
                 elif delta.get("type") == "signature_delta":
-                    block["signature"] = block.get("signature", "") + delta.get("signature", "")
+                    schunk = delta.get("signature")
+                    if schunk is not None:
+                        if not isinstance(schunk, str):
+                            raise ProviderError("invalid_response")
+                        block["signature"] = (block.get("signature") or "") + schunk
             elif kind == "message_delta":
-                finish = event.get("delta", {}).get("stop_reason", finish)
-                usage.update(event.get("usage", {}))
+                delta = _opt_dict(event, "delta")
+                stop_reason = delta.get("stop_reason")
+                if stop_reason is not None:
+                    finish = stop_reason
+                usage.update(_opt_dict(event, "usage"))
             elif kind == "message_stop":
                 if finish == "max_tokens":
                     raise ProviderError("output_limit")
@@ -673,6 +718,8 @@ class Provider:
             raise ProviderError("invalid_response")
         text, calls, continuation = [], [], []
         for block in blocks:
+            if not isinstance(block, dict):
+                raise ProviderError("invalid_response")
             kind = block.get("type")
             if kind == "text":
                 if not isinstance(block.get("text"), str):
@@ -691,11 +738,13 @@ class Provider:
         async def consume(event):
             if not isinstance(event, dict):
                 raise ProviderError("invalid_response")
-            if "error" in event:
+            if event.get("error"):
                 raise ProviderError(_error_code(400, event))
-            message = event.get("message", {})
-            chunk = message.get("content", "")
-            if not isinstance(chunk, str):
+            message = _opt_dict(event, "message")
+            chunk = message.get("content")
+            if chunk is None:
+                chunk = ""
+            elif not isinstance(chunk, str):
                 raise ProviderError("invalid_response")
             text.append(chunk)
             await _delta(on_delta, chunk)
@@ -703,9 +752,15 @@ class Provider:
                 if not isinstance(message["thinking"], str):
                     raise ProviderError("invalid_response")
                 thinking.append(message["thinking"])
-            for offset, call in enumerate(message.get("tool_calls", [])):
-                function = call.get("function", {})
-                index = call.get("index", function.get("index", offset))
+            for offset, call in enumerate(_opt_list(message, "tool_calls")):
+                if not isinstance(call, dict):
+                    raise ProviderError("invalid_response")
+                function = _opt_dict(call, "function")
+                index = call.get("index")
+                if index is None:
+                    index = function.get("index")
+                if index is None:
+                    index = offset
                 if type(index) is not int or not 0 <= index < MAX_TOOL_CALLS:
                     raise ProviderError("invalid_response")
                 value = {"id": call.get("id") or (calls.get(index) or {}).get("id") or "call_" + uuid4().hex,

@@ -90,9 +90,18 @@ def replace_record(store, project_id, record_id, content, expected_version, *, r
                  "reason": (reason or "").strip(), "at": utc_now(), "content_sha256": _sha(content),
                  "identity_sha256": identity_hash(old["kind"], old["key"], None if chained else record_id),
                  "evidence_sha256": None}
-        source = store.snapshot(project_id, "review://" + str(uuid4()), json_text(audit), "manual",
-                                {"origin": "local_user_review", "role": "user", "record_id": new_id,
-                                 "replaces": record_id})
+        audit_text = json_text(audit)
+        source = store.snapshot(
+            project_id,
+            "review://" + str(uuid4()),
+            audit_text,
+            "manual",
+            note_metadata(
+                store.settings,
+                audit_text,
+                {"origin": "local_user_review", "role": "user", "record_id": new_id, "replaces": record_id},
+            ),
+        )
         new = {"kind": old["kind"], "key": old["key"], "content": content, "status": "confirmed"}
         with store.person_act("inspector_review", source["id"]):  # The person's act (#177).
             if chained:

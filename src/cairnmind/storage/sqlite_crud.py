@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage import sqlite_vectors as _vec
@@ -33,6 +34,14 @@ class _SQLiteCrudMixin:
         _sqlite_vec_available: bool
 
         def _conn(self) -> sqlite3.Connection: ...
+
+        def _require_writable(self, *, create_db: bool = False) -> None: ...
+
+        def _live_fence_store(self) -> Any: ...
+
+        def list_collections(self, reader: Any = None) -> set[str]: ...
+
+        def raw_transaction(self, commit_timeout: float = 30.0, *, commit: bool = True) -> AbstractContextManager[Any]: ...
 
     # --- Internal Row Operations + FTS5 Sync ---
 
@@ -109,8 +118,13 @@ class _SQLiteCrudMixin:
         *,
         key_field: str = "id",
     ) -> None:
+        from cairnmind.storage.storage_query import compile_sqlite_where, validate_field_path
+
+        validate_field_path(key_field)
         row = clean_row(data)
-        key_val = row.get(key_field)
+        key_val: Any = row
+        for part in key_field.split("."):
+            key_val = key_val.get(part) if isinstance(key_val, dict) else None
         if collection == META_COLLECTION:
             doc_str = json_text(row)
             conn.execute(
@@ -120,9 +134,11 @@ class _SQLiteCrudMixin:
             )
             return
         # Check if existing row matches key_field and merge/replace cleanly.
+        table_cols = _table_column_names(collection)
+        where_sql, params = compile_sqlite_where(conn, table_cols, {key_field: key_val})
         existing = conn.execute(
-            f'SELECT id, doc FROM "{collection}" WHERE "{key_field}" = ?',
-            (_sql_col_value(key_val),),
+            f'SELECT id, doc FROM "{collection}" WHERE {where_sql} LIMIT 1',
+            params,
         ).fetchone()
         if existing is not None:
             merged = {**json.loads(existing["doc"]), **row}
@@ -182,17 +198,36 @@ class _SQLiteCrudMixin:
 
     # --- StorageBackend Protocol Document CRUD ---
 
+    def _fenced_direct_check(self) -> Any:
+        self._require_writable()
+        conn = self._conn()
+        if self._live_fence_store() is not None and not conn.in_transaction:
+            return None
+        if conn.in_transaction and (fenced := self._live_fence_store()) is not None:
+            from cairnmind.storage.store_writer import verify_wipe_writer_in_tx
+
+            verify_wipe_writer_in_tx(fenced, self, self.list_collections())
+        return conn
+
     def insert_document(self, tx: Any, collection: str, data: dict[str, Any]) -> dict[str, Any]:
-        if hasattr(tx, "insert_document"):
+        if hasattr(tx, "insert_document") and tx is not self:
             return tx.insert_document(collection, data)
-        self._insert_row(self._conn(), collection, data)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.insert_document(collection, data)
+        self._insert_row(conn, collection, data)
         return data
 
     def insert_documents(self, tx: Any, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if hasattr(tx, "insert_documents"):
+        if hasattr(tx, "insert_documents") and tx is not self:
             return tx.insert_documents(collection, rows)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.insert_documents(collection, rows)
         for row in rows:
-            self._insert_row(self._conn(), collection, row)
+            self._insert_row(conn, collection, row)
         return list(rows)
 
     def update_document(
@@ -203,9 +238,7 @@ class _SQLiteCrudMixin:
         where: str,
         params: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def upsert_document(
@@ -215,9 +248,13 @@ class _SQLiteCrudMixin:
         data: dict[str, Any],
         key_field: str = "id",
     ) -> dict[str, Any]:
-        if hasattr(tx, "upsert_document"):
+        if hasattr(tx, "upsert_document") and tx is not self:
             return tx.upsert_document(collection, data, key_field=key_field)
-        self._upsert_row(self._conn(), collection, data, key_field=key_field)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.upsert_document(collection, data, key_field=key_field)
+        self._upsert_row(conn, collection, data, key_field=key_field)
         return data
 
     def delete_documents(
@@ -227,9 +264,7 @@ class _SQLiteCrudMixin:
         where: str,
         params: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def get_by_id(self, reader: Any, collection: str, row_id: str) -> dict[str, Any] | None:
@@ -275,7 +310,7 @@ class _SQLiteCrudMixin:
         # Only the columns asked for are read, each with its JSON type (the value alone cannot tell a boolean from
         # 1, or an object from its text), and DISTINCT and LIMIT are the database's, as ArcadeDB's are (#498).
         paths = [f"'$.{spec.field}'" for spec in col_specs]  # a field path is checked: letters, digits, _ and dots
-        select = ", ".join(f"json_extract(doc, {path}), json_type(doc, {path})" for path in paths)
+        select = ", ".join(f"json_extract(doc, {path}), NULLIF(json_type(doc, {path}), 'null')" for path in paths)
         rows = conn.execute(
             f'SELECT {"DISTINCT " if distinct else ""}{select} FROM "{collection}"' + where_order_limit, params
         ).fetchall()
@@ -317,22 +352,52 @@ class _SQLiteCrudMixin:
         *,
         count_alias: str = "total",
     ) -> list[dict[str, Any]]:
-        from cairnmind.storage.storage_query import compile_sqlite_where, normalize_columns, sqlite_field_expr
+        from cairnmind.storage.storage_query import (
+            compile_sqlite_where,
+            normalize_columns,
+            sqlite_field_expr,
+            validate_field_path,
+        )
         table_cols = _table_column_names(collection)
         where_sql, params = compile_sqlite_where(conn, table_cols, where)
         specs = normalize_columns(group_by) or ()  # a field, or (field, alias) to name a nested field's column
-        exprs = [sqlite_field_expr(table_cols, spec.field) for spec in specs]
-        out_names = [spec.alias or spec.field.split(".")[-1] for spec in specs]
-        select_expr = ", ".join(f'{expr} AS "{name}"' for expr, name in zip(exprs, out_names, strict=True))
-        group_expr = ", ".join(exprs)
+        select_parts: list[str] = []
+        group_parts: list[str] = []
+        decoders: list[tuple[str, int, bool]] = []
+        col_idx = 0
+        for spec in specs:
+            name = spec.alias or spec.field.split(".")[-1]
+            if "." not in spec.field and spec.field in table_cols and spec.field != "is_current":
+                expr = sqlite_field_expr(table_cols, spec.field)
+                select_parts.append(f'{expr} AS "{name}"')
+                group_parts.append(expr)
+                decoders.append((name, col_idx, False))
+                col_idx += 1
+            else:
+                validate_field_path(spec.field)
+                path = f"'$.{spec.field}'"
+                val_expr = f"json_extract(doc, {path})"
+                type_expr = f"NULLIF(json_type(doc, {path}), 'null')"
+                select_parts.append(f"{val_expr}, {type_expr}")
+                group_parts.extend((val_expr, type_expr))
+                decoders.append((name, col_idx, True))
+                col_idx += 2
+        select_sql = (", ".join(select_parts) + ", ") if select_parts else ""
+        group_sql = f" GROUP BY {', '.join(group_parts)}" if group_parts else ""
         sql = (
-            f'SELECT {select_expr}, count(*) AS "{count_alias}" FROM "{collection}"'
+            f'SELECT {select_sql}count(*) AS "{count_alias}" FROM "{collection}"'
             + (f" WHERE {where_sql}" if where_sql else "")
-            + f" GROUP BY {group_expr}"
+            + group_sql
         )
         rows = conn.execute(sql, params).fetchall()
         return [
-            {**{out_names[i]: row[i] for i in range(len(out_names))}, count_alias: int(row[len(out_names)])}
+            {
+                **{
+                    name: (_json_value(row[pos], row[pos + 1]) if is_json else row[pos])
+                    for name, pos, is_json in decoders
+                },
+                count_alias: int(row[col_idx]),
+            }
             for row in rows
         ]
 
@@ -473,8 +538,14 @@ class _SQLiteCrudMixin:
             return tx.update_where(
                 collection, set_fields=set_fields, remove_fields=remove_fields, where=where
             )
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.update_where(
+                    collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+                )
         return self._update_where_rows(
-            self._conn(), collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+            conn, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
 
     def delete_where(
@@ -487,4 +558,8 @@ class _SQLiteCrudMixin:
     ) -> list[dict[str, Any]]:
         if hasattr(tx, "delete_where") and tx is not self:
             return tx.delete_where(collection, where, limit=limit)
-        return self._delete_where_rows(self._conn(), collection, where, limit=limit)
+        conn = self._fenced_direct_check()
+        if conn is None:
+            with self.raw_transaction() as rtx:
+                return rtx.delete_where(collection, where, limit=limit)
+        return self._delete_where_rows(conn, collection, where, limit=limit)

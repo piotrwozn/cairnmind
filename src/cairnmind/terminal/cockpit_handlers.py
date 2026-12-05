@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -28,6 +29,7 @@ from cairnmind.pal.path_spelling import canonical_disk_path, path_within
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.service_token import refused_token
+from cairnmind.pal.url_paths import safe_path_segment, validate_relative_api_path
 from cairnmind.terminal import person_proof
 from cairnmind.terminal.cockpit_state import CockpitState, ProjectDiscovery, _snapshot, normalize_path
 
@@ -53,7 +55,17 @@ def _birth(pid):
 
 
 def _resolve_path_str(raw: str) -> str:
-    return str(Path(raw).resolve(strict=False))
+    try:
+        return str(Path(raw).resolve(strict=False))
+    except (OSError, RuntimeError, ValueError):
+        return raw
+
+
+def _is_dir_safe(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def _data_dir_in_roots(data_dir: Path, roots: list[str]) -> bool:
@@ -171,8 +183,9 @@ async def enrich_run(ctx: CockpitContext, run: dict) -> dict:
         result["memory"] = cached[1]
         return result
     try:
-        response = await ctx.upstream_fn("GET", "/sessions/" + sid)
-    except HTTPException:
+        sid_seg = safe_path_segment(sid, "session_id")
+        response = await ctx.upstream_fn("GET", "/sessions/" + sid_seg)
+    except (HTTPException, ValueError):
         response = None
     if response is not None and response.is_success:
         value = response.json()
@@ -380,15 +393,23 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
         if not isinstance(value["root"], str):
             raise HTTPException(422, "Give the path of an existing project folder.")
         root = await asyncio.to_thread(normalize_path, value["root"])
-        if not await asyncio.to_thread(root.is_dir):
+        if not await asyncio.to_thread(_is_dir_safe, root):
             raise HTTPException(422, "The project folder does not exist.")
         from cairnmind.memory.memory_paths import MEMORY_RELATIVE, snapshot_directory
-        manifest = (snapshot_directory(root) or root / MEMORY_RELATIVE) / "manifest.json"
         # Presence is enough: parsing/validation belongs to memory inspect and
         # import dry-run. A corrupt snapshot must not cause a new UUID to be
         # registered before the user can resolve or import it.
-        present = await asyncio.to_thread(lambda: manifest.exists() or is_link(manifest))
-        return {"root": str(root), "memory_snapshot": str(manifest.parent) if present else None}
+        def _find_snapshot() -> str | None:
+            try:
+                manifest = (snapshot_directory(root) or root / MEMORY_RELATIVE) / "manifest.json"
+                if manifest.exists() or is_link(manifest):
+                    return str(manifest.parent)
+                return None
+            except (OSError, RuntimeError, ValueError):
+                return None
+
+        snapshot_path = await asyncio.to_thread(_find_snapshot)
+        return {"root": str(root), "memory_snapshot": snapshot_path}
 
     @app.post("/api/projects/clone")
     async def clone_project_repository(request: Request):
@@ -423,7 +444,7 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
                 if not isinstance(value["parent"], str):
                     raise ValueError("Give a valid folder path.")
                 parent = await asyncio.to_thread(normalize_path, value["parent"])
-                if not await asyncio.to_thread(parent.is_dir):
+                if not await asyncio.to_thread(_is_dir_safe, parent):
                     raise ValueError("The parent folder does not exist.")
                 target = parent / source.default_name
             else:
@@ -817,24 +838,28 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
                 await websocket.close(code=1008)
                 return
             attachment = await ctx.runtime.subscribe(run_id, run.get("generation"), uuid4().hex)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             await websocket.close(code=1008)
             return
-        await websocket.accept()
-
-        tasks = [
-            asyncio.create_task(_terminal_output_loop(ctx, websocket, session, attachment)),
-            asyncio.create_task(_terminal_input_loop(ctx, websocket, session, attachment)),
-        ]
+        accepted = False
+        tasks: list[asyncio.Task[None]] = []
         try:
+            await websocket.accept()
+            accepted = True
+            tasks = [
+                asyncio.create_task(_terminal_output_loop(ctx, websocket, session, attachment)),
+                asyncio.create_task(_terminal_input_loop(ctx, websocket, session, attachment)),
+            ]
             done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         except WebSocketDisconnect:
             pass
         except (ValueError, RuntimeError, OSError):
+            if accepted:
+                with suppress(WebSocketDisconnect, RuntimeError, OSError):
+                    await websocket.send_json({"type": "error", "code": "terminal_protocol_error"})
             with suppress(WebSocketDisconnect, RuntimeError, OSError):
-                await websocket.send_json({"type": "error", "code": "terminal_protocol_error"})
                 await websocket.close(code=1008)
         finally:
             for task in tasks:
@@ -844,7 +869,8 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
             try:
                 await asyncio.shield(attachment.close())
             finally:
-                await asyncio.gather(*tasks, return_exceptions=True)
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
@@ -855,6 +881,10 @@ def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
         session_for(ctx, request)
         if not re.fullmatch(r"[A-Za-z0-9_:/-]+", path) or ".." in path:
             raise HTTPException(404)
+        try:
+            validate_relative_api_path("/inspector/" + path)
+        except ValueError:
+            raise HTTPException(404) from None
         # The person's decisions are the only writes: a review, a conflict decision, an impact verdict, and
         # accepting or withdrawing an unknown transcript record kind (#210), confirming a plan (#214), and
         # releasing a record's false alarms of the secrets gate (#306), adopting an old task group (#305), and
@@ -965,7 +995,11 @@ def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
     @app.get("/api/plans/{plan_id}")
     async def plan_detail(request: Request, plan_id: str):
         session_for(ctx, request)
-        return forward_response(await ctx.upstream_fn("GET", "/plans/" + plan_id, params=request.query_params))
+        try:
+            plan_seg = safe_path_segment(plan_id, "plan_id")
+        except ValueError:
+            raise HTTPException(400, "Invalid plan identifier.") from None
+        return forward_response(await ctx.upstream_fn("GET", "/plans/" + plan_seg, params=request.query_params))
 
     @app.get("/api/events")
     async def event_proxy(request: Request):

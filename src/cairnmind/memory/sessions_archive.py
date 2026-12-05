@@ -41,7 +41,15 @@ class _SessionArchiveMixin:
     @staticmethod
     def _target(path: str, client: str, watermark: dict | None = None) -> dict:
         from cairnmind.pal.private_files import decode_file_id, encode_file_id
-        result: dict[str, Any] = {"path": str(Path(path).expanduser().resolve()), "client": client}
+        try:
+            resolved_path = str(Path(path).expanduser().resolve())
+        except (OSError, ValueError, RuntimeError) as exc:
+            return {
+                "path": str(path),
+                "client": client,
+                "error": f"Transcript cannot be captured: {type(exc).__name__}",
+            }
+        result: dict[str, Any] = {"path": resolved_path, "client": client}
         if isinstance(watermark, dict):
             for key in ("size", "device", "inode", "mtime_ns", "head_sha256", "head_bytes",
                         "observed_size", "pending_tail_bytes", "pending_tail_sha256", "stable"):
@@ -54,7 +62,7 @@ class _SessionArchiveMixin:
             try:
                 from cairnmind.memory.integrations import _transcript_watermark
                 result.update(_transcript_watermark(Path(result["path"])))
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 result["error"] = f"Transcript cannot be captured: {type(exc).__name__}"
         size = result.get("size")
         if type(size) is not int or size < 0:
@@ -213,12 +221,14 @@ class _SessionArchiveMixin:
                 raise TimeoutError("Resume preparation deadline exceeded")
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Hook spool payload must be a JSON object")
                 if not _scope_contains(root, payload.get("cwd")):
                     continue
                 if payload.get("transcript_path"):
                     result.append(self._target(payload["transcript_path"], payload.get("client", "auto"),
                                                payload.get("transcript_watermark")))
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError, RuntimeError):
                 # Unreadable spool metadata cannot prove that its horizon was archived.
                 result.append({"path": str(path), "client": "unknown",
                                "error": "Unreadable pending hook event; archive horizon is unknown"})
@@ -326,7 +336,10 @@ class _SessionArchiveMixin:
                 or ("status" in target and target["status"] != "partial")
                 or ("unknowns" in target and target["unknowns"] != [target["error"]])):
             return None
-        path = str(Path(target["path"]).expanduser().resolve())
+        try:
+            path = str(Path(target["path"]).expanduser().resolve())
+        except (OSError, ValueError, RuntimeError):
+            return None
         if path != target["path"]:
             return None
         events = db_find(
@@ -409,7 +422,7 @@ class _SessionArchiveMixin:
         try:
             self._finish_captured_tail(target)
             result.update(target)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             result["unknowns"].append(str(exc))
             return result
         path, size = Path(target["path"]), target["size"]
@@ -425,7 +438,7 @@ class _SessionArchiveMixin:
                     head = handle.read(int(target.get("head_bytes", min(4096, size))))
                 if hashlib.sha256(head).hexdigest() != target["head_sha256"]:
                     raise ValueError("Captured transcript prefix changed")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             if not target.get("proof"):
                 result["unknowns"].append(str(exc))
                 return result
@@ -441,7 +454,7 @@ class _SessionArchiveMixin:
         try:
             reparsed = reparse_history_sources(self.store, path, session["project_id"],
                                                target.get("client", "auto"), deadline=deadline)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             result["unknowns"].append(f"Transcript compatibility repair failed: {exc}")
             return result
         sources = db_find(
@@ -510,7 +523,7 @@ class _SessionArchiveMixin:
             result.update(archived_offset=offset, sha256=digest.hexdigest(), source_count=len(source_ids),
                           source_ids_hash=_hash(sorted(source_ids)), unknowns=unknowns,
                           status="partial" if unknowns else "complete")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             # An already-proved immutable horizon survives deletion of the original
             # transcript, provided the complete durable source set still exists.
             proof = target.get("proof")

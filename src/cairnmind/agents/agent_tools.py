@@ -242,6 +242,7 @@ class ToolExecutor:
         self._starting = {}
         self._stopping = {}
         self._left_running = set()  # cancelled actions whose processes were not confirmed gone
+        self._started_commands = set()
         self._interrupted = set()
         self._interrupt_epoch = 0
         # Files changed since the person's last approval of a command or a third-party call (#176),
@@ -309,8 +310,15 @@ class ToolExecutor:
                     current = nxt
                 if leaf is not None:
                     self._spelled(current, leaf)
+                    if is_reparse_point(current / leaf):
+                        raise OSError(errno.ELOOP if hasattr(errno, "ELOOP") else 40, "Symlink not followed", str(current / leaf))
                     self._not_protected(current, entry_identity(leaf, current), in_memory)
-                if not (current if leaf is None else current / leaf).resolve().is_relative_to(self.worktree):
+                target = current if leaf is None else current / leaf
+                try:
+                    resolved = target.resolve()
+                except RuntimeError as exc:
+                    raise OSError(errno.ELOOP if hasattr(errno, "ELOOP") else 40, "Symlink loop", str(target)) from exc
+                if not resolved.is_relative_to(self.worktree):
                     raise ToolError("outside_worktree", "Path escaped the selected worktree")
                 yield current
                 return
@@ -812,6 +820,7 @@ class ToolExecutor:
                         "message": "Command was interrupted before execution"}
             environment = self._clean_environment()
             # The host supplies the callback; model arguments cannot grant this.
+            self._started_commands.add(action_id)
             self.journal.append("action_started", self._action(action_id, "run_command", args, call_id))
             if IS_WINDOWS:
                 shell_argv = [*_windows_shell(), command]
@@ -843,11 +852,13 @@ class ToolExecutor:
                     raise  # no process was started: the cancellation is what the caller must see
                 process = spawn.result()
                 if IS_WINDOWS:
-                    job = ProcessJob()
+                    job = None
                     try:
+                        job = ProcessJob()
                         job.adopt(process.pid)  # an unheld process is ended there; the cancellation still propagates
                     except OSError:
-                        job.close()
+                        if job is not None:
+                            job.close()
                     else:
                         self._jobs[process.pid] = job
                 stop = asyncio.ensure_future(self._terminate(process, process_start(process.pid)))
@@ -859,13 +870,29 @@ class ToolExecutor:
                 if not _stopped(stop):
                     self._left_running.add(action_id)
                 raise
+            except OSError:
+                return {"ok": False, "error_code": "filesystem_error",
+                        "message": "Project operation was refused or failed"}
             finally:
                 self._starting.pop(action_id, None)
         birth = process_start(process.pid)
         if IS_WINDOWS:
-            job = ProcessJob()
-            job.adopt(process.pid)
-            self._jobs[process.pid] = job
+            job = None
+            try:
+                job = ProcessJob()
+                job.adopt(process.pid)
+                self._jobs[process.pid] = job
+            except OSError:
+                if job is not None:
+                    job.close()
+                stop = asyncio.ensure_future(self._terminate(process, birth))
+                await _settle(stop)
+                if not _stopped(stop):
+                    self._left_running.add(action_id)
+                    return {"ok": False, "interrupted": True, "processes_remaining": True,
+                            "error_code": "filesystem_error", "message": "Project operation was refused or failed"}
+                return {"ok": False, "error_code": "filesystem_error",
+                        "message": "Project operation was refused or failed"}
         self._running[process.pid] = (process, birth)
         counts, buffers = [0, 0], [bytearray(), bytearray()]
 
@@ -1017,8 +1044,11 @@ class ToolExecutor:
         try:
             if name == "run_command":
                 result = await self._command(args, action_id, call_id)
-                # Approval refusals never count as started side effects.
-                started = result.get("error_code") not in {"approval_required", "approval_denied"}
+                # Approval refusals and pre-start interrupts never count as started side effects.
+                started = action_id in self._started_commands and result.get("error_code") not in {
+                    "approval_required",
+                    "approval_denied",
+                }
             elif effect:
                 parts = _parts(args["path"])
                 refused = (await self._approve_write(name, args, parts, action_id, call_id)
@@ -1039,7 +1069,7 @@ class ToolExecutor:
         except asyncio.CancelledError:
             # There may have been an effect even if the return value was lost.
             # A file change cancelled while the person was still being asked never started (#176).
-            if effect and (started or name == "run_command"):
+            if effect and (started or (name == "run_command" and action_id in self._started_commands)):
                 data = self._action(action_id, name, args, call_id)
                 if action_id in self._left_running:
                     data["processes_remaining"] = True  # SIGKILLed, still running at the bound
@@ -1050,15 +1080,27 @@ class ToolExecutor:
                 self.changes.record("/".join(_parts(args["path"])), change_of(name, args))
             raise
         except ToolError as exc:
+            if name == "run_command" and action_id in self._started_commands:
+                started = True
             result = {"ok": False, "error_code": exc.code, "message": str(exc)}
         except UnicodeError:
+            if name == "run_command" and action_id in self._started_commands:
+                started = True
             result = {"ok": False, "error_code": "binary_file", "message": "Only valid UTF-8 project text is supported"}
         except FileExistsError:
+            if name == "run_command" and action_id in self._started_commands:
+                started = True
             result = {"ok": False, "error_code": "file_exists", "message": "Exclusive create refused: file already exists"}
         except FileNotFoundError:
+            if name == "run_command" and action_id in self._started_commands:
+                started = True
             result = {"ok": False, "error_code": "not_found", "message": "Project file or directory does not exist"}
         except OSError:
+            if name == "run_command" and action_id in self._started_commands:
+                started = True
             result = {"ok": False, "error_code": "filesystem_error", "message": "Project operation was refused or failed"}
+        finally:
+            self._started_commands.discard(action_id)
         redacted = self.journal.redact(result)
         if redacted != result and isinstance(redacted, dict):
             redacted["masked"] = True  # a registered secret was replaced: this is not the real text (#157)

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from uuid import uuid4
 
 from cairnmind.memory.memory_published_format import (
@@ -23,9 +22,10 @@ from cairnmind.memory.memory_published_format import (
     row_definition_hash,
     sha256_text,
 )
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.memory.secret_mask import note_metadata
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.storage.sql import clean_row, utc_now
-from cairnmind.storage.storage_query import db_find, db_find_one
+from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_null
 
 DETACHED = "detached HEAD"  # Not a branch name: Git forbids the space.
 
@@ -36,13 +36,13 @@ def act_context(store, project_id, worktree=None) -> dict:
     guess. A folder that is not a registered root is refused."""
     from cairnmind.memory.verification import _git
     from cairnmind.storage.sql import unregistered_root
-    rows = db_find(store, "projects", {"id": project_id}, columns=("id", "name", "root"))
+    rows = db_find(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id", "name", "root"))
     root = rows[0].get("root") if rows else None
     if worktree is not None and rows:
         registered = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
         root = match_registered_root(worktree, [row["path"] for row in registered])
         if root is None:
-            raise ValueError(unregistered_root(Path(worktree).expanduser().resolve(), rows[0]))
+            raise ValueError(unregistered_root(canonical_disk_path(worktree), rows[0]))
     values: dict[str, str | None] = {"actor_name": None, "branch": None, "commit": None}
     if not root:
         return values
@@ -181,8 +181,18 @@ def confirm_plan(store, project_id, plan_id, expected_plan_version, reason=None,
                                        for task in tasks},
                  "identity_sha256": {task["id"]: record_identity(task) for task in tasks},
                  "evidence_sha256": {task["id"]: record_evidence(task) for task in tasks}}
-        source = store.snapshot(project_id, "review://" + str(uuid4()), J(audit), "manual",
-                                {"origin": "local_user_review", "role": "user", "plan_id": plan_id})
+        audit_text = J(audit)
+        source = store.snapshot(
+            project_id,
+            "review://" + str(uuid4()),
+            audit_text,
+            "manual",
+            note_metadata(
+                store.settings,
+                audit_text,
+                {"origin": "local_user_review", "role": "user", "plan_id": plan_id},
+            ),
+        )
         version, saved = plan["version"], []
         for task in tasks:
             # Each step write moves the plan version on (note_task_mutation), so the next one names it.

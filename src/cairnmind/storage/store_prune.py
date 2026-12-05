@@ -129,18 +129,22 @@ def safety_backups(directory) -> list[dict]:
     Only regular files named ``before-schema-*`` or ``before-restore-*`` with a backup suffix; a link or a
     directory with such a name is not listed, and so never deleted."""
     directory, found = Path(directory), []
-    if not directory.is_dir() or is_link(directory):
+    try:
+        if not directory.is_dir() or is_link(directory):
+            return []
+        entries = list(directory.iterdir())
+    except OSError:
         return []
-    for path in directory.iterdir():
+    for path in entries:
         kind = next((name for prefix, name in SAFETY_KINDS.items() if path.name.startswith(prefix)), None)
         if kind is None or not path.name.endswith(BACKUP_SUFFIXES):
             continue
         try:
+            if is_link(path) or not path.is_file():
+                continue
             info = os.lstat(path)
         except OSError:
-            continue  # removed meanwhile
-        if not path.is_file() or is_link(path):
-            continue
+            continue  # removed or unreadable meanwhile
         found.append({"name": path.name, "kind": kind, "bytes": info.st_size, "mtime": info.st_mtime,
                       "modified": datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")})
     return sorted(found, key=lambda entry: (-entry["mtime"], entry["name"]))
@@ -212,7 +216,7 @@ def named_by_a_restore(settings) -> set[str] | str:
             mark = unfinished(client)
         finally:
             client.close()
-    except (ArcadeError, ValueError, sqlite3.Error) as exc:
+    except (ArcadeError, ValueError, sqlite3.Error, OSError) as exc:
         return type(exc).__name__
     if mark is None:
         return set()

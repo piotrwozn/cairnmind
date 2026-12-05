@@ -308,6 +308,20 @@ class PreviewWorkspace(WorkspaceManager):
                            "--data-dir", str(self.settings.data_dir)])
 
 
+def _stop_preview_process(process: subprocess.Popen[bytes]) -> None:
+    """Terminate and wait for a preview terminal process, escalating to SIGKILL on timeout."""
+    if process.poll() is None:
+        with suppress(OSError):
+            process.terminate()
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        with suppress(OSError):
+            process.kill()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            process.wait(timeout=3)
+
+
 class PreviewTerminal:
     """A real bounded PTY attachment; passive by default so a user can take over."""
 
@@ -319,23 +333,38 @@ class PreviewTerminal:
     thread: threading.Thread
 
     def __init__(self, manager, size=(180, 55), *, readonly=True):
-        if sys.platform == "win32":
+        if sys.platform == "win32" or fcntl is None or termios is None:
             raise RuntimeError("PreviewTerminal requires POSIX PTY support")
-        self.master, self.slave = os.openpty()
+        master, slave = os.openpty()
+        self.master, self.slave = master, slave
         self.stopped = threading.Event()
         self.output = bytearray()
-        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))
-        os.set_blocking(self.master, False)
-        command = [manager.binary, "-S", str(manager.socket), "attach-session"]
-        if readonly:
-            command += ["-r", "-f", "ignore-size"]
-        command += ["-t", "cairnmind-ui"]
-        script = "import fcntl,os,sys,termios; fcntl.ioctl(0,termios.TIOCSCTTY,0); os.execv(sys.argv[1],sys.argv[1:])"
-        self.process = subprocess.Popen([sys.executable, "-I", "-c", script, *command],
-            stdin=self.slave, stdout=self.slave, stderr=self.slave, start_new_session=True,
-            env={**os.environ, "TERM": "xterm-256color"})
-        self.thread = threading.Thread(target=self._drain, daemon=True)
-        self.thread.start()
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))
+            os.set_blocking(master, False)
+            command = [manager.binary, "-S", str(manager.socket), "attach-session"]
+            if readonly:
+                command += ["-r", "-f", "ignore-size"]
+            command += ["-t", "cairnmind-ui"]
+            script = "import fcntl,os,sys,termios; fcntl.ioctl(0,termios.TIOCSCTTY,0); os.execv(sys.argv[1],sys.argv[1:])"
+            proc = subprocess.Popen([sys.executable, "-I", "-c", script, *command],
+                stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                env={**os.environ, "TERM": "xterm-256color"})
+            self.process = proc
+            self.thread = threading.Thread(target=self._drain, daemon=True)
+            self.thread.start()
+        except BaseException:
+            self.stopped.set()
+            try:
+                if proc is not None:
+                    _stop_preview_process(proc)
+            finally:
+                with suppress(OSError):
+                    os.close(master)
+                with suppress(OSError):
+                    os.close(slave)
+            raise
 
     def _drain(self):
         while not self.stopped.is_set():
@@ -352,23 +381,22 @@ class PreviewTerminal:
         os.write(self.master, value if isinstance(value, bytes) else value.encode())
 
     def resize(self, cols, rows):
-        if sys.platform == "win32":
+        if sys.platform == "win32" or fcntl is None or termios is None:
             raise RuntimeError("PreviewTerminal requires POSIX PTY support")
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         os.kill(self.process.pid, signal.SIGWINCH)
 
     def close(self):
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=3)
-        self.stopped.set()
-        self.thread.join(1)
-        os.close(self.master)
-        os.close(self.slave)
+        try:
+            _stop_preview_process(self.process)
+        finally:
+            self.stopped.set()
+            with suppress(RuntimeError):
+                self.thread.join(1)
+            with suppress(OSError):
+                os.close(self.master)
+            with suppress(OSError):
+                os.close(self.slave)
 
 
 def capture_workspace(manager, target, label):

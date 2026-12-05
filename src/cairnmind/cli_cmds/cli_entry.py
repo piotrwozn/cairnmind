@@ -68,7 +68,9 @@ def _run_hook(data_dir: str | None, client: str) -> None:
         if result:
             print(json.dumps(result, ensure_ascii=False))
     except Exception as exc:  # noqa: BLE001 - match cli.hook: never block a client turn
-        print(f"Cairnmind hook: {exc}", file=sys.stderr)
+        from cairnmind.pal.terminal_safe import safe_text
+
+        print(f"Cairnmind hook: {safe_text(exc)}", file=sys.stderr)
 
 
 def entrypoint(argv: Sequence[str] | None = None) -> None:

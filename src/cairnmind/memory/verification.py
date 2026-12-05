@@ -17,10 +17,13 @@ import queue
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -37,14 +40,30 @@ from cairnmind.memory.git_worktree import (
 from cairnmind.memory.git_worktree import (
     require_git_tree as _require_git_tree_impl,
 )
-from cairnmind.memory.memory_paths import git_pathspec, is_reserved_below, is_reserved_memory, nested_reserved
+from cairnmind.memory.memory_paths import (
+    git_pathspec,
+    is_reserved_below,
+    is_reserved_memory,
+    nested_reserved,
+    strip_relative_prefix,
+)
+from cairnmind.memory.secret_mask import indexed_note_metadata
 from cairnmind.pal import kill_log
-from cairnmind.pal.path_spelling import lies_in
-from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private
+from cairnmind.pal.path_spelling import ignores_case, lies_in, relative_path_within
+from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.storage.sql import clean_row, json_text, utc_now
-from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_insert_document, desc, eq, ne
+from cairnmind.storage.storage_query import (
+    asc,
+    db_find,
+    db_find_one,
+    db_insert_document,
+    desc,
+    eq,
+    is_null,
+    ne,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,10 +153,10 @@ def _entry(root, relative, index_mode, unknowns, inside=None):
 
 def _manifest(root, patterns, nested=()):
     # ``nested``: the reserved directories of projects registered below this root (#174).
-    unknowns, modes, pathspec = [], {}, git_pathspec(nested)
+    unknowns, modes, pathspec = [], {}, git_pathspec(nested, root=root)
 
     def reserved(relative):
-        return is_reserved_memory(relative) or is_reserved_below(relative, nested)
+        return is_reserved_memory(relative) or is_reserved_below(relative, nested, root=root)
     for item in _git(root, "ls-files", "--stage", "-z", *pathspec).split(b"\0"):
         if not item:
             continue
@@ -165,7 +184,12 @@ def _manifest(root, patterns, nested=()):
             if _names_git(match) or reserved(match):
                 continue
             path = root / match
-            if not path.resolve().is_relative_to(root):
+            try:
+                is_rel = path.resolve().is_relative_to(root)
+            except (OSError, ValueError, RuntimeError) as exc:
+                unknowns.append(f"unstable or unreadable extra input: {match} ({exc})")
+                continue
+            if not is_rel:
                 unknowns.append(f"external extra input: {match}")
             elif path.is_dir() and not is_link(path):
                 for child in path.rglob("*"):
@@ -179,7 +203,8 @@ def _manifest(root, patterns, nested=()):
     ordered = sorted(paths)
     if len(ordered) >= PARALLEL_HASH_THRESHOLD:
         for relative in ordered:
-            inside((root / relative).parent)
+            with contextlib.suppress(OSError, ValueError, RuntimeError):
+                inside((root / relative).parent)
 
         def hash_one(relative):
             local_unknowns = []
@@ -197,8 +222,27 @@ def _manifest(root, patterns, nested=()):
     return entries, sorted(set(unknowns))
 
 
-def _porcelain_dirty(root, pathspec) -> bool:
+def _porcelain_dirty(root, pathspec, nested=()) -> bool:
     """True when Git reports any modified, staged, renamed, unmerged, or untracked non-reserved path."""
+    root_path = Path(root)
+    prefix = ""
+    try:
+        top = Path(os.fsdecode(_git(root, "rev-parse", "--show-toplevel")).strip())
+        rel_root = relative_path_within(root_path, top)
+        if rel_root and rel_root != ".":
+            prefix = rel_root.rstrip("/") + "/"
+    except (OSError, ValueError):
+        prefix = ""
+    icase = ignores_case(root_path) if root_path.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
+
+    def _is_reserved_porcelain(raw_rel: str) -> bool:
+        rel = strip_relative_prefix(raw_rel, prefix, case_insensitive=icase, normalize_nfc=nfc) if prefix else raw_rel
+        if rel is None:
+            return False
+        rel = rel.rstrip("/")
+        return bool(rel) and (is_reserved_memory(rel) or is_reserved_below(rel, nested, root=root_path))
+
     tokens = _git(root, "status", "--porcelain=v2", "-z", "--untracked-files=all", *pathspec).split(b"\0")
     index = 0
     while index < len(tokens):
@@ -208,11 +252,30 @@ def _porcelain_dirty(root, pathspec) -> bool:
             continue
         if entry.startswith(b"# "):
             continue
-        kind = entry[:1]
-        if kind == b"2" and index < len(tokens):
-            # Skip origPath token on renames/copies.
-            index += 1
-        return True
+        text = os.fsdecode(entry)
+        kind = text[:1]
+        candidates: list[str] = []
+        if kind == "1":
+            parts = text.split(" ", 8)
+            if len(parts) == 9:
+                candidates.append(parts[8])
+        elif kind == "2":
+            parts = text.split(" ", 9)
+            if len(parts) == 10:
+                candidates.append(parts[9])
+            if index < len(tokens):
+                orig = os.fsdecode(tokens[index])
+                index += 1
+                if orig:
+                    candidates.append(orig)
+        elif kind == "u":
+            parts = text.split(" ", 10)
+            if len(parts) == 11:
+                candidates.append(parts[10])
+        elif kind in ("?", "!") and len(text) > 2:
+            candidates.append(text[2:])
+        if not candidates or any(not _is_reserved_porcelain(cand) for cand in candidates):
+            return True
     return False
 
 
@@ -222,7 +285,7 @@ def _with_git_clean(store, root, state: dict) -> dict:
         return state
     try:
         nested = nested_reserved(store, root)
-        return {**state, "git_clean": not _porcelain_dirty(root, git_pathspec(nested))}
+        return {**state, "git_clean": not _porcelain_dirty(root, git_pathspec(nested, root=root), nested=nested)}
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return state
 
@@ -274,16 +337,24 @@ def task_definition_hash(task: dict) -> str:
 
 def _config_document(root) -> dict | None:
     """The parsed ``.cairnmind/checks.toml`` of a worktree (or the older name), None when there is none."""
-    present = [root / path for path in _PROFILE_PATHS if (root / path).exists()]
+    try:
+        present = [root / path for path in _PROFILE_PATHS if (root / path).exists()]
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError("Cannot read check profiles") from exc
     if not present:
         return None
     # One file reached through two names (a directory linked to the other) is one declaration.
-    if len({path.resolve() for path in present}) > 1:
+    try:
+        resolved_present = {path.resolve() for path in present}
+        config_path = present[0]
+        resolved_config = config_path.resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError("Cannot read check profiles") from exc
+    if len(resolved_present) > 1:
         # Two declarations of the same checks would let a run pass under one and be required under the other.
         raise ValueError(f"Check profiles are declared in both {_PROFILE_PATHS[0].as_posix()} and "
                          f"{_PROFILE_PATHS[1].as_posix()}; keep one of them")
-    config_path = present[0]
-    if not config_path.resolve().is_relative_to(root):
+    if not resolved_config.is_relative_to(root):
         raise ValueError("Check profile configuration must stay inside its worktree")
     try:
         return tomllib.loads(config_path.read_text(encoding="utf-8"))
@@ -319,7 +390,13 @@ def load_profiles(store, project_id, worktree=None) -> dict:
         if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and x and "\0" not in x for x in argv):
             raise ValueError(f"Check profile {name} requires an argument array")
         cwd = raw.get("cwd", ".")
-        if not isinstance(cwd, str) or Path(cwd).is_absolute() or not (root / cwd).resolve().is_relative_to(root):
+        if not isinstance(cwd, str) or "\0" in cwd or Path(cwd).is_absolute():
+            raise ValueError("Check cwd must stay inside its worktree")
+        try:
+            resolved_cwd = (root / cwd).resolve()
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ValueError("Check cwd must stay inside its worktree") from exc
+        if not resolved_cwd.is_relative_to(root):
             raise ValueError("Check cwd must stay inside its worktree")
         timeout = raw.get("timeout_seconds", 600)
         limit = raw.get("output_limit_bytes", MAX_OUTPUT_BYTES)
@@ -341,7 +418,7 @@ def declared_check_names(root) -> list[str] | None:
     """
     try:
         document = _config_document(Path(root).expanduser().resolve())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return None
     checks = (document or {}).get("checks", {})
     return [name for name in checks if isinstance(name, str)] if isinstance(checks, dict) else None
@@ -388,7 +465,10 @@ def _execute(profile, root, output_dir, on_start=None):
             log_path = output_dir / name
             logs[name] = log_path.open("wb", buffering=0)
             make_private(log_path)
-        cwd = (root / profile["cwd"]).resolve()
+        try:
+            cwd = (root / profile["cwd"]).resolve()
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ValueError("Check cwd escaped its worktree") from exc
         if not cwd.is_relative_to(root):
             raise ValueError("Check cwd escaped its worktree")
         job = ProcessJob()
@@ -479,7 +559,7 @@ def _insert_run(store, run):
     # The only insertion path is the local runner.  Public/model inputs can only
     # refer to immutable IDs, never supply a completed machine-run payload.
     with store.transaction() as tx:
-        if not db_find(tx, "projects", {"id": run["project_id"]}, columns=("id",)):
+        if not db_find(tx, "projects", [eq("id", run["project_id"]), is_null("removed_at")], columns=("id",)):
             raise _RunReferencesGone("Project removed before check evidence could be recorded")
         if not db_find(tx, "records", {"id": run["task_id"], "project_id": run["project_id"], "kind": "task"},
                        columns=("id",)):
@@ -507,11 +587,14 @@ def _cleanup_run_artifacts(settings, active):
     run_id = active.get("id")
     if not isinstance(run_id, str) or str(UUID(run_id)) != run_id:
         return
-    output_root = (Path(settings.data_dir) / "checks").resolve()
-    directory = output_root / run_id
-    if is_link(directory) or directory.resolve().parent != output_root:
+    try:
+        output_root = (Path(settings.data_dir) / "checks").resolve()
+        directory = output_root / run_id
+        if is_link(directory) or directory.resolve().parent != output_root:
+            return
+        worktree = Path(active["worktree"]).resolve()
+    except (OSError, ValueError, RuntimeError):
         return
-    worktree = Path(active["worktree"]).resolve()
     if lies_in(directory, worktree) or lies_in(worktree, directory):
         return
     descriptor = directory / "active.json"
@@ -545,15 +628,25 @@ def _write_active(path, state):
     fsync_directory(path.parent)
 
 
-def _output_source(store, project_id, run_id, name, data, remaining, **metadata):
+def _output_source(store, project_id, run_id, name, data, remaining, *, settings=None, **metadata):
     # Invalid UTF-8 expands when replaced.  Bound the persisted UTF-8 text too,
     # rather than accidentally storing up to three times the raw-output limit.
     rendered = bytes(data).decode("utf-8", errors="replace").replace("\r\n", "\n").encode("utf-8")
     text = rendered[:remaining].decode("utf-8", errors="ignore")
-    source = store.snapshot(project_id, f"check://{run_id}/{name}", text, "check_output",
-        {"run_id": run_id, "stream": name, "raw_bytes": len(data),
-         "raw_sha256": hashlib.sha256(data).hexdigest(),
-         "rendered_truncated": len(rendered) > remaining, **metadata})
+    effective_settings = settings if settings is not None else store.settings
+    meta = indexed_note_metadata(
+        effective_settings,
+        text,
+        {
+            "run_id": run_id,
+            "stream": name,
+            "raw_bytes": len(data),
+            "raw_sha256": hashlib.sha256(data).hexdigest(),
+            "rendered_truncated": len(rendered) > remaining,
+            **metadata,
+        },
+    )
+    source = store.snapshot(project_id, f"check://{run_id}/{name}", text, "check_output", meta)
     return source["id"], len(text.encode("utf-8"))
 
 
@@ -587,30 +680,41 @@ def recover_interrupted_runs(store, settings) -> list[dict]:
                         return _process_identity(pid) == born
                     terminate_group(process_pid, force=False, verify=same)
                     terminate_group(process_pid, force=True, verify=same)
-            source_ids, total, rendered_total = {}, 0, 0
+            raw_outputs: dict[str, bytes] = {}
+            total = 0
             for name in ("stdout", "stderr"):
                 log = path.parent / name
-                with log.open("rb") if log.exists() else open(os.devnull, "rb") as stream:
-                    data = stream.read(MAX_OUTPUT_BYTES - total)
+                data = b""
+                if os.path.lexists(log) and not is_link(log):
+                    with os.fdopen(open_no_follow(log, os.O_RDONLY, private_on_create=False), "rb") as stream:
+                        if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                            data = stream.read(MAX_OUTPUT_BYTES - total)
                 total += len(data)
-                source_ids[name], rendered_size = _output_source(store, active["project_id"], active["id"],
-                    name, data, MAX_OUTPUT_BYTES - rendered_total, interrupted=True)
-                rendered_total += rendered_size
+                raw_outputs[name] = data
             ended_at = utc_now()
-            run = {key: active[key] for key in ("id", "project_id", "task_id", "worktree", "origin",
-                   "profile_id", "profile_hash", "task_definition_hash", "profile_source_id", "started_at", "code_before")}
-            run.update(ended_at=ended_at, outcome="interrupted", returncode=None, passed=False,
-                       source_ids=source_ids, output_bytes=total, error="runner interrupted before recording its result",
-                       reasons=["runner interrupted; execution result and code state unknown"],
-                       code_after={"status": "unknown", "fingerprint": None, "unknowns": ["runner interrupted"]},
-                       events=[{"state": "started", "at": run["started_at"]}]
-                              + ([{"state": "running", "at": active["running_at"]}] if active.get("running_at") else [])
-                              + [{"state": "interrupted", "at": ended_at}])
-            recovered.append(_insert_run(store, run))
+            with store.transaction():
+                source_ids, rendered_total = {}, 0
+                for name in ("stdout", "stderr"):
+                    source_ids[name], rendered_size = _output_source(
+                        store, active["project_id"], active["id"], name, raw_outputs[name],
+                        MAX_OUTPUT_BYTES - rendered_total, settings=settings, interrupted=True,
+                    )
+                    rendered_total += rendered_size
+                run = {key: active[key] for key in ("id", "project_id", "task_id", "worktree", "origin",
+                       "profile_id", "profile_hash", "task_definition_hash", "profile_source_id", "started_at", "code_before")}
+                run.update(ended_at=ended_at, outcome="interrupted", returncode=None, passed=False,
+                           source_ids=source_ids, output_bytes=total, error="runner interrupted before recording its result",
+                           reasons=["runner interrupted; execution result and code state unknown"],
+                           code_after={"status": "unknown", "fingerprint": None, "unknowns": ["runner interrupted"]},
+                           events=[{"state": "started", "at": run["started_at"]}]
+                                  + ([{"state": "running", "at": active["running_at"]}] if active.get("running_at") else [])
+                                  + [{"state": "interrupted", "at": ended_at}])
+                recovered.append(_insert_run(store, run))
             path.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             if (owner_dead and active and (isinstance(exc, _RunReferencesGone)
-                    or not db_find(store, "projects", {"id": active.get("project_id")}, columns=("id",)))):
+                    or not active.get("project_id")
+                    or not db_find(store, "projects", [eq("id", active["project_id"]), is_null("removed_at")], columns=("id",)))):
                 recovered.append(_cancelled_without_evidence(active, str(exc)))
                 try:
                     _cleanup_run_artifacts(settings, active)
@@ -629,6 +733,11 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
         "records",
         [eq("id", task_id), eq("project_id", project_id), eq("kind", "task"), ne("status", "superseded")],
     )
+    if task is not None:
+        from cairnmind.terminal.inspector import Inspector
+        inspector = Inspector(store)
+        if not inspector._matches(inspector._scope(project_id, root), task):
+            task = None
     if task is None:
         raise ValueError("Check task must be an active task in the project")
     profiles = load_profiles(store, project_id, root)
@@ -642,7 +751,14 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     output_dir = output_root / run_id
     output_dir.mkdir(parents=True, mode=0o700)
     before = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
-    profile_source = store.snapshot(project_id, f"check://{run_id}/profile", json_text(profile), "check_profile", {"run_id": run_id})
+    profile_text = json_text(profile)
+    profile_source = store.snapshot(
+        project_id,
+        f"check://{run_id}/profile",
+        profile_text,
+        "check_profile",
+        indexed_note_metadata(settings, profile_text, {"run_id": run_id}),
+    )
     definition_hash = task_definition_hash(task)
     active = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),
               "origin": "local_runner", "profile_id": profile_id, "profile_hash": profile["hash"],
@@ -658,9 +774,12 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
 
     outcome, returncode, error, buffers = _execute(profile, root, output_dir, on_start)
     try:
-        run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers)
+        run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers, settings=settings)
     except ValueError as exc:
-        if not isinstance(exc, _RunReferencesGone) and db_find(store, "projects", {"id": project_id}, columns=("id",)):
+        if (
+            not isinstance(exc, _RunReferencesGone)
+            and db_find(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",))
+        ):
             raise
         run = _cancelled_without_evidence({**active, "returncode": returncode,
             "output_bytes": sum(len(b) for b in buffers.values())}, str(exc))
@@ -673,7 +792,7 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     return run
 
 
-def _finish_run(store, root, profile, active, outcome, returncode, error, buffers):
+def _finish_run(store, root, profile, active, outcome, returncode, error, buffers, *, settings=None):
     project_id, task_id, run_id = active["project_id"], active["task_id"], active["id"]
     before, definition_hash, started_at = active["code_before"], active["task_definition_hash"], active["started_at"]
     profile_id = active["profile_id"]
@@ -697,7 +816,7 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
     source_ids, rendered_total = {}, 0
     for name, data in buffers.items():
         source_ids[name], rendered_size = _output_source(store, project_id, run_id, name, data,
-            profile["output_limit_bytes"] - rendered_total, truncated=outcome == "output_limit")
+            profile["output_limit_bytes"] - rendered_total, settings=settings, truncated=outcome == "output_limit")
         rendered_total += rendered_size
     ended_at = utc_now()
     run = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),
@@ -714,20 +833,37 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
     return run
 
 
-def _verification_status(store, reader, task, worktree=None, capture=None):
+def _verification_status(store, reader, task, worktree=None, capture=None, *, gate=None, preflight=None):
     # A display-only caller may pass a memoizing capture; the completion gate never does.
+    from cairnmind.memory.memory_egress import ASK, check_run_held
+
     capture = capture or capture_code_state
+    active_gate = gate if gate is not None else ASK.get()
     metadata = task.get("metadata", {})
     project_id = task["project_id"]
     root = _root(store, project_id, worktree)
+    active_preflight = preflight if preflight is not None and preflight.get("root") == str(root) else None
     runs = [clean_row(r) for r in db_find(
         reader, "check_runs", {"project_id": project_id, "task_id": task["id"]},
         order_by=(desc("ended_at"), asc("id")))]
+    if active_gate is not None:
+        if "project" in active_gate.held:
+            for r in runs:
+                check_run_held(active_gate, r)
+            return {"status": "unknown", "reasons": ["machine verification is held back by memory egress settings"],
+                    "run_ids": []}
+        runs = [r for r in runs if not check_run_held(active_gate, r)]
     scoped = [r for r in runs if r.get("worktree") == str(root)]
-    try:
-        profiles = load_profiles(store, project_id, root)
-    except ValueError as exc:
-        return {"status": "unknown", "reasons": [f"check profiles unavailable: {exc}"], "run_ids": []}
+    if active_preflight is not None:
+        if active_preflight.get("profiles_error") is not None:
+            return {"status": "unknown", "reasons": [f"check profiles unavailable: {active_preflight['profiles_error']}"],
+                    "run_ids": []}
+        profiles = active_preflight["profiles"]
+    else:
+        try:
+            profiles = load_profiles(store, project_id, root)
+        except ValueError as exc:
+            return {"status": "unknown", "reasons": [f"check profiles unavailable: {exc}"], "run_ids": []}
     required = metadata.get("required_profiles", [])
     if not isinstance(required, list) or not all(isinstance(p, str) and p for p in required):
         return {"status": "unknown", "reasons": ["invalid required profiles"], "run_ids": []}
@@ -741,9 +877,12 @@ def _verification_status(store, reader, task, worktree=None, capture=None):
     # unit inputs on tree A and integration inputs later on tree B cannot certify
     # the combination.  A single check already has a stable double capture.
     horizon = None
+    horizon_pair = None
     horizon_inputs = sorted({p for name in required for p in profiles[name]["extra_inputs"]})
     if len(required) > 1:
-        horizon = capture(store, project_id, root, horizon_inputs)
+        if active_preflight is not None:
+            horizon_pair = active_preflight.get("horizons", {}).get(tuple(required))
+        horizon = horizon_pair[0] if horizon_pair is not None else capture(store, project_id, root, horizon_inputs)
         if horizon["status"] != "fresh":
             return {"status": "unknown", "reasons": horizon["unknowns"], "run_ids": []}
     for profile_id in required or profiles:
@@ -752,7 +891,9 @@ def _verification_status(store, reader, task, worktree=None, capture=None):
                       and r.get("task_definition_hash") == definition and r.get("profile_hash") == profile["hash"]]
         if not candidates:
             continue
-        current = capture(store, project_id, root, profile["extra_inputs"])
+        current = active_preflight["captures"].get(profile_id) if active_preflight is not None else None
+        if current is None:
+            current = capture(store, project_id, root, profile["extra_inputs"])
         if current["status"] != "fresh":
             unknowns.extend(current["unknowns"])
             continue
@@ -769,15 +910,18 @@ def _verification_status(store, reader, task, worktree=None, capture=None):
     found = {r["profile_id"] for r in eligible}
     if eligible and (not required or set(required) <= found):
         if horizon is not None:
-            after = capture(store, project_id, root, horizon_inputs)
-            if after["status"] != "fresh":
-                return {"status": "unknown", "reasons": after["unknowns"], "run_ids": []}
+            after = horizon_pair[1] if horizon_pair is not None else capture(store, project_id, root, horizon_inputs)
+            if after is None or after["status"] != "fresh":
+                return {"status": "unknown", "reasons": (after or horizon)["unknowns"], "run_ids": []}
             if after["fingerprint"] != horizon["fingerprint"]:
                 return {"status": "stale", "reasons": ["inputs changed while checking required evidence"], "run_ids": []}
-        try:
-            current_profiles = load_profiles(store, project_id, root)
-        except ValueError:
-            current_profiles = {}
+        if active_preflight is not None:
+            current_profiles = active_preflight["after_profiles"]
+        else:
+            try:
+                current_profiles = load_profiles(store, project_id, root)
+            except ValueError:
+                current_profiles = {}
         if any(current_profiles.get(r["profile_id"], {}).get("hash") != r["profile_hash"] for r in eligible):
             return {"status": "stale", "reasons": ["profile changed while checking evidence"], "run_ids": []}
         return {"status": "fresh", "reasons": [], "run_ids": [r["id"] for r in eligible]}
@@ -789,6 +933,12 @@ def _verification_status(store, reader, task, worktree=None, capture=None):
         return {"status": "reported", "reasons": ["imported machine checks are historical; a new local run is required"],
                 "run_ids": []}
     if metadata.get("test_passed") or metadata.get("test_source_ids"):
+        test_sids = metadata.get("test_source_ids")
+        if active_gate is not None and test_sids is not None and (
+            not isinstance(test_sids, list)
+            or any(not isinstance(sid, str) or active_gate.source_id_held(sid) for sid in test_sids)
+        ):
+            return {"status": "unknown", "reasons": ["no machine checks for this task and worktree"], "run_ids": []}
         return {"status": "reported", "reasons": ["historical/client-reported evidence is not a machine check"], "run_ids": []}
     return {"status": "unknown", "reasons": ["no machine checks for this task and worktree"], "run_ids": []}
 
@@ -797,7 +947,7 @@ CRITERION_STATES = ("machine_fresh", "machine_stale", "machine_missing", "machin
                     "manual_reported", "manual_pending")
 
 
-def criteria_status(store, task, worktree=None, *, capture=None, reader=None) -> list[dict]:
+def criteria_status(store, task, worktree=None, *, capture=None, reader=None, gate=None) -> list[dict]:
     """Each acceptance criterion with how it stands, derived now and stored nowhere.
 
     A criterion linked to a check profile is `machine_fresh` when a passed local run of that
@@ -807,16 +957,36 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None) ->
     A criterion without a check is `manual_pending`, or `manual_reported` when the task carries
     a reported acceptance with its sources. Reported is a claim, never a machine result.
     """
+    from cairnmind.memory.memory_egress import ASK, check_run_held
+
     reader = reader or store
+    active_gate = gate if gate is not None else ASK.get()
     metadata = task.get("metadata", {})
     criteria = [text for text in metadata.get("acceptance_criteria", []) if isinstance(text, str)]
     links = metadata.get("criterion_checks") if isinstance(metadata.get("criterion_checks"), dict) else {}
     if not criteria:
         return []
-    manual = "manual_reported" if metadata.get("acceptance_passed") is True and metadata.get("acceptance_source_ids") \
-        else "manual_pending"
+    acc_sids = metadata.get("acceptance_source_ids")
+    acc_held = bool(
+        active_gate is not None
+        and acc_sids is not None
+        and (
+            not isinstance(acc_sids, list)
+            or any(not isinstance(sid, str) or active_gate.source_id_held(sid) for sid in acc_sids)
+        )
+    )
+    manual = "manual_reported" if (
+        metadata.get("acceptance_passed") is True and acc_sids and not acc_held
+    ) else "manual_pending"
     rows = [{"text": text, "check": links.get(text), "status": manual, "run_id": None} for text in criteria]
     if not links:
+        return rows
+    if active_gate is not None and "project" in active_gate.held:
+        for row in rows:
+            if row["check"] is not None:
+                row["status"] = "machine_unknown"
+                row["run_id"] = None
+                row["reason"] = "machine verification is held back by memory egress settings"
         return rows
     root = _root(store, task["project_id"], worktree)
     try:
@@ -828,6 +998,8 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None) ->
     runs = [clean_row(r) for r in db_find(
         reader, "check_runs", {"project_id": task["project_id"], "task_id": task["id"]},
         order_by=(desc("ended_at"), asc("id")))]
+    if active_gate is not None:
+        runs = [r for r in runs if not check_run_held(active_gate, r)]
     local = [r for r in runs if r.get("worktree") == str(root) and r.get("origin") == "local_runner"]
     captured: dict[tuple, dict] = {}
     take = capture or capture_code_state
@@ -869,11 +1041,14 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None) ->
     return rows
 
 
-def verification_status(store, task, worktree=None, *, capture=None) -> dict:
+def verification_status(store, task, worktree=None, *, capture=None, gate=None) -> dict:
     """The verification of a task as a whole, plus `criteria` when the task declares any."""
-    result = _verification_status(store, store, task, worktree, capture)
+    from cairnmind.memory.memory_egress import ASK
+
+    active_gate = gate if gate is not None else ASK.get()
+    result = _verification_status(store, store, task, worktree, capture, gate=active_gate)
     try:
-        criteria = criteria_status(store, task, worktree, capture=capture)
+        criteria = criteria_status(store, task, worktree, capture=capture, gate=active_gate)
     except ValueError as exc:
         criteria = [{"text": text, "check": None, "status": "machine_unknown", "run_id": None, "reason": str(exc)}
                     for text in task.get("metadata", {}).get("acceptance_criteria", []) if isinstance(text, str)]
@@ -881,13 +1056,202 @@ def verification_status(store, task, worktree=None, *, capture=None) -> dict:
         # Only for a task that links a criterion to a check: every other task answers as it always did.
         result["criteria"] = [{**row, "text": row["text"][:500]} for row in criteria[:20]]
         result["criteria_total"] = len(criteria)
-    if task.get("metadata", {}).get("scope"):
+    if task.get("metadata", {}).get("scope") and not (active_gate is not None and "project" in active_gate.held):
         # A warning beside the verification, never part of it: drift does not make a check stale or a task blocked.
         from cairnmind.memory.scope import scope_drift
         drift = scope_drift(store, task, worktree)
         if drift is not None:
             result["scope_drift"] = drift
     return result
+
+
+_COMPLETION_PREFLIGHT: ContextVar[dict | None] = ContextVar("cairnmind_completion_preflight", default=None)
+
+
+def preflight_completion(
+    store,
+    project_id: str,
+    worktree=None,
+    required_profiles: list[str] | None = None,
+    *,
+    horizon_sets: set[tuple[str, ...]] | None = None,
+) -> dict:
+    """Capture Git/worktree check-state outside open writer transactions."""
+    root = _root(store, project_id, worktree)
+    profiles: dict = {}
+    profiles_error: str | None = None
+    try:
+        profiles = load_profiles(store, project_id, root)
+    except ValueError as exc:
+        profiles_error = str(exc)
+        return {
+            "project_id": project_id,
+            "root": str(root),
+            "profiles": profiles,
+            "profiles_error": profiles_error,
+            "after_profiles": {},
+            "captures": {},
+            "horizons": {},
+        }
+
+    names = list(profiles)
+    horizons: dict[tuple[str, ...], tuple[dict, dict | None]] = {}
+    reqs_to_horizon: set[tuple[str, ...]] = set(horizon_sets or set())
+    if required_profiles is not None and all(isinstance(p, str) and p in profiles for p in required_profiles):
+        if required_profiles:
+            names = list(dict.fromkeys(required_profiles))
+        if len(required_profiles) > 1:
+            reqs_to_horizon.add(tuple(required_profiles))
+
+    horizon_befores: dict[tuple[str, ...], tuple[list[str], dict]] = {}
+    for req_tuple in sorted(reqs_to_horizon):
+        if len(req_tuple) > 1 and all(isinstance(p, str) and p in profiles for p in req_tuple):
+            inputs = sorted({p for name in req_tuple for p in profiles[name]["extra_inputs"]})
+            before = capture_code_state(store, project_id, root, inputs)
+            horizon_befores[req_tuple] = (inputs, before)
+            if before["status"] != "fresh":
+                horizons[req_tuple] = (before, None)
+
+    captures = {
+        profile_id: capture_code_state(store, project_id, root, profiles[profile_id]["extra_inputs"])
+        for profile_id in names
+    }
+
+    for req_tuple, (inputs, before) in horizon_befores.items():
+        if before["status"] == "fresh":
+            after = capture_code_state(store, project_id, root, inputs)
+            horizons[req_tuple] = (before, after)
+
+    try:
+        after_profiles = load_profiles(store, project_id, root)
+    except ValueError:
+        after_profiles = {}
+
+    return {
+        "project_id": project_id,
+        "root": str(root),
+        "profiles": profiles,
+        "profiles_error": None,
+        "after_profiles": after_profiles,
+        "captures": captures,
+        "horizons": horizons,
+    }
+
+
+def _find_preflight_task_meta(store, project_id: str, record: dict, plan_id: str | None) -> dict:
+    if isinstance(record.get("id"), str) and record["id"]:
+        existing = db_find_one(store, "records", {"id": record["id"], "project_id": project_id}, columns=("metadata",))
+    elif plan_id and isinstance(record.get("key"), str) and record["key"]:
+        from cairnmind.storage.storage_query import eq, ne
+        existing = db_find_one(
+            store,
+            "records",
+            [
+                eq("project_id", project_id),
+                eq("key", f"plan:{plan_id}:{record['key']}"),
+                eq("kind", "task"),
+                ne("status", "superseded"),
+            ],
+            columns=("metadata",),
+        )
+    else:
+        return {}
+    existing_meta = (existing or {}).get("metadata")
+    return existing_meta if isinstance(existing_meta, dict) else {}
+
+
+def _needs_completion_preflight(
+    store,
+    project_id: str,
+    record: dict,
+    *,
+    plan_id: str | None = None,
+) -> tuple[bool, list[str] | None]:
+    meta = record.get("metadata")
+    if not isinstance(meta, dict):
+        return False, None
+    state = meta.get("state")
+    if state != "done":
+        if state is not None or not meta.get("requires_test"):
+            return False, None
+        existing_meta = _find_preflight_task_meta(store, project_id, record, plan_id)
+        if existing_meta.get("state") != "done" or existing_meta.get("requires_test"):
+            return False, None
+        req_profiles = meta.get("required_profiles")
+        if req_profiles is None:
+            req_profiles = existing_meta.get("required_profiles")
+        if isinstance(req_profiles, list) and all(isinstance(p, str) and p for p in req_profiles):
+            return True, list(req_profiles)
+        return True, None
+    requires_test = meta.get("requires_test")
+    req_profiles = meta.get("required_profiles")
+    if (requires_test is None or req_profiles is None) and (
+        isinstance(record.get("id"), str) or (plan_id and isinstance(record.get("key"), str))
+    ):
+        existing_meta = _find_preflight_task_meta(store, project_id, record, plan_id)
+        if requires_test is None:
+            requires_test = existing_meta.get("requires_test")
+        if req_profiles is None:
+            req_profiles = existing_meta.get("required_profiles")
+    if not requires_test:
+        return False, None
+    if isinstance(req_profiles, list) and all(isinstance(p, str) and p for p in req_profiles):
+        return True, list(req_profiles)
+    return True, None
+
+
+@contextmanager
+def completion_preflight_for_record(store, project_id: str, record, worktree=None):
+    """Run check-state capture before opening a writer transaction for a completing task."""
+    if getattr(getattr(store, "_local", None), "transaction", None) or not isinstance(record, dict):
+        yield
+        return
+    needs, req_profiles = _needs_completion_preflight(store, project_id, record)
+    if not needs:
+        yield
+        return
+    target_wt = worktree if worktree is not None else record.get("worktree")
+    try:
+        preflight = preflight_completion(store, project_id, target_wt, required_profiles=req_profiles)
+    except ValueError:
+        yield
+        return
+    token = _COMPLETION_PREFLIGHT.set(preflight)
+    try:
+        yield
+    finally:
+        _COMPLETION_PREFLIGHT.reset(token)
+
+
+@contextmanager
+def completion_preflight_for_plan(store, project_id: str, steps, worktree=None, *, plan_id: str | None = None):
+    """Run check-state capture before opening a writer transaction when a plan step marks done."""
+    if getattr(getattr(store, "_local", None), "transaction", None) or not isinstance(steps, list):
+        yield
+        return
+    horizon_sets: set[tuple[str, ...]] = set()
+    any_needs = False
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        needs, req_profiles = _needs_completion_preflight(store, project_id, step, plan_id=plan_id)
+        if needs:
+            any_needs = True
+            if req_profiles and len(req_profiles) > 1:
+                horizon_sets.add(tuple(req_profiles))
+    if not any_needs:
+        yield
+        return
+    try:
+        preflight = preflight_completion(store, project_id, worktree, required_profiles=None, horizon_sets=horizon_sets)
+    except ValueError:
+        yield
+        return
+    token = _COMPLETION_PREFLIGHT.set(preflight)
+    try:
+        yield
+    finally:
+        _COMPLETION_PREFLIGHT.reset(token)
 
 
 def validate_completion(store, tx, project_id, task: dict) -> None:
@@ -898,6 +1262,9 @@ def validate_completion(store, tx, project_id, task: dict) -> None:
     # Session/manual completion scope is transient: plans and task progress are
     # shared across roots.  It must not become a permanent task definition field.
     worktree = task.get("_completion_worktree")
-    state = _verification_status(store, tx, task, worktree)
+    preflight = _COMPLETION_PREFLIGHT.get()
+    if preflight is not None and preflight.get("project_id") != project_id:
+        preflight = None
+    state = _verification_status(store, tx, task, worktree, preflight=preflight)
     if state["status"] != "fresh":
         raise ValueError("Task completion requires fresh machine check evidence: " + "; ".join(state["reasons"]))

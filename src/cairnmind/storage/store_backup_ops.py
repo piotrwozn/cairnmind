@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from cairnmind.config import BACKUP_FORMATS, BACKUP_SUFFIXES
 from cairnmind.storage.backup_reader import opened_backup
-from cairnmind.storage.sql import clean_row, json_text, utc_now
+from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text, utc_now
 from cairnmind.storage.storage_query import (
     asc,
     db_delete_where,
@@ -80,7 +80,7 @@ class _StoreBackupMixin:
         ) -> dict[str, Any] | None: ...
 
         @staticmethod
-        def _require_project(tx: Any, project_id: Any) -> None: ...
+        def _require_project(tx: Any, project_id: Any, *, allow_removed: bool = False) -> None: ...
 
         def _delete_old_vectors(self, tx: Any, source_ids: Any) -> None: ...
 
@@ -152,7 +152,7 @@ class _StoreBackupMixin:
         format_version: int,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {"format_version": format_version, "backend": "arcadedb", "exported_at": utc_now()}
-        self._require_project(tx, project_id)
+        self._require_project(tx, project_id, allow_removed=True)
         for collection in collections:
             field = "id" if collection == "projects" else "project_id"
             result[collection] = [] if collection in VECTOR_COLLECTIONS or (collection == "ingestion_inbox" and project_id) else [
@@ -247,8 +247,30 @@ class _StoreBackupMixin:
                     for sid in evidence_ids
                 ):
                     raise ValueError("Backup contains an invalid machine check source reference")
-            if not isinstance(payload.get("vector_data", {}), dict):
+            registered_vectors: set[str] = set()
+            for registry in payload.get("vector_indexes", []):
+                if not isinstance(registry, dict):
+                    raise ValueError("Invalid vector namespace in backup")
+                vname, dim = registry.get("type_name"), registry.get("dimension")
+                if (
+                    not isinstance(vname, str)
+                    or not vname.startswith("vector_")
+                    or not IDENTIFIER.fullmatch(vname)
+                    or type(dim) is not int
+                    or dim <= 0
+                ):
+                    raise ValueError("Invalid vector namespace in backup")
+                registered_vectors.add(vname)
+            vector_data = payload.get("vector_data", {})
+            if not isinstance(vector_data, dict):
                 raise ValueError("Backup vector data is invalid")
+            for vname, vec_rows in vector_data.items():
+                if not isinstance(vname, str) or not vname.startswith("vector_") or not IDENTIFIER.fullmatch(vname):
+                    raise ValueError("Invalid vector type in backup")
+                if not isinstance(vec_rows, list) or any(not isinstance(item, dict) for item in vec_rows):
+                    raise ValueError("Backup vector data is invalid")
+                if vec_rows and vname not in registered_vectors:
+                    raise ValueError("Invalid vector type in backup")
             return payload
         except (OSError, EOFError, KeyError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError("Invalid or corrupt Cairnmind backup") from exc
@@ -315,7 +337,7 @@ class _StoreBackupMixin:
         if not present():
             raise ConfirmationRefused(FORGET_REFUSED)  # only the workspace's route deletes a project (#347)
         with self.transaction() as tx:
-            self._require_project(tx, project_id)
+            self._require_project(tx, project_id, allow_removed=True)
             from cairnmind.storage.journal import Journal
             Journal.reset(tx, reason="forget")
             self._delete_old_vectors(

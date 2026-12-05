@@ -16,9 +16,11 @@ database stores only in part, fails the transaction, which leaves the store as i
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.graph_transactions import await_vertices
-from cairnmind.storage.sql import insert_documents, json_text
+from cairnmind.storage.sql import IDENTIFIER, insert_documents, json_text
 from cairnmind.store import GRAPH_ROWS_PER_REQUEST
 
 # A request carries rows of at most about this much JSON text; a single larger row goes alone. It keeps
@@ -27,6 +29,16 @@ DOCUMENT_BYTES_PER_REQUEST = 1 << 20
 # Graph rows, and their JSON text, held at once across projects before every project's group is written.
 GRAPH_ROWS_HELD = 4 * GRAPH_ROWS_PER_REQUEST
 GRAPH_BYTES_HELD = 4 * DOCUMENT_BYTES_PER_REQUEST
+
+
+@contextmanager
+def _allow_removed_projects(tx):
+    prior = getattr(tx, "allow_removed_projects", False)
+    tx.allow_removed_projects = True
+    try:
+        yield
+    finally:
+        tx.allow_removed_projects = prior
 
 
 class DocumentGroups:
@@ -65,7 +77,8 @@ class GraphGroups:
         if not isinstance(project, str) or not isinstance(identifier, str):
             # Refused by the upsert's own check, with its message, after the rows before it.
             self.flush()
-            (self.store.upsert_node if self.kind == "node" else self.store.upsert_edge)(row, self.batches.tx)
+            with _allow_removed_projects(self.batches.tx):
+                (self.store.upsert_node if self.kind == "node" else self.store.upsert_edge)(row, self.batches.tx)
             self.batches.wrote(1)
             return
         size = len(json_text(row))
@@ -106,7 +119,8 @@ class GraphGroups:
     def _store(self, project, nodes, edges):
         tx = self.batches.tx
         self.store.prefetch_graph(tx, nodes, edges)
-        self.store.write_graph(tx, project, nodes, edges)
+        with _allow_removed_projects(tx):
+            self.store.write_graph(tx, project, nodes, edges)
         tx.known = None  # what the prefetch read is of this group only
 
     def flush(self):
@@ -155,7 +169,7 @@ def write_restored(store, batches, source, claims=None):
             edges.add(row)
             continue
         edges.flush()
-        if not isinstance(name, str) or not name.startswith("vector_"):
+        if not isinstance(name, str) or not name.startswith("vector_") or not IDENTIFIER.fullmatch(name):
             raise ValueError("Invalid vector type in backup")
         if row is not None and store.backend.backend_kind != "sqlite":
             documents.add(name, row)

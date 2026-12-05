@@ -36,6 +36,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
             pid = _io.resolve_project(store, project)["id"]
             scope = _io.actor_scope(store, pid, worktree)
             tasks = [r for r in store.list_records(pid) if r["kind"] == "task"]
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                parsed = inspector._scope(pid, scope)
+                tasks = [task for task in tasks if inspector._matches(parsed, task)]
             return pid, [{**task, "verification": verification_status(store, task, scope)} for task in tasks]
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["task list"]))
@@ -45,7 +50,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def task_add(ctx: typer.Context, project: ProjectArg, title: TitleArg, plan: str | None = None, step: int = 1,
                  criterion: Annotated[list[str] | None, typer.Option("--criterion")] = None,
                  depends_on: Annotated[list[str] | None, typer.Option("--depends-on")] = None,
-                 requires_test: bool = False, requires_review: bool = False):
+                 requires_test: bool = False, requires_review: bool = False, worktree: Path | None = None):
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
         metadata = {"state": "todo", "plan_id": plan, "step_index": step,
@@ -54,14 +59,16 @@ def register(apps: dict[str, typer.Typer]) -> None:
         text = json.dumps({"title": title, **metadata}, ensure_ascii=False)
         from cairnmind.memory import confirmation
         # The command line confirms nothing (#214): the task is stored as proposed, and the command says so.
-        with _io.actor_write(store, ctx.obj, pid):
+        with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
             from cairnmind.memory.secret_mask import (
                 note_metadata,  # indexed with its known secrets replaced (#182)
             )
             src = store.snapshot(pid, f"manual://task/{uuid.uuid4()}", text, "manual",
                                  note_metadata(store.settings, text, {"role": "user"}))
-            result = store.remember(pid, {"kind": "task", "content": title, "status": "proposed", "metadata": metadata},
-                                    [src["id"]])
+            record: dict[str, Any] = {"kind": "task", "content": title, "status": "proposed", "metadata": metadata}
+            if scope is not None:
+                record["worktree"] = scope
+            result = store.remember(pid, record, [src["id"]])
         typer.echo(confirmation.CLI_TASK_PROPOSED, err=True)
         _io.output(result)
 
@@ -75,7 +82,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     check_run: Annotated[list[str] | None, typer.Option("--check-run")] = None):
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
+        scope = _io.actor_scope(store, pid, worktree)
         task = next((r for r in store.list_records(pid) if r["id"] == task_id and r["kind"] == "task"), None)
+        if task is not None and scope is not None:
+            from cairnmind.terminal.inspector import Inspector
+            inspector = Inspector(store)
+            if not inspector._matches(inspector._scope(pid, scope), task):
+                task = None
         if task is None:
             raise ValueError("Task does not exist in this project")  # as the store says a missing row (#244)
         sources = task["source_ids"]
@@ -91,7 +104,19 @@ def register(apps: dict[str, typer.Typer]) -> None:
             evidence_text = evidence.read_text(encoding="utf-8")
             if not evidence_text.strip():
                 _io.refuse("The evidence file must contain a non-empty check result")
-        with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
+        from cairnmind.memory.verification import completion_preflight_for_record
+        with _io.actor_write(
+            store,
+            ctx.obj,
+            pid,
+            worktree,
+            before_tx=lambda pre_scope: completion_preflight_for_record(
+                store,
+                pid,
+                {"id": task_id, "metadata": metadata, "worktree": pre_scope if pre_scope is not None else scope},
+                pre_scope if pre_scope is not None else scope,
+            ),
+        ) as scope:
             if evidence_text is not None and evidence is not None:
                 from cairnmind.memory.secret_mask import note_metadata
 
@@ -145,9 +170,24 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     else document.get("task_versions"))
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
+        from cairnmind.memory.verification import completion_preflight_for_plan
         # A save is never a person's act (#214): the store refuses one that changes or removes a step a person
         # confirmed, with the step named.
-        with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
+        plan_doc = document.get("plan")
+        plan_id = plan_doc.get("id") if isinstance(plan_doc, dict) else None
+        with _io.actor_write(
+            store,
+            ctx.obj,
+            pid,
+            worktree,
+            before_tx=lambda pre_scope: completion_preflight_for_plan(
+                store,
+                pid,
+                document.get("steps", []),
+                pre_scope if pre_scope is not None else _io.actor_scope(store, pid, worktree),
+                plan_id=plan_id,
+            ),
+        ) as scope:
             result = PlanManager(store).save(pid, document.get("plan", {}), document.get("steps", []),
                 idempotency_key, expected_version if expected_version is not None else document.get("expected_version"),
                 versions, scope, activate)
@@ -160,6 +200,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             pid = _io.resolve_project(store, project)["id"]
+            _io.actor_scope(store, pid)
             return pid, PlanManager(store).list(pid)
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["plan list"]))
@@ -171,6 +212,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             pid = _io.resolve_project(store, project)["id"]
+            _io.actor_scope(store, pid)
             return pid, PlanManager(store).get(pid, plan_id)
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["plan show"]))
@@ -231,6 +273,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Show each acceptance criterion of a plan with the check that proves it. Runs no command."""
         from cairnmind.memory.contract import build_contract, write_contract
         if write:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot write checks.toml; a person runs this command.")
             # Writing the profile file prepares the store as every writing command does.
             ctx.obj = _io.initialize_settings(ctx)
         store = _io.store_for(ctx.obj) if write else _io.store_for_read(ctx.obj)
@@ -345,6 +389,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result: dict[str, Any] = {"checks": [{key: value for key, value in row.items() if not key.startswith("@")} for row in rows]}
         if task:
             record = db_find_one(store, "records", {"id": task, "project_id": pid, "kind": "task"})
+            if record is not None and scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                if not inspector._matches(inspector._scope(pid, scope), record):
+                    record = None
             if not record:
                 raise ValueError("Task does not exist in this project")  # as the store says a missing row (#244)
             result["verification"] = verification_status(store, record, scope)

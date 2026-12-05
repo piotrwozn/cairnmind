@@ -152,11 +152,11 @@ def path_states(store, project_id: str, worktree=None, *, known: dict | None = N
             head = None  # no first commit yet: the files can still be compared
         names = set()
         for arguments in (("ls-files", "-z"), ("ls-files", "--others", "--exclude-standard", "-z")):
-            names.update(os.fsdecode(item) for item in _git(root, *arguments, *git_pathspec(nested)).split(b"\0")
+            names.update(os.fsdecode(item) for item in _git(root, *arguments, *git_pathspec(nested, root=root)).split(b"\0")
                          if item)
         paths = {}
         for name in sorted(names):
-            if is_reserved_memory(name) or is_reserved_below(name, nested) or _MANAGED.match_file(name):
+            if is_reserved_memory(name) or is_reserved_below(name, nested, root=root) or _MANAGED.match_file(name):
                 continue
             entry = _entry(root, name, (known or {}).get(name))
             if entry is not None:

@@ -310,16 +310,22 @@ class ProcessJob:
         # A closed job holds nothing: closing it ended its tree (KILL_ON_JOB_CLOSE), and the leader's id may
         # name another process by now, so it is never signalled by number (#487).
 
-    def _record_members(self) -> None:
-        """Log the processes now in the job (the ones its termination or close ends), not the leader's pid."""
-        if sys.platform != "win32":
-            return
+    def member_pids(self) -> tuple[int, ...]:
+        """Return currently assigned Win32 job process IDs (empty on non-Windows or closed job)."""
+        if not IS_WINDOWS or sys.platform != "win32" or not self._handle:
+            return ()
         buf = ctypes.create_string_buffer(8 + ctypes.sizeof(ctypes.c_size_t) * 64)
         returned = wintypes.DWORD(0)
-        if not _kernel32.QueryInformationJobObject(self._handle, _JobObjectBasicProcessIdList, buf, len(buf), ctypes.byref(returned)):
-            return
+        if not _kernel32.QueryInformationJobObject(
+            self._handle, _JobObjectBasicProcessIdList, buf, len(buf), ctypes.byref(returned)
+        ):
+            return ()
         count = wintypes.DWORD.from_buffer(buf, 4).value
-        for member in (ctypes.c_size_t * count).from_buffer(buf, 8):
+        return tuple(int(member) for member in (ctypes.c_size_t * count).from_buffer(buf, 8))
+
+    def _record_members(self) -> None:
+        """Log the processes now in the job (the ones its termination or close ends), not the leader's pid."""
+        for member in self.member_pids():
             kill_log.record(member)
 
     def close(self) -> None:

@@ -289,7 +289,7 @@ def engine_argv(state):
     return ["/opt/java/bin/java", f"-Darcadedb.server.rootPath={state}", "com.arcadedb.server.ArcadeDBServer"]
 
 
-def test_mac_engine_stop_refuses_a_reused_id_and_stops_its_own_engine(mac, engine_record, sleeper, tmp_path):
+def test_mac_engine_stop_refuses_a_reused_id_and_stops_its_own_engine(mac, engine_record, sleeper, tmp_path, monkeypatch):
     settings, state = engine_record
     mac.argv[sleeper.pid] = engine_argv(tmp_path / "another" / "arcade")  # the id now names another engine
     with pytest.raises(ArcadeError, match="no longer belongs"):
@@ -300,6 +300,14 @@ def test_mac_engine_stop_refuses_a_reused_id_and_stops_its_own_engine(mac, engin
         engine.stop_engine(settings)
     assert not ended(sleeper, .3)
     mac.argv[sleeper.pid] = engine_argv(state)
+    mac.births[sleeper.pid] = (1_763_400_500, 42)
+    monkeypatch.setattr(
+        process_identity,
+        "_darwin_kinfo",
+        lambda pid: kinfo(
+            pid, *mac.births[pid], status=ZOMBIE if (pid == sleeper.pid and sleeper.poll() is not None) else RUNNING
+        ) if pid in mac.births else b"",
+    )
     assert engine.managed_java_executable(settings) == "/Library/Java/bin/java"
     assert engine.stop_engine(settings) == {"stopping": True}
     assert ended(sleeper) and (sys.platform == "win32" or sleeper.returncode == -signal.SIGTERM)

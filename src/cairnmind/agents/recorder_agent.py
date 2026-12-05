@@ -7,13 +7,14 @@ Nothing here changes the acknowledgement gate or any stored row.
 from __future__ import annotations
 
 import json
-import shutil
+import os
+import stat
 import time
 from pathlib import Path
 from typing import Any
 
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, open_no_follow, write_durable_private
 
 RECORDER_PATH = ".claude/agents/cairnmind-recorder.md"
 RECORDER_SERVER = "cairnmind-recorder"
@@ -169,6 +170,13 @@ def merge_recorder(root: Path, settings, project: dict[str, Any], version: str |
 
 
 def _remove(path: Path, sentence: str, shown: dict[str, str | None]) -> tuple[bool, str]:
-    shutil.copy2(path, path.with_name(f"{path.name}.cairnmind-backup-{time.time_ns()}"))
+    if is_link(path) or is_link(path.parent):
+        raise ValueError(f"{path} must not be a symbolic link")
+    descriptor = open_no_follow(path, os.O_RDONLY)
+    with os.fdopen(descriptor, "rb") as stream:
+        mode = stat.S_IMODE(os.fstat(stream.fileno()).st_mode)
+        previous = stream.read()
+    backup = path.with_name(f"{path.name}.cairnmind-backup-{time.time_ns()}")
+    write_durable_private(backup, previous, mode=mode, prefix=f".{backup.name}.")
     path.unlink()
     return True, sentence.format(**{"path": RECORDER_PATH, **shown})

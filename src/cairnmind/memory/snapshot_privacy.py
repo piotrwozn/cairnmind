@@ -7,12 +7,18 @@ import hashlib
 import os
 import re
 import subprocess
+from collections.abc import Iterable, Mapping
 from copy import copy, deepcopy
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
+from cairnmind.memory.memory_paths import (
+    is_file_backed_source as _is_file_backed_source,
+)
+from cairnmind.memory.memory_paths import (
+    normalize_file_uri_path,
+    origin_relative_parts,
+)
 from cairnmind.memory.memory_published_release import CONFIG, config_text, registered_secrets
 from cairnmind.memory.memory_published_secrets import (
     HIGH_ENTROPY,
@@ -23,7 +29,8 @@ from cairnmind.memory.memory_published_secrets import (
     scan_text,
     value_sha256,
 )
-from cairnmind.scip.ignore_rules import IgnoreMatcher, is_git_worktree
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
+from cairnmind.scip.ignore_rules import IgnoreMatcher, escapes_root, is_git_worktree
 
 PROFILE_TEAM = "team"
 PROFILE_FULL = "full"
@@ -126,11 +133,12 @@ def _batch_read_blobs(root: Path, oids: list[str]) -> dict[str, bytes]:
 
 
 def _blob_at_commit(root: Path, commit_sha: str, rel_posix: str) -> bytes | None:
-    if not _COMMIT_SHA.fullmatch(commit_sha) or not _safe_rel_posix(rel_posix):
+    norm_rel = _normalize_rel_posix(rel_posix)
+    if not _COMMIT_SHA.fullmatch(commit_sha) or norm_rel is None:
         return None
     prefix_raw = _git_bytes(root, "rev-parse", "--show-prefix")
     prefix = prefix_raw.decode("utf-8", "surrogateescape").strip("\n") if prefix_raw else ""
-    tree_raw = _git_bytes(root, "ls-tree", "-z", "--full-tree", commit_sha, "--", f"{prefix}{rel_posix}")
+    tree_raw = _git_bytes(root, "ls-tree", "-z", "--full-tree", commit_sha, "--", f"{prefix}{norm_rel}")
     if tree_raw is None:
         return None
     entries = [entry for entry in tree_raw.split(b"\0") if entry]
@@ -139,61 +147,152 @@ def _blob_at_commit(root: Path, commit_sha: str, rel_posix: str) -> bytes | None
     meta = entries[0].partition(b"\t")[0].decode("ascii", "replace").split()
     if len(meta) < 3 or meta[1] != "blob" or meta[0] == "120000" or meta[0] not in ("100644", "100755"):
         return None
-    spec = f"{commit_sha}:{prefix}{rel_posix}"
+    spec = f"{commit_sha}:{prefix}{norm_rel}"
     return _git_bytes(root, "cat-file", "-p", spec)
 
 
-def _safe_rel_posix(rel_path: str) -> bool:
-    if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
-        return False
+def _normalize_rel_posix(rel_path: str) -> str | None:
+    if (
+        not isinstance(rel_path, str)
+        or not rel_path
+        or not rel_path.strip()
+        or "\x00" in rel_path
+        or "\\" in rel_path
+    ):
+        return None
     p = PurePosixPath(rel_path)
-    return not p.is_absolute() and ".." not in p.parts
-
-
-def _is_file_backed_source(source: dict[str, Any]) -> bool:
-    """True when a FILE_SOURCE_KINDS row refers to an on-disk path or file:// URI rather than a synthetic URI."""
-    meta = source.get("metadata") or {}
-    if isinstance(meta.get("path"), str) and meta["path"].strip():
-        return True
-    if isinstance(meta.get("relative_path"), str) and meta["relative_path"].strip():
-        return True
-    uri = source.get("uri")
-    if not isinstance(uri, str) or not uri.strip():
-        return False
-    if "://" in uri:
-        return urlparse(uri).scheme.lower() == "file"
-    return True
-
-
-def _source_rel_path(source: dict[str, Any], root: Path) -> str | None:
-    """Resolve the project-relative POSIX path for a file-backed source, or None."""
-    meta = source.get("metadata") or {}
-    if isinstance(meta.get("relative_path"), str) and _safe_rel_posix(meta["relative_path"]):
-        return meta["relative_path"]
-    candidate = meta.get("path") if isinstance(meta.get("path"), str) else source.get("uri")
-    if not isinstance(candidate, str) or not candidate:
+    w = PureWindowsPath(rel_path)
+    if (
+        p.is_absolute()
+        or not p.parts
+        or ".." in p.parts
+        or w.is_absolute()
+        or bool(w.drive)
+        or bool(w.root)
+    ):
         return None
-    if "://" in candidate:
-        parsed = urlparse(candidate)
-        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
-            return None
-        candidate = url2pathname(parsed.path)
-        if not candidate:
-            return None
-    try:
-        path = Path(candidate)
-        if not path.is_absolute():
-            return candidate.replace("\\", "/") if _safe_rel_posix(candidate.replace("\\", "/")) else None
-        resolved_root = root.expanduser().resolve()
-        # Lexical relative check first so symlinks are not silently followed outside root
-        if path.is_relative_to(resolved_root):
-            return path.relative_to(resolved_root).as_posix()
-        resolved = path.resolve()
-        if resolved.is_relative_to(resolved_root):
-            return resolved.relative_to(resolved_root).as_posix()
-    except (OSError, ValueError):
+    norm = p.as_posix()
+    if not norm or norm == ".":
         return None
-    return None
+    return norm
+
+
+def _safe_rel_posix(rel_path: str) -> bool:
+    return _normalize_rel_posix(rel_path) is not None
+
+
+
+
+def _matches_alias_root(cand: str, alias: str | Path) -> bool:
+    if Path(cand).is_absolute() and Path(alias).is_absolute() and same_path(cand, alias):
+        return True
+    parts = origin_relative_parts(cand, str(alias))
+    return parts == ()
+
+
+def _rel_under_target_or_alias(cand: str, canon_root: Path, alias: str | Path | None) -> str | None:
+    if alias is None:
+        win = PureWindowsPath(cand)
+        if os.name != "nt" and (bool(win.drive) or cand.startswith("\\")):
+            return None
+        rel = relative_path_within(cand, canon_root)
+    else:
+        win_c, win_a = PureWindowsPath(cand), PureWindowsPath(str(alias))
+        if (bool(win_c.drive) or bool(win_a.drive)) and os.name != "nt":
+            parts = origin_relative_parts(cand, str(alias))
+            rel = PurePosixPath(*parts).as_posix() if parts else None
+        else:
+            rel = relative_path_within(cand, canonical_disk_path(alias))
+            if rel is None:
+                parts = origin_relative_parts(cand, str(alias))
+                rel = PurePosixPath(*parts).as_posix() if parts else None
+    norm_rel = _normalize_rel_posix(rel) if isinstance(rel, str) else None
+    if norm_rel is None:
+        return None
+    if canon_root.is_dir() and escapes_root(canon_root / norm_rel, canon_root):
+        return None
+    return norm_rel
+
+
+def _source_rel_path(
+    source: dict[str, Any],
+    root: Path,
+    *,
+    root_aliases: Iterable[str | Path] = (),
+) -> str | None:
+    """Resolve the project-relative POSIX path for a file-backed source under `root` (or allowed `root_aliases`), or None."""
+    meta = source.get("metadata") or {}
+    canon_root = canonical_disk_path(root)
+    aliases = [
+        a
+        for a in root_aliases
+        if isinstance(a, (str, Path))
+        and str(a).strip()
+        and not (Path(a).is_absolute() and same_path(a, canon_root))
+    ]
+    meta_root = meta.get("root")
+    owner_mode = "any"
+    matched_alias: str | Path | None = None
+    if isinstance(meta_root, str) and meta_root.strip():
+        if Path(meta_root).is_absolute() and same_path(meta_root, canon_root):
+            owner_mode = "root"
+        else:
+            matched_alias = next((a for a in aliases if _matches_alias_root(meta_root, a)), None)
+            if matched_alias is None:
+                return None
+            owner_mode = "alias"
+
+    raw_cand: str | None = meta.get("path") if isinstance(meta.get("path"), str) and meta["path"].strip() else None
+    if raw_cand is None:
+        uri = source.get("uri")
+        if isinstance(uri, str) and uri.strip():
+            if "://" in uri:
+                raw_cand = normalize_file_uri_path(uri)
+                if raw_cand is None:
+                    return None
+            else:
+                raw_cand = uri
+
+    rel_cand: str | None = None
+    if isinstance(raw_cand, str) and raw_cand.strip():
+        try:
+            win_cand = PureWindowsPath(raw_cand)
+            is_abs = Path(raw_cand).is_absolute() or win_cand.is_absolute() or bool(win_cand.drive) or bool(win_cand.root)
+            if is_abs:
+                if owner_mode == "root":
+                    rel_cand = _rel_under_target_or_alias(raw_cand, canon_root, None)
+                elif owner_mode == "alias":
+                    rel_cand = _rel_under_target_or_alias(raw_cand, canon_root, matched_alias)
+                else:
+                    rel_cand = _rel_under_target_or_alias(raw_cand, canon_root, None)
+                    if rel_cand is None:
+                        for alias in aliases:
+                            rel_cand = _rel_under_target_or_alias(raw_cand, canon_root, alias)
+                            if rel_cand is not None:
+                                break
+                if rel_cand is None:
+                    return None
+            else:
+                norm_cand = _normalize_rel_posix(raw_cand.replace("\\", "/"))
+                if norm_cand is None:
+                    return None
+                if canon_root.is_dir() and escapes_root(canon_root / norm_cand, canon_root):
+                    return None
+                rel_cand = norm_cand
+        except (OSError, ValueError):
+            return None
+
+    rel_meta = meta.get("relative_path")
+    if isinstance(rel_meta, str):
+        norm_meta = _normalize_rel_posix(rel_meta)
+        if norm_meta is None:
+            return None
+        if rel_cand is not None and norm_meta != rel_cand and not same_path(canon_root / norm_meta, canon_root / rel_cand):
+            return None
+        if canon_root.is_dir() and escapes_root(canon_root / norm_meta, canon_root):
+            return None
+        return norm_meta
+    return rel_cand
 
 
 def _referenced_source_ids(payload: dict[str, list[dict[str, Any]]]) -> set[str]:
@@ -260,7 +359,18 @@ def snapshot_rules(root: Path, settings=None, *, include_registered: bool = True
 
 
 _PATH_LEAF_KEYS = frozenset({
-    "path", "uri", "root", "worktree", "origin_root", "local_root", "file_path", "relative_path",
+    "path",
+    "uri",
+    "root",
+    "worktree",
+    "worktree_root",
+    "origin_root",
+    "local_root",
+    "file_path",
+    "relative_path",
+    "source_path",
+    "import_path",
+    "cwd",
 })
 
 
@@ -393,6 +503,21 @@ def scan_and_optionally_redact_payload(
     return hits, counts
 
 
+def _alias_overlaps_local_roots(alias: str | Path, local_roots: list[Path]) -> bool:
+    """Return True if a same-OS absolute alias overlaps any registered local project root."""
+    s = str(alias).strip()
+    if not s:
+        return False
+    win = PureWindowsPath(s)
+    if os.name != "nt":
+        if bool(win.drive) or s.startswith("\\") or not Path(s).is_absolute():
+            return False
+    elif not win.is_absolute():
+        return False
+    c_alias = canonical_disk_path(s)
+    return any(same_path(c_alias, r) or path_within(c_alias, r) or path_within(r, c_alias) for r in local_roots)
+
+
 def apply_snapshot_privacy(
     payload: dict[str, list[dict[str, Any]]],
     root: Path,
@@ -402,6 +527,10 @@ def apply_snapshot_privacy(
     skip_uncommitted: bool = False,
     redact: bool = False,
     settings=None,
+    root_aliases: Iterable[str | Path] = (),
+    extra_roots: Iterable[str | Path] = (),
+    extra_root_aliases: Mapping[str | Path, Iterable[str | Path]] | None = None,
+    imported_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Transform `payload` in place according to `profile` and enforce the fail-closed secrets gate.
 
@@ -409,33 +538,73 @@ def apply_snapshot_privacy(
     "git_refs", "skipped_uncommitted"}`.
     """
     validate_profile_options(profile, include_transcripts)
-    root = Path(root).expanduser().resolve()
+    canon_root = canonical_disk_path(root)
+    canon_extra_roots: list[Path] = []
+    seen_extra = {canon_root}
+    for extra in extra_roots:
+        if not isinstance(extra, (str, Path)) or not str(extra).strip():
+            continue
+        ce = canonical_disk_path(extra)
+        if ce not in seen_extra and not any(same_path(ce, existing) for existing in seen_extra):
+            seen_extra.add(ce)
+            canon_extra_roots.append(ce)
+    all_local_roots = [canon_root, *canon_extra_roots]
+    alias_list = list(root_aliases)
+    foreign_alias_list = [a for a in alias_list if not _alias_overlaps_local_roots(a, all_local_roots)]
+    canon_wt_aliases: dict[Path, list[str | Path]] = {}
+    for wt_key, wt_vals in (extra_root_aliases or {}).items():
+        if not isinstance(wt_key, (str, Path)) or not str(wt_key).strip():
+            continue
+        c_wt = canonical_disk_path(wt_key)
+        canon_wt_aliases.setdefault(c_wt, []).extend(wt_vals)
+    foreign_wt_aliases: dict[Path, list[str | Path]] = {
+        wt: [a for a in vals if not _alias_overlaps_local_roots(a, all_local_roots)]
+        for wt, vals in canon_wt_aliases.items()
+    }
     git_refs = 0
     skipped_uncommitted: list[str] = []
 
     if profile == PROFILE_TEAM:
         referenced = _referenced_source_ids(payload)
         dropped_ids: set[str] = set()
-        matcher = IgnoreMatcher(root) if root.is_dir() else None
-        in_git = root.is_dir() and is_git_worktree(root)
-        head_commit, head_tree = _head_tree_blobs(root) if in_git else (None, {})
 
-        # Pre-check ignored paths in one batch for all file sources
-        file_rel_by_id: dict[str, str] = {}
+        # Pre-check ignored paths and resolve each file-backed source against its owning worktree
+        file_loc_by_id: dict[str, tuple[Path, str]] = {}
+        rels_by_wt: dict[Path, list[str]] = {}
         for source in payload["sources"]:
-            if source.get("kind") in FILE_SOURCE_KINDS:
-                rel = _source_rel_path(source, root)
-                if rel is not None:
-                    file_rel_by_id[source["id"]] = rel
-        ignored_rels = matcher.ignored_set(list(file_rel_by_id.values())) if (matcher and file_rel_by_id) else set()
+            if source.get("kind") not in FILE_SOURCE_KINDS:
+                continue
+            sid = source["id"]
+            is_imp = imported_ids is None or sid in imported_ids
+            eff_aliases = alias_list if is_imp else foreign_alias_list
+            owner_wt: Path | None = None
+            rel = _source_rel_path(source, canon_root, root_aliases=eff_aliases)
+            if rel is not None:
+                owner_wt = canon_root
+            else:
+                for extra_wt in canon_extra_roots:
+                    wt_aliases = canon_wt_aliases.get(extra_wt, ()) if is_imp else foreign_wt_aliases.get(extra_wt, ())
+                    rel = _source_rel_path(source, extra_wt, root_aliases=wt_aliases)
+                    if rel is not None:
+                        owner_wt = extra_wt
+                        break
+            if owner_wt is not None and rel is not None:
+                file_loc_by_id[sid] = (owner_wt, rel)
+                rels_by_wt.setdefault(owner_wt, []).append(rel)
 
-        # Batch-load HEAD blobs needed for quote-by-reference comparison
-        needed_oids = [
-            head_tree[rel][1]
-            for sid, rel in file_rel_by_id.items()
-            if rel in head_tree and head_tree[rel][0] != "120000" and rel not in ignored_rels
-        ]
-        head_blobs = _batch_read_blobs(root, needed_oids) if (in_git and needed_oids) else {}
+        wt_state: dict[Path, tuple[bool, str | None, dict[str, tuple[str, str]], set[str], dict[str, bytes]]] = {}
+        for wt_root, rels in rels_by_wt.items():
+            matcher = IgnoreMatcher(wt_root) if wt_root.is_dir() else None
+            in_git = wt_root.is_dir() and is_git_worktree(wt_root)
+            head_commit, head_tree = _head_tree_blobs(wt_root) if in_git else (None, {})
+            ignored_rels = matcher.ignored_set(rels) if (matcher and rels) else set()
+            needed_oids = [
+                head_tree[r][1]
+                for r in rels
+                if r in head_tree and head_tree[r][0] != "120000" and r not in ignored_rels
+            ]
+            head_blobs = _batch_read_blobs(wt_root, needed_oids) if (in_git and needed_oids) else {}
+            wt_state[wt_root] = (in_git, head_commit, head_tree, ignored_rels, head_blobs)
 
         uncommitted_paths: list[str] = []
         ignored_referenced: list[str] = []
@@ -467,8 +636,9 @@ def apply_snapshot_privacy(
                 continue
 
             # 2. File-backed sources: check ignore rules & convert to git_ref / working_tree_ref
-            if kind in FILE_SOURCE_KINDS and sid in file_rel_by_id:
-                rel = file_rel_by_id[sid]
+            if kind in FILE_SOURCE_KINDS and sid in file_loc_by_id:
+                owner_wt, rel = file_loc_by_id[sid]
+                in_git, head_commit, head_tree, ignored_rels, head_blobs = wt_state[owner_wt]
                 if rel in ignored_rels:
                     if sid not in referenced:
                         dropped_ids.add(sid)
@@ -492,7 +662,7 @@ def apply_snapshot_privacy(
                 if matched_commit is None:
                     hint_commit = (source.get("metadata") or {}).get("git_commit")
                     if isinstance(hint_commit, str) and _COMMIT_SHA.fullmatch(hint_commit):
-                        blob = _blob_at_commit(root, hint_commit, rel)
+                        blob = _blob_at_commit(owner_wt, hint_commit, rel)
                         if _blob_matches_sha(blob, original_sha) is not None:
                             matched_commit = hint_commit
                 if matched_commit is not None:
@@ -577,7 +747,7 @@ def apply_snapshot_privacy(
         _drop_sources(payload, dropped_ids)
 
     # 3. Fail-closed secrets scan (both team and full profiles)
-    rules = snapshot_rules(root, settings, include_registered=True)
+    rules = snapshot_rules(canon_root, settings, include_registered=True)
     hits, redaction_counts = scan_and_optionally_redact_payload(payload, rules, redact=redact)
     if hits and not redact:
         summary = "; ".join(
@@ -612,10 +782,17 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
     from cairnmind.scip.ignore_rules import IgnoreMatcher
     from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
 
-    root = Path(root).expanduser().resolve()
-    in_git = root.is_dir() and is_git_worktree(root)
+    try:
+        root = Path(root).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        root = Path(root)
+    try:
+        is_dir = root.is_dir()
+    except OSError:
+        is_dir = False
+    in_git = is_dir and is_git_worktree(root)
     head_commit, head_tree = _head_tree_blobs(root) if in_git else (None, {})
-    ignore_matcher = IgnoreMatcher(root) if root.is_dir() else None
+    ignore_matcher = IgnoreMatcher(root) if is_dir else None
     stale_refs: list[dict[str, Any]] = []
 
     for source in payload.get("sources", []):
@@ -654,7 +831,7 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
             head_blob: bytes | None = None
             if in_git and head_commit and norm_rel in head_tree and head_tree[norm_rel][0] != "120000":
                 head_blob = _blob_at_commit(root, head_commit, norm_rel)
-            elif not in_git:
+            elif is_dir and not in_git:
                 text_on_disk = read_worktree_file(root, norm_rel, ignore_matcher=ignore_matcher)
                 head_blob = text_on_disk.encode("utf-8") if text_on_disk is not None else None
             matched_head = _blob_matches_sha(head_blob, expected_sha)

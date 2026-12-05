@@ -31,12 +31,13 @@ def task_name(settings: Settings) -> str:
 def resolve_service_command(settings: Settings, *, executable: str | None = None) -> tuple[str, str]:
     """Return (command, arguments) to run the foreground knowledge service for settings.data_dir."""
     data_dir = str(canonical_disk_path(settings.data_dir))
+    base_args = ["--data-dir", data_dir, "serve"]
     if executable:
-        return executable, f'--data-dir "{data_dir}" serve'
+        return executable, subprocess.list2cmdline(base_args)
     found = shutil.which("cairnmind")
     if found:
-        return str(Path(found).resolve()), f'--data-dir "{data_dir}" serve'
-    return sys.executable, f'-m cairnmind --data-dir "{data_dir}" serve'
+        return str(Path(found).resolve()), subprocess.list2cmdline(base_args)
+    return sys.executable, subprocess.list2cmdline(["-m", "cairnmind", *base_args])
 
 
 def build_task_xml(settings: Settings, *, executable: str | None = None, user_id: str | None = None) -> str:

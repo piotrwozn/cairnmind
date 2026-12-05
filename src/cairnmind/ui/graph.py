@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -99,12 +100,24 @@ def find_quote_lines_in_text(text: str, quote: str) -> tuple[int, int]:
     """Locate 1-based line bounds of `quote` inside already-validated decoded text."""
     if not quote:
         return 1, 25
-    norm_text = text.replace("\r\n", "\n")
-    idx = norm_text.find(quote.replace("\r\n", "\n"))
-    if idx < 0:
+    norm_text = text.replace("\r\n", "\n").replace("\r", "\n")
+    norm_quote = quote.replace("\r\n", "\n").replace("\r", "\n")
+    idx = norm_text.find(norm_quote)
+    span: tuple[int, int] | None = (idx, idx + len(norm_quote)) if idx >= 0 else None
+    stripped = norm_quote.strip()
+    if span is None and stripped:
+        s_idx = norm_text.find(stripped)
+        if s_idx >= 0:
+            span = (s_idx, s_idx + len(stripped))
+        else:
+            from cairnmind.agents.citation_match import locate_quote
+
+            span = locate_quote(stripped, norm_text)
+    if span is None:
         return 1, min(30, max(1, norm_text.count("\n") + 1))
-    start = norm_text[:idx].count("\n") + 1
-    end = start + quote.replace("\r\n", "\n").count("\n")
+    span_start, span_end = span
+    start = norm_text[:span_start].count("\n") + 1
+    end = start + norm_text[span_start:span_end].rstrip("\n").count("\n")
     return start, max(start, end)
 
 
@@ -125,7 +138,13 @@ def _find_quote_lines(file_path: Path, quote: str) -> tuple[int, int]:
     return find_quote_lines_in_text(text, quote)
 
 
-def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_graph_from_entities(
+    claims: list[dict[str, Any]],
+    tasks: list[dict[str, Any]],
+    *,
+    primary_root: str | None = None,
+    claim_roots: Mapping[str, str | None] | None = None,
+) -> dict[str, Any]:
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     seen_nodes: set[str] = set()
@@ -142,19 +161,43 @@ def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[st
             seen_edges.add(eid)
             edges.append({"id": eid, "source": source, "target": target, "kind": kind, "status": status})
 
+    roots_by_path: dict[str, set[str]] = {}
+    if claim_roots:
+        for claim in claims:
+            p = claim.get("source_path")
+            r = claim_roots.get(claim["id"])
+            if p and isinstance(r, str) and r:
+                roots_by_path.setdefault(p, set()).add(r)
+
     for claim in claims:
         path = claim.get("source_path")
         ev_status = "REJECTED" if claim.get("drift_kind") == "QUOTE_MUTATED" else claim.get("provenance_status", "VERIFIED")
+        croot = claim_roots.get(claim["id"]) if claim_roots else None
+        file_nid = ""
         if path:
+            if (
+                not isinstance(croot, str)
+                or not croot
+                or (primary_root is not None and croot == primary_root)
+                or (primary_root is None and len(roots_by_path.get(path, ())) <= 1)
+            ):
+                file_nid = f"file:{path}"
+                file_subtitle = path
+            else:
+                file_nid = f"file:{croot}:{path}"
+                file_subtitle = f"{Path(croot).name}:{path}"
+            file_meta: dict[str, Any] = {"sha256_short": (claim.get("current_disk_sha256") or "")[:7]}
+            if isinstance(croot, str) and croot:
+                file_meta["worktree_root"] = croot
             add_node({
-                "id": f"file:{path}",
+                "id": file_nid,
                 "column": 0,
                 "category": "source_file",
                 "label": Path(path).name,
-                "subtitle": path,
+                "subtitle": file_subtitle,
                 "status": ev_status,
                 "ref_id": path,
-                "meta": {"sha256_short": (claim.get("current_disk_sha256") or "")[:7]},
+                "meta": file_meta,
             })
         ev_id = f"ev:quote:{claim['id']}"
         add_node({
@@ -167,8 +210,8 @@ def _build_graph_from_entities(claims: list[dict[str, Any]], tasks: list[dict[st
             "ref_id": claim["id"],
             "meta": {"evidence_type": "quote", "source_path": path or ""},
         })
-        if path:
-            add_edge(f"file:{path}", ev_id, "anchors_quote", ev_status)
+        if path and file_nid:
+            add_edge(file_nid, ev_id, "anchors_quote", ev_status)
         claim_nid = f"claim:{claim['id']}"
         claim_origin = claim.get("origin") or {}
         add_node({

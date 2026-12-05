@@ -24,7 +24,22 @@ from cairnmind.cli_cmds.cli_arguments import (
 )
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
 from cairnmind.config import Settings
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.storage.arcade import ArcadeError
+
+
+def _path_segment(value: str, label: str) -> str:
+    try:
+        return safe_path_segment(value, label)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from None
+
+
+def _resolve_cli_path(path: Path, *, strict: bool = False) -> Path:
+    try:
+        return path.expanduser().resolve(strict=strict)
+    except RuntimeError as exc:
+        raise ValueError(f"Invalid path: {_io._shortened(str(path))} ({_io._shortened(str(exc))})") from None
 
 _CLONE_OPT = Annotated[str | None, typer.Option(
     "--clone", help="Clone a Git repository (owner/repo, HTTPS or SSH URL) before registering.")]
@@ -95,7 +110,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 raise typer.BadParameter("Missing argument 'ROOT'.", param_hint="ROOT")
             root_path = Path(dest_arg)
             try:
-                resolved_root = root_path.expanduser().resolve(strict=True)  # the folder is checked before the store is opened
+                resolved_root = _resolve_cli_path(root_path, strict=True)  # the folder is checked before the store is opened
             except FileNotFoundError as exc:
                 if getattr(exc, "winerror", None) == 206:
                     raise
@@ -198,6 +213,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                              clone: _CLONE_OPT = None, via: _VIA_OPT = "auto", branch: _BRANCH_OPT = None,
                              fresh: _FRESH_OPT = False, as_json: JSON_FLAG = False, no_scip: _NO_SCIP_OPT = False):
         """Register a project folder, or clone a Git repository and register it (shortcut for `project add`)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot register a project; a person runs this command.")
         _run_project_add(ctx, name, root, clone, via, branch, fresh, as_json, no_scip=no_scip)
 
     @projects_app.command("add")
@@ -206,6 +223,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     clone: _CLONE_OPT = None, via: _VIA_OPT = "auto", branch: _BRANCH_OPT = None,
                     fresh: _FRESH_OPT = False, as_json: JSON_FLAG = False, no_scip: _NO_SCIP_OPT = False):
         """Register a project: its name and the folder of its files, which are indexed. With --clone (or an HTTPS/SSH Git URL) clones the repository first with gh or git."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot register a project; a person runs this command.")
         _run_project_add(ctx, name, root, clone, via, branch, fresh, as_json, no_scip=no_scip)
 
     def _jobs_after_add(settings: Settings, store, project_id: str, quoted: str) -> tuple[dict, str | None]:
@@ -247,6 +266,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                      removed: Annotated[bool, typer.Option(
                          "--removed", help="List the removed projects, whose memory is kept.")] = False):
         """List the registered projects with their folders."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot list all projects; a person runs this command.")
         from cairnmind.memory import project_removal as removal
         store = _io.store_for_read(ctx.obj)
         if removed:
@@ -286,7 +307,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         row = _io.resolve_project(store, project)
         try:
             removal.require_idle(ctx.obj, store, row)
-            result = removal.plan(ctx.obj, store, row, root.expanduser().resolve() if root else None)
+            result = removal.plan(ctx.obj, store, row, _resolve_cli_path(root) if root else None)
             if yes:
                 result = removal.apply(store, result)
         except removal.Refused as exc:
@@ -299,9 +320,11 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def project_root(ctx: typer.Context, project: ProjectArg, path: FolderArg):
         """Explicitly assign an additional folder or worktree to the project."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot register project folders; a person runs this command.")
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
-        root = path.expanduser().resolve(strict=True)
+        root = _resolve_cli_path(path, strict=True)
         if not root.is_dir():
             raise typer.BadParameter("The path must be a folder, not a file")
         moved = store.add_project_root(pid, root)  # a folder another machine had is now this machine's (#371)
@@ -311,6 +334,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def index(ctx: typer.Context, project: ProjectArg):
         """Index the project's files again through the service, which it starts when needed."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot trigger project indexing; a person runs this command.")
         result = _io.request(ctx.obj, "POST", "/ingest", json={"project": project})
         _io.output(result)
         # A folder that is not on this machine is not an index that worked: named, and the exit code says so (#371).
@@ -348,7 +373,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
             except (ImporterRefused, ImporterExecutionError) as exc:
                 _io.refuse(str(exc))
             return
-        _io.output(_io.request(ctx.obj, "POST", "/import", json={"path": str(path.expanduser().resolve()),
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot import transcripts directly; a person runs this command.")
+        _io.output(_io.request(ctx.obj, "POST", "/import", json={"path": str(_resolve_cli_path(path)),
                                                         "project": project, "client": client}))
 
     @app.command()
@@ -360,7 +387,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             as_json: JSON_FLAG = False):
         """Answer a question from the project's memory, with the sources it cites. Starts the service when needed."""
         payload: dict[str, object] = {"project": project, "question": question,
-                                      "worktree": str(worktree.resolve()) if worktree else None}
+                                      "worktree": str(_resolve_cli_path(worktree)) if worktree else None}
         if log:
             payload["log"] = True
         if answer_schema is not None:
@@ -388,7 +415,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def context(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None):
         """Show the context a coding session starts with: checkpoint, tasks and records. Starts the service when needed."""
         _io.output(_io.request(ctx.obj, "GET", "/context", params={"project": project,
-                       **({"worktree": str(worktree.resolve())} if worktree else {})}))
+                       **({"worktree": str(_resolve_cli_path(worktree))} if worktree else {})}))
 
     @app.command()
     @initialized
@@ -452,8 +479,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """
         from cairnmind.memory.scan import scan_diff
 
-        target = project if project is not None else str((worktree or Path.cwd()).expanduser().resolve())
         try:
+            target = project if project is not None else str(_resolve_cli_path(worktree or Path.cwd()))
             store = _io.store_for_read(ctx.obj)
 
             def read():
@@ -462,7 +489,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             result = store.read_consistently(read, _io.READ_KINDS["scan"])
         except (ValueError, RuntimeError, OSError, ArcadeError) as exc:
-            typer.echo(_io._pasteable(f"Cairnmind: {_io._os_error_text(exc) if isinstance(exc, OSError) else exc}"), err=True)
+            typer.echo(
+                _io._format_cli_stderr(
+                    "Cairnmind: ", _io._os_error_text(exc) if isinstance(exc, OSError) else str(exc)
+                ),
+                err=True,
+            )
             raise typer.Exit(2) from None
         if as_json:
             _io.output(result)
@@ -503,6 +535,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             selected = _io.resolve_project(store, project)
+            _io.actor_scope(store, selected["id"])
             return selected["id"], selected
 
         found = store.read_consistently(read, _io.READ_KINDS["usage"])
@@ -533,6 +566,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @app.command()
     def status(ctx: typer.Context, project: str | None = None):
         """Ask the running service for its queue, store and model state. Starts nothing."""
+        if (project is None or not project.strip()) and _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot inspect whole-store status; pass its own project.")
         result = _io.request(ctx.obj, "GET", "/status", start_service=False, params={"project": project} if project else {})
         # The address that was asked, so a report from another directory's service is recognised as such.
         _io.output({"service_url": ctx.obj.url, **result} if isinstance(result, dict) else result)
@@ -553,7 +588,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @jobs_app.command("show")
     def jobs_show(ctx: typer.Context, project: ProjectArg, job_id: JobIdArg):
         """Read a job that belongs to the given project."""
-        _io.output(_io.request(ctx.obj, "GET", f"/jobs/{job_id}", start_service=False, params={"project": project}))
+        _io.output(_io.request(ctx.obj, "GET", f"/jobs/{_path_segment(job_id, 'job_id')}",
+                               start_service=False, params={"project": project}))
 
     @jobs_app.command("retry")
     @initialized
@@ -566,7 +602,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         payload = {"project": project, "expected_attempts": expected_attempts}
         if include_omissions:
             payload["include_omissions"] = True
-        _io.output(_io.request(ctx.obj, "POST", f"/jobs/{job_id}/retry", json=payload))
+        _io.output(_io.request(ctx.obj, "POST", f"/jobs/{_path_segment(job_id, 'job_id')}/retry", json=payload))
 
     @app.command("retry-jobs")
     @initialized
@@ -593,7 +629,14 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             pid = _io.resolve_project(store, project)["id"]
-            return pid, store.list_records(pid, include_history=history)
+            scope = _io.actor_scope(store, pid)
+            rows = store.list_records(pid, include_history=history)
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                parsed = inspector._scope(pid, scope)
+                rows = [row for row in rows if inspector._matches(parsed, row)]
+            return pid, rows
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["records"]))
 
@@ -627,7 +670,25 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @app.command()
     def source(ctx: typer.Context, source_id: SourceIdArg):
         """Read the stored snapshot of a source, even when the original no longer exists."""
-        _io.output(_io.store_for_read(ctx.obj).get_source(source_id))
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            row = store.get_source(source_id)
+            pid = row.get("project_id")
+            if pid is None:
+                if _io.session_value("SESSION_ID"):
+                    raise ValueError("resume_required: source does not belong to the session project")
+                return None, row
+            selected = _io.resolve_project(store, pid)
+            scope = _io.actor_scope(store, selected["id"])
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                if not inspector._matches(inspector._scope(selected["id"], scope), row, source=True):
+                    raise ValueError("Source is outside the session worktree")
+            return selected["id"], row
+
+        _io.output(store.read_consistently(read, _io.READ_KINDS["source"]))
 
     @app.command()
     @initialized
@@ -639,7 +700,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                  source_id: Annotated[list[str] | None, typer.Option("--source")] = None,
                  confirmed: Annotated[bool, typer.Option(
                      help="Refused since 0.13.0; a person confirms in the inspector.")] = False,
-                 key: str | None = None, as_json: JSON_FLAG = False):
+                 key: str | None = None, worktree: Path | None = None, as_json: JSON_FLAG = False):
         """Store a finding as proposed. --confirmed is refused: a person confirms in the inspector of the workspace."""
         from cairnmind.memory import confirmation
         if confirmed:
@@ -650,8 +711,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
         pid = _io.resolve_project(store, project)["id"]
         from cairnmind.store import KeyTaken
         try:
-            with _io.actor_write(store, ctx.obj, pid):
-                record = {"kind": kind, "content": content, "status": "proposed"}
+            with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
+                record: dict[str, object] = {"kind": kind, "content": content, "status": "proposed"}
+                if scope is not None:
+                    record["worktree"] = scope
                 if key is not None:
                     record["key"] = key
                 # Known secrets are replaced in the note's indexed view (#182); the note itself is kept as typed.

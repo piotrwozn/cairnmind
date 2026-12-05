@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any, cast
 
@@ -116,41 +117,33 @@ def write_scoped[T](
     session_id: str | None,
     packet_id: str | None,
     operation: Callable[[str | None], T],
+    *,
+    before_tx: Callable[[str | None], AbstractContextManager[Any]] | None = None,
 ) -> T:
     """Session validation and the resulting mutation share one writer transaction.
 
     The worktree's code state is hashed before that transaction begins: inside it, a slow worktree let
     ArcadeDB expire the transaction (#255).
     """
-    from cairnmind.memory.sessions import origin_mark
+    from cairnmind.memory.sessions import session_write_mark
 
     code = None
+    preflight_cm: AbstractContextManager[Any] = nullcontext()
     if session_id:
         from cairnmind.memory.integrations import drain_hook_spool
 
         drain_hook_spool(ctx.settings, ctx.store)
         code = ctx.sessions.code_scope(session_id, packet_id)
-    with ctx.store.transaction():
+        scope_pair = code.get("scope") if "error" not in code else None
+        if before_tx is not None and scope_pair is not None and scope_pair[0] == pid:
+            preflight_cm = before_tx(scope_pair[1])
+    elif before_tx is not None:
+        preflight_cm = before_tx(None)
+    with preflight_cm, ctx.store.transaction():
         scope, mark = None, None
         if session_id:
             ctx.sessions.require_ack(session_id, packet_id, code)
-            session = db_find_one(
-                ctx.store,
-                "sessions",
-                {"id": session_id},
-                columns=["id", "project_id", "worktree", "client"],
-            )
-            if not session or session["project_id"] != pid:
-                raise ValueError("resume_required: session belongs to another project")
-            scope = session["worktree"]
-            # Derived from the session row, never from the payload: an external session's writes are
-            # stamped as such, and nothing a client sends can add, change or remove that stamp.
-            mark = origin_mark(session)
-            if mark is None and session.get("client") in {"api", "copilot"}:
-                # An own-agent session that received a third-party MCP result writes as unverified (#126).
-                from cairnmind.agents.agent_memory import third_party_origin
-
-                mark = third_party_origin(ctx.store, pid, session_id)
+            scope, mark = session_write_mark(ctx.store, pid, session_id)
         # A write that names a session is never a person's act (#177), whatever the session's client.
         with ctx.store.write_origin(mark), ctx.store.session_write(session_id):
             return operation(scope)
@@ -383,17 +376,53 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         return {"reloaded": True, "backend": ctx.active_backend_label()}
 
     @app.get("/status", dependencies=auth)
-    async def status(project: str | None = None) -> dict[str, Any]:
+    async def status(project: str | None = None, session_id: str | None = None) -> dict[str, Any]:
         from cairnmind.agents import knowledge_mode
         from cairnmind.cli_cmds.topology import topology
         from cairnmind.memory.project_folders import unavailable
         from cairnmind.storage.database_mode import storage_summary
 
-        pid = resolve_project(ctx, project)["id"] if project else None
+        if session_id is not None:
+            if not session_id.strip():
+                raise ValueError("Session status read requires a valid session_id")
+            if not project or not project.strip():
+                raise ValueError("Session status read requires a project")
+            pid = (await asyncio.to_thread(resolve_project, ctx, project))["id"]
+            await asyncio.to_thread(read_scope, ctx, pid, None, session_id)
+        else:
+            pid = (await asyncio.to_thread(resolve_project, ctx, project))["id"] if project else None
         result = await asyncio.to_thread(ctx.store.status, pid)
         error_rows = await asyncio.to_thread(ctx.store.recent_job_errors, pid)
         pipeline = await asyncio.to_thread(ctx.store.job_summary, pid)
         writer = await asyncio.to_thread(ctx.store.writer_state)
+        inf = ctx.inference_status()
+        if session_id is not None:
+            result = {**result, "unassigned_sources": 0, "inbox": 0}
+            scoped_ids = [pid] if pid in inf.get("project_ids", []) else []
+            scoped_inf = {
+                **inf,
+                "project_ids": scoped_ids,
+                "mode": (
+                    "deferred"
+                    if inf.get("mode") == "selected_projects" and not scoped_ids
+                    else inf.get("mode")
+                ),
+            }
+            bg = {
+                **ctx.background_status,
+                "scanner_error": None,
+                "scip_error": None,
+                "memory_error": None,
+                "inference": scoped_inf,
+            }
+            for key in ("scan_errors", "embedding_missing", "embedding_held_back"):
+                bg.pop(key, None)
+            inference_queue = 0
+            cached_answers = 0
+        else:
+            bg = {**ctx.background_status, "inference": inf}
+            inference_queue = ctx.inference.queue.qsize()
+            cached_answers = len(ctx.cache)
         # The service's own settings, loaded when it started; its model servers are not asked here, so the
         # evaluation reads "not checked" (cairnmind doctor checks it).
         report = {
@@ -401,10 +430,10 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
             "writer": writer,
             "storage": storage_summary(ctx.settings),
             "topology": topology(ctx.settings, writer=writer),
-            "background": {**ctx.background_status, "inference": ctx.inference_status()},
+            "background": bg,
             "pipeline_jobs": pipeline,
-            "inference_queue": ctx.inference.queue.qsize(),
-            "cached_answers": len(ctx.cache),
+            "inference_queue": inference_queue,
+            "cached_answers": cached_answers,
             "recent_job_errors": error_rows,
             "unavailable_folders": await asyncio.to_thread(unavailable, ctx.store, pid),
         }
@@ -570,6 +599,8 @@ def register_project_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) 
     async def import_sources(body: ImportBody) -> dict[str, Any]:
         from cairnmind.scip.ingest import import_history
 
+        if not Path(body.path).is_absolute():
+            raise ValueError("The import path must be given as a full path.")
         pid = resolve_project(ctx, body.project)["id"] if body.project else None
         result = await asyncio.to_thread(import_history, ctx.store, Path(body.path), pid, body.client)
         ctx.cache.clear()
@@ -612,6 +643,8 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
     async def memory_inspect(body: MemoryInspectBody) -> dict[str, Any]:
         from cairnmind.memory.memory import inspect_snapshot
 
+        if not Path(body.path).is_absolute():
+            raise ValueError("The memory snapshot path must be given as a full path.")
         result = await asyncio.to_thread(inspect_snapshot, body.path)
         if body.session_id:
             await asyncio.to_thread(read_scope, ctx, result["project"]["id"], None, body.session_id)
@@ -625,6 +658,10 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
             # A request that names a session is refused below with its own sentence; it never carries the proof.
             await person_proof.require(request, ctx.settings, person_proof.IMPORT_REPLACE)
             needs_shown_list(body)
+        if not Path(body.path).is_absolute():
+            raise ValueError("The memory snapshot path must be given as a full path. Nothing was imported.")
+        if not Path(body.root).is_absolute():
+            raise ValueError("The destination folder must be given as a full path. Nothing was imported.")
         # Bind authorization to the exact fully validated package. The importer
         # rechecks this identity, so swapping a manifest cannot change scope.
         inspected = await asyncio.to_thread(inspect_snapshot, body.path)
@@ -787,10 +824,6 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
         scope, authorize = await asyncio.to_thread(
             memory_write_authorization, ctx, pid, body.worktree, body.session_id, body.packet_id
         )
-        if authorize is not None:
-            if hasattr(authorize, "refresh"):
-                await asyncio.to_thread(authorize.refresh)
-            await asyncio.to_thread(authorize)
         result = await asyncio.to_thread(
             heal_project_quotes,
             ctx.store,
@@ -802,6 +835,8 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
             expected_snapshot_id=body.expected_snapshot_id,
             record_ids=body.record_ids,
             actor=body.session_id or "service_api",
+            authorize=authorize,
+            session_id=body.session_id,
         )
         ctx.cache.clear()
         return result
@@ -880,7 +915,25 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 body.activate,
             )
 
-        result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, save)
+        from cairnmind.memory.verification import completion_preflight_for_plan
+
+        def _preflight_plan(pre_scope: str | None) -> AbstractContextManager[Any]:
+            if pre_scope and body.worktree and not same_path(body.worktree, pre_scope):
+                return nullcontext()
+            plan_id = body.plan.get("id") if isinstance(body.plan, dict) else None
+            return completion_preflight_for_plan(
+                ctx.store, pid, body.steps, pre_scope or body.worktree, plan_id=plan_id
+            )
+
+        result = await asyncio.to_thread(
+            write_scoped,
+            ctx,
+            pid,
+            body.session_id,
+            body.packet_id,
+            save,
+            before_tx=_preflight_plan,
+        )
         ctx.cache.clear()
         return result
 
@@ -891,45 +944,135 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
 
         def read() -> dict[str, Any]:
             result = ctx.plans.next_task(pid, body.plan_id, scope)
-            if result.get("task") and result["task"].get("metadata", {}).get("scope"):
+            session_held: tuple[str, ...] = ()
+            if body.session_id:
+                session_held = tuple(ctx.sessions._session(body.session_id).get("held_classes") or ())
+            held_set = frozenset(session_held)
+            if "project" not in held_set and result.get("task") and result["task"].get("metadata", {}).get("scope"):
                 from cairnmind.memory.scope import drift_warning, scope_drift
 
                 warning = drift_warning(scope_drift(ctx.store, result["task"], scope))
                 if warning:
                     result["warnings"] = [warning]
-            if body.session_id:
-                session = ctx.sessions._session(body.session_id)
-                if session.get("held_classes"):
-                    from cairnmind.memory.sensitivity import (
-                        earlier_source_ids,
-                        record_sensitivity,
-                        source_rows,
-                    )
+            if held_set:
+                from cairnmind.memory.memory_egress import (
+                    HOSTED_RECORDS_HELD,
+                    Gate,
+                    filter_workflow_for_gate,
+                    ordered,
+                )
+                from cairnmind.memory.sensitivity import (
+                    earlier_source_ids,
+                    record_sensitivity,
+                    source_rows,
+                )
+                from cairnmind.storage.storage_query import db_find, is_in
 
-                    items = [item for field in ("plan", "task") if isinstance(item := result.get(field), dict)]
-                    if items:
-                        earlier = earlier_source_ids(ctx.store, [item["id"] for item in items if "id" in item])
-                        all_sids = [
-                            sid
-                            for item in items
-                            for sid in [*(item.get("source_ids") or []), *earlier.get(item.get("id", ""), ())]
-                        ]
-                        sources = source_rows(ctx.store, all_sids)
-                        for field in ("plan", "task"):
-                            item = result.get(field)
-                            if isinstance(item, dict):
-                                result[field] = {
-                                    **item,
-                                    "sensitivity": record_sensitivity(
-                                        item, sources, earlier.get(item.get("id", ""), ())
-                                    ),
-                                }
-                    held_set = frozenset(session["held_classes"])
-                    if any(
-                        isinstance(item := result.get(field), dict) and item.get("sensitivity") in held_set
-                        for field in ("plan", "task")
+                gate = Gate(ctx.store, held_set)
+                orig_plan = result.get("plan")
+                orig_task = result.get("task")
+                orig_blocked = list(result.get("blocked") or [])
+                plan_row = orig_plan if isinstance(orig_plan, dict) else None
+                task_row = orig_task if isinstance(orig_task, dict) else None
+                known_rows: dict[str, dict[str, Any]] = {}
+                for row in (plan_row, task_row):
+                    if row is not None and isinstance(row.get("id"), str):
+                        known_rows[row["id"]] = row
+                blocked_ids = [
+                    ident
+                    for item in orig_blocked
+                    for ident in (item.get("task_id"), *(item.get("dependency_ids") or []))
+                    if isinstance(ident, str) and ident not in known_rows
+                ]
+                if blocked_ids:
+                    for row in db_find(
+                        ctx.store,
+                        "records",
+                        is_in("id", list(dict.fromkeys(blocked_ids))),
                     ):
-                        result.pop("warnings", None)
+                        known_rows[row["id"]] = row
+
+                shown_plan, shown_task, workflow_reason, kept_blocked = filter_workflow_for_gate(
+                    ctx.store,
+                    gate,
+                    plan=plan_row,
+                    task=task_row,
+                    reason=str(result.get("reason") or "no_active_plan"),
+                    blocked=orig_blocked,
+                    known_rows=known_rows,
+                )
+
+                annotate_rows: list[dict[str, Any]] = []
+                if isinstance(shown_plan, dict):
+                    annotate_rows.append(shown_plan)
+                if isinstance(shown_task, dict):
+                    annotate_rows.append(shown_task)
+                for item in kept_blocked:
+                    btid = item.get("task_id")
+                    if isinstance(btid, str) and btid in known_rows:
+                        annotate_rows.append(known_rows[btid])
+                    for did in item.get("dependency_ids") or []:
+                        if isinstance(did, str) and did in known_rows:
+                            annotate_rows.append(known_rows[did])
+
+                sens_by_id: dict[str, str] = {}
+                if annotate_rows:
+                    annotate_ids = list(
+                        dict.fromkeys(r["id"] for r in annotate_rows if isinstance(r.get("id"), str))
+                    )
+                    earlier = earlier_source_ids(ctx.store, annotate_ids)
+                    all_sids = [
+                        sid
+                        for r in annotate_rows
+                        for sid in [*(r.get("source_ids") or []), *earlier.get(r.get("id", ""), ())]
+                    ]
+                    sources = source_rows(ctx.store, all_sids)
+                    for r in annotate_rows:
+                        rid = r.get("id")
+                        if isinstance(rid, str) and rid not in sens_by_id:
+                            sens_by_id[rid] = record_sensitivity(r, sources, earlier.get(rid, ()))
+
+                if isinstance(shown_plan, dict):
+                    pid_val = shown_plan.get("id")
+                    if isinstance(pid_val, str) and pid_val in sens_by_id:
+                        shown_plan = {**shown_plan, "sensitivity": sens_by_id[pid_val]}
+                if isinstance(shown_task, dict):
+                    tid_val = shown_task.get("id")
+                    if isinstance(tid_val, str) and tid_val in sens_by_id:
+                        shown_task = {**shown_task, "sensitivity": sens_by_id[tid_val]}
+                enriched_blocked: list[dict[str, Any]] = []
+                for item in kept_blocked:
+                    entry = dict(item)
+                    btid = entry.get("task_id")
+                    if isinstance(btid, str) and btid in sens_by_id:
+                        entry["sensitivity"] = sens_by_id[btid]
+                    dep_sens = {
+                        did: sens_by_id[did]
+                        for did in entry.get("dependency_ids") or []
+                        if isinstance(did, str) and did in sens_by_id
+                    }
+                    if dep_sens:
+                        entry["dependency_sensitivities"] = dep_sens
+                    enriched_blocked.append(entry)
+
+                result["plan"] = shown_plan
+                result["task"] = shown_task
+                result["reason"] = workflow_reason
+                result["blocked"] = enriched_blocked
+                if (
+                    (plan_row is not None and shown_plan is None)
+                    or (task_row is not None and shown_task is None)
+                    or gate.records
+                    or "project" in held_set
+                ):
+                    result.pop("warnings", None)
+                if gate.records:
+                    hb = gate.summary()
+                    result["held_back"] = {
+                        "classes": hb["classes"] if hb is not None else ordered(held_set),
+                        "records": len(gate.records),
+                        "message": HOSTED_RECORDS_HELD,
+                    }
             return result
 
         return await asyncio.to_thread(read)
@@ -1011,6 +1154,14 @@ def register_session_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) 
         return await asyncio.to_thread(ctx.sessions.status, session_id)
 
 
+def _session_held_classes(ctx: ServiceContext, session_id: str | None) -> frozenset[str]:
+    if not session_id:
+        return frozenset()
+    session = ctx.sessions._session(session_id)
+    held = session.get("held_classes")
+    return frozenset(held) if held else frozenset()
+
+
 def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> None:
     @app.get("/context", dependencies=auth)
     async def context(
@@ -1020,7 +1171,23 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
     ) -> dict[str, Any]:
         pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
-        return await asyncio.to_thread(ctx.retriever.context, pid, scope)
+        held = await asyncio.to_thread(_session_held_classes, ctx, session_id)
+        if not held:
+            return await asyncio.to_thread(ctx.retriever.context, pid, scope)
+
+        def read_gated() -> dict[str, Any]:
+            from cairnmind.memory.memory_egress import ASK, Gate
+
+            gate = Gate(ctx.store, held)
+            token = ASK.set(gate)
+            try:
+                result = ctx.retriever.context(pid, scope)
+            finally:
+                ASK.reset(token)
+            summary = gate.summary()
+            return {**result, "held_back": summary} if summary is not None else result
+
+        return await asyncio.to_thread(read_gated)
 
     @app.get("/brief", dependencies=auth)
     async def brief(
@@ -1033,7 +1200,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
 
         pid = resolve_project(ctx, project)["id"]
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
-        return await asyncio.to_thread(build_brief, ctx.store, pid, scope)
+        held = await asyncio.to_thread(_session_held_classes, ctx, session_id)
+        return await asyncio.to_thread(build_brief, ctx.store, pid, scope, held_classes=held or None)
 
     @app.get("/checks", dependencies=auth)
     async def checks(
@@ -1042,7 +1210,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         worktree: str | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]:
-        from cairnmind.memory.memory_egress import Gate
+        from cairnmind.memory.memory_egress import Gate, check_run_held
         from cairnmind.memory.verification import recover_interrupted_runs, verification_status
 
         pid = resolve_project(ctx, project)["id"]
@@ -1058,6 +1226,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             "project_id",
             "task_id",
             "profile_id",
+            "profile_source_id",
             "worktree",
             "outcome",
             "passed",
@@ -1089,12 +1258,23 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 if not task or (gate is not None and gate.record_held(task)):
                     raise ValueError("Task does not exist in this project")
                 if scope:
-                    from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+                    from cairnmind.memory.memory_paths import (
+                        bound_metadata,
+                        foreign_memory_bindings,
+                        imported_source_ids,
+                        memory_bindings,
+                        record_is_imported,
+                    )
 
                     _, canon_scope, roots_scope = ctx.retriever._scope(pid, scope)
-                    bindings = memory_bindings(ctx.store, pid)
+                    all_b = memory_bindings(ctx.store, pid)
+                    eff_b = (
+                        all_b
+                        if (all_b and record_is_imported(task, imported_source_ids(ctx.store, pid)))
+                        else foreign_memory_bindings(ctx.store, pid, bindings=all_b, registered_roots=roots_scope)
+                    )
                     if not ctx.retriever._matches_scope(
-                        bound_metadata(ctx.store, pid, task.get("metadata"), bindings=bindings),
+                        bound_metadata(ctx.store, pid, task.get("metadata"), bindings=eff_b),
                         canon_scope,
                         roots_scope,
                     ):
@@ -1127,13 +1307,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                         if row.get("id"):
                             hidden_run_ids.add(str(row["id"]))
                         continue
-                    raw_sids = row.get("source_ids")
-                    if raw_sids is not None and not isinstance(raw_sids, Mapping):
-                        if row.get("id"):
-                            hidden_run_ids.add(str(row["id"]))
-                        continue
-                    sids = raw_sids.values() if isinstance(raw_sids, Mapping) else ()
-                    if any(not isinstance(sid, str) or gate.source_id_held(sid) for sid in sids):
+                    if check_run_held(gate, row):
                         if row.get("id"):
                             hidden_run_ids.add(str(row["id"]))
                         continue
@@ -1142,9 +1316,10 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             else:
                 hidden_run_ids = set()
 
-            result: dict[str, Any] = {"checks": [{key: row.get(key) for key in fields if key in row} for row in rows]}
+            out_fields = tuple(f for f in fields if f != "profile_source_id")
+            result: dict[str, Any] = {"checks": [{key: row.get(key) for key in out_fields if key in row} for row in rows]}
             if task is not None:
-                verif = verification_status(ctx.store, task, scope)
+                verif = verification_status(ctx.store, task, scope, gate=gate)
                 if hidden_run_ids:
                     if isinstance(verif.get("run_ids"), list):
                         verif["run_ids"] = [rid for rid in verif["run_ids"] if rid not in hidden_run_ids]
@@ -1155,6 +1330,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                             if isinstance(crit, dict) and crit.get("run_id") in hidden_run_ids:
                                 crit["run_id"] = None
                 result["verification"] = verif
+            if gate is not None and (hb := gate.summary()) is not None:
+                result["held_back"] = hb
             return result
 
         return await asyncio.to_thread(_read_checks)
@@ -1170,7 +1347,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         answer_schema = prepare_answer_schema(body.answer_schema)
         contract_key = json.dumps(answer_schema, sort_keys=True, separators=(",", ":"))
         scope = await asyncio.to_thread(read_scope, ctx, pid, body.worktree, body.session_id)
-        also_held = frozenset(body.held_classes or ())
+        session_held = await asyncio.to_thread(_session_held_classes, ctx, body.session_id)
+        also_held = frozenset(body.held_classes or ()) | session_held
         if not ctx.models_on:
             # No model is asked; full-text matches, never an answer: not cached, logged or evaluated (#274).
             indexed = await asyncio.to_thread(index_project_if_changed, ctx.store, pid)
@@ -1285,6 +1463,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             record = dict(body.record)
             if scope:
                 requested = record.get("worktree")
+                if requested is not None and not isinstance(requested, str):
+                    raise ValueError("worktree must be a string")
                 if requested and not same_path(requested, scope):
                     raise ValueError("resume_required: completion scope differs from session")
                 record["worktree"] = scope
@@ -1296,7 +1476,28 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 sources = [external_report_source(ctx.store, pid, record)]
             return ctx.store.remember(pid, record, sources)
 
-        result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, save)
+        from cairnmind.memory.verification import completion_preflight_for_record
+
+        def _preflight_record(pre_scope: str | None) -> AbstractContextManager[Any]:
+            req_wt = body.record.get("worktree")
+            if pre_scope and req_wt and (not isinstance(req_wt, str) or not same_path(req_wt, pre_scope)):
+                return nullcontext()
+            return completion_preflight_for_record(
+                ctx.store,
+                pid,
+                body.record,
+                pre_scope or (req_wt if isinstance(req_wt, str) else None),
+            )
+
+        result = await asyncio.to_thread(
+            write_scoped,
+            ctx,
+            pid,
+            body.session_id,
+            body.packet_id,
+            save,
+            before_tx=_preflight_record,
+        )
         ctx.cache.clear()
         return await asyncio.to_thread(with_dropped, ctx, result) if body.name_dropped else result
 
@@ -1319,26 +1520,43 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         if error:
             raise ValueError(error)
 
-        def save(scope: str | None) -> dict[str, Any]:
-            # write_scoped calls this only after an acknowledged session check when a session is named.
-            # The worktree only checks that the caller's view is genuine; the finding is project-wide.
-            requested = selected_memory_scope(pid, body.worktree, scope) or selected["root"]
-            rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
-            root = match_registered_root(requested, [row["path"] for row in rows])
-            if root is None:
-                raise ValueError("A finding needs a registered project worktree")
-            return save_finding(
-                ctx.store,
-                pid,
-                body.key,
-                body.content,
-                body.kind,
-                body.status,
-                session_id=body.session_id or None,
-                worktree=root,
-            )
+        def run_save() -> dict[str, Any]:
+            pre_root: str | None = None
+            pre_context: dict[str, Any] | None = None
+            if not body.session_id:
+                from cairnmind.memory.memory_acts import act_context
+                pre_requested = selected_memory_scope(pid, body.worktree, None) or selected["root"]
+                pre_rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+                pre_root = match_registered_root(pre_requested, [row["path"] for row in pre_rows])
+                if pre_root is None:
+                    raise ValueError("A finding needs a registered project worktree")
+                pre_context = act_context(ctx.store, pid, pre_root)
 
-        result = await asyncio.to_thread(write_scoped, ctx, pid, body.session_id, body.packet_id, save)
+            def save(scope: str | None) -> dict[str, Any]:
+                # write_scoped calls this only after an acknowledged session check when a session is named.
+                # The worktree only checks that the caller's view is genuine; the finding is project-wide.
+                requested = selected_memory_scope(pid, body.worktree, scope) or selected["root"]
+                rows = db_find(ctx.store, "project_roots", {"project_id": pid}, columns=["path"])
+                root = match_registered_root(requested, [row["path"] for row in rows])
+                if root is None:
+                    raise ValueError("A finding needs a registered project worktree")
+                if pre_root is not None and not same_path(root, pre_root):
+                    raise ValueError("Registered project roots changed; retry")
+                return save_finding(
+                    ctx.store,
+                    pid,
+                    body.key,
+                    body.content,
+                    body.kind,
+                    body.status,
+                    session_id=body.session_id or None,
+                    worktree=root,
+                    context=pre_context,
+                )
+
+            return write_scoped(ctx, pid, body.session_id, body.packet_id, save)
+
+        result = await asyncio.to_thread(run_save)
         ctx.cache.clear()
         return result
 
@@ -1351,7 +1569,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             pid,
             body.session_id,
             body.packet_id,
-            lambda scope: ctx.store.checkpoint(pid, body.state),
+            lambda scope: ctx.store.checkpoint(pid, body.state, worktree=scope),
         )
         ctx.cache.clear()
         return await asyncio.to_thread(with_dropped, ctx, result) if body.name_dropped else result

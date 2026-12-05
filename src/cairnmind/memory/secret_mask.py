@@ -213,3 +213,9 @@ def note_metadata(settings, text: str, metadata: dict) -> dict:
     instead of the raw text, when the note holds a known secret; ``metadata`` itself when it holds none."""
     masked, kinds = ingest_masker(settings).mask(text)
     return masked_metadata({**metadata, "normalized_text": masked}, kinds) if kinds else metadata
+
+
+def indexed_note_metadata(settings, text: str, metadata: dict) -> dict:
+    """Mask ``text`` into ``indexed_text`` without adding ``normalized_text`` (for non-chunked kinds like check_output)."""
+    masked, kinds = ingest_masker(settings).mask(text)
+    return masked_metadata({**metadata, "indexed_text": masked}, kinds) if kinds else metadata

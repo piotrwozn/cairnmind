@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from cairnmind.memory.findings import FINDING_KINDS, MAX_FINDING_CHARS
 from cairnmind.memory.record_replace import HISTORICAL, NOT_REPLACEABLE, SAME_TEXT
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal.terminal_client import BrokerError, BrokerUnreachable
 from cairnmind.terminal.terminal_notices import about
 from cairnmind.terminal.terminal_person_act import agreed, typed
@@ -101,7 +102,7 @@ async def replace_record(app):
     payload = {"project": project_id, "content": form["content"], "expected_version": record["version"],
                "reason": form["reason"], "worktree": app.workspace_data.get("worktree")}
     try:
-        result = await app.request("POST", f"/api/inspector/records/{record['id']}/replace", json=payload)
+        result = await app.request("POST", f"/api/inspector/records/{safe_path_segment(record['id'], 'record_id')}/replace", json=payload)
     except (OSError, ValueError, RuntimeError) as exc:
         # Only a 4xx answer is the service's refusal. A 5xx (the broker's own call failed, or its answer was not
         # JSON), a status-200 answer that could not be decoded and a lost connection may follow a commit.

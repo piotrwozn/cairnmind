@@ -39,7 +39,7 @@ def check_scope(store, project_id, worktree=None) -> CheckScope:
     requested = worktree if worktree is not None else project["root"]
     matched = match_registered_root(requested, [row["path"] for row in rows])
     if matched is None:
-        raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+        raise ValueError(unregistered_root(canonical_disk_path(requested), project))
     root = canonical_disk_path(matched)
     return CheckScope(project, root, roots, tuple(memory_bindings(store, project["id"])),
                       tuple(project_folders.folder_states(store, project, rows)),

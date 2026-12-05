@@ -22,7 +22,8 @@ from cairnmind.memory.confirmation import (
     kept_step_refusal,
     kept_verdict,
 )
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.memory.secret_mask import note_metadata
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.storage.domain_types import PlanRecord, TaskRecord
 from cairnmind.storage.sql import clean_row, json_text, unregistered_root, utc_now
 from cairnmind.storage.storage_query import (
@@ -35,6 +36,7 @@ from cairnmind.storage.storage_query import (
     db_update_where,
     eq,
     is_in,
+    is_null,
     ne,
 )
 from cairnmind.store import ORIGIN_METADATA, outcome_changed
@@ -44,7 +46,7 @@ _EVIDENCE_FIELDS = {
     "acceptance_passed", "acceptance_source_ids", "check_run_ids",
     "verification_status", "verified", "machine_verified",
 }
-_MANAGED_FIELDS = {"plan_ref", "step_key", "step_index", "plan_context_hash", "plan_archived", "worktree"}
+_MANAGED_FIELDS = {"plan_ref", "step_key", "step_index", "plan_context_hash", "plan_archived", "worktree", "root", "worktree_root"}
 
 
 def _digest(value: Any) -> str:
@@ -183,14 +185,14 @@ class PlanManager:
         self.store = store
 
     def _worktree(self, tx: Any, project_id: str, worktree: Path | str | None) -> str:
-        project = db_find_one(tx, "projects", {"id": project_id}, required=True)
+        project = db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")])
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
         requested = worktree if worktree is not None else project["root"]
         rows = db_find(tx, "project_roots", {"project_id": project_id}, columns=("path",))
         matched = match_registered_root(requested, [row["path"] for row in rows])
         if matched is None:
-            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+            raise ValueError(unregistered_root(canonical_disk_path(requested), project))
         return matched
 
     def get(self, project_id: str, plan_id: str) -> dict[str, Any]:
@@ -267,7 +269,13 @@ class PlanManager:
                    "activate": activate, "adoption": adoption["group"] if adoption else None}
         payload_hash = _digest(payload)
         request_id = _digest([project_id, idempotency_key])
-        with self.store.transaction() as tx:
+        from cairnmind.memory.verification import completion_preflight_for_plan
+        with (
+            completion_preflight_for_plan(
+                self.store, project_id, steps, worktree, plan_id=plan.get("id")
+            ),
+            self.store.transaction() as tx,
+        ):
             self.store._require_project(tx, project_id)
             root = self._worktree(tx, project_id, worktree)
             request = db_find_one(tx, "plan_requests", {"id": request_id})
@@ -381,17 +389,26 @@ class PlanManager:
                 for row in db_find(tx, "records", _active_tasks_where(project_id)):
                     if row["id"] not in existing_by_id and set(row["metadata"].get("depends_on", [])).intersection(removed):
                         raise ValueError("Cannot archive a step still required by an active task outside this plan")
-            source = self.store.snapshot(project_id, f"plan://{plan_id}", json_text(payload),
-                                         "plan", {"origin": "plan_request", "plan_id": plan_id,
-                                                  "idempotency_key": idempotency_key})
+            plan_text = json_text(payload)
+            source = self.store.snapshot(
+                project_id,
+                f"plan://{plan_id}",
+                plan_text,
+                "plan",
+                note_metadata(
+                    self.store.settings,
+                    plan_text,
+                    {"origin": "plan_request", "plan_id": plan_id, "idempotency_key": idempotency_key},
+                ),
+            )
             context_hash = _digest({"title": title, "goal": goal, "constraints": constraints})
             # Final keys are unique, but a valid simultaneous key swap must not
             # collide with the old ownership while records are being rewritten.
             for task in existing_by_id.values():
                 fields: dict[str, Any] = {"active_key": None}
-                if "worktree" in task["metadata"]:
+                if any(k in task["metadata"] for k in ("worktree", "root", "worktree_root")):
                     fields["metadata"] = {key: value for key, value in task["metadata"].items()
-                                          if key != "worktree"}
+                                          if key not in {"worktree", "root", "worktree_root"}}
                 db_update_where(tx, "records", set_fields=fields, where={"id": task["id"]})
             saved: dict[str, Any] = {}
             changed_steps = False
@@ -435,7 +452,7 @@ class PlanManager:
                 # what it stores, so a field the write drops counts too); an unchanged step keeps its own.
                 try:
                     saved[key] = self.store._remember(tx, project_id, record, sources, managed_batch=True,
-                                                      mark_only_changes=True)
+                                                      mark_only_changes=True, completion_worktree=worktree)
                 except VerdictKept as refusal:
                     # A step a person confirmed is changed only by a person (#177): the step is named.
                     raise ConfirmationRefused(kept_step_refusal(key, refusal, bool(adoption),
@@ -511,6 +528,12 @@ class PlanManager:
                     if payload.get("adoption") == group and payload["plan"] == expected_plan and payload["task_versions"] == task_versions and payload["worktree"] == (str(worktree) if worktree is not None else None) and payload["activate"] == activate:
                         return {**deepcopy(request["result"]), "replayed": True}
                 raise ValueError("Legacy group is empty or already managed")
+            if worktree is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(self.store)
+                parsed_scope = inspector._scope(project_id, worktree)
+                if any(not inspector._matches(parsed_scope, task) for task in tasks):
+                    raise ValueError("Legacy group contains tasks belonging to a different worktree")
             tasks.sort(key=_legacy_order)
             by_id = {task["id"]: dict(task) for task in tasks}
             keys = {task["id"]: task["key"] for task in tasks}

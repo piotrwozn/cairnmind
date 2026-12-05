@@ -3,14 +3,22 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
+import unicodedata
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 from uuid import uuid4
 
-from cairnmind.memory.memory_paths import is_reserved_memory, origin_relative_parts
+from cairnmind.memory.memory_paths import (
+    has_control_chars,
+    is_reserved_memory,
+    normalize_file_uri_path,
+    origin_relative_parts,
+)
 from cairnmind.memory.quote_healing_git import (
     _FILE_KINDS,
     HEAL_AUDIT_ORIGIN,
@@ -29,8 +37,12 @@ from cairnmind.memory.quote_healing_git import (
     scan_git_changes,
     sha256_quote,
 )
-from cairnmind.memory.quote_healing_locate import _find_exact_occurrences, locate_and_validate_quote
-from cairnmind.pal.path_spelling import canonical_disk_path, same_path
+from cairnmind.memory.quote_healing_locate import (
+    _find_exact_occurrences,
+    _validated_line_bounds,
+    locate_and_validate_quote,
+)
+from cairnmind.pal.path_spelling import canonical_disk_path, relative_on_disk, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import json_text, utc_now
@@ -67,30 +79,116 @@ def _matches_origin_root(candidate_root: Any, origin_roots: list[str]) -> bool:
     return False
 
 
+def _is_os_absolute(path: str) -> bool:
+    win = PureWindowsPath(path)
+    return (
+        Path(path).is_absolute()
+        or PurePosixPath(path).is_absolute()
+        or win.is_absolute()
+        or bool(win.drive)
+        or bool(win.root)
+    )
+
+
+def _clean_rel_posix(raw: Any) -> str | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    if has_control_chars(raw) or "://" in raw or _is_os_absolute(raw):
+        return None
+    candidate = PurePosixPath(raw.strip().replace("\\", "/"))
+    if (
+        candidate.is_absolute()
+        or not candidate.parts
+        or candidate.as_posix() == "."
+        or ".." in candidate.parts
+        or is_reserved_memory(candidate.as_posix())
+    ):
+        return None
+    return candidate.as_posix()
+
+
+def _decode_path_or_file_uri(raw: str) -> str | None:
+    stripped = raw.strip()
+    if "://" in stripped:
+        if has_control_chars(unquote(stripped)):
+            return None
+        return normalize_file_uri_path(stripped)
+    return stripped
+
+
+def _resolve_origin_rel(raw: str, origin_roots: list[str]) -> str | None:
+    decoded = _decode_path_or_file_uri(raw)
+    if decoded is None:
+        return None
+    if _is_os_absolute(decoded):
+        for base in origin_roots:
+            if not isinstance(base, str) or not base.strip():
+                continue
+            rel_parts = origin_relative_parts(decoded, base)
+            if rel_parts:
+                cleaned = _clean_rel_posix(PurePosixPath(*rel_parts).as_posix())
+                if cleaned is not None:
+                    return cleaned
+        return None
+    return _clean_rel_posix(decoded)
+
+
 def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> str | None:
     """Resolve a file source's project-relative POSIX path without touching foreign host symlinks."""
     raw_meta = source.get("metadata")
     metadata = raw_meta if isinstance(raw_meta, dict) else {}
     src_root = metadata.get("root")
-    if isinstance(src_root, str) and src_root.strip() and not _matches_origin_root(src_root, origin_roots):
+    if src_root is not None:
+        if not isinstance(src_root, str) or has_control_chars(src_root):
+            return None
+        if src_root.strip() and not _matches_origin_root(src_root, origin_roots):
+            return None
+    meta_path = metadata.get("path")
+    if meta_path is not None and not isinstance(meta_path, str):
         return None
-    rel = metadata.get("relative_path")
-    if isinstance(rel, str) and rel.strip():
-        candidate = PurePosixPath(rel.replace("\\", "/"))
-        if not candidate.is_absolute() and ".." not in candidate.parts and not is_reserved_memory(candidate.as_posix()):
-            return candidate.as_posix()
-    raw_path = metadata.get("path") or source.get("uri")
-    if not isinstance(raw_path, str) or not raw_path.strip() or "://" in raw_path:
+    raw_uri = source.get("uri")
+    if raw_uri is not None and not isinstance(raw_uri, str):
         return None
-    for base in origin_roots:
-        if not isinstance(base, str) or not base.strip():
-            continue
-        rel_parts = origin_relative_parts(raw_path, base)
-        if rel_parts:
-            p = PurePosixPath(*rel_parts)
-            if not p.is_absolute() and ".." not in p.parts and not is_reserved_memory(p.as_posix()):
-                return p.as_posix()
-    return None
+    if isinstance(meta_path, str) and has_control_chars(meta_path):
+        return None
+    if isinstance(raw_uri, str) and has_control_chars(raw_uri):
+        return None
+
+    raw_rel = metadata.get("relative_path")
+    if raw_rel is not None and not isinstance(raw_rel, str):
+        return None
+    cleaned_rel: str | None = None
+    if isinstance(raw_rel, str) and raw_rel.strip():
+        cleaned_rel = _clean_rel_posix(raw_rel)
+        if cleaned_rel is None:
+            return None
+
+    rel_meta = _resolve_origin_rel(meta_path, origin_roots) if isinstance(meta_path, str) and meta_path.strip() else None
+    if isinstance(meta_path, str) and meta_path.strip() and rel_meta is None:
+        return None
+    rel_uri = _resolve_origin_rel(raw_uri, origin_roots) if isinstance(raw_uri, str) and raw_uri.strip() else None
+    if isinstance(raw_uri, str) and raw_uri.strip() and rel_uri is None:
+        return None
+    if rel_meta is not None and sys.platform == "darwin":
+        rel_meta = unicodedata.normalize("NFC", rel_meta)
+    if rel_uri is not None and sys.platform == "darwin":
+        rel_uri = unicodedata.normalize("NFC", rel_uri)
+    if rel_meta is not None and rel_uri is not None and rel_meta != rel_uri:
+        return None
+
+    resolved = rel_meta if rel_meta is not None else rel_uri
+    if resolved is not None:
+        norm_clean = (
+            unicodedata.normalize("NFC", cleaned_rel)
+            if (cleaned_rel is not None and sys.platform == "darwin")
+            else cleaned_rel
+        )
+        if norm_clean is not None and norm_clean != resolved:
+            return None
+        return unicodedata.normalize("NFC", resolved) if sys.platform == "darwin" else resolved
+    if cleaned_rel is not None and sys.platform == "darwin":
+        return unicodedata.normalize("NFC", cleaned_rel)
+    return cleaned_rel
 
 
 def _select_quote_source(
@@ -134,17 +232,22 @@ def _select_quote_source(
                     raw_s_meta = source.get("metadata")
                     s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
                     old_commit = existing_ref.get("commit_sha") or s_meta.get("git_commit")
+                    body_lines = normalize_newlines(str(source.get("content") or "")).split("\n")
+                    ref_start, ref_end = _validated_line_bounds(
+                        body_lines, norm_quote, existing_ref.get("line_start"), existing_ref.get("line_end")
+                    )
                     return (
                         source, rel, norm_quote,
-                        existing_ref.get("line_start") if isinstance(existing_ref.get("line_start"), int) else None,
-                        existing_ref.get("line_end") if isinstance(existing_ref.get("line_end"), int) else None,
+                        ref_start,
+                        ref_end,
                         old_commit if isinstance(old_commit, str) else None,
                     )
 
     # Otherwise derive from the cited file source that literally contains the quote.
     pinned_lines = metadata.get("evidence_lines")
     if (isinstance(pinned_lines, list) and len(pinned_lines) == 2
-            and all(type(x) is int and x >= 1 for x in pinned_lines)):
+            and all(type(x) is int and x >= 1 for x in pinned_lines)
+            and pinned_lines[0] <= pinned_lines[1]):
         pinned_start: int | None = pinned_lines[0]
         pinned_end: int | None = pinned_lines[1]
     else:
@@ -160,10 +263,11 @@ def _select_quote_source(
         body = normalize_newlines(str(source.get("content") or ""))
         if norm_quote not in body:
             continue
+        src_start, src_end = _validated_line_bounds(body.split("\n"), norm_quote, pinned_start, pinned_end)
         raw_s_meta = source.get("metadata")
         s_meta = raw_s_meta if isinstance(raw_s_meta, dict) else {}
         old_commit = s_meta.get("git_commit")
-        return (source, rel, norm_quote, pinned_start, pinned_end, old_commit if isinstance(old_commit, str) else None)
+        return (source, rel, norm_quote, src_start, src_end, old_commit if isinstance(old_commit, str) else None)
     return None
 
 
@@ -182,13 +286,9 @@ def _restored_match_outcome(
     norm_new = normalize_newlines(new_content)
     norm_quote = normalize_newlines(quote_text)
     quote_sha = sha256_quote(norm_quote)
-    resolved_start: int | None = None
-    resolved_end: int | None = None
-    if isinstance(old_start, int) and isinstance(old_end, int) and 1 <= old_start <= old_end:
-        new_lines = norm_new.split("\n")
-        if old_end <= len(new_lines) and norm_quote in "\n".join(new_lines[old_start - 1 : old_end]):
-            resolved_start, resolved_end = old_start, old_end
-    else:
+    new_lines = norm_new.split("\n")
+    resolved_start, resolved_end = _validated_line_bounds(new_lines, norm_quote, old_start, old_end)
+    if resolved_start is None or resolved_end is None:
         hits = _find_exact_occurrences(norm_new, norm_quote, full_lines=False)
         if len(hits) == 1:
             resolved_start, resolved_end, _ = hits[0]
@@ -263,9 +363,10 @@ def _plan_records_healing(
             hunk_cache[key] = git_diff_hunks(resolved_root, old_sha, target_sha, old_path, new_path)
         return hunk_cache[key]
 
-    from cairnmind.scip.ignore_rules import IgnoreMatcher
+    from cairnmind.scip.ignore_rules import IgnoreMatcher, is_unicode_insensitive
     from cairnmind.scip.ingest_walk import is_excluded_rel_path
 
+    norm_nfc = is_unicode_insensitive(resolved_root)
     ignore_matcher = IgnoreMatcher(resolved_root)
 
     for record in sorted(records, key=lambda r: str(r.get("id", ""))):
@@ -285,13 +386,27 @@ def _plan_records_healing(
 
         # Check Git diff between old_commit and target_sha when old_commit is reachable.
         new_path: str | None = old_path
+        git_old_path = old_path
+        git_new_path: str | None = old_path
         hunks: list[DiffHunk] | None = None
         entry: dict[str, Any] | None = None
         if old_commit and commit_exists(resolved_root, old_commit) and old_commit != target_sha:
             changed = changes_since(old_commit)
             entry = changed.get(old_path)
+            if entry is None and norm_nfc:
+                nfc_old = unicodedata.normalize("NFC", old_path)
+                for changed_key, changed_val in changed.items():
+                    if unicodedata.normalize("NFC", changed_key) == nfc_old:
+                        git_old_path = changed_key
+                        entry = changed_val
+                        break
             if entry is not None:
-                new_path = entry.get("new_path")
+                git_new_path = entry.get("new_path")
+                new_path = (
+                    unicodedata.normalize("NFC", git_new_path)
+                    if (norm_nfc and isinstance(git_new_path, str))
+                    else git_new_path
+                )
         if new_path is not None:
             excluded = is_excluded_rel_path(resolved_root, new_path, ignore_matcher=ignore_matcher, check_ignore=True)
             if (rel_in_scope is not None and not rel_in_scope(new_path)) or (excluded and new_path != old_path):
@@ -360,13 +475,13 @@ def _plan_records_healing(
                     continue
             elif entry is not None and old_commit:
                 # Use Git unified diff hunks when the archived source matches old_commit's blob.
-                committed_old = read_blob(old_commit, old_path)
+                committed_old = read_blob(old_commit, git_old_path)
                 if committed_old is not None and normalize_newlines(committed_old) == old_norm:
-                    hunks = read_hunks(old_commit, old_path, new_path)
+                    hunks = read_hunks(old_commit, git_old_path, git_new_path)
         # The file as it is on disk, never the committed text: an evidence state is a statement about the file.
         new_content = read_worktree_file(resolved_root, new_path, ignore_matcher=ignore_matcher) if new_path is not None else None
-        if hunks is not None and new_path is not None:
-            committed_new = read_blob(target_sha, new_path)
+        if hunks is not None and git_new_path is not None:
+            committed_new = read_blob(target_sha, git_new_path)
             if (
                 new_content is None
                 or committed_new is None
@@ -560,11 +675,25 @@ def _file_source(db, project_id: str, root: Path, action: PlannedHealAction, wal
         raise ValueError("Healed file source requires new_file_content and new_path")
     path = canonical_disk_path(root / action.outcome.new_path)
     existing = db_find_one(db, "sources", {"current_key": json_text([project_id, str(path)]), "is_current": True})
+    if existing is None and sys.platform == "darwin":
+        on_disk = relative_on_disk(path, root)
+        if on_disk is not None:
+            disk_candidate = root / on_disk
+            if str(disk_candidate) != str(path):
+                existing = db_find_one(
+                    db,
+                    "sources",
+                    {"current_key": json_text([project_id, str(disk_candidate)]), "is_current": True},
+                )
     if existing:
         raw_emeta = existing.get("metadata")
         emeta = raw_emeta if isinstance(raw_emeta, dict) else {}
         meta_root = emeta.get("root")
-        if isinstance(meta_root, str) and meta_root and not same_path(meta_root, root):
+        if meta_root is not None and (
+            not isinstance(meta_root, str)
+            or has_control_chars(meta_root)
+            or (meta_root.strip() and (not Path(meta_root).is_absolute() or not same_path(meta_root, root)))
+        ):
             return None, False
         return existing, existing.get("sha256") == hashlib.sha256(action.new_file_content.encode("utf-8")).hexdigest()
     return None, _indexed(root, path, walked)
@@ -592,10 +721,21 @@ def _store_differs(outcome: HealOutcome) -> HealOutcome:
     )
 
 
+def preflight_indexed_files(plan: HealingPlan) -> None:
+    """Populate `plan.indexed_files` outside any database transaction when healed moves exist."""
+    if plan.indexed_files is not None:
+        return
+    if not any(a.outcome.status == "healed" and a.outcome.new_path is not None for a in plan.actions):
+        return
+    from cairnmind.scip.ingest_walk import _files
+
+    plan.indexed_files = {canonical_disk_path(item) for item in _files(plan.root)}
+
+
 def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
     """A preview says what the real run will do: the real run indexes first, so a move onto a file the index
     leaves out is shown as the stale reference it will become."""
-    walked: dict = {}
+    walked: dict = {plan.root: plan.indexed_files} if plan.indexed_files is not None else {}
     plan.actions = [
         replace(action, outcome=_store_differs(action.outcome))
         if action.outcome.status == "healed" and action.outcome.new_path is not None
@@ -603,6 +743,8 @@ def hold_moves_the_index_lacks(plan: HealingPlan) -> None:
         else action
         for action in plan.actions
     ]
+    if plan.root in walked and plan.indexed_files is None:
+        plan.indexed_files = walked[plan.root]
 
 
 def hold_moves_behind_store(tx, project_id: str, plan: HealingPlan) -> None:
@@ -610,7 +752,7 @@ def hold_moves_behind_store(tx, project_id: str, plan: HealingPlan) -> None:
     from cairnmind.scip.ingest_walk import _chunks
 
     budget = MAX_HEALED_FILE_CHUNKS
-    walked: dict = {}
+    walked: dict = {plan.root: plan.indexed_files} if plan.indexed_files is not None else {}
     created_shas: dict[Path, str] = {}
     updated_actions: list[PlannedHealAction] = []
     for action in plan.actions:
@@ -758,18 +900,25 @@ def _reanchor_healed_anchors(
     from cairnmind.scip.parsing import analyze_code
 
     meta = old_metadata if isinstance(old_metadata, Mapping) else {}
+    norm = (lambda value: unicodedata.normalize("NFC", value)) if sys.platform == "darwin" else (lambda value: value)
     old_pos = posix_path(outcome.old_path)
+    old_pos_cmp = norm(old_pos)
     new_pos = posix_path(outcome.new_path)
+    new_pos_cmp = norm(new_pos)
 
     old_anchor = validate_symbol_anchor(meta.get("symbol_anchor"))
-    need_symbol = old_anchor is not None and posix_path(old_anchor["path"]) == old_pos and new_file_content is not None
+    need_symbol = (
+        old_anchor is not None
+        and norm(posix_path(old_anchor["path"])) == old_pos_cmp
+        and new_file_content is not None
+    )
 
     raw_comment = meta.get("comment_anchor")
     need_comment = (
         isinstance(raw_comment, dict)
         and bool(raw_comment.get("tag"))
         and bool(raw_comment.get("text_sha256"))
-        and posix_path(raw_comment.get("path") or "") == old_pos
+        and norm(posix_path(raw_comment.get("path") or "")) == old_pos_cmp
     )
 
     raw_adr = meta.get("adr_anchor")
@@ -778,8 +927,8 @@ def _reanchor_healed_anchors(
         isinstance(raw_adr, dict)
         and bool(raw_adr.get("path"))
         and bool(raw_adr.get("text_sha256"))
-        and posix_path(raw_adr["path"]) == old_pos
-        and new_pos != old_pos
+        and norm(posix_path(raw_adr["path"])) == old_pos_cmp
+        and new_pos_cmp != old_pos_cmp
     ):
         updated_adr = {**raw_adr, "path": new_pos}
 
@@ -933,7 +1082,8 @@ def apply_healing_plan(
         "healed": [], "stale_ref": [], "validation_failed": [], "ambiguous_context": [],
     }
     audit_entries: list[dict[str, Any]] = []
-    chunk_budget, walked = [MAX_HEALED_FILE_CHUNKS], {}
+    chunk_budget = [MAX_HEALED_FILE_CHUNKS]
+    walked: dict = {plan.root: plan.indexed_files} if plan.indexed_files is not None else {}
 
     for action in plan.actions:
         outcome = action.outcome
@@ -1105,9 +1255,15 @@ def heal_snapshot_package_impl(
             # A package carries no chunks (import derives them for each current source), so this source needs none.
             # Deactivate any existing current source with the same URI in the package.
             for existing_src in updated_payload["sources"]:
+                existing_uri = existing_src.get("uri")
                 if existing_src.get("is_current") and (
-                    existing_src.get("uri") == abs_path
-                    or (existing_src.get("kind") in _FILE_KINDS and same_path(str(existing_src.get("uri") or ""), abs_path))
+                    existing_uri == abs_path
+                    or (
+                        existing_src.get("kind") in _FILE_KINDS
+                        and isinstance(existing_uri, str)
+                        and Path(existing_uri).is_absolute()
+                        and same_path(existing_uri, abs_path)
+                    )
                 ):
                     existing_src["is_current"] = False
             new_source = {
@@ -1220,12 +1376,18 @@ def heal_snapshot_package_impl(
     profile = manifest.get("profile")
     privacy_meta: dict[str, Any] | None = None
     if profile in {"team", "full"}:
+        aliases = [
+            x
+            for x in [manifest.get("origin_root"), *(manifest.get("root_aliases") or ())]
+            if isinstance(x, str) and x.strip()
+        ]
         privacy_meta = apply_snapshot_privacy(
             updated_payload,
             plan.root,
             profile=profile,
             include_transcripts=bool(manifest.get("contains_transcripts")),
             redact=bool(manifest.get("redacted")),
+            root_aliases=aliases,
         )
         for table in portable.TABLES:
             updated_payload[table].sort(key=lambda r: r["id"])

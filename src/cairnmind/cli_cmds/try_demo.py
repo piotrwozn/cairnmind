@@ -24,6 +24,7 @@ from typing import Any
 
 from cairnmind.agents.retrieval import Retriever
 from cairnmind.memory import verification
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.scip import ingest
 from cairnmind.store import Store
 
@@ -186,12 +187,14 @@ def run_try_sandbox(
 
         # --- Step 2: No lying about done — blocked when code changes after check ---
         store_file = repo / "trail_notes" / "store.py"
+        canon_repo = canonical_disk_path(repo)
+        canon_store_file = canonical_disk_path(store_file)
         src_row = store.snapshot(
             project["id"],
-            f"file://{store_file}",
+            str(canon_store_file),
             store_file.read_text(encoding="utf-8"),
             "code",
-            {"root": str(repo), "relative_path": "trail_notes/store.py", "path": str(store_file)},
+            {"root": str(canon_repo), "relative_path": "trail_notes/store.py", "path": str(canon_store_file)},
         )
         task = store.remember(
             project["id"],

@@ -525,7 +525,7 @@ class _SessionPacketMixin:
                 raise ValueError("resume_required: " + continuity[0])
             try:
                 current = self._state_locked(session, code)
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 raise ValueError(f"resume_required: current project scope cannot be restored ({exc})") from None
             if current["state_hash"] != packet["state_hash"]:
                 raise ValueError("resume_required: relevant project state or code changed before exact packet read")
@@ -542,7 +542,7 @@ class _SessionPacketMixin:
                 current = self._state(session)
                 if current["state_hash"] == packet["state_hash"] and not self._own_continuity(session):
                     kept = current
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 log.debug("Resume context state check failed for %s: %s", session_id, exc)
             if kept is not None:
                 return (self._unchanged(session_id, kept, packet) if short else None) or self._result(session, packet)
@@ -616,7 +616,14 @@ class _SessionPacketMixin:
             continuity = self._own_continuity(session)
             if continuity:
                 raise ValueError("resume_required: " + continuity[0])
-            state = self._state_locked(session, code)
+            try:
+                state = self._state_locked(session, code)
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(f"resume_required: current project scope cannot be restored ({exc})") from None
+            except ValueError as exc:
+                if str(exc).startswith("resume_required:"):
+                    raise
+                raise ValueError(f"resume_required: current project scope cannot be restored ({exc})") from None
             if state["state_hash"] != packet["state_hash"]:
                 raise ValueError("resume_required: relevant project state or code changed before ACK")
             previous = db_find_one(tx, "resume_acks", {"id": session.get("ack_id")})

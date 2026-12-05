@@ -12,10 +12,21 @@ import ntpath
 import os
 import posixpath
 import subprocess
+import sys
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Any
+from urllib.parse import unquote, urlparse
 
-from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, relative_on_disk
+from cairnmind.pal.path_spelling import (
+    canonical_disk_path,
+    ignores_case,
+    match_registered_root,
+    path_within,
+    relative_on_disk,
+    same_path,
+)
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.storage.storage_query import db_find
@@ -37,23 +48,88 @@ RESERVED_DIRECTORIES = (*MEMORY_DIRECTORIES, PUBLISHED_RELATIVE)
 GIT_PATHSPEC = ("--", ".", *(f":(exclude){directory.as_posix()}" for directory in RESERVED_DIRECTORIES))
 
 
-def _in_reserved(path: Path, directory: Path) -> bool:
+def _norm_part(part: str, *, case_insensitive: bool = False, normalize_nfc: bool = False) -> str:
+    value = unicodedata.normalize("NFC", part) if normalize_nfc else part
+    return value.casefold() if case_insensitive else value
+
+
+def _root_flags(
+    root: Path | None,
+    case_insensitive: bool | None,
+    normalize_nfc: bool | None,
+) -> tuple[bool, bool]:
+    icase = (
+        case_insensitive
+        if case_insensitive is not None
+        else (ignores_case(root) if root is not None and root.exists() else False)
+    )
+    nfc = normalize_nfc if normalize_nfc is not None else (sys.platform == "darwin")
+    return icase, nfc
+
+
+def strip_relative_prefix(
+    path_posix: str,
+    prefix_posix: str,
+    *,
+    case_insensitive: bool = False,
+    normalize_nfc: bool = False,
+) -> str | None:
+    """Strip a repository subdirectory prefix segment-wise, respecting case/NFC settings."""
+    if not prefix_posix:
+        return path_posix
+    prefix_parts = tuple(
+        _norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc)
+        for p in PurePosixPath(prefix_posix.rstrip("/")).parts
+        if p and p != "."
+    )
+    if not prefix_parts:
+        return path_posix
+    raw_parts = PurePosixPath(path_posix).parts
+    if len(raw_parts) < len(prefix_parts):
+        return None
+    head = tuple(
+        _norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc)
+        for p in raw_parts[:len(prefix_parts)]
+    )
+    if head != prefix_parts:
+        return None
+    tail = raw_parts[len(prefix_parts):]
+    return PurePosixPath(*tail).as_posix() if tail else ""
+
+
+def _in_reserved(
+    path: Path,
+    directory: Path,
+    *,
+    case_insensitive: bool = False,
+    normalize_nfc: bool = False,
+) -> bool:
     """Whether ``path`` lies in ``directory``, whose last two names (`.memory/<name>`) are compared without
     case: on a file system that ignores case `.Memory/Cairnmind` is the reserved directory (#230). The
-    names before them (the place of a project registered below a root) are compared exactly."""
+    names before them (the place of a project registered below a root) honor ``case_insensitive``/``normalize_nfc``."""
     size = len(directory.parts)
-    head = size - 2
-    return (len(path.parts) >= size and path.parts[:head] == directory.parts[:head]
-            and tuple(part.casefold() for part in path.parts[head:size]) == directory.parts[head:])
+    head = max(0, size - 2)
+    if len(path.parts) < size:
+        return False
+    prefix_ok = (
+        tuple(_norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc) for p in path.parts[:head])
+        == tuple(_norm_part(p, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc) for p in directory.parts[:head])
+    )
+    tail_ok = (
+        tuple(_norm_part(p, case_insensitive=True, normalize_nfc=normalize_nfc) for p in path.parts[head:size])
+        == tuple(_norm_part(p, case_insensitive=True, normalize_nfc=normalize_nfc) for p in directory.parts[head:])
+    )
+    return prefix_ok and tail_ok
 
 
 def is_reserved_memory(relative: str | Path) -> bool:
     # Called for every file of a worktree: a path that does not mention the directory
     # cannot normalise into it. Case-folded, because the reserved names are compared without case.
+    nfc = sys.platform == "darwin"
     if ".memory" not in os.fspath(relative).casefold():
         return False
     path = Path(os.path.normpath(relative))
-    return not path.is_absolute() and any(_in_reserved(path, directory) for directory in RESERVED_DIRECTORIES)
+    return not path.is_absolute() and any(_in_reserved(path, directory, normalize_nfc=nfc) for directory in RESERVED_DIRECTORIES)
 
 
 def nested_reserved(store, base: str | Path) -> tuple[Path, ...]:
@@ -71,18 +147,35 @@ def nested_reserved(store, base: str | Path) -> tuple[Path, ...]:
     base = canonical_disk_path(base)
     roots = {canonical_disk_path(row["path"]) for row in db_find(store, "project_roots", columns=("path",))
              if isinstance(row.get("path"), str) and row["path"]}
+    icase = ignores_case(base) if base.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
+    seen: dict[tuple[str, ...], Path] = {}
+
+    def _add_rel(rel: Path) -> None:
+        key = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in rel.parts)
+        if key not in seen:
+            seen[key] = rel
+
     # Below `base` by identity too, spelled as a walk of `base` lists the names: on a file system that ignores
     # case a project registered as `REPO/Services/Alpha` is the folder `services/alpha` of `Repo` (#230).
-    below = {relative for relative in (relative_on_disk(root, base) for root in roots) if relative is not None}
+    for root in roots:
+        relative = relative_on_disk(root, base)
+        if relative is not None:
+            _add_rel(relative)
     place = _repository_place(base) if roots else None
     if place is not None:
         common, prefix = place
+        base_prefix_norm = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in prefix)
         for root in roots:
             other = _repository_place(root)
-            if other is not None and other[0] == common and len(other[1]) > len(prefix) \
-                    and other[1][:len(prefix)] == prefix:
-                below.add(Path(*other[1][len(prefix):]))
-    return tuple(sorted(relative / directory for relative in below for directory in RESERVED_DIRECTORIES))
+            if (
+                other is not None
+                and same_path(other[0], common)
+                and len(other[1]) > len(prefix)
+                and tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in other[1][:len(prefix)]) == base_prefix_norm
+            ):
+                _add_rel(Path(*other[1][len(prefix):]))
+    return tuple(sorted(relative / directory for relative in seen.values() for directory in RESERVED_DIRECTORIES))
 
 
 def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
@@ -95,7 +188,7 @@ def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
         marker = top / ".git"
         try:
             if marker.is_dir():
-                return marker.resolve(), path.relative_to(top).parts
+                return canonical_disk_path(marker), path.relative_to(top).parts
             if not marker.exists():
                 continue
         except OSError:
@@ -108,20 +201,47 @@ def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
         lines = os.fsdecode(result.stdout).split("\n")
         if result.returncode or len(lines) < 2 or not lines[0]:
             return None
-        return (path / lines[0]).resolve(), Path(lines[1]).parts
+        return canonical_disk_path(path / lines[0]), Path(lines[1]).parts
     return None
 
 
-def is_reserved_below(relative: str | Path, directories: tuple[Path, ...]) -> bool:
+def is_reserved_below(
+    relative: str | Path,
+    directories: tuple[Path, ...],
+    *,
+    root: Path | None = None,
+    case_insensitive: bool | None = None,
+    normalize_nfc: bool | None = None,
+) -> bool:
     """Whether a path relative to a root lies in one of ``directories`` (from nested_reserved)."""
     if not directories or ".memory" not in os.fspath(relative).casefold():
         return False
     path = Path(os.path.normpath(relative))
-    return not path.is_absolute() and any(_in_reserved(path, directory) for directory in directories)
+    icase, nfc = _root_flags(root, case_insensitive, normalize_nfc)
+    return not path.is_absolute() and any(
+        _in_reserved(path, directory, case_insensitive=icase, normalize_nfc=nfc) for directory in directories
+    )
 
 
-def git_pathspec(directories: tuple[Path, ...] = ()) -> tuple[str, ...]:
-    """GIT_PATHSPEC, also leaving out ``directories``; taken literally, since they are names of real folders."""
+def git_pathspec(
+    directories: tuple[Path, ...] = (),
+    *,
+    root: Path | None = None,
+    case_insensitive: bool | None = None,
+) -> tuple[str, ...]:
+    """GIT_PATHSPEC, also leaving out ``directories``; taken literally, with ``icase`` on case-insensitive trees."""
+    icase = (
+        case_insensitive
+        if case_insensitive is not None
+        else (ignores_case(root) if root is not None and root.exists() else False)
+    )
+    if icase:
+        return (
+            "--",
+            ".",
+            *(f":(exclude,icase){directory.as_posix()}" for directory in RESERVED_DIRECTORIES),
+            *(f":(exclude,literal,icase){directory.as_posix()}" for directory in directories),
+        )
     return (*GIT_PATHSPEC, *(f":(exclude,literal){directory.as_posix()}" for directory in directories))
 
 
@@ -136,9 +256,18 @@ def snapshot_directory(root: str | Path) -> Path | None:
 
 def is_memory_path(path: str | Path, root: str | Path) -> bool:
     """Match the exact reserved subtree without following foreign symlinks."""
-    path, root = Path(path), system_spelling(os.path.abspath(root))
-    path = system_spelling(os.path.abspath(path if path.is_absolute() else root / path))
-    return path.is_relative_to(root) and is_reserved_memory(path.relative_to(root))
+    path_obj, root_raw = Path(path), Path(root)
+    root_sp = system_spelling(os.path.abspath(root_raw))
+    path_sp = system_spelling(os.path.abspath(path_obj if path_obj.is_absolute() else root_sp / path_obj))
+    icase = ignores_case(root_sp) if root_sp.exists() else (os.name == "nt" or sys.platform == "darwin")
+    nfc = sys.platform == "darwin"
+    if len(path_sp.parts) <= len(root_sp.parts):
+        return False
+    head_path = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in path_sp.parts[:len(root_sp.parts)])
+    head_root = tuple(_norm_part(p, case_insensitive=icase, normalize_nfc=nfc) for p in root_sp.parts)
+    if head_path != head_root:
+        return False
+    return is_reserved_memory(Path(*path_sp.parts[len(root_sp.parts):]))
 
 
 def _absolute(value) -> Path | None:
@@ -202,12 +331,14 @@ def is_under_origin(value: str | PurePath | None, origin: str | PurePath | None)
 
 def memory_bindings(store, project_id: str) -> list[tuple[PurePath, Path]]:
     """Return unambiguous, project-scoped mappings into registered local roots."""
+    rows = db_find(store, "memory_bindings", {"project_id": project_id}, columns=("origin_root", "local_root"))
+    if not rows:
+        return []
     registered = [
         canonical_disk_path(row["path"])
         for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
         if isinstance(row.get("path"), str) and row["path"]
     ]
-    rows = db_find(store, "memory_bindings", {"project_id": project_id}, columns=("origin_root", "local_root"))
     candidates: dict[PurePath, set[Path]] = {}
     for row in rows:
         origin, local = _origin_absolute(row.get("origin_root")), _absolute(row.get("local_root"))
@@ -216,6 +347,116 @@ def memory_bindings(store, project_id: str) -> list[tuple[PurePath, Path]]:
             candidates.setdefault(origin, set()).add(Path(matched))
     return sorted(((origin, next(iter(locals_))) for origin, locals_ in candidates.items()
                    if len(locals_) == 1), key=lambda pair: (-len(pair[0].parts), str(pair[0]), str(pair[1])))
+
+
+def has_control_chars(value: str) -> bool:
+    """True when `value` contains any ASCII or Unicode Cc control character (NUL, LF, CR, ESC, DEL, C1)."""
+    return any(unicodedata.category(ch) == "Cc" for ch in value)
+
+
+def normalize_file_uri_path(raw_uri: str) -> str | None:
+    """Decode an RFC 8089 `file://` URI to a local/origin filesystem path string, or None if invalid/remote."""
+    if not isinstance(raw_uri, str) or not raw_uri or has_control_chars(raw_uri):
+        return None
+    parsed = urlparse(raw_uri)
+    if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
+        return None
+    path = unquote(parsed.path)
+    if not path or has_control_chars(path):
+        return None
+    if (
+        len(path) >= 3
+        and path[0] == "/"
+        and path[1].isascii()
+        and path[1].isalpha()
+        and path[2] == ":"
+        and (len(path) == 3 or path[3] in ("/", "\\"))
+    ):
+        path = path[1:]
+    return path
+
+
+def foreign_memory_bindings(
+    store,
+    project_id: str,
+    *,
+    bindings=None,
+    registered_roots=None,
+) -> list[tuple[PurePath, Path]]:
+    """Return memory bindings whose `origin_root` does not overlap any registered root of this project."""
+    all_b = memory_bindings(store, project_id) if bindings is None else list(bindings)
+    if not all_b:
+        return []
+    reg = (
+        [canonical_disk_path(r) for r in registered_roots]
+        if registered_roots is not None
+        else [
+            canonical_disk_path(row["path"])
+            for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
+            if isinstance(row.get("path"), str) and row["path"]
+        ]
+    )
+    if not reg:
+        return all_b
+    out: list[tuple[PurePath, Path]] = []
+    for origin, local in all_b:
+        same_os = (
+            isinstance(origin, Path)
+            or (isinstance(origin, PurePosixPath) and os.name != "nt")
+            or (isinstance(origin, PureWindowsPath) and os.name == "nt")
+        )
+        if same_os and any(same_path(origin, r) or path_within(origin, r) or path_within(r, origin) for r in reg):
+            continue
+        out.append((origin, local))
+    return out
+
+
+def record_is_imported(record: Mapping[str, Any], imported_ids: set[str] | frozenset[str]) -> bool:
+    """True if any source referenced by `record` (including `quote_ref` or snapshot) belongs to `imported_ids`."""
+    if record.get("origin") == "portable_import":
+        return True
+    if not imported_ids:
+        snap_only = record.get("snapshot")
+        if isinstance(snap_only, str):
+            try:
+                snap_only = json.loads(snap_only)
+            except (TypeError, ValueError):
+                snap_only = None
+        return isinstance(snap_only, Mapping) and snap_only.get("origin") == "portable_import"
+    for single_key in ("source_id", "profile_source_id"):
+        single_val = record.get(single_key)
+        if isinstance(single_val, str) and single_val in imported_ids:
+            return True
+    sids = record.get("source_ids")
+    if isinstance(sids, str):
+        try:
+            sids = json.loads(sids)
+        except (TypeError, ValueError):
+            sids = ()
+    if isinstance(sids, Mapping) and any(isinstance(v, str) and v in imported_ids for v in sids.values()):
+        return True
+    if isinstance(sids, (list, tuple, set)) and any(isinstance(sid, str) and sid in imported_ids for sid in sids):
+        return True
+    meta = record.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except (TypeError, ValueError):
+            meta = {}
+    if isinstance(meta, Mapping):
+        qref = meta.get("quote_ref")
+        if isinstance(qref, Mapping):
+            for key in ("source_id", "original_source_id"):
+                qsid = qref.get(key)
+                if isinstance(qsid, str) and qsid in imported_ids:
+                    return True
+    snap = record.get("snapshot")
+    if isinstance(snap, str):
+        try:
+            snap = json.loads(snap)
+        except (TypeError, ValueError):
+            snap = None
+    return isinstance(snap, Mapping) and record_is_imported(snap, imported_ids)
 
 
 def imported_source_ids(store, project_id: str) -> set[str]:
@@ -245,3 +486,54 @@ def bound_metadata(store, project_id: str, metadata, *, bindings=None) -> dict:
                 result[field] = str(Path(local).joinpath(*rel_parts))
                 break
     return result
+
+
+def source_expected_sha256(source: Mapping[str, Any]) -> str:
+    """Expected content SHA-256 of a `sources` row, reading `metadata.portable_ref.content_sha256` on unhydrated stubs."""
+    content = source.get("content")
+    if not isinstance(content, str) or content == "":
+        meta = source.get("metadata")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta)
+            except (TypeError, ValueError):
+                meta = None
+        if isinstance(meta, Mapping):
+            pref = meta.get("portable_ref")
+            if isinstance(pref, Mapping):
+                orig_sha = pref.get("content_sha256")
+                if isinstance(orig_sha, str) and orig_sha:
+                    return orig_sha
+    sha = source.get("sha256")
+    return sha if isinstance(sha, str) else ""
+
+
+def is_file_backed_source(source: Mapping[str, Any]) -> bool:
+    """True when a file-kind source row refers to an on-disk path, file:// URI, or portable file ref."""
+    raw_meta = source.get("metadata")
+    if isinstance(raw_meta, str):
+        try:
+            raw_meta = json.loads(raw_meta)
+        except (TypeError, ValueError):
+            raw_meta = None
+    meta: Mapping[str, Any] = raw_meta if isinstance(raw_meta, Mapping) else {}
+    if isinstance(meta.get("path"), str) and meta["path"].strip():
+        return True
+    if isinstance(meta.get("relative_path"), str) and meta["relative_path"].strip():
+        return True
+    if isinstance(meta.get("evidence_ref"), Mapping):
+        return True
+    portable_ref = meta.get("portable_ref")
+    if (
+        isinstance(portable_ref, Mapping)
+        and portable_ref.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}
+    ):
+        return True
+    if source.get("evidence_type") in {"git_ref", "working_tree_ref", "stale_ref"}:
+        return True
+    uri = source.get("uri")
+    if not isinstance(uri, str) or not uri.strip():
+        return False
+    if "://" in uri:
+        return urlparse(uri).scheme.strip().lower() == "file"
+    return True

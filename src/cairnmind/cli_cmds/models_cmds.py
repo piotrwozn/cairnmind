@@ -42,6 +42,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                   allow_remote: Annotated[bool, typer.Option(
                       "--allow-remote", help="Consent to send memory content to a server on another computer.")] = False):
         """Choose the knowledge agent's chat or embedding model and server, after a test call to it."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot reconfigure models; a person runs this command.")
         import asyncio
 
         from cairnmind.memory.memory_models import configure_role
@@ -61,6 +63,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def model_pull(ctx: typer.Context):
         """Explicitly download the models (several GB) and record their digests."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot pull models; a person runs this command.")
         from cairnmind.memory.memory_models import profile
         settings = ctx.obj
         local = [name for role, name in (("chat", settings.chat_model), ("embedding", settings.embedding_model))
@@ -74,8 +78,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
             _io.refuse(str(exc))
         with httpx.Client(trust_env=False, timeout=httpx.Timeout(60, read=900),
                           verify=tls_verify(settings.ollama_url)) as client:
+            from cairnmind.pal.terminal_safe import safe_text
+
             for name in local:
-                typer.echo(f"Downloading {name}…", err=True)
+                typer.echo(f"Downloading {safe_text(name)}\u2026", err=True)
                 with client.stream("POST", settings.ollama_url + "/api/pull", json={"name": name, "stream": True}) as res:
                     res.raise_for_status()
                     previous = None
@@ -84,10 +90,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
                             continue
                         data = json.loads(line)
                         if data.get("error"):
-                            raise typer.BadParameter(data["error"])
+                            raise typer.BadParameter(safe_text(data["error"]))
                         status = data.get("status")
                         if status != previous:
-                            typer.echo(str(status), err=True)
+                            typer.echo(safe_text(status), err=True)
                             previous = status
             result = client.get(settings.ollama_url + "/api/tags")
             result.raise_for_status()

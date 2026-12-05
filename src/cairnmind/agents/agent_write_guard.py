@@ -27,17 +27,18 @@ WRITE_TOOLS = ("write_file", "apply_patch", "delete_file")
 # A directory name anywhere in the path: its files configure a client, an editor or a container.
 EXECUTION_DIRECTORIES = frozenset({
     ".claude", ".codex", ".cursor", ".gemini", ".windsurf", ".clinerules", ".continue", ".amazonq",
-    ".devcontainer", ".husky", ".circleci"})
+    ".devcontainer", ".husky", ".circleci", ".cairnmind", ".devbrain", ".roo"})
 # A file name anywhere in the path: instruction files coding clients read in every directory, MCP and
 # environment files that tools load on their own.
 EXECUTION_FILES = frozenset({
     "agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", ".mcp.json", ".cursorrules", ".windsurfrules",
     ".clinerules", ".devcontainer.json", ".envrc", ".pre-commit-config.yaml", "lefthook.yml", ".lefthook.yml",
     ".gitlab-ci.yml"})
-# A directory and what below it: only these parts of `.github` and `.vscode` run or steer anything.
+# A directory and what below it: only these parts of `.github`, `.vscode`, and `.zed` run or steer anything.
 EXECUTION_NESTED = {
     ".github": (("workflows",), ("actions",), ("instructions",), ("prompts",), ("copilot-instructions.md",)),
     ".vscode": (("tasks.json",), ("settings.json",), ("launch.json",), ("mcp.json",)),
+    ".zed": (("settings.json",), ("tasks.json",)),
 }
 
 

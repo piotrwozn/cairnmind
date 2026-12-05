@@ -916,7 +916,7 @@ class FolderPicker(LocalizedModal, ModalScreen[str | None]):
                 table.add_row(plain(child.name), key=str(index))
             self.query_one("#folder-notice", Static).update(plain(str(target) if children else self.t("No subfolders. You can use this folder.")))
             table.focus()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             self.query_one("#folder-notice", Static).update(plain(self.t(broker_error_text(exc, self.t))))
             self.query_one("#folder-path", Input).focus()
 

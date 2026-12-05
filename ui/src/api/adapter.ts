@@ -70,7 +70,7 @@ export interface CockpitApiAdapter {
   readonly projectId: string | null;
 
   fetchSnapshot(): Promise<UiSnapshot>;
-  fetchFileContext(path: string, lineStart: number, lineEnd: number): Promise<FileContextResponse>;
+  fetchFileContext(path: string, lineStart: number, lineEnd: number, claimId?: string): Promise<FileContextResponse>;
   triggerReverify(): Promise<ReverifyResponse>;
   dropSessionLock(sessionId: string): Promise<DropSessionResponse>;
 

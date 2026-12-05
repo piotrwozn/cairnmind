@@ -259,7 +259,7 @@ class Ollama:
         cached = self._model_cache
         data = cached[1] if cached and time.monotonic() - cached[0] < 30 else await self.models()
         for model in data["models"]:
-            if model.get("name") == name or model.get("model") == name:
+            if isinstance(model, dict) and (model.get("name") == name or model.get("model") == name):
                 digest = model.get("digest")
                 if not digest:
                     raise OllamaUnavailable(f"{self.label} model has no digest; cannot version its embeddings")

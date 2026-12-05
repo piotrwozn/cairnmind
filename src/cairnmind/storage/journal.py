@@ -467,9 +467,9 @@ class JournalTransaction:
         return result
 
     def upsert_document(self, collection: str, data: dict[str, Any], key_field: str = "id") -> dict[str, Any]:
-        from cairnmind.storage.storage_query import db_find
+        from cairnmind.storage.storage_query import db_find, extract_field_value, quote_arcade_field
         self._invalidate_known(collection)
-        key_val = data[key_field]
+        key_val = extract_field_value(data, key_field)
         project = data.get("id") if collection == "projects" else data.get("project_id")
         tracked = (
             self._is_tracked(collection)
@@ -484,7 +484,7 @@ class JournalTransaction:
             params = {f"value_{key}": value for key, value in data.items()}
             params["upsert_key"] = key_val
             self.native.command(
-                f"UPDATE {quote_name(collection)} SET {setters} UPSERT WHERE {quote_name(key_field)}=:upsert_key",
+                f"UPDATE {quote_name(collection)} SET {setters} UPSERT WHERE {quote_arcade_field(key_field)}=:upsert_key",
                 params,
             )
         if tracked:

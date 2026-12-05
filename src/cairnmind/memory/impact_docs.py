@@ -37,11 +37,18 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
-from pathlib import Path, PurePosixPath
+import unicodedata
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 from cairnmind.memory.brief import _line
+from cairnmind.pal.path_spelling import ignores_case
+from cairnmind.pal.private_files import is_link
+from cairnmind.scip.ignore_rules import IgnoreMatcher, git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.ingest import _is_secret, excluded_directory
+from cairnmind.scip.ingest_walk import normalize_safe_rel_path
 
 DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt")
 FENCED_SUFFIXES = (".md", ".mdx")
@@ -75,7 +82,7 @@ def _shown(name):
     return _line(os.fsencode(name).decode("utf-8", "backslashreplace"), 300)
 
 
-def _doc_names(root):
+def _doc_names(root, *, ignore_matcher=None):
     """Documentation paths of the worktree: tracked, or untracked and not ignored. None when Git failed."""
     listed = _git_bytes(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--")
     if listed is None:
@@ -89,6 +96,12 @@ def _doc_names(root):
         if not RESERVED & {part.lower() for part in parts} and not any(map(excluded_directory, parts[:-1])) \
                 and not _is_secret(Path(name)):
             names.append(name)
+    if names:
+        matcher = ignore_matcher if ignore_matcher is not None else IgnoreMatcher(Path(root))
+        norm_map = {n: None if "\\" in n else normalize_safe_rel_path(n) for n in names}
+        check_norms = [norm for norm in norm_map.values() if norm is not None]
+        ignored = matcher.ignored_set(check_norms) if check_norms else set()
+        names = [n for n in names if norm_map[n] is not None and norm_map[n] not in ignored]
     return sorted(names, key=lambda name: PurePosixPath(name).parts)
 
 
@@ -178,13 +191,50 @@ def _mentions(text, pattern, fenced=True):
     return found
 
 
-def documentation_mentions(root, changed, symbols):
+def _doc_is_absent(root: Path, doc: Any) -> bool:
+    """True only when every existing ancestor along `doc` is a plain directory and `doc` itself is missing."""
+    if not isinstance(doc, str) or not doc or "\x00" in doc or "\\" in doc or doc.startswith("/"):
+        return False
+    win_doc = PureWindowsPath(doc)
+    if win_doc.is_absolute() or bool(win_doc.drive) or bool(win_doc.root):
+        return False
+    parts = PurePosixPath(doc).parts
+    if not parts or any(
+        p in ("", ".", "..", "/")
+        or bool(PureWindowsPath(p).drive)
+        or bool(PureWindowsPath(p).root)
+        for p in parts
+    ):
+        return False
+    cur = Path(root)
+    for part in parts[:-1]:
+        cur = cur / part
+        try:
+            if is_link(cur):
+                return False
+            st = os.lstat(cur)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return False
+    try:
+        os.lstat(cur / parts[-1])
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def documentation_mentions(root, changed, symbols, *, ignore_matcher=None):
     """Documents that mention a changed definition, bounded; also the counters of what was not looked at."""
     names = _names(symbols)
     result = {"documents": [], "omitted_documents": 0, "omitted_lines": 0, "skipped_documents": 0,
               "not_scanned": 0, "names_not_searched": max(len(names) - MAX_NAMES, 0), "unavailable": False}
     names = names[:MAX_NAMES]
-    docs = _doc_names(root) if names else []
+    docs = _doc_names(root, ignore_matcher=ignore_matcher) if names else []
     if docs is None:
         result["unavailable"] = True
         return result
@@ -192,6 +242,15 @@ def documentation_mentions(root, changed, symbols):
         return result
     pattern = re.compile(r"(?<![\w$])(" + "|".join(re.escape(name) for name in names) + r")(?![\w$])")
     real_root = root.resolve()
+    root_path = Path(root)
+    norm_nfc = is_unicode_insensitive(root_path)
+    fold_case = ignores_case(root_path) or git_ignore_case(root_path, default=ignores_case(root_path))
+    changed_nfc = {unicodedata.normalize("NFC", key) for key in changed} if norm_nfc else set()
+    changed_folded = (
+        {(unicodedata.normalize("NFC", key) if norm_nfc else key).casefold() for key in changed}
+        if fold_case
+        else set()
+    )
     entries, files, total = [], 0, 0
     for index, doc in enumerate(docs):
         if files >= MAX_FILES or total >= MAX_TOTAL_BYTES:
@@ -202,12 +261,18 @@ def documentation_mentions(root, changed, symbols):
             files, total = files + 1, total + read[1]  # what was opened counts, usable or not
         if read is None or read[0] is None:
             # A tracked page that was deleted in the worktree is not a skipped one; anything else is.
-            result["skipped_documents"] += os.path.lexists(root / doc)
+            result["skipped_documents"] += not _doc_is_absent(root, doc)
             continue
         found = _mentions(read[0], pattern, doc.lower().endswith(FENCED_SUFFIXES))
         if found:
+            doc_norm = unicodedata.normalize("NFC", doc) if norm_nfc else doc
+            doc_changed = (
+                (doc in changed)
+                or (norm_nfc and doc_norm in changed_nfc)
+                or (fold_case and doc_norm.casefold() in changed_folded)
+            )
             # Paths and names go through the same sanitiser as the text report, so no control character leaves in JSON.
-            entries.append({"path": _shown(doc), "changed_in_range": doc in changed,
+            entries.append({"path": _shown(doc), "changed_in_range": doc_changed,
                             "mentions": [{"name": _line(name, 80), "lines": lines[:MAX_LINES],
                                           "more_lines": max(len(lines) - MAX_LINES, 0)}
                                          for name, lines in sorted(found.items())]})

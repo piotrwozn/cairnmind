@@ -61,10 +61,16 @@ def has_alias(path: Path, root: Path) -> bool:
                 try:
                     if is_alias(part, fd):
                         return True
+                except OSError:
+                    return False
                 finally:
                     os.close(fd)
-            elif is_alias(part, folder):
-                return True
+            else:
+                try:
+                    if is_alias(part, folder):
+                        return True
+                except OSError:
+                    return False
         folder = folder / part
     return False
 
@@ -105,7 +111,7 @@ def ignores_case(directory: Path) -> bool:
         same_fs = own is not None and parent_id is not None and own[0] == parent_id[0]
         if same_fs and name.swapcase() != name:
             return own == path_identity(candidate.parent / name.swapcase())
-        if not same_fs and candidate.is_dir():
+        if not same_fs and _safe_is_dir(candidate):
             try:
                 with os.scandir(candidate) as entries:
                     for entry in entries:
@@ -163,7 +169,7 @@ def _listed_name(folder: Path, part: str) -> str:
 
 def _existing_ancestor(path: Path) -> Path:
     current = path
-    while not current.exists() and current != current.parent:
+    while not _safe_exists(current) and current != current.parent:
         current = current.parent
     return current
 
@@ -215,11 +221,38 @@ def _darwin_getpath(existing: Path) -> Path | None:
         return None
 
 
+def _has_nul(path: str | os.PathLike[str]) -> bool:
+    return "\x00" in os.fspath(path)
+
+
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _safe_is_link(path: Path) -> bool:
+    try:
+        return is_link(path)
+    except OSError:
+        return True
+
+
 def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
     """Canonicalize an expanded path's on-disk spelling (case and macOS NFC) while preserving missing tails."""
+    if _has_nul(path):
+        return Path(path)
     try:
         resolved = Path(path).expanduser().resolve(strict=False)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return Path(path)
     if sys.platform == "win32":
         text = str(resolved)
@@ -228,11 +261,11 @@ def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
         return resolved
     existing = resolved
     tail: list[str] = []
-    while not existing.exists() and existing != existing.parent:
+    while not _safe_exists(existing) and existing != existing.parent:
         tail.append(existing.name)
         existing = existing.parent
     canon = existing
-    if existing.exists():
+    if _safe_exists(existing):
         darwin_canon = _darwin_getpath(existing) if sys.platform == "darwin" else None
         if darwin_canon is not None:
             canon = darwin_canon
@@ -249,7 +282,7 @@ def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
 
 def same_path(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
     """True when `left` and `right` refer to the same filesystem path across case/Unicode differences."""
-    if not left or not right:
+    if not left or not right or _has_nul(left) or _has_nul(right):
         return False
     pl, pr = canonical_disk_path(left), canonical_disk_path(right)
     if pl == pr:
@@ -268,7 +301,7 @@ def same_path(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bo
 
 def path_within(path: str | os.PathLike[str], directory: str | os.PathLike[str]) -> bool:
     """True when `path` equals `directory` or lies inside it across case/Unicode differences."""
-    if not path or not directory:
+    if not path or not directory or _has_nul(path) or _has_nul(directory):
         return False
     pp, pd = canonical_disk_path(path), canonical_disk_path(directory)
     if pp.is_relative_to(pd) or lies_in(pp, pd):
@@ -294,7 +327,7 @@ def match_registered_root(candidate: str | os.PathLike[str], root_paths: Iterabl
 
 def relative_path_within(path: str | os.PathLike[str], root: str | os.PathLike[str]) -> str | None:
     """POSIX relative path of `path` inside `root` across case/Unicode differences, even if missing on disk."""
-    if not path or not root:
+    if not path or not root or _has_nul(path) or _has_nul(root):
         return None
     pp, pd = canonical_disk_path(path), canonical_disk_path(root)
     try:
@@ -316,9 +349,12 @@ def resolve_under_roots(
     Returns ``(deepest_matching_canonical_root, posix_relative_path)`` with on-disk spelling for
     each existing segment below the owning root, or ``None`` if `path` lies outside every root.
     """
-    if not path:
+    if not path or _has_nul(path):
         return None
-    canon_roots = sorted({canonical_disk_path(root) for root in roots if root}, key=lambda p: len(p.parts))
+    canon_roots = sorted(
+        {canonical_disk_path(root) for root in roots if root and not _has_nul(root)},
+        key=lambda p: len(p.parts),
+    )
     if not canon_roots:
         return None
     try:
@@ -336,7 +372,7 @@ def resolve_under_roots(
             cur = first
             for idx, part in enumerate(tail):
                 cur = cur / part
-                if is_link(cur):
+                if _safe_is_link(cur):
                     break
                 for c_root in deeper:
                     if cur == c_root or same_path(cur, c_root):
@@ -344,7 +380,7 @@ def resolve_under_roots(
     else:
         for idx in range(1, len(raw.parts) + 1):
             prefix = Path(*raw.parts[:idx])
-            if matches and is_link(prefix):
+            if matches and _safe_is_link(prefix):
                 break
             for c_root in canon_roots:
                 if same_path(prefix, c_root):

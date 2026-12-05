@@ -121,6 +121,7 @@ from cairnmind.agents.extraction_input import (
 )
 from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.agents.retrieval import Retriever
+from cairnmind.agents.vcr import VcrOllama, eval_json_len, eval_slice
 from cairnmind.config import Settings
 from cairnmind.memory.memory_egress import (
     ASK,
@@ -201,6 +202,18 @@ def _extraction_response(response: dict) -> tuple[list[dict] | None, str | None]
     return _extraction_response_impl(response, parser=_extraction_output)
 
 
+def _is_vcr_ollama(client: Any) -> bool:
+    """Return True if `client` (or any wrapped `.inner` delegate) is a `VcrOllama` instance."""
+    seen: set[int] = set()
+    cur = client
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, VcrOllama):
+            return True
+        seen.add(id(cur))
+        cur = getattr(cur, "inner", None)
+    return False
+
+
 class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _KnowledgeExtractionMixin):
     def __init__(self, store, settings: Settings, ollama=None, retriever=None):
         self.store = store
@@ -231,7 +244,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                        "validation_codes": [], "model_calls": [],
                        "budget": {"timeout_seconds": self.settings.ask_timeout, "max_steps": self.settings.max_steps,
                                   "context_limit_chars": max(12000, context_tokens(self.settings) * 2)}}
-        started = time.monotonic()
+        started = self._monotonic()
+        under_vcr = _is_vcr_ollama(self.ollama)
         # For a chat server on another computer, memory of a class it may not receive is left out (#181).
         # The gate holds for both passes: the second look reads through the same checks.
         gate = ask_gate(self.settings, self.store, also_held)
@@ -239,13 +253,15 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         try:
             result = await self._ask_impl(project_id, question, worktree, answer_schema, diagnostics)
             in_part = diagnostics.pop("_hits_in_part", 0)
-            now = time.monotonic()
+            now = self._monotonic()
             left = self.settings.ask_timeout - (now - started)
             # The second look makes the calls the first pass made from its last discovery call on (that
             # call, a repair, the support check), over more text: with less time left than those took it
             # cannot finish, and would only hold the model (#231). Earlier tool steps are not counted.
+            # Under VCR record/replay, latency-based skipping causes cassette mismatches across runs.
             final = now - diagnostics.pop("_last_call_at", now)
-            if (in_part and answer_schema is None and left > max(SECOND_LOOK_MIN_SECONDS, final)
+            time_ok = True if under_vcr else (left > max(SECOND_LOOK_MIN_SECONDS, final))
+            if (in_part and answer_schema is None and time_ok
                     and result.get("status") == "partial"
                     and result.get("diagnostics", {}).get("code") in SECOND_LOOK_CODES):
                 # The model found no answer in the excerpts. A hit shows 900 characters of a chunk of up
@@ -255,12 +271,12 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 again = {**diagnostics, "model_calls": [], "validation_codes": [], "repair_attempted": False,
                          "repair_outcome": "not_needed"}
                 second = await self._ask_impl(project_id, question, worktree, answer_schema, again,
-                                              whole=True, timeout=left)
+                                              whole=True, timeout=None if under_vcr else left)
                 again.pop("_hits_in_part", None)
                 again.pop("_last_call_at", None)
                 if second.get("status") == "complete":
                     diagnostics.update(again, second_look="answered")
-                    result = {**second, "elapsed_seconds": round(time.monotonic() - started, 3)}
+                    result = {**second, "elapsed_seconds": round(self._monotonic() - started, 3)}
                 else:
                     diagnostics["second_look"] = "no_answer"
         finally:
@@ -281,7 +297,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         label = await answer_label(self.settings, self.ollama)  # None with the release's models
         if label:
             diagnostics["model_evaluation"] = label
-        diagnostics["budget"]["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        diagnostics["budget"]["elapsed_seconds"] = round(self._monotonic() - started, 3)
         return {**result, "diagnostics": diagnostics}
 
     async def _ask_impl(self, project_id: str, question: str, worktree, answer_schema: dict | None,
@@ -296,7 +312,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         checked: dict = {}  # the sources of the first passes, checked on disk once (see _hits)
         repair_fallback = None
         judged = None  # a validated complete answer whose support check is running
-        started = time.monotonic()
+        started = self._monotonic()
         self.retriever.warnings.clear()
         try:
             async with asyncio.timeout(self.settings.ask_timeout if timeout is None else timeout):
@@ -331,12 +347,12 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 # We retain complete tool exchanges, but stop before the local context is flooded.
                 context_chars = max(12000, context_tokens(self.settings) * 2)
                 if whole:
-                    room = (context_chars - len(json.dumps(system, ensure_ascii=False))
-                            - len(json.dumps(context, ensure_ascii=False)) - WHOLE_RESERVE_CHARS)
+                    room = (context_chars - eval_json_len(system)
+                            - eval_json_len(context) - WHOLE_RESERVE_CHARS)
                     initial = []
                     for item in await asyncio.to_thread(self._hits, in_part, project_id, evidence, worktree,
                                                         question, False, WHOLE_PASSAGE_CHARS, scope=scope):
-                        room -= len(json.dumps(json.dumps(item, ensure_ascii=False), ensure_ascii=False))
+                        room -= eval_json_len(json.dumps(item, ensure_ascii=False))
                         if room < 0:
                             break  # in the order of the hits: the best chunks that fit
                         initial.append(item)
@@ -368,7 +384,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 gone = None  # set when the last refresh of the scope failed: the repair then has no catalog
                 # The only failed ask of the guard (#604): even the first prompt, with no tool result, does not
                 # fit. A later result that does not fit is left out below and the model answers from what it has.
-                if sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) > context_chars:
+                if sum(eval_json_len(m) for m in messages) > context_chars:
                     return self._result("partial", "The analysis reached the context budget; narrow the question.",
                                         evidence, ["The budget for read sources was exceeded."], started,
                                         code="context_budget")
@@ -376,7 +392,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 for _step in range(self.settings.max_steps):
                     # The second look fills the context with whole chunks: a search on top of them
                     # would end in the context guard, so that pass answers from what it is shown.
-                    diagnostics["_last_call_at"] = time.monotonic()
+                    diagnostics["_last_call_at"] = self._monotonic()
                     response = await self.ollama.chat(messages, tools=None if whole or answer_now else TOOLS)
                     diagnostics["model_calls"] = [*diagnostics["model_calls"][-1:],
                                                   _model_diagnostics(response, "discovery")]
@@ -476,10 +492,10 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                                 raise gone
                             result = await self._tool(name, arguments, project_id, evidence, worktree, scope)
                         except (ValueError, KeyError, TypeError, OSError) as exc:
-                            result = {"error": str(exc)[:250]}
+                            result = {"error": eval_slice(str(exc), 250)[0]}
                         row = {"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False)}
-                        if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
-                                + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                        if (sum(eval_json_len(m) for m in messages)
+                                + eval_json_len(row)) > context_chars:
                             # #604: the result does not fit. The model never receives it, so what it found cannot be
                             # cited or support an answer, and it answers (or refuses) from what it already holds.
                             _restore(evidence, saved)
@@ -492,8 +508,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             row["content"] = LEFT_OUT_BY_BUDGET
                             # The final call stays under the guard too: the model's own text of this turn goes first.
                             assistant["content"] = ""
-                            if (sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
-                                    + len(json.dumps(row, ensure_ascii=False))) > context_chars:
+                            if (sum(eval_json_len(m) for m in messages)
+                                    + eval_json_len(row)) > context_chars:
                                 return self._result("partial", "The analysis reached the context budget; narrow the question.",
                                                     evidence, ["The budget for read sources was exceeded."], started,
                                                     code="context_budget")

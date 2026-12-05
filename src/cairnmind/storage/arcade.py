@@ -6,7 +6,6 @@ addresses are allowed is decided in database_credentials.
 from __future__ import annotations
 
 import os
-import re
 import ssl
 import threading
 import time
@@ -18,8 +17,9 @@ from urllib.parse import quote
 import httpx
 
 from cairnmind.config import Settings
+from cairnmind.pal.url_paths import validate_relative_api_path
 from cairnmind.storage import connect_messages
-from cairnmind.storage.database_credentials import problem, require_safe_database, tls_context
+from cairnmind.storage.database_credentials import DATABASE_NAME, problem, require_safe_database, tls_context
 from cairnmind.storage.database_mode import connect_only, missing_database, sign_in_refused, unavailable
 from cairnmind.storage.said import Said
 
@@ -106,7 +106,7 @@ class ArcadeClient:
         refused = problem(replace(settings, arcade_user="cairnmind") if administrator else settings)
         if refused:
             raise ValueError(refused)
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,100}", settings.arcade_database):
+        if not isinstance(settings.arcade_database, str) or not DATABASE_NAME.fullmatch(settings.arcade_database):
             raise ValueError("Invalid ArcadeDB database name")
         # Bind credentials and endpoint for this client and its transactions.
         # Mutating the caller's settings must not redirect an existing session.
@@ -137,6 +137,7 @@ class ArcadeClient:
             if (target.scheme or target.host or target.fragment
                     or (resolved.scheme, resolved.host, resolved.port) != (base.scheme, base.host, base.port)):
                 raise ValueError("ArcadeDB requests must stay on the configured HTTP origin")
+        validate_relative_api_path(path, allow_query=True)
         if kwargs.pop("follow_redirects", False) is not False:
             raise ValueError("ArcadeDB redirects are not permitted")
         headers = kwargs.pop("headers", {})
@@ -309,19 +310,21 @@ class ArcadeClient:
         return self._request("POST", "/api/v1/server", json={"command": command}).json()
 
     def database_exists(self) -> bool:
-        return self._request("GET", f"/api/v1/exists/{quote(self.database)}").json().get("result") is True
+        db = require_safe_database(self.database)
+        return self._request("GET", f"/api/v1/exists/{quote(db)}").json().get("result") is True
 
     def ensure_database(self) -> None:
-        response = self._request("GET", f"/api/v1/exists/{quote(self.database)}")
+        db = require_safe_database(self.database)
+        response = self._request("GET", f"/api/v1/exists/{quote(db)}")
         if response.json().get("result") is True:
             return
         if connect_only(self.settings) and not self._administrator:
             # A connect-only installation creates no database (#68): `cairnmind db create-user` does, once.
             raise ArcadeError(missing_database(self.settings))
         try:
-            self.server_command(f"create database {require_safe_database(self.database)}")
+            self.server_command(f"create database {db}")
         except ArcadeError:
-            if self._request("GET", f"/api/v1/exists/{quote(self.database)}").json().get("result") is not True:
+            if self._request("GET", f"/api/v1/exists/{quote(db)}").json().get("result") is not True:
                 raise
 
     @contextmanager

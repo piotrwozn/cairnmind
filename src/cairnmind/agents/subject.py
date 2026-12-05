@@ -87,7 +87,7 @@ from cairnmind.agents.support import support_citations
 from cairnmind.memory.memory_paths import origin_relative_parts
 from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case
 from cairnmind.storage.arcade import ArcadeError
-from cairnmind.storage.storage_query import db_find, db_find_one
+from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_null
 
 # What an answer refused by this check says is missing: this fixed prefix, then the names as the
 # question wrote them (a person's text, kept as it is).
@@ -529,7 +529,7 @@ def _not_own(store, project_id: str, absent: list[str], spreads: list[str], infl
     roots or of directories holding current sources, or an identifier whose prefix is the project's)."""
     if not absent:
         return []
-    project = db_find_one(store, "projects", {"id": project_id}, columns=("name", "root"))
+    project = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("name", "root"))
     name, primary_root = (str(project.get("name") or ""), str(project.get("root") or "")) if project else ("", "")
     root_rows = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
     raw_roots = [r for r in (primary_root, *(row.get("path") for row in root_rows)) if isinstance(r, str) and r]

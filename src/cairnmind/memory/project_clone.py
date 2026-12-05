@@ -279,18 +279,30 @@ def choose_tool(source: CloneSource, via: str = "auto", *, which=shutil.which,
 
 def prepare_destination(destination: Path, data_dir: Path) -> Path:
     """Resolve and validate the target directory before any network clone starts."""
-    expanded = destination.expanduser()
-    resolved = expanded.resolve(strict=False)
-    data_root = data_dir.expanduser().resolve(strict=False)
+    try:
+        expanded = destination.expanduser()
+        resolved = expanded.resolve(strict=False)
+        data_root = data_dir.expanduser().resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("Give a valid folder path.") from None
     if lies_in(str(resolved), str(data_root)):
         raise ValueError(DATA_DIR_REFUSED)
     if (data_root / "credentials" / "api-keys.json").exists() and lies_in(str(data_root), str(resolved)):
         raise ValueError(CREDENTIAL_STORE_REFUSED)
     shown = safe_text(str(resolved))
-    if is_link(expanded) or is_link(resolved):
+    try:
+        dest_link = is_link(expanded) or is_link(resolved)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"{getattr(exc, 'strerror', None) or 'Destination cannot be read'}: {shown}") from None
+    if dest_link:
         raise ValueError(DEST_SYMLINK.format(root=shown))
-    if resolved.exists():
-        if not resolved.is_dir():
+    try:
+        dest_exists = resolved.exists()
+        dest_is_dir = resolved.is_dir() if dest_exists else False
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"{getattr(exc, 'strerror', None) or 'Destination cannot be read'}: {shown}") from None
+    if dest_exists:
+        if not dest_is_dir:
             raise ValueError(DEST_NOT_DIR.format(root=shown))
         try:
             has_entries = any(resolved.iterdir())

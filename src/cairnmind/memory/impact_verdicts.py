@@ -57,6 +57,7 @@ from cairnmind.memory.impact_core import (
 from cairnmind.memory.impact_core import (
     verdict_line as verdict_line,
 )
+from cairnmind.memory.secret_mask import indexed_note_metadata
 
 
 def record_verdict(store, project_id, record_id, fingerprint, verdict, since, worktree=None, note=None):
@@ -99,7 +100,14 @@ def record_verdict(store, project_id, record_id, fingerprint, verdict, since, wo
         if earlier is not None and (earlier[1].get("verdict"), earlier[1].get("note") or "") == (verdict, note):
             return {"record_id": record_id, "fingerprint": fingerprint, "verdict": earlier[1],
                     "audit_source_id": earlier[0]["id"], "already_saved": True}
-        source = store.snapshot(project_id, uri, json_text(document), "manual", metadata)
+        doc_text = json_text(document)
+        source = store.snapshot(
+            project_id,
+            uri,
+            doc_text,
+            "manual",
+            indexed_note_metadata(store.settings, doc_text, metadata),
+        )
     return {"record_id": record_id, "fingerprint": fingerprint, "verdict": document,
             "audit_source_id": source["id"], "already_saved": False}
 

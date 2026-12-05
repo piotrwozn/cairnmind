@@ -349,17 +349,23 @@ def search_vectors(
                 if not conn.in_transaction:
                     synced_tables.add(vec_table)
                 ready = True
-            elif not read_only:
-                if raw_tx_factory is not None and not conn.in_transaction:
-                    with raw_tx_factory() as tx:
-                        if hasattr(tx, "require_fence"):
-                            tx.require_fence()
+            elif not read_only and not conn.in_transaction:
+                from cairnmind.storage.store_readonly import ReadOnlyStoreError
+                from cairnmind.storage.store_writer import StoreNotWriter, StoreWriterLost
+
+                try:
+                    if raw_tx_factory is not None:
+                        with raw_tx_factory() as tx:
+                            if hasattr(tx, "require_fence"):
+                                tx.require_fence()
+                            backfill_vec0_table(conn, project_id, namespace, dim, type_name)
+                    else:
                         backfill_vec0_table(conn, project_id, namespace, dim, type_name)
+                except (StoreWriterLost, StoreNotWriter, ReadOnlyStoreError):
+                    ready = False
                 else:
-                    backfill_vec0_table(conn, project_id, namespace, dim, type_name)
-                if not conn.in_transaction:
                     synced_tables.add(vec_table)
-                ready = True
+                    ready = True
 
         if ready:
             from cairnmind.storage.storage_query import sqlite_id_filter_sql

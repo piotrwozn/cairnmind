@@ -124,7 +124,12 @@ def _entries(value, limit=MAX_ACCEPTED) -> list[dict]:
 
 
 def _project_row(reader, project_id) -> dict:
-    row = db_find_one(reader, "projects", {"id": project_id}, columns=("id", "name", FIELD, WITHDRAWN_FIELD))
+    row = db_find_one(
+        reader,
+        "projects",
+        [eq("id", project_id), is_null("removed_at")],
+        columns=("id", "name", FIELD, WITHDRAWN_FIELD),
+    )
     if row is None:
         raise ValueError("Unknown project")
     return row
@@ -208,10 +213,13 @@ def act_as_person(store, project_id, client, kind, note=None, *, route, withdraw
     workspace's key (person_proof, #214). The store counts the act only with that proof.
     """
     check(client, kind, note, withdraw=withdraw)
+    from cairnmind.memory.confirmation import PERSON_ROUTES
+    from cairnmind.memory.memory_acts import act_context
+    context = act_context(store, project_id) if route in PERSON_ROUTES else None
     try:
         with store.transaction():
             text = note.strip() if isinstance(note, str) and note.strip() else f"withdraw {client} {kind}"
-            written = person_source(store, project_id, text, route=route,
+            written = person_source(store, project_id, text, route=route, context=context,
                                     action="withdraw_record_kind" if withdraw else "accept_record_kind")
             with store.person_act(route, written["id"]):
                 result = set_acceptance(store, project_id, client, kind, note, withdraw=withdraw)

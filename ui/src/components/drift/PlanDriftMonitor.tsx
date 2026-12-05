@@ -34,7 +34,7 @@ import type {
 interface PlanDriftMonitorProps {
   stalePulseIds: ReadonlySet<string>;
   onJumpTo: (view: ActiveView, selection: InspectorSelection) => void;
-  onInspectBlastFile: (filePath: string) => void;
+  onInspectBlastFile: (filePath: string, claimIds?: readonly string[]) => void;
   onOpenPlanVersions: (planId: string) => void;
 }
 
@@ -267,7 +267,7 @@ export function PlanDriftMonitor({
                                 ))}
                                 <button
                                   type="button"
-                                  onClick={() => onInspectBlastFile(item.file_path)}
+                                  onClick={() => onInspectBlastFile(item.file_path, item.impacted_claim_ids)}
                                   className="flex items-center gap-0.5 rounded border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-sky-300 hover:bg-sky-500/20"
                                 >
                                   <span>Blast</span>

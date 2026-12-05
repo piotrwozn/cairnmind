@@ -30,7 +30,7 @@ from contextlib import ExitStack, contextmanager
 from typing import Any
 
 from cairnmind.config import BACKUP_FORMATS
-from cairnmind.storage.sql import json_text
+from cairnmind.storage.sql import IDENTIFIER, json_text
 
 READ_CHARS = 1 << 16
 _DECODER = json.JSONDecoder()
@@ -248,7 +248,7 @@ class _Index:
         self.envelope, self.payload, self.values, self.arrays = {}, _ABSENT, {}, {}
         self.projects, self.sources, self.nodes, self.records = set(), {}, {}, {}
         self.errors = {}  # the first error building each of the four, raised in the in-memory order
-        self.vector_indexes, self._pairs = [], {}
+        self.vector_indexes, self.vector_tables, self._pairs = [], {}, {}
 
     def _pair(self, first, second):
         # Rows of one project share one tuple. Equal values are interchangeable here: the checks only
@@ -278,6 +278,17 @@ class _Index:
                     self.errors[key] = exc
             if key == "vector_indexes":
                 self.vector_indexes.append(value)
+        elif key == "vector_data" and name is not None:
+            if kind == "value":
+                entry = self.vector_tables.setdefault(name, [False, True, False])
+                entry[0] = False
+            elif kind == "array":
+                self.vector_tables.setdefault(name, [True, True, False])
+            elif kind == "row":
+                entry = self.vector_tables.setdefault(name, [True, True, False])
+                entry[2] = True
+                if not isinstance(value, dict):
+                    entry[1] = False
 
     def _index(self, key, row):
         if key == "projects":
@@ -346,10 +357,9 @@ class StreamedBackup:
                     if kind == "row" and key in wanted:
                         yield "row", key, value
                 elif vectors and key == "vector_data" and kind in {"array", "row", "value"}:
+                    if kind == "value" or (kind == "row" and not isinstance(value, dict)):
+                        raise ValueError(CHANGED)
                     yield "vector", name, value if kind == "row" else None
-                    if kind == "value":
-                        for row in value:
-                            yield "vector", name, row
         except (OSError, EOFError, json.JSONDecodeError, Unusual) as exc:
             # This file was validated whole before: one that cannot be read now has changed since.
             raise ValueError(CHANGED) from exc
@@ -368,9 +378,18 @@ class LoadedBackup:
             for row in self._payload[collection]:
                 yield "row", collection, row
         if vectors:
-            for name, rows in self._payload.get("vector_data", {}).items():
+            vector_data = self._payload.get("vector_data", {})
+            if not isinstance(vector_data, dict):
+                raise ValueError("Backup vector data is invalid")
+            for name, rows in vector_data.items():
+                if not isinstance(name, str) or not name.startswith("vector_") or not IDENTIFIER.fullmatch(name):
+                    raise ValueError("Invalid vector type in backup")
+                if not isinstance(rows, list):
+                    raise ValueError("Backup vector data is invalid")
                 yield "vector", name, None
                 for row in rows:
+                    if not isinstance(row, dict):
+                        raise ValueError("Backup vector data is invalid")
                     yield "vector", name, row
 
 
@@ -485,8 +504,29 @@ def _raise_first(index, failures, types):
     for category in ("evidence", "edges", "plans", "check_runs"):
         if category in failures:
             raise failures[category]
+    registered_vectors: set[str] = set()
+    for registry in index.vector_indexes:
+        if not isinstance(registry, dict):
+            raise ValueError("Invalid vector namespace in backup")
+        vname, dim = registry.get("type_name"), registry.get("dimension")
+        if (
+            not isinstance(vname, str)
+            or not vname.startswith("vector_")
+            or not IDENTIFIER.fullmatch(vname)
+            or type(dim) is not int
+            or dim <= 0
+        ):
+            raise ValueError("Invalid vector namespace in backup")
+        registered_vectors.add(vname)
     if "vector_data" in index.values and not isinstance(index.values["vector_data"], dict):
         raise ValueError("Backup vector data is invalid")
+    for vname, (is_array, all_dicts, non_empty) in index.vector_tables.items():
+        if not isinstance(vname, str) or not vname.startswith("vector_") or not IDENTIFIER.fullmatch(vname):
+            raise ValueError("Invalid vector type in backup")
+        if not is_array or not all_dicts:
+            raise ValueError("Backup vector data is invalid")
+        if non_empty and vname not in registered_vectors:
+            raise ValueError("Invalid vector type in backup")
 
 
 @contextmanager

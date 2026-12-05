@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -55,7 +57,7 @@ from cairnmind.memory.sessions_packets import (
     format_packet as format_packet,
 )
 from cairnmind.pal.path_spelling import match_registered_root, same_path
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.storage.domain_types import (
     MemoryRecord,
     ProjectRecord,
@@ -81,6 +83,26 @@ def origin_mark(session: SessionRecord | Mapping[str, Any]) -> dict[str, str] | 
         return None
     return {"origin_client": EXTERNAL_CLIENT, "origin_session_id": session["id"],
             "origin_history": "unarchived", "origin_evidence": "degraded"}
+
+
+def session_write_mark(store: Any, project_id: str, session_id: str | None) -> tuple[str | None, dict[str, str] | None]:
+    """Return ``(worktree, origin_mark)`` for ``session_id`` scoped to ``project_id``."""
+    if not session_id:
+        return None, None
+    session = db_find_one(
+        store,
+        "sessions",
+        {"id": session_id},
+        columns=["id", "project_id", "worktree", "client"],
+    )
+    if not session or session["project_id"] != project_id:
+        raise ValueError("resume_required: session belongs to another project")
+    mark = origin_mark(session)
+    if mark is None and session.get("client") in {"api", "copilot"}:
+        from cairnmind.agents.agent_memory import third_party_origin
+
+        mark = third_party_origin(store, project_id, session_id)
+    return session["worktree"], mark
 
 
 STALE_REASONS = ("state_changed", "packet_changed", "ack_mismatch", "scope_unavailable", "continuity")
@@ -226,27 +248,48 @@ def _empty_scope(
                ".claude/settings.json", ".claude/settings.local.json", RECORDER_PATH}
     paths, inventory, eligible = set(), [], True
     try:
+        real_root = Path(root).resolve()
         for child in sorted(Path(root).iterdir()):
             if child.name == ".git":
                 continue
-            candidates = list(child.iterdir()) if child.is_dir() and child.name in {".codex", ".claude"} else [child]
+            candidates = (
+                list(child.iterdir())
+                if child.name in {".codex", ".claude"} and not is_link(child) and child.is_dir()
+                else [child]
+            )
             # The recorder subagent's folder (#376): only its own file in it is allowed.
             agents = child / "agents"
-            if child.name == ".claude" and agents.is_dir() and not is_link(agents):
+            if child.name == ".claude" and not is_link(child) and agents.is_dir() and not is_link(agents):
                 candidates = [path for path in candidates if path != agents] + list(agents.iterdir())
             for path in sorted(candidates):
                 relative = path.relative_to(root).as_posix()
-                if is_link(path) or not path.is_file() or relative not in allowed or path.stat().st_size > 1048576:
+                if (
+                    is_link(path)
+                    or not path.is_file()
+                    or relative not in allowed
+                    or path.stat().st_size > 1048576
+                    or not path.resolve().is_relative_to(real_root)
+                ):
                     eligible = False
                     inventory.append([relative, "not-an-empty-managed-scope"])
                     continue
-                raw = path.read_bytes()
+                with os.fdopen(open_no_follow(path, os.O_RDONLY, private_on_create=False), "rb") as handle:
+                    st = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576:
+                        eligible = False
+                        inventory.append([relative, "not-an-empty-managed-scope"])
+                        continue
+                    raw = handle.read(1048577)
+                if len(raw) > 1048576:
+                    eligible = False
+                    inventory.append([relative, "not-an-empty-managed-scope"])
+                    continue
                 if not _managed_empty_file(relative, raw, settings, project):
                     eligible = False
                 inventory.append([relative, hashlib.sha256(raw).hexdigest()])
                 paths.add(str(path))
         return eligible, _hash(inventory), paths
-    except OSError:
+    except (OSError, RuntimeError):
         return False, _hash("unreadable-scope"), paths
 
 
@@ -340,7 +383,7 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             result["code"] = code
             if code.get("status") != "fresh":
                 result["empty_scope"] = _empty_scope(canon_root, self.settings, project)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             result["error"] = exc
         return result
 
@@ -372,7 +415,13 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
 
     def _state_locked(self, session: dict, code: dict) -> dict:
         """The state of the rows, read in the caller's transaction, with ``code`` taken before it (_code)."""
-        from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+        from cairnmind.memory.memory_paths import (
+            bound_metadata,
+            foreign_memory_bindings,
+            imported_source_ids,
+            memory_bindings,
+            record_is_imported,
+        )
         from cairnmind.memory.plans import PlanManager
 
         project_id, root = session["project_id"], session["worktree"]
@@ -390,14 +439,19 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             state_rows = [
                 row
                 for row in db_find(self.store, "worktree_states", {"project_id": project_id})
-                if isinstance(row.get("worktree"), str) and same_path(row["worktree"], canon_root)
+                if isinstance(row.get("worktree"), str)
+                and Path(row["worktree"]).is_absolute()
+                and same_path(row["worktree"], canon_root)
             ]
         worktree_state = clean_row(state_rows[0]) if state_rows else None
         records = self.store.list_records(project_id)
-        bindings = memory_bindings(self.store, project_id)
+        all_b = memory_bindings(self.store, project_id)
+        for_b = foreign_memory_bindings(self.store, project_id, bindings=all_b) if all_b else []
+        imp = imported_source_ids(self.store, project_id) if all_b else set()
         relevant, matched_roots = [], {}
         for record in records:
-            metadata = bound_metadata(self.store, project_id, record.get("metadata"), bindings=bindings)
+            eff_b = all_b if (all_b and record_is_imported(record, imp)) else for_b
+            metadata = bound_metadata(self.store, project_id, record.get("metadata"), bindings=eff_b)
             kind = record["kind"]
             out_of_scope = False
             # Check each distinct root string once: filesystem canonicalization reads disk, and in a transaction
@@ -410,7 +464,9 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
                     out_of_scope = True
                     break
                 if record_root not in matched_roots:
-                    matched_roots[record_root] = same_path(record_root, canon_root)
+                    matched_roots[record_root] = (
+                        Path(record_root).is_absolute() and same_path(record_root, canon_root)
+                    )
                 if not matched_roots[record_root]:
                     out_of_scope = True
                     break
@@ -446,7 +502,11 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             initial_baseline = (empty_scope and not plan and not records and
                                 all(row.get("kind") in {"code", "document"} and (
                                     row.get("uri") in managed_paths
-                                    or any(same_path(str(row.get("uri") or ""), mp) for mp in managed_paths)
+                                    or (
+                                        isinstance(row_uri := row.get("uri"), str)
+                                        and Path(row_uri).is_absolute()
+                                        and any(same_path(row_uri, mp) for mp in managed_paths)
+                                    )
                                 ) for row in sources))
         identity = {"project_id": project_id, "worktree": root,
                     "worktree_state": ({key: worktree_state.get(key)
@@ -520,7 +580,7 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             raise ValueError("resume_required: " + continuity[0])
         try:
             current = self._state(session, code)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             raise ValueError(f"resume_required: current project scope cannot be restored ({exc})") from None
         if current["state_hash"] != packet["state_hash"]:
             raise ValueError("resume_required: plan, task, decision, scope or code changed since the acknowledged "

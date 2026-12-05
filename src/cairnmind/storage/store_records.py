@@ -76,7 +76,7 @@ class _StoreRecordsMixin:
         def _keep_verdict(self, record: Any, change: Any, status: Any = None, differs: Any = ()) -> None: ...
 
         @staticmethod
-        def _require_project(tx: Any, project_id: Any) -> None: ...
+        def _require_project(tx: Any, project_id: Any, *, allow_removed: bool = False) -> None: ...
 
         @staticmethod
         def _load_checked_sources(tx: Any, project_id: Any, sources: Any) -> dict[str, Any]: ...
@@ -321,6 +321,8 @@ class _StoreRecordsMixin:
         *,
         assert_completion: bool = True,
         validate_dependencies: bool = True,
+        inspector: Any = None,
+        parsed_scope: Any = None,
     ) -> None:
         for key, value in {
             "state": "todo",
@@ -333,6 +335,8 @@ class _StoreRecordsMixin:
         validate_task_state(metadata["state"])
         if not isinstance(metadata["depends_on"], list) or not all(isinstance(x, str) for x in metadata["depends_on"]):
             raise ValueError("Task depends_on must be a list of task IDs")
+        if len(set(metadata["depends_on"])) != len(metadata["depends_on"]):
+            raise ValueError("Task depends_on must not contain duplicates")
         criteria = metadata["acceptance_criteria"]
         if not isinstance(criteria, list) or not all(isinstance(x, str) and x.strip() for x in criteria):
             raise ValueError("acceptance_criteria must be a list of nonempty strings")
@@ -342,8 +346,19 @@ class _StoreRecordsMixin:
                 raise ValueError(f"{key} must be a list of nonempty strings")
         validate_criterion_links(metadata, criteria)
         for run_id in metadata.get("check_run_ids", []):
-            run = db_find_one(tx, "check_runs", {"id": run_id}, columns=("task_id", "project_id"))
+            run = db_find_one(tx, "check_runs", {"id": run_id}, columns=("task_id", "project_id", "worktree"))
             if not run or run.get("project_id") != project_id or run.get("task_id") != record_id:
+                raise ValueError("check_run_ids must reference machine runs for this task and project")
+            if (
+                inspector is not None
+                and parsed_scope is not None
+                and isinstance(run.get("worktree"), str)
+                and run["worktree"]
+                and not inspector._matches(
+                    parsed_scope,
+                    {"kind": "task", "metadata": {"worktree": run["worktree"]}, "source_ids": []},
+                )
+            ):
                 raise ValueError("check_run_ids must reference machine runs for this task and project")
         for flag in ("requires_test", "requires_review", "test_passed", "review_passed", "acceptance_passed"):
             if flag in metadata and not isinstance(metadata[flag], bool):
@@ -364,7 +379,9 @@ class _StoreRecordsMixin:
                 "records",
                 [eq("id", task_id), eq("project_id", project_id), eq("kind", "task"), ne("status", "superseded")],
             )
-            if not task:
+            if not task or (
+                inspector is not None and parsed_scope is not None and not inspector._matches(parsed_scope, task)
+            ):
                 raise ValueError("Task dependencies must be active tasks from the same project")
             if task["metadata"].get("state", "todo") != "done":
                 unfinished.append(task_id)
@@ -482,6 +499,7 @@ class _StoreRecordsMixin:
         adr_anchor: Any = None,
         trailer_anchor: Any = None,
         quote_ref: Any = None,
+        completion_worktree: Path | str | None = None,
     ) -> MemoryRecord:
         """Write one record version.
 
@@ -502,6 +520,15 @@ class _StoreRecordsMixin:
         source_rows = self._load_checked_sources(tx, project_id, sources)
         if not isinstance(record, dict):
             raise RecordRefused("record must be an object")
+        scope_wt = record.get("worktree")
+        if scope_wt is not None and not isinstance(scope_wt, str):
+            raise RecordRefused("Record worktree must be a string")
+        inspector = None
+        parsed_scope = None
+        if isinstance(scope_wt, str) and scope_wt.strip():
+            from cairnmind.terminal.inspector import Inspector
+            inspector = Inspector(self)
+            parsed_scope = inspector._scope(project_id, scope_wt)
         old = None
         if record.get("id"):
             old = db_find_one(tx, "records", {"id": record["id"], "project_id": project_id})
@@ -513,6 +540,18 @@ class _StoreRecordsMixin:
                 raise ValueError("New managed records must not provide expected_version")
             if old and old["status"] == "superseded" and not managed_batch:
                 raise ValueError("A superseded record is immutable; create a new record")
+        if inspector is not None and parsed_scope is not None:
+            if old is not None and not inspector._matches(parsed_scope, old):
+                raise ValueError("Record belongs to a different worktree")
+            prior_sources: set[str] = set()
+            if old is not None:
+                raw_old = old.get("source_ids") or []
+                if isinstance(raw_old, str):
+                    raw_old = json.loads(raw_old)
+                prior_sources = {s for s in raw_old if isinstance(s, str)}
+            for sid in sources:
+                if sid not in prior_sources and not inspector._matches(parsed_scope, source_rows[sid], source=True):
+                    raise ValueError("Sources must belong to the active worktree")
         if new_id is not None and (old is not None or record.get("id")):
             raise ValueError("new_id names a new record; it cannot update one")
         # A write that is not a person's act and reaches a record a person confirmed (it can only leave the
@@ -673,8 +712,12 @@ class _StoreRecordsMixin:
                 record_id,
                 metadata,
                 sources,
-                assert_completion=explicit_completion,
-                validate_dependencies=not managed_batch and status != "superseded",  # retiring needs none
+                assert_completion=status != "superseded" and (
+                    explicit_completion or (metadata.get("state") == "done" and proof_changed)
+                ),
+                validate_dependencies=status != "superseded",  # retiring needs none
+                inspector=inspector,
+                parsed_scope=parsed_scope,
             )
         # Decided on the final metadata, after every field this write drops (criteria links, reported proof).
         origin = self.current_origin()
@@ -698,6 +741,8 @@ class _StoreRecordsMixin:
             previous = db_find_one(tx, "records", {"id": supersedes, "project_id": project_id})
             if not previous or previous["id"] == record_id or previous["status"] == "superseded":
                 raise ValueError("supersedes must identify an active record in the same project")
+            if inspector is not None and parsed_scope is not None and not inspector._matches(parsed_scope, previous):
+                raise ValueError("supersedes must identify an active record in the same worktree")
             if previous["kind"] != kind:
                 raise ValueError("Replacement and replaced record must have the same kind")
             if previous["kind"] == "task" and previous.get("metadata", {}).get("plan_ref") and not managed_batch:
@@ -757,6 +802,10 @@ class _StoreRecordsMixin:
         metadata.pop(MARK, None)
         if confirmation:
             metadata[MARK] = confirmation
+        if inspector is not None and parsed_scope is not None and not inspector._matches(
+            parsed_scope, {"kind": kind, "metadata": metadata, "source_ids": list(dict.fromkeys(sources))}
+        ):
+            raise ValueError("Record metadata scope differs from active worktree")
         active_key = json_text([project_id, kind, key]) if status != "superseded" else None
         collision = db_find_one(tx, "records", {"active_key": active_key}, columns=("id",)) if active_key else None
         if collision and collision["id"] != record_id:
@@ -779,9 +828,26 @@ class _StoreRecordsMixin:
             "updated_at": now,
             "active_key": active_key,
         }
-        if explicit_completion and metadata.get("requires_test"):
+        requires_test_enabled = (
+            kind == "task"
+            and metadata.get("state") == "done"
+            and bool(old)
+            and not old.get("metadata", {}).get("requires_test")
+            and bool(metadata.get("requires_test"))
+        )
+        if status != "superseded" and metadata.get("requires_test") and (explicit_completion or requires_test_enabled):
             from cairnmind.memory.verification import validate_completion
-            validate_completion(self, tx, project_id, {**result, "_completion_worktree": record.get("worktree")})
+            validate_completion(
+                self,
+                tx,
+                project_id,
+                {
+                    **result,
+                    "_completion_worktree": (
+                        completion_worktree if completion_worktree is not None else record.get("worktree")
+                    ),
+                },
+            )
         if old:
             updated = db_update_where(
                 tx, "records", set_fields=result, where={"id": record_id, "version": old["version"]}
@@ -835,7 +901,13 @@ class _StoreRecordsMixin:
         adr_anchor: Any = None,
         trailer_anchor: Any = None,
     ) -> dict[str, Any]:
-        with self.transaction() as tx:
+        from cairnmind.memory.verification import completion_preflight_for_record
+        if not isinstance(record, dict):
+            raise RecordRefused("record must be an object")
+        scope_wt = record.get("worktree")
+        if scope_wt is not None and not isinstance(scope_wt, str):
+            raise RecordRefused("Record worktree must be a string")
+        with completion_preflight_for_record(self, project_id, record), self.transaction() as tx:
             return cast(
                 dict[str, Any],
                 self._remember(
@@ -854,27 +926,40 @@ class _StoreRecordsMixin:
                 ),
             )
 
-    def checkpoint(self, project_id: str, state: Any) -> MemoryRecord:
+    def checkpoint(self, project_id: str, state: Any, *, worktree: str | None = None) -> MemoryRecord:
         if not isinstance(state, dict):
             raise ValueError("Checkpoint state must be an object")
+        inspector = None
+        parsed_scope = None
+        if isinstance(worktree, str) and worktree.strip():
+            from cairnmind.terminal.inspector import Inspector
+            inspector = Inspector(self)
+            parsed_scope = inspector._scope(project_id, worktree)
+            if not inspector._matches(parsed_scope, {"kind": "checkpoint", "metadata": state, "source_ids": []}):
+                raise ValueError("Checkpoint metadata scope differs from active worktree")
         content = json_text(state)
         from cairnmind.memory.secret_mask import (
             note_metadata,  # indexed with its known secrets replaced (#182)
         )
-        source = self.snapshot(
-            project_id,
-            f"checkpoint://{self._uuid4_fn()()}",
-            content,
-            "checkpoint",
-            note_metadata(self.settings, content, {"origin": "client"}),
-        )
+        source_meta = note_metadata(self.settings, content, {"origin": "client"})
         with self.transaction() as tx:
             old = db_find_one(
                 tx,
                 "records",
                 [eq("project_id", project_id), eq("kind", "checkpoint"), eq("key", "latest"), ne("status", "superseded")],
             )
-            record = {"kind": "checkpoint", "key": "latest", "content": content, "metadata": state}
+            if inspector is not None and parsed_scope is not None and old is not None and not inspector._matches(parsed_scope, old):
+                raise ValueError("Checkpoint belongs to a different worktree")
+            source = self.snapshot(
+                project_id,
+                f"checkpoint://{self._uuid4_fn()()}",
+                content,
+                "checkpoint",
+                source_meta,
+            )
+            record: dict[str, Any] = {"kind": "checkpoint", "key": "latest", "content": content, "metadata": state}
+            if isinstance(worktree, str) and worktree.strip():
+                record["worktree"] = worktree
             if old:
                 record.update(id=old["id"], expected_version=old["version"])
             # The record's metadata accumulates the fields of earlier checkpoints. When a writer that is not

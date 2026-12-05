@@ -14,6 +14,7 @@ import hashlib
 from uuid import uuid4
 
 from cairnmind.memory.confirmation import confirmed_by
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.storage.sql import evidence_time, json_text, parse_utc, utc_now
 from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_in
 
@@ -236,9 +237,18 @@ def resolve_conflict(store, project_id, record_id, other_id, action, expected_ve
                 loser["id"]: identity_hash(loser["kind"], loser["key"], loser.get("supersedes"))}
         # The same address and origin as a review note: it documents a decision and never
         # counts as evidence that a finding is true, nor as the time of its evidence.
-        source = store.snapshot(project_id, "review://" + str(uuid4()), json_text(audit), "manual",
-                                {"origin": "local_user_review", "role": "user", "record_id": record_id,
-                                 "conflict_with": other_id})
+        audit_text = json_text(audit)
+        source = store.snapshot(
+            project_id,
+            "review://" + str(uuid4()),
+            audit_text,
+            "manual",
+            note_metadata(
+                store.settings,
+                audit_text,
+                {"origin": "local_user_review", "role": "user", "record_id": record_id, "conflict_with": other_id},
+            ),
+        )
 
         def write(update, record):
             # A person's decision (#177): the finding chosen to stand is confirmed by this act.

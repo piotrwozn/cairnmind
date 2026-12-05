@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { UI_CSRF_COOKIE, UI_CSRF_HEADER } from '@/api/httpAdapter';
-import type { UiSnapshot } from '@/types/contracts';
+import { BlastRadiusGraph, computeBlastRadius } from '@/components/graph/BlastRadiusGraph';
+import type { PlanSummary, UiSnapshot } from '@/types/contracts';
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -242,6 +243,166 @@ describe('App live authentication, lazy views, SSE, and CSRF flow', () => {
     await user.click(screen.getByRole('button', { name: /Guardrail Audit/i }));
     await waitFor(() => {
       expect(screen.getByText('Accepted grounded write')).toBeInTheDocument();
+    });
+  });
+
+  it('resolves worktree-qualified source_file nodes for Draft Preview and Drift Blast navigation', async () => {
+    const user = userEvent.setup();
+    const snapshot = makeLiveSnapshot();
+    snapshot.graph = {
+      nodes: [
+        {
+          id: 'file:/wt2:shared.py',
+          column: 0,
+          category: 'source_file',
+          label: 'shared.py',
+          subtitle: '/wt2/shared.py',
+          status: 'STALE',
+          ref_id: 'shared.py',
+          meta: { worktree: '/wt2' },
+        },
+        {
+          id: 'ev:quote:claim-wt2',
+          column: 1,
+          category: 'evidence',
+          label: 'Quote #claim-wt2',
+          subtitle: 'shared.py',
+          status: 'STALE',
+          ref_id: 'claim-wt2',
+          meta: {},
+        },
+        {
+          id: 'claim:claim-wt2',
+          column: 2,
+          category: 'claim',
+          label: 'Shared claim in wt2',
+          subtitle: 'confirmed',
+          status: 'STALE',
+          ref_id: 'claim-wt2',
+          meta: {},
+        },
+      ],
+      edges: [
+        {
+          id: 'e-anchor',
+          source: 'file:/wt2:shared.py',
+          target: 'ev:quote:claim-wt2',
+          kind: 'anchors_quote',
+          status: 'STALE',
+        },
+        {
+          id: 'e-claim',
+          source: 'ev:quote:claim-wt2',
+          target: 'claim:claim-wt2',
+          kind: 'supports',
+          status: 'STALE',
+        },
+      ],
+    };
+
+    const blast = computeBlastRadius(snapshot.graph, 'file:/wt2:shared.py');
+    expect(blast.nodes.has('ev:quote:claim-wt2')).toBe(true);
+    expect(blast.nodes.has('claim:claim-wt2')).toBe(true);
+
+    const draftPlan: PlanSummary = {
+      id: 'plan-draft-wt2',
+      title: 'Draft Plan',
+      goal: 'Touch shared.py',
+      status: 'draft',
+      version: 1,
+      constraints: [],
+      linked_files: ['shared.py'],
+      steps: [
+        {
+          key: 'step-wt2',
+          title: 'Update shared helper',
+          depends_on: [],
+          scope: ['shared.py'],
+          acceptance_criteria: [],
+        },
+      ],
+      created_at: '2026-11-28T08:00:00Z',
+      updated_at: '2026-11-28T08:00:00Z',
+    };
+
+    const { unmount } = render(
+      <BlastRadiusGraph
+        graph={snapshot.graph}
+        blastRootId={null}
+        onSelectBlastRoot={vi.fn()}
+        onInspectNode={vi.fn()}
+        onlyStaleAndConflicts={false}
+        previewDraftPlan={draftPlan}
+        onClearDraftPreview={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Draft Preview:\s*Draft Plan\s*·\s*3 impacted/)).toBeInTheDocument();
+    expect(screen.queryByText(/\(new\/untracked\)/)).not.toBeInTheDocument();
+    unmount();
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/ui/drift')) {
+        return new Response(
+          JSON.stringify({
+            approved_plan: null,
+            repo_state: {
+              branch: 'main',
+              head: '1234567890abcdef',
+              fingerprint: 'fp-live',
+              checked_at: '2026-11-28T08:15:00Z',
+              dirty_files_count: 1,
+            },
+            drift_items: [
+              {
+                id: 'drift-wt2',
+                file_path: 'shared.py',
+                drift_type: 'QUOTE_MUTATED',
+                actor: 'human',
+                origin: {
+                  category: 'HUMAN_REPO',
+                  origin_evidence: 'human',
+                  origin_client: 'local',
+                  source_label: 'git',
+                },
+                recorded_sha256: 'aaaa1111bbbb2222',
+                current_sha256: 'cccc3333dddd4444',
+                summary: 'shared.py changed in wt2',
+                impacted_task_ids: [],
+                impacted_claim_ids: ['claim-wt2'],
+                detected_at: '2026-11-28T08:15:00Z',
+              },
+            ],
+            test_freshness: [],
+            detected_decisions: {
+              items: [],
+              total: 0,
+              page: 1,
+              page_size: 4,
+              total_pages: 1,
+              directories: [],
+              source_counts: { local_file: 0, github: 0, ci: 0 },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify(snapshot), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    renderApp();
+    await waitFor(() => {
+      expect(screen.getByText('cairnmind-live-app')).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Plan & Drift Monitor/i }));
+    await screen.findByText('shared.py changed in wt2');
+    const blastBtn = screen.getByRole('button', { name: /^Blast$/ });
+    await user.click(blastBtn);
+    await waitFor(() => {
+      expect(screen.getByText('Blast Radius: 2 downstream')).toBeInTheDocument();
     });
   });
 });

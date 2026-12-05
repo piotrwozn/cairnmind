@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT, ArcadeError
 from cairnmind.storage.arcade_graph import vector_type_name
 from cairnmind.storage.graph_transactions import await_vertices
 from cairnmind.storage.said import Said
-from cairnmind.storage.sql import clean_row, json_text, quote_name
+from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text, quote_name
 from cairnmind.storage.storage_backend import ALL_COLLECTIONS
 
 
@@ -232,9 +233,16 @@ class _ArcadeMeasureMixin:
                 update_document(tx, "devbrain_meta", {"value": LOOKUP_INDEX_SET}, "name='lookup_indexes'", {})
 
     def ensure_restored_vector_types(self, vector_indexes: list[dict[str, Any]]) -> None:
+        self._check_measure_writable()
         for registry in vector_indexes:
             name, dimension = registry.get("type_name"), registry.get("dimension")
-            if not isinstance(name, str) or not name.startswith("vector_") or type(dimension) is not int or dimension <= 0:
+            if (
+                not isinstance(name, str)
+                or not name.startswith("vector_")
+                or not IDENTIFIER.fullmatch(name)
+                or type(dimension) is not int
+                or dimension <= 0
+            ):
                 raise ValueError("Invalid vector namespace in backup")
             self._store.command(f"CREATE DOCUMENT TYPE {quote_name(name)} IF NOT EXISTS")
             self._store.command(f"CREATE PROPERTY {quote_name(name)}.id IF NOT EXISTS STRING")
@@ -246,21 +254,73 @@ class _ArcadeMeasureMixin:
             )
 
     def wipe_all_collections(self, collections: tuple[str, ...]) -> None:
+        from cairnmind.storage.store_writer import hold_wipe_writer, require_writer, verify_wipe_writer_in_tx
+
+        store = getattr(self, "_store", None)
+        with hold_wipe_writer(store):
+            wipe_order = list(reversed(collections))
+            existing_types = self.list_collections(self._client)
+            try:
+                with self._client.transaction() as tx:
+                    verify_wipe_writer_in_tx(store, tx, existing_types)
+                    for tname in sorted(existing_types):
+                        if tname.startswith("vector_"):
+                            tx.command(f"DELETE FROM {quote_name(tname)}")
+                    for col in wipe_order:
+                        if col in existing_types:
+                            tx.command(f"DELETE FROM {quote_name(col)}")
+            except ArcadeError as exc:
+                if (
+                    getattr(exc, "status_code", None) == 503
+                    and "ConcurrentModification" in getattr(exc, "exception_name", "")
+                    and store is not None
+                    and getattr(store, "installation", None) is not None
+                ):
+                    require_writer(store)
+                raise
+
+    def _check_measure_writable(self) -> Any:
+        from cairnmind.storage.store_readonly import ReadOnlyStoreError
         from cairnmind.storage.store_writer import require_wipe_writer
 
-        require_wipe_writer(getattr(self, "_store", None))
-        wipe_order = list(reversed(collections))
-        existing_types = self.list_collections(self._client)
-        with self._client.transaction() as tx:
-            for tname in sorted(existing_types):
-                if tname.startswith("vector_"):
-                    tx.command(f"DELETE FROM {quote_name(tname)}")
-            for col in wipe_order:
-                if col in existing_types:
-                    tx.command(f"DELETE FROM {quote_name(col)}")
+        store = getattr(self, "_store", None)
+        if store is not None and getattr(store, "read_only", False) and not getattr(store, "not_writer", None):
+            raise ReadOnlyStoreError("Store is opened in read-only mode.")
+        require_wipe_writer(store)
+        return store
+
+    @contextmanager
+    def _fenced_measure_tx(self, *, commit_timeout: float | None = None) -> Iterator[Any]:
+        from cairnmind.storage.store_writer import hold_wipe_writer, require_writer, verify_wipe_writer_in_tx
+
+        store = self._check_measure_writable()
+        with hold_wipe_writer(store):
+            existing_types = (
+                self.list_collections(self._client)
+                if store is not None and getattr(store, "installation", None) is not None
+                else set()
+            )
+            tx_cm = (
+                self._client.transaction(commit_timeout=commit_timeout)
+                if commit_timeout is not None
+                else self._client.transaction()
+            )
+            try:
+                with tx_cm as tx:
+                    verify_wipe_writer_in_tx(store, tx, existing_types)
+                    yield tx
+            except ArcadeError as exc:
+                if (
+                    getattr(exc, "status_code", None) == 503
+                    and "ConcurrentModification" in getattr(exc, "exception_name", "")
+                    and store is not None
+                    and getattr(store, "installation", None) is not None
+                ):
+                    require_writer(store)
+                raise
 
     def _import_migration_batch_once(self, collection: str, rows: list[dict[str, Any]], ids: list[str]) -> None:
-        with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
+        with self._fenced_measure_tx(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
             if collection == "journal_state":
                 tx.command("DELETE FROM journal_state")
                 existing_ids: set[str] = set()
@@ -316,6 +376,7 @@ class _ArcadeMeasureMixin:
                         )
 
     def import_migration_batch(self, collection: str, rows: list[dict[str, Any]]) -> None:
+        self._check_measure_writable()
         if not rows:
             return
         ids = [r["id"] for r in rows if isinstance(r.get("id"), str)]
@@ -337,16 +398,24 @@ class _ArcadeMeasureMixin:
             self._import_migration_batch_once(collection, rows, ids)
 
         if collection == "vector_indexes":
+            registries: list[dict[str, Any]] = []
             for row in rows:
                 pid = row.get("project_id")
                 ns = row.get("namespace")
                 dim = row.get("dimension")
-                model = row.get("model") or ""
-                if pid and ns and isinstance(dim, int) and dim > 0:
-                    self.ensure_vector_index(pid, ns, dim, model)
+                tname = row.get("type_name")
+                if pid and ns and type(dim) is int and dim > 0:
+                    registries.append(
+                        {
+                            "type_name": tname if isinstance(tname, str) and tname else vector_type_name(pid, ns, dim),
+                            "dimension": dim,
+                        }
+                    )
+            if registries:
+                self.ensure_restored_vector_types(registries)
         elif collection == "embeddings":
             existing_types = self.list_collections(self._client)
-            with self._client.transaction(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
+            with self._fenced_measure_tx(commit_timeout=RESTORE_COMMIT_TIMEOUT) as tx:
                 for row in rows:
                     vec = row.get("vector")
                     pid = row.get("project_id")
@@ -365,7 +434,7 @@ class _ArcadeMeasureMixin:
     def upsert_meta_row(self, row: dict[str, Any]) -> None:
         cleaned = clean_row(row)
         name = cleaned["name"]
-        with self._client.transaction() as tx:
+        with self._fenced_measure_tx() as tx:
             tx.command("DELETE FROM devbrain_meta WHERE name=:name", {"name": name})
             tx.command(f"INSERT INTO devbrain_meta CONTENT {json_text(cleaned)}")
 

@@ -197,7 +197,9 @@ async def test_writes_elsewhere_still_need_no_approval(executor):
     ".github/instructions/py.instructions.md", ".vscode/tasks.json", ".vscode/settings.json",
     ".vscode/launch.json", ".vscode/mcp.json", ".devcontainer/devcontainer.json", ".devcontainer.json",
     ".envrc", ".pre-commit-config.yaml", ".husky/pre-commit", ".gitlab-ci.yml", "AGENTS.override.md",
-    "sub/agents.OVERRIDE.md"])
+    "sub/agents.OVERRIDE.md", ".cairnmind/checks.toml", ".CAIRNMIND/CHECKS.TOML", "sub/.cairnmind/checks.toml",
+    ".cairnmind/publication.toml", ".devbrain/checks.toml", ".roo/mcp.json", ".zed/settings.json",
+    ".zed/tasks.json"])
 def test_files_that_configure_execution_are_recognised(path):
     from cairnmind.agents.agent_write_guard import configures_execution
     assert configures_execution(tuple(path.split("/")))

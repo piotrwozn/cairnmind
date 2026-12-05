@@ -38,7 +38,7 @@ from cairnmind.storage.storage_query import (
 TRANSCRIPT =("transcript", "transcript_unknown", "converted_transcript")
 FILE_KINDS = ("code", "document", "file")
 FIELDS = {
-    "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
+    "sources": "id,kind,uri,is_current,created_at,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path,metadata.relative_path AS relative_path,metadata.evidence_ref AS evidence_ref,metadata.portable_ref AS portable_ref,metadata.role AS role,metadata.client AS client,metadata.session_id AS session_id,metadata.origin_client AS origin_client,metadata.origin_evidence AS origin_evidence,metadata.source_timestamp AS source_timestamp,metadata.byte_offset AS byte_offset",
     "records": "id,kind,status,version,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
     "plans": "id,title,version",
     "record_revisions": "id,record_id,version,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
@@ -47,7 +47,7 @@ FIELDS = {
     "edges": "id,from_id,to_id,kind,source_id,is_current,status",
 }
 KEEP_FIELDS = {  # what Held.keeps reads of a row
-    "sources": "id,kind,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
+    "sources": "id,kind,uri,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root,metadata.path AS path",
     "records": "id,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root",
     "nodes": "id,source_id,metadata.root AS root,metadata.worktree AS worktree,metadata.worktree_root AS worktree_root",
     "record_revisions": "id,record_id,snapshot.metadata.root AS root,snapshot.metadata.worktree AS worktree,snapshot.metadata.worktree_root AS worktree_root",
@@ -144,8 +144,11 @@ class Held:
         bad, sources, records = self._sets
         if any(row.get(name) in bad.get((table, name), ()) for name in ("root", "worktree", "worktree_root")):
             return False
-        if table == "sources" and row["kind"] in FILE_KINDS and row.get("path") in bad.get(("sources", "path"), ()):
-            return False
+        if table == "sources" and row["kind"] in FILE_KINDS:
+            if row.get("path") in bad.get(("sources", "path"), ()):
+                return False
+            if row.get("path") is None and row.get("uri") in bad.get(("sources", "uri"), ()):
+                return False
         return not (row.get("source_id") in sources if table in ("nodes", "edges") else
                     row["record_id"] in records if table == "record_revisions" else False)
 
@@ -167,6 +170,10 @@ def _checks(held, table):
         bad = held.bad[(table, "path")]
         out.append(all_of(is_in("kind", FILE_KINDS), is_in("metadata.path", bad)))
         keep.append(any_of(not_in("kind", FILE_KINDS), is_null("metadata.path"), not_in("metadata.path", bad)))
+    if (table, "uri") in held.bad:
+        bad_u = held.bad[(table, "uri")]
+        out.append(all_of(is_in("kind", FILE_KINDS), is_null("metadata.path"), is_in("uri", bad_u)))
+        keep.append(any_of(not_in("kind", FILE_KINDS), is_not_null("metadata.path"), is_null("uri"), not_in("uri", bad_u)))
     return out, keep
 
 
@@ -196,6 +203,8 @@ def held(inspector, scope, watermark=None):
     result = Held()
     if root is None:
         return result
+    if len(scope) >= 5 and scope[4] != scope[3]:
+        return None
     key = (scope[0]["id"], str(root), tuple(map(str, scope[2])), tuple((str(a), str(b)) for a, b in scope[3]),
            tuple(sorted(watermark.items())) if watermark else None)
     if watermark and key in inspector._held:
@@ -223,12 +232,57 @@ def held(inspector, scope, watermark=None):
             out = [value for number, value in enumerate(out) if value not in out[:number]]  # each value once, whatever it is
             if out:
                 result.bad[(table, name)] = out
-    paths = [row["value"] for row in db_find(
+    path_pairs = db_find(
         store, "sources", [project, is_in("kind", FILE_KINDS), is_not_null("metadata.path")],
-        columns=[col("metadata.path", "value")], distinct=True)]
+        columns=[col("metadata.path", "value"), col("metadata.root", "root"), "uri", "kind"], distinct=True)
+    if any(not isinstance(row.get("value"), str) or (not row["value"].strip() and "\x00" not in row["value"]) for row in path_pairs):
+        return None
+    for row in path_pairs:
+        kind = row.get("kind") or "code"
+        meta_with_root = {"path": row["value"], **({"root": row["root"]} if row.get("root") is not None else {})}
+        if (
+            inspector._matches(scope, {"kind": kind, "uri": row.get("uri"), "metadata": meta_with_root}, source=True)
+            != inspector._matches(scope, {"kind": kind, "metadata": {"path": row["value"]}}, source=True)
+        ):
+            return None
+    paths = list(dict.fromkeys(row["value"] for row in path_pairs))
     out = [value for value in paths if not inspector._matches(scope, {"kind": "code", "metadata": {"path": value}}, source=True)]
     if out:
         result.bad[("sources", "path")] = out
+    uris = [row["value"] for row in db_find(
+        store, "sources", [project, is_in("kind", FILE_KINDS), is_null("metadata.path"), is_not_null("uri")],
+        columns=[col("uri", "value")], distinct=True)]
+    out_uri = [
+        value for value in uris
+        if not inspector._matches(scope, {"kind": "code", "uri": value, "metadata": {}}, source=True)
+    ]
+    if out_uri:
+        result.bad[("sources", "uri")] = out_uri
+    if db_find(
+        store,
+        "sources",
+        [
+            project,
+            is_in("kind", FILE_KINDS),
+            is_null("metadata.path"),
+            any_of(
+                is_not_null("metadata.relative_path"),
+                is_not_null("metadata.evidence_ref"),
+                is_not_null("metadata.portable_ref"),
+                all_of(
+                    is_not_null("uri"),
+                    any_of(
+                        is_not_null("metadata.root"),
+                        is_not_null("metadata.worktree"),
+                        is_not_null("metadata.worktree_root"),
+                    ),
+                ),
+            ),
+        ],
+        columns=("id",),
+        limit=1,
+    ):
+        return None
     if any(not isinstance(value, str) for values in result.bad.values() for value in values):
         return None
     for table in ("sources", "records"):

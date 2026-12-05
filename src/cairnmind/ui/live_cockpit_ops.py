@@ -11,7 +11,6 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.ui.schemas import (
     DecisionActionRequest,
@@ -19,7 +18,6 @@ from cairnmind.ui.schemas import (
     UiAskRequest,
     make_origin,
     person_act_refused,
-    safe_file_fingerprint,
     scan_and_redact_payload,
     sha256_text,
     utc_now,
@@ -48,7 +46,6 @@ class _LiveOpsMixin:
         started = time.perf_counter()
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
-        root_path = canonical_disk_path(proj["root"])
         now = utc_now()
         snap = self.snapshot(pid)
         # The cockpit lists the records whose words match. It calls no model and has no support gate, so it never
@@ -75,10 +72,7 @@ class _LiveOpsMixin:
 
         citations: list[dict[str, Any]] = []
         for _, claim in scored[:5]:
-            fp = claim["current_disk_sha256"]
-            if claim["source_path"] and not fp:
-                _, disk_sha = safe_file_fingerprint(root_path, claim["source_path"])
-                fp = disk_sha or claim["recorded_sha256"]
+            fp = claim["current_disk_sha256"] or claim["recorded_sha256"]
             citations.append({
                 "id": f"cit-{claim['id']}",
                 "claim_id": claim["id"],

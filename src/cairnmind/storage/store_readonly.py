@@ -267,11 +267,15 @@ def read_consistently(store, read, kinds, attempts: int = READ_ATTEMPTS):
 
 def open_readonly(store_class, settings: Settings):
     """A ``store_class`` instance that reads the existing store, or ``StoreNotReady`` saying what to run."""
-    from cairnmind.config import resolved_backend, sqlite_db_path
-    data_dir = Path(settings.data_dir).expanduser().resolve()
+    from cairnmind.config import _resolve_non_planted, resolved_backend, sqlite_db_path
+    data_dir = _resolve_non_planted(settings.data_dir)
     if resolved_backend(settings) == "sqlite":
         db_target = sqlite_db_path(settings)
-        if str(db_target) != ":memory:" and not Path(db_target).is_file():
+        try:
+            is_db_file = str(db_target) == ":memory:" or Path(db_target).is_file()
+        except OSError:
+            is_db_file = False
+        if not is_db_file:
             raise StoreNotReady(f"The Cairnmind SQLite database does not exist yet at {db_target}; create it with `cairnmind init --backend sqlite`.")
         from cairnmind.storage.sqlite_backend import SQLiteBackend
         from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION, SchemaTooNew
@@ -302,16 +306,24 @@ def open_readonly(store_class, settings: Settings):
             raise
         store.data_dir, store.settings = data_dir, settings
         store.backend = backend
-        store.client = backend.as_client_proxy()
+        store.client = ReadOnlyClient(backend.as_client_proxy())
         store.read_only = True
         store._local = threading.local()
         store._stamp_lock = threading.Lock()
         store._stamp_cursor, store._stamp_base, store._stamp_global, store._stamp_seq = None, 0, 0, {}
         return store
-    if not (data_dir / "config.json").is_file():
+    try:
+        has_config = (data_dir / "config.json").is_file()
+    except OSError:
+        has_config = False
+    if not has_config:
         raise StoreNotReady(f"There is no Cairnmind configuration in {data_dir}; run `cairnmind init` first.")
     client = ArcadeClient(settings)
-    check_ready(client, settings)
+    try:
+        check_ready(client, settings)
+    except BaseException:
+        client.close()
+        raise
     store = store_class.__new__(store_class)
     store.data_dir, store.settings, store.client, store.read_only = data_dir, settings, ReadOnlyClient(client), True
     from cairnmind.storage.arcade_backend import ArcadeBackend

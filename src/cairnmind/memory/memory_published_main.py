@@ -36,7 +36,49 @@ def _rows(tx, collection, field, identifiers, *, where=(), columns=None):
     return rows
 
 
-def recheck(tx, project_id, tree, root, commit, nested=()):
+def prepare_recheck(store, project_id, tree, root, commit, nested=()):
+    """Read immutable commit files and quotes outside any writer transaction."""
+    targets = {source_id: source for source_id, source in tree["sources"].items() if ref_class(source["ref"]) == "file"}
+    if not targets:
+        return {"values": {}, "unchecked_ids": set()}
+    existing = _rows(store, "sources", "id", targets, columns=("id", "project_id", "kind"))
+    local_ids = {
+        row["id"]
+        for row in existing
+        if row.get("project_id") == project_id and row.get("kind") != "published"
+    }
+    candidates = {source_id: source for source_id, source in targets.items() if source_id not in local_ids}
+    if not candidates:
+        return {"values": {}, "unchecked_ids": set()}
+    quotes = {}
+    for model in tree["records"].values():
+        # Only a quote a person's act hashed is compared: any other quote can be edited in the file freely,
+        # so its record is judged by its file alone.
+        for source_id, text in covered_quotes(model):
+            if source_id in candidates:
+                quotes.setdefault(source_id, set()).add(text)
+    files = project_files(root, commit, nested)
+    found = {source_id: files.get(source["ref"]["path"]) for source_id, source in candidates.items()}
+    blobs = read_blobs(root, {entry[0] for entry in found.values() if entry and (entry[1] or 0) <= MAX_CHECKED_BYTES})
+    values, unchecked_ids = {}, set()
+    for source_id, source in sorted(candidates.items()):
+        entry, texts = found[source_id], sorted(quotes.get(source_id, ()))
+        if entry is None:
+            value = {"file": "gone", "quotes": {sha256_text(text): False for text in texts}}
+        elif entry[0] not in blobs:
+            unchecked_ids.add(source_id)
+            continue
+        else:
+            data = blobs[entry[0]]
+            content = data.decode("utf-8", "replace").replace("\r\n", "\n")
+            value = {"file": "same" if hashlib.sha256(data).hexdigest() == source["ref"]["sha256"] else "changed",
+                     "quotes": {sha256_text(text): text in content for text in texts}}
+        value["path"] = source["ref"]["path"]
+        values[source_id] = value
+    return {"values": values, "unchecked_ids": unchecked_ids}
+
+
+def recheck(tx, project_id, tree, root, commit, nested=(), *, prepared=None):
     """{source ID: result} for every imported file stub whose result changed; writes those results.
 
     `nested` are the reserved directories of projects registered below the root (#174), left out like its own."""
@@ -51,30 +93,19 @@ def recheck(tx, project_id, tree, root, commit, nested=()):
                if stubs.get(source_id, {}).get("kind") == "published"}
     if not targets:
         return {}, 0
-    quotes = {}
-    for model in tree["records"].values():
-        # Only a quote a person's act hashed is compared: any other quote can be edited in the file freely,
-        # so its record is judged by its file alone.
-        for source_id, text in covered_quotes(model):
-            if source_id in targets:
-                quotes.setdefault(source_id, set()).add(text)
-    files = project_files(root, commit, nested)
-    found = {source_id: files.get(source["ref"]["path"]) for source_id, source in targets.items()}
-    blobs = read_blobs(root, {entry[0] for entry in found.values() if entry and (entry[1] or 0) <= MAX_CHECKED_BYTES})
+    if prepared is None:
+        prepared = prepare_recheck(tx, project_id, tree, root, commit, nested)
+    prepared_values = prepared["values"]
+    prepared_unchecked = prepared["unchecked_ids"]
     changed, unchecked = {}, 0
-    for source_id, source in sorted(targets.items()):
-        entry, texts = found[source_id], sorted(quotes.get(source_id, ()))
-        if entry is None:
-            value = {"file": "gone", "quotes": {sha256_text(text): False for text in texts}}
-        elif entry[0] not in blobs:
+    for source_id in sorted(targets):
+        if source_id in prepared_unchecked:
             unchecked += 1  # Too large to compare: left as it was, unverified.
             continue
-        else:
-            data = blobs[entry[0]]
-            content = data.decode("utf-8", "replace").replace("\r\n", "\n")
-            value = {"file": "same" if hashlib.sha256(data).hexdigest() == source["ref"]["sha256"] else "changed",
-                     "quotes": {sha256_text(text): text in content for text in texts}}
-        value["path"] = source["ref"]["path"]
+        raw_value = prepared_values.get(source_id)
+        if raw_value is None:
+            continue
+        value = {**raw_value, "quotes": dict(raw_value["quotes"])}
         metadata = stubs[source_id].get("metadata") or {}
         earlier = metadata.get("rechecked")
         if isinstance(earlier, dict) and {k: v for k, v in earlier.items() if k != "commit"} == value:
@@ -129,9 +160,14 @@ def import_commit(store, project_id, revision, *, worktree=None, dry_run=False, 
         return {"status": "nothing_published", **base, "rechecked": [], "withdrawn": [], "evidence": {}}
     seen = {}
 
+    def before_tx(tree):
+        seen["prepared"] = prepare_recheck(store, project_id, tree, root, commit, nested)
+
     def after(tx, tree, result):
         seen["tree"] = tree
-        seen["changed"], seen["unchecked"] = recheck(tx, project_id, tree, root, commit, nested)
+        seen["changed"], seen["unchecked"] = recheck(
+            tx, project_id, tree, root, commit, nested, prepared=seen.get("prepared")
+        )
 
     # The secrets gate (#171): the commit's own personal-data patterns, as CI read them on the pull request,
     # and this machine's registered secrets.
@@ -143,8 +179,8 @@ def import_commit(store, project_id, revision, *, worktree=None, dry_run=False, 
         raise SecretsRefused(f"Import refused: {exc}") from None
     rules = import_rules(None, store.settings, config=config)
     result = PublishedImporter(store).import_published(files, project_id, dry_run=dry_run, bind=bind,
-                                                       authorize=authorize, after=after, rules=rules,
-                                                       replace_confirmed=replace_confirmed,
+                                                       authorize=authorize, before_tx=before_tx, after=after,
+                                                       rules=rules, replace_confirmed=replace_confirmed,
                                                        expected_replaced=expected_replaced)
     tree = seen["tree"]
     result.update(base)

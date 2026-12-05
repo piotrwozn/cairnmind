@@ -55,7 +55,7 @@ export function InspectorDrawer({
     if (selection.kind === 'citation') {
       const cit = selection.citation;
       const syntheticClaim: EvidenceClaim = {
-        id: cit.id,
+        id: cit.claim_id || cit.id,
         kind: 'citation',
         key: `${cit.file_path}:${cit.line_start}-${cit.line_end}`,
         title: `Ask Citation · ${cit.file_path}`,

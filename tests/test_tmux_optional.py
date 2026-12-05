@@ -222,6 +222,14 @@ class FakeStore:
         from contextlib import nullcontext
         return nullcontext()
 
+    def write_origin(self, mark=None):
+        from contextlib import nullcontext
+        return nullcontext()
+
+    def session_write(self, session_id=None):
+        from contextlib import nullcontext
+        return nullcontext()
+
     def read_consistently(self, read, kinds):
         return read()[1]
 

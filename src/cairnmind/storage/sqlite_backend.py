@@ -13,17 +13,26 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import random
 import sqlite3
+import stat
 import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any, cast
 
-from cairnmind.pal.private_files import make_private, make_private_best_effort
+from cairnmind.pal.private_files import (
+    ensure_private_dir,
+    make_private,
+    make_private_best_effort,
+    owner_uid_mismatch,
+)
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.storage import sqlite_vectors as _vec
 from cairnmind.storage.domain_types import (
     BackendKind,
@@ -84,8 +93,27 @@ from cairnmind.storage.sqlite_vectors import (
 from cairnmind.storage.sqlite_vectors import (
     unpack_vector as unpack_vector,
 )
+from cairnmind.storage.storage_query import eq, is_null
 
 log = logging.getLogger(__name__)
+
+
+def _ensure_db_parent(parent: Path) -> None:
+    try:
+        if passes_planted_link(parent):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not parent.exists():
+            ensure_private_dir(parent)
+        else:
+            st = parent.lstat()
+            if (
+                not stat.S_ISDIR(st.st_mode)
+                or owner_uid_mismatch(parent) is not None
+                or (os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002))
+            ):
+                raise ValueError("Directory must belong to the user and be private.")
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
 
 
 class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
@@ -98,10 +126,25 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         read_only: bool = False,
         store: Any = None,
     ) -> None:
-        self._store = store
+        self._store_ref: weakref.ref[Any] | None = None
+        self._store_fallback: Any = None
+        if store is not None:
+            try:
+                self._store_ref = weakref.ref(store)
+            except TypeError:
+                self._store_fallback = store
         self._read_only = bool(read_only)
         self._is_memory = str(db_path) == ":memory:"
-        self.db_path = Path(":memory:") if self._is_memory else Path(db_path).expanduser().resolve()
+        if self._is_memory:
+            self.db_path = Path(":memory:")
+        else:
+            try:
+                raw_abs = Path(os.path.abspath(Path(db_path).expanduser()))
+                if passes_planted_link(raw_abs):
+                    raise ValueError("Directory must belong to the user and be private.")
+                self.db_path = raw_abs.resolve()
+            except (OSError, RuntimeError):
+                raise ValueError("Directory must belong to the user and be private.") from None
         self._local = threading.local()
         self._all_conns_lock = threading.RLock()
         self._all_conns: list[sqlite3.Connection] = []
@@ -119,6 +162,12 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         self._fts_latencies_ms: deque[float] = deque(maxlen=500)
         self._graph_latencies_ms: deque[float] = deque(maxlen=500)
         self._last_metrics_persisted: float = 0.0
+
+    @property
+    def _store(self) -> Any:
+        if self._store_ref is not None:
+            return self._store_ref()
+        return self._store_fallback
 
     def _metrics_data_dir(self) -> Path | None:
         if self._is_memory or self._read_only:
@@ -151,12 +200,40 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
     def read_only(self) -> bool:
         if self._read_only:
             return True
-        if self._store is not None:
+        if self._store is not None and not getattr(self._store, "_in_takeover", False):
             return bool(
                 getattr(self._store, "read_only", False)
                 or getattr(self._store, "_writer_lost", None) is not None
             )
         return False
+
+    def _require_writable(self, *, create_db: bool = False) -> None:
+        from cairnmind.storage.store_readonly import ReadOnlyStoreError
+
+        msg = (
+            "A store opened for reading cannot create the database"
+            if create_db
+            else "A store opened for reading cannot run a database command"
+        )
+        in_takeover = getattr(self._store, "_in_takeover", False) if self._store is not None else False
+        if self._store is not None and not in_takeover and getattr(self._store, "read_only", False):
+            not_writer = getattr(self._store, "not_writer", None)
+            if not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+
+                raise StoreNotWriter(not_writer)
+        if self._read_only:
+            raise ReadOnlyStoreError(msg)
+        if self._store is not None and not in_takeover:
+            writer_lost = getattr(self._store, "_writer_lost", None)
+            if writer_lost:
+                from cairnmind.storage.store_writer import StoreWriterLost
+
+                raise StoreWriterLost(writer_lost)
+        if getattr(self._local, "tx_read_only", False) or (
+            self._store is not None and not in_takeover and getattr(self._store, "read_only", False)
+        ):
+            raise ReadOnlyStoreError(msg)
 
     def set_read_only(self) -> None:
         """Switch this backend and all open connections to read-only mode."""
@@ -240,43 +317,50 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
                 opened_ro_uri = True
             else:
-                self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                _ensure_db_parent(self.db_path.parent)
                 conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-            conn.execute("PRAGMA foreign_keys=ON")
             try:
+                conn.row_factory = sqlite3.Row
+                if hasattr(conn, "setconfig"):
+                    for dqs_attr in ("SQLITE_DBCONFIG_DQS_DML", "SQLITE_DBCONFIG_DQS_DDL"):
+                        dqs_flag = getattr(sqlite3, dqs_attr, None)
+                        if isinstance(dqs_flag, int):
+                            with suppress(sqlite3.Error):
+                                conn.setconfig(dqs_flag, False)
+                conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA case_sensitive_like=ON")
                 refuse_newer_schema(conn)  # before journal_mode or any write: a refused store keeps its bytes
+                if self._read_only:
+                    conn.execute("PRAGMA query_only=ON")
+                else:
+                    if not self._is_memory:
+                        # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
+                        # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
+                        # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
+                        # of a database file drops the POSIX locks this process holds on it, and writes are lost.
+                        with suppress(OSError):
+                            make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
+                        conn.execute("PRAGMA journal_mode=WAL")
+                        for suffix in ("", "-wal", "-shm"):
+                            with suppress(OSError):
+                                make_private(str(self.db_path) + suffix)
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
+                try:
+                    import sqlite_vec  # type: ignore[import-not-found]
+                    conn.enable_load_extension(True)
+                    sqlite_vec.load(conn)
+                    conn.enable_load_extension(False)
+                    self._sqlite_vec_available = True
+                except (ImportError, OSError, sqlite3.Error, AttributeError) as exc:
+                    log.debug("Optional sqlite-vec extension unavailable: %s", exc)
+                self._all_conns.append(conn)
+                if opened_ro_uri:
+                    self._ro_uri_conns.add(id(conn))
             except BaseException:
                 conn.close()
                 raise
-            if self._read_only:
-                conn.execute("PRAGMA query_only=ON")
-            else:
-                if not self._is_memory:
-                    # The store holds every source and record: owner-only whatever the umask or folder (#497). A -wal or
-                    # -shm SQLite creates takes the mode of the database file, so the file goes first; those an earlier
-                    # release left at 0644 are changed after. By path, never by opening the file: closing any descriptor
-                    # of a database file drops the POSIX locks this process holds on it, and writes are lost.
-                    with suppress(OSError):
-                        make_private(self.db_path)  # chmod on POSIX (no descriptor), the DACL on Windows
-                    conn.execute("PRAGMA journal_mode=WAL")
-                    for suffix in ("", "-wal", "-shm"):
-                        with suppress(OSError):
-                            make_private(str(self.db_path) + suffix)
-                conn.execute("PRAGMA synchronous=NORMAL")
-            # Optional sqlite-vec acceleration (ADR-03): load cleanly if installed, never fail if absent.
-            try:
-                import sqlite_vec  # type: ignore[import-not-found]
-                conn.enable_load_extension(True)
-                sqlite_vec.load(conn)
-                conn.enable_load_extension(False)
-                self._sqlite_vec_available = True
-            except (ImportError, OSError, sqlite3.Error, AttributeError) as exc:
-                log.debug("Optional sqlite-vec extension unavailable: %s", exc)
-            self._all_conns.append(conn)
-            if opened_ro_uri:
-                self._ro_uri_conns.add(id(conn))
             return conn
 
     def _conn(self) -> sqlite3.Connection:
@@ -329,11 +413,9 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         self._close_pool(mark_closed=True)
 
     def ensure_database(self) -> None:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot create the database")
+        self._require_writable(create_db=True)
         if not self._is_memory:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _ensure_db_parent(self.db_path.parent)
         self._conn()
 
     def database_exists(self) -> bool:
@@ -368,10 +450,34 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             make_private_best_effort(backup)
         return backup
 
+    def _live_fence_store(self) -> Any:
+        store = self._store
+        if (
+            store is not None
+            and not getattr(store, "_in_init", False)
+            and not getattr(store, "_in_takeover", False)
+            and getattr(store, "installation", None) is not None
+        ):
+            return store
+        return None
+
     def init_schema(self, store: Any = None) -> None:
         """Create or migrate all 28 collections, FTS5 tables, and indexes."""
-        if self._read_only:
+        fenced = self._live_fence_store()
+        if fenced is not None:
+            writer_lost = getattr(fenced, "_writer_lost", None)
+            if writer_lost:
+                from cairnmind.storage.store_writer import StoreWriterLost
+
+                raise StoreWriterLost(writer_lost)
+        if self.read_only:
             return
+        if fenced is not None:
+            from cairnmind.storage.store_writer import require_writer
+
+            lock_cm = fenced._lock() if hasattr(fenced, "_lock") else nullcontext()
+            with lock_cm:
+                require_writer(fenced)
         init_sqlite_schema(self, self._conn())
 
     @contextmanager
@@ -380,41 +486,67 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
 
         ``commit=False`` is a reader's: deferred (no write lock taken from the writer) and always rolled back."""
         conn = self._conn()
-        reading = self._read_only or not commit
-        lock = self._memory_lock if self._is_memory else None
-        if lock is not None:
-            lock.acquire()
+        if commit:
+            self._require_writable()
+        reading = self.read_only or not commit
+        fenced = None if reading else self._live_fence_store()
+        mem_lock = self._memory_lock if self._is_memory else None
+        if mem_lock is not None:
+            mem_lock.acquire()
         try:
             if conn.in_transaction:
-                yield SQLiteTransaction(self, conn, read_only=reading)
-                return
-            begin_sql = "BEGIN DEFERRED" if reading else "BEGIN IMMEDIATE"
-            for attempt in range(MAX_BUSY_RETRIES):
-                try:
-                    conn.execute(begin_sql)
-                    break
-                except sqlite3.OperationalError as exc:
-                    if _is_busy_error(exc) and attempt < MAX_BUSY_RETRIES - 1:
-                        self.busy_retries += 1
-                        self._busy_timestamps.append(time.time())
-                        delay = (0.015 * (2 ** attempt)) + random.uniform(0.0, 0.025)  # noqa: S311 - retry jitter, non-crypto
-                        time.sleep(delay)
-                        continue
-                    raise
-            tx = SQLiteTransaction(self, conn, read_only=reading)
-            try:
+                tx = SQLiteTransaction(self, conn, read_only=reading)
+                if fenced is not None:
+                    from cairnmind.storage.store_writer import verify_wipe_writer_in_tx
+
+                    verify_wipe_writer_in_tx(fenced, tx, self.list_collections())
                 yield tx
-                if reading:
-                    conn.execute("ROLLBACK")
-                else:
-                    conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
+                return
+            writer_lock = (
+                fenced._lock()
+                if fenced is not None and hasattr(fenced, "_lock")
+                else (
+                    fenced.hold_writer_lock()
+                    if fenced is not None and hasattr(fenced, "hold_writer_lock")
+                    else nullcontext()
+                )
+            )
+            with writer_lock:
+                begin_sql = "BEGIN DEFERRED" if reading else "BEGIN IMMEDIATE"
+                for attempt in range(MAX_BUSY_RETRIES):
+                    try:
+                        conn.execute(begin_sql)
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if _is_busy_error(exc) and attempt < MAX_BUSY_RETRIES - 1:
+                            self.busy_retries += 1
+                            self._busy_timestamps.append(time.time())
+                            delay = (0.015 * (2 ** attempt)) + random.uniform(0.0, 0.025)  # noqa: S311 - retry jitter, non-crypto
+                            time.sleep(delay)
+                            continue
+                        raise
+                tx = SQLiteTransaction(self, conn, read_only=reading)
+                prev_tx_ro = getattr(self._local, "tx_read_only", False)
+                self._local.tx_read_only = reading
+                try:
+                    if fenced is not None:
+                        from cairnmind.storage.store_writer import verify_wipe_writer_in_tx
+
+                        verify_wipe_writer_in_tx(fenced, tx, self.list_collections())
+                    yield tx
+                    if reading:
+                        conn.execute("ROLLBACK")
+                    else:
+                        conn.execute("COMMIT")
+                except BaseException:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+                finally:
+                    self._local.tx_read_only = prev_tx_ro
         finally:
-            if lock is not None:
-                lock.release()
+            if mem_lock is not None:
+                mem_lock.release()
 
     def transaction(self, commit_timeout: float = 30.0) -> AbstractContextManager[Any]:
         if self._store is not None:
@@ -425,9 +557,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def command(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     # --- Vectors (ADR-03: native sqlite-vec vec0 KNN + float32 BLOB exact cosine fallback) ---
@@ -442,7 +572,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         if not 1 <= dimension <= _vec.VEC0_MAX_DIM:
             raise ValueError("Unsupported embedding dimension")
         conn = self._conn()
-        if not conn.execute("SELECT id FROM projects WHERE id=?", (project_id,)).fetchone():
+        if not conn.execute("SELECT id FROM projects WHERE id=? AND removed_at IS NULL", (project_id,)).fetchone():
             return None
         type_name = _vec.vector_type_name(project_id, namespace, dimension)
         values: VectorIndexRecord = {
@@ -458,7 +588,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         with self.transaction() as tx:
             if hasattr(tx, "require_fence"):
                 tx.require_fence()
-            if not self._find_one_row(conn, "projects", {"id": project_id}, columns=("id",)):
+            if not self._find_one_row(conn, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",)):
                 return None
             self.upsert_document(tx, "vector_indexes", cast(dict[str, Any], values), key_field="id")
             if self._sqlite_vec_available and not self.read_only:

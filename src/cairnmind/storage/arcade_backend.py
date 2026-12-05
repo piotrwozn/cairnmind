@@ -20,6 +20,7 @@ from cairnmind.storage.arcade_graph import (
 )
 from cairnmind.storage.arcade_measure import _ArcadeMeasureMixin
 from cairnmind.storage.sql import clean_row, json_text, one_row, quote_name
+from cairnmind.storage.storage_query import extract_field_value, quote_arcade_field
 
 
 class ArcadeBackend(_ArcadeGraphMixin, _ArcadeMeasureMixin):
@@ -114,9 +115,9 @@ class ArcadeBackend(_ArcadeGraphMixin, _ArcadeMeasureMixin):
             return tx.upsert_document(collection, data, key_field=key_field)
         setters = ",".join(f"{quote_name(key)}=:value_{key}" for key in data)
         params = {f"value_{key}": value for key, value in data.items()}
-        params["upsert_key"] = data[key_field]
+        params["upsert_key"] = extract_field_value(data, key_field)
         tx.command(
-            f"UPDATE {quote_name(collection)} SET {setters} UPSERT WHERE {quote_name(key_field)}=:upsert_key",
+            f"UPDATE {quote_name(collection)} SET {setters} UPSERT WHERE {quote_arcade_field(key_field)}=:upsert_key",
             params,
         )
         return data

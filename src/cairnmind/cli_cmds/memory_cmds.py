@@ -128,6 +128,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             def read():
                 selected = _io.resolve_project(store, project)
+                _io.actor_scope(store, selected["id"])
                 current = get_decision_source(store, selected["id"])
                 return selected["id"], {
                     "project_id": selected["id"],
@@ -138,14 +139,18 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             result = store.read_consistently(read, _io.READ_KINDS["memory decisions"])
         else:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot change code decision settings; a person runs this command.")
             ctx.obj = _io.initialize_settings(ctx)
             store = _io.store_for(ctx.obj)
             result = {**set_decision_source(store, project, source), "allowed_sources": list(DECISION_SOURCES)}
         if as_json:
             _io.output(result)
         else:
+            from cairnmind.pal.terminal_safe import safe_text
+
             typer.echo(
-                f"Decision source for {result['project']}: {result['decision_source']} "
+                f"Decision source for {safe_text(result['project'])}: {safe_text(result['decision_source'])} "
                 f"(allowed: {', '.join(DECISION_SOURCES)})"
             )
 
@@ -178,6 +183,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         def read():
             selected = _io.resolve_project(store, project)
+            _io.actor_scope(store, selected["id"])
             return selected["id"], extraction_stats(store, selected["id"])
 
         stats = store.read_consistently(read, _io.READ_KINDS["memory extraction-stats"])
@@ -214,6 +220,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
             from cairnmind.storage.store_writer import StoreNotWriter
             raise StoreNotWriter(store.not_writer)
         pid = _io.resolve_project(store, project)["id"]
+        if dry_run:
+            _io.actor_scope(store, pid)
         _io.output((plan if dry_run else queue)(store, pid, below, EXTRACTOR_VERSION))
 
     @memory_app.command("import")

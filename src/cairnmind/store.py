@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -17,6 +18,8 @@ from cairnmind.config import Settings
 from cairnmind.memory.sensitivity import record_sensitivity, source_sensitivity  # noqa: F401
 from cairnmind.pal.file_locks import lock_exclusive, unlock
 from cairnmind.pal.path_spelling import canonical_disk_path, lies_in, path_within, same_path
+from cairnmind.pal.private_files import ensure_private_dir, make_private, owner_uid_mismatch
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import store_graph, store_jobs
 from cairnmind.storage.arcade import REQUEST_TIMEOUT
@@ -122,6 +125,28 @@ def _configured_storage(data_dir: Path) -> tuple[Any, Any]:
     return values.get("storage_backend", ""), values.get("db_path", "")
 
 
+def _prepare_private_data_dir(data_dir: Path | str) -> Path:
+    """Validate and initialize a private non-symlink storage directory."""
+    try:
+        raw = Path(os.path.abspath(Path(data_dir).expanduser()))
+        if passes_planted_link(raw):
+            raise ValueError("Directory must belong to the user and be private.")
+        target = canonical_disk_path(raw)
+        if passes_planted_link(target):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not target.exists():
+            ensure_private_dir(target)
+        else:
+            st = target.lstat()
+            if not stat.S_ISDIR(st.st_mode) or owner_uid_mismatch(target) is not None:
+                raise ValueError("Directory must belong to the user and be private.")
+            if os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002):
+                raise ValueError("Directory must belong to the user and be private.")
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+    return canonical_disk_path(target)
+
+
 class Store(_StoreRecordsMixin, _StoreBackupMixin):
     # True for a store from open_readonly, which starts, creates and writes nothing, and for a store whose
     # installation is not the writer of its database (#70, store_writer).
@@ -194,18 +219,23 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
     def open_memory(cls, data_dir: Path | None = None) -> Store:
         """Open a fast ephemeral in-memory SQLite store (zero Java/Docker; used by ``cairnmind try``)."""
         import tempfile
-        root = (
-            Path(data_dir).expanduser().resolve()
-            if data_dir is not None
-            else Path(tempfile.gettempdir()) / "cairnmind-memory"
-        )
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if data_dir is not None:
+            root = _prepare_private_data_dir(data_dir)
+        else:
+            temp_root = Path(tempfile.mkdtemp(prefix="cairnmind-memory-"))
+            make_private(temp_root, directory=True)
+            root = canonical_disk_path(temp_root)
         settings = Settings(data_dir=root, storage_backend="sqlite", db_path=":memory:")
         return cls(root, settings=settings, backend="sqlite", db_path=":memory:")
 
     def close(self) -> None:
-        if hasattr(self, "backend") and self.backend is not None:
-            self.backend.close()
+        backend = getattr(self, "_backend", None)
+        if backend is not None:
+            backend.close()
+        else:
+            client = getattr(self, "client", None)
+            if client is not None and callable(getattr(client, "close", None)):
+                client.close()
 
     def __init__(
         self,
@@ -220,9 +250,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         from cairnmind.config import resolved_backend, sqlite_db_path
         self._for_takeover = bool(for_takeover)
         self._for_restore = bool(for_restore)
-        self.data_dir = canonical_disk_path(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.data_dir = canonical_disk_path(self.data_dir)
+        self.data_dir = _prepare_private_data_dir(data_dir)
         if settings is not None and not same_path(settings.data_dir, self.data_dir):
             raise ValueError("Provided settings must belong to this data directory")
         self.settings = (
@@ -245,45 +273,45 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         effective_original = raw_hint if raw_hint is not None and same_path(raw_hint, self.data_dir) else data_dir
         self.installation = installation(self.data_dir, original_dir=effective_original)
         chosen = (backend or "").strip().lower() or resolved_backend(self.settings)
-        if chosen == "sqlite":
-            from dataclasses import replace
+        try:
+            if chosen == "sqlite":
+                from dataclasses import replace
 
-            from cairnmind.storage.sqlite_backend import SQLiteBackend
-            if db_path is not None:
-                target_db: Path | str = sqlite_db_path(replace(self.settings, db_path=str(db_path)))
+                from cairnmind.storage.sqlite_backend import SQLiteBackend
+                if db_path is not None:
+                    target_db: Path | str = sqlite_db_path(replace(self.settings, db_path=str(db_path)))
+                else:
+                    target_db = sqlite_db_path(self.settings)
+                self.backend = SQLiteBackend(target_db, store=self)
+                self.client: Any = self.backend.as_client_proxy()
+                self.backend.ensure_database()
+            elif chosen == "arcade":
+                from cairnmind.storage.arcade import ArcadeClient
+                from cairnmind.storage.arcade_backend import ArcadeBackend
+                from cairnmind.storage.engine import ensure_engine
+                ensure_engine(self.settings)
+                self.client = ArcadeClient(self.settings)
+                self.backend = ArcadeBackend(self)
+                self.client.ensure_database()
             else:
-                target_db = sqlite_db_path(self.settings)
-            self.backend = SQLiteBackend(target_db, store=self)
-            self.client: Any = self.backend.as_client_proxy()
-            self.backend.ensure_database()
-        elif chosen == "arcade":
-            from cairnmind.storage.arcade import ArcadeClient
-            from cairnmind.storage.arcade_backend import ArcadeBackend
-            from cairnmind.storage.engine import ensure_engine
-            ensure_engine(self.settings)
-            self.client = ArcadeClient(self.settings)
-            self.backend = ArcadeBackend(self)
-            self.client.ensure_database()
-        else:
-            raise ValueError(f"Unsupported storage backend: {chosen!r}")
-        self._local = threading.local()
-        self._stamp_lock = threading.Lock()
-        self._stamp_cursor: dict[str, Any] | None = None
-        self._stamp_base = 0
-        self._stamp_global = 0
-        self._stamp_seq: dict[Any, int] = {}
-        self.init()
+                raise ValueError(f"Unsupported storage backend: {chosen!r}")
+            self._local = threading.local()
+            self._stamp_lock = threading.Lock()
+            self._stamp_cursor: dict[str, Any] | None = None
+            self._stamp_base = 0
+            self._stamp_global = 0
+            self._stamp_seq: dict[Any, int] = {}
+            self.init()
+        except BaseException:
+            self.close()
+            raise
 
     @contextmanager
     def held(self) -> Iterator[None]:
         """Keep the writer lock across the transactions this thread runs inside, as a restore does (#362): their
         own ``_lock`` is then this one, and every other process and thread waits."""
         with self._lock():
-            self._local.lock_held = True
-            try:
-                yield
-            finally:
-                self._local.lock_held = False
+            yield
 
     @contextmanager
     def _lock(self) -> Iterator[None]:
@@ -292,6 +320,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             return
         with (self.data_dir / "database-writer.lock").open("a", encoding="utf-8") as handle:
             lock_exclusive(handle)
+            self._local.lock_held = True
             try:
                 # A migration holds this lock to its cutover; a process that waited for it still has the old database
                 # open, and what it wrote there would be lost (#490).
@@ -303,6 +332,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
                     )
                 yield
             finally:
+                self._local.lock_held = False
                 unlock(handle)
 
     def query(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -402,6 +432,50 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             return self.backend.delete_where(tx, collection, where, limit=limit)
         with self.transaction() as active_tx:
             return self.backend.delete_where(active_tx, collection, where, limit=limit)
+
+    def insert_document(self, collection: str, data: dict[str, Any]) -> dict[str, Any]:
+        if self.read_only:
+            if self.not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+                raise StoreNotWriter(self.not_writer)
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        tx = getattr(self._local, "transaction", None)
+        if tx is not None:
+            return self.backend.insert_document(tx, collection, data)
+        with self.transaction() as active_tx:
+            return self.backend.insert_document(active_tx, collection, data)
+
+    def insert_documents(self, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if self.read_only:
+            if self.not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+                raise StoreNotWriter(self.not_writer)
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        tx = getattr(self._local, "transaction", None)
+        if tx is not None:
+            return self.backend.insert_documents(tx, collection, rows)
+        with self.transaction() as active_tx:
+            return self.backend.insert_documents(active_tx, collection, rows)
+
+    def upsert_document(
+        self,
+        collection: str,
+        data: dict[str, Any],
+        key_field: str = "id",
+    ) -> dict[str, Any]:
+        if self.read_only:
+            if self.not_writer:
+                from cairnmind.storage.store_writer import StoreNotWriter
+                raise StoreNotWriter(self.not_writer)
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        tx = getattr(self._local, "transaction", None)
+        if tx is not None:
+            return self.backend.upsert_document(tx, collection, data, key_field=key_field)
+        with self.transaction() as active_tx:
+            return self.backend.upsert_document(active_tx, collection, data, key_field=key_field)
 
     def command(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         from cairnmind.storage.journal import mutation
@@ -568,44 +642,48 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         if inst is None:
             raise RuntimeError("Store installation is not initialized")
         with self._lock():
-            types = self.backend.list_collections(self.client)
-            writer, named = read_writer(self.client) if "devbrain_meta" in types else None, None
-            if writer and "journal_state" in types:
-                writer, named = read_fence(self.client)
-            if writer and writer.get("installation_id") != inst.id:
-                # Another installation writes this database: no schema statement, no upgrade and no write here.
-                self._open_as_reader(writer)
-                return
-            if "devbrain_meta" in types:
-                # A restore that did not finish (#362): no command uses a half-restored store, and nothing runs over it.
-                from cairnmind.storage.restore_staged import RestoreUnfinished, refusal, unfinished
-                mark = unfinished(self.client)
-                if mark is not None and not (self._for_restore or self._for_takeover):
-                    raise RestoreUnfinished(refusal(mark), mark)
-                self._unfinished_restore = mark is not None
-            if writer and named not in (None, inst.id):
-                # The row names this installation and the journal head another one: no schema statement and no
-                # write here either, until a person runs the takeover (store_writer.mixed_reason).
-                self._writer_lost = mixed_reason(writer, named)
-                return
+            self._in_init = True
             try:
-                self._prepare_schema()
-            except ArcadeError as exc:
-                # Another installation, on any machine, is creating this store at the same moment and its
-                # commit came first (#68): this one opens it as a reader, as it would a moment later.
-                other = claimed_meanwhile(self.client, inst, exc)
-                if other is None:
-                    raise
-                self._open_as_reader(other)
-                return
-            try:
-                other = settle(self.client, inst)
-            except ArcadeError:
-                # Two installations claimed a store without a writer at the same moment: one commit failed.
-                other = settle(self.client, inst)
-            if other:
-                self._open_as_reader(other)
-                return
+                types = self.backend.list_collections(self.client)
+                writer, named = read_writer(self.client) if "devbrain_meta" in types else None, None
+                if writer and "journal_state" in types:
+                    writer, named = read_fence(self.client)
+                if writer and writer.get("installation_id") != inst.id:
+                    # Another installation writes this database: no schema statement, no upgrade and no write here.
+                    self._open_as_reader(writer)
+                    return
+                if "devbrain_meta" in types:
+                    # A restore that did not finish (#362): no command uses a half-restored store, and nothing runs over it.
+                    from cairnmind.storage.restore_staged import RestoreUnfinished, refusal, unfinished
+                    mark = unfinished(self.client)
+                    if mark is not None and not (self._for_restore or self._for_takeover):
+                        raise RestoreUnfinished(refusal(mark), mark)
+                    self._unfinished_restore = mark is not None
+                if writer and named not in (None, inst.id):
+                    # The row names this installation and the journal head another one: no schema statement and no
+                    # write here either, until a person runs the takeover (store_writer.mixed_reason).
+                    self._writer_lost = mixed_reason(writer, named)
+                    return
+                try:
+                    self._prepare_schema()
+                except ArcadeError as exc:
+                    # Another installation, on any machine, is creating this store at the same moment and its
+                    # commit came first (#68): this one opens it as a reader, as it would a moment later.
+                    other = claimed_meanwhile(self.client, inst, exc)
+                    if other is None:
+                        raise
+                    self._open_as_reader(other)
+                    return
+                try:
+                    other = settle(self.client, inst)
+                except ArcadeError:
+                    # Two installations claimed a store without a writer at the same moment: one commit failed.
+                    other = settle(self.client, inst)
+                if other:
+                    self._open_as_reader(other)
+                    return
+            finally:
+                self._in_init = False
         if self._unfinished_restore:
             return  # the one-time step would write into a store that holds only part of a backup
         # As the writer, once the schema is current: the writer lock is taken again by the transaction.
@@ -650,13 +728,24 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             self.backend._lookup_indexes(self, recorded)
 
     @staticmethod
-    def _require_project(tx: Any, project_id: str | None) -> None:
+    def _require_project(tx: Any, project_id: str | None, *, allow_removed: bool = False) -> None:
+        if project_id is None:
+            return
         known = getattr(tx, "known", None)
+        if allow_removed:
+            any_projects = known.setdefault("any_projects", set()) if known is not None else None
+            if any_projects is not None and project_id in any_projects:
+                return
+            if not db_find_one(tx, "projects", {"id": project_id}, columns=("id",)):
+                raise ValueError(f"Unknown project: {project_id}")
+            if any_projects is not None:
+                any_projects.add(project_id)
+            return
         if known is not None and project_id in known["projects"]:
             return
-        if project_id is not None and not db_find_one(tx, "projects", {"id": project_id}, columns=("id",)):
+        if not db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",)):
             raise ValueError(f"Unknown project: {project_id}")
-        if known is not None and project_id is not None:
+        if known is not None:
             known["projects"].add(project_id)
 
     @staticmethod
@@ -785,22 +874,36 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             if removed:
                 raise unknown_removed(value, removed, self.data_dir)
             raise ValueError(f"Unknown project: {value}. {UNKNOWN_PROJECT_NEXT}")
-        written = Path(value).expanduser()
+        try:
+            written = Path(value).expanduser()
+        except (OSError, RuntimeError, ValueError):
+            raise ValueError(f"Unknown project: {value} (invalid path)") from None
         if not written.is_absolute() and (recorded or not self.relative_paths):
             raise ValueError(f"Unknown project: {value} (a relative path is not accepted here; give an absolute one)")
         path = canonical_disk_path(written)
-        if not recorded and not path.exists():
+        try:
+            path_exists = path.exists()
+        except OSError:
+            path_exists = False
+        if not recorded and not path_exists:
             raise ValueError(f"Unknown project: {value} (no such file or folder)")
         candidates = [
             r for r in self.find("project_roots")
             if path_within(path, r["path"])
         ]
         if candidates:
-            selected = max(candidates, key=lambda row: len(canonical_disk_path(row["path"]).parts))
-            found = db_find_one(self, "projects", {"id": selected["project_id"]}, required=True)
-            if found is None:
-                raise ValueError(f"Unknown project: {selected['project_id']}")
-            return found
+            checked: dict[str, dict[str, Any] | None] = {}
+            for row in sorted(
+                candidates,
+                key=lambda item: len(canonical_disk_path(item["path"]).parts),
+                reverse=True,
+            ):
+                pid = row["project_id"]
+                if pid not in checked:
+                    checked[pid] = db_find_one(self, "projects", [eq("id", pid), is_null("removed_at")])
+                found = checked[pid]
+                if found is not None:
+                    return found
         removed = find_removed(self, value, path)
         if removed:
             raise unknown_removed(value, removed, self.data_dir)

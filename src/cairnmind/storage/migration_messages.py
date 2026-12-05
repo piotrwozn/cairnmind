@@ -57,6 +57,10 @@ USE_RESUME_WITHOUT_TO = "Use --resume without --to; the direction is read from t
 SPECIFY_WHAT_TO_DO = "Specify --to server, --to sqlite, --resume, or --abort."
 RESUME_DB_PATH_MISMATCH = (
     "Interrupted migration is bound to SQLite database {expected}; omit --db-path or pass that path.")
+MEMORY_DB_UNSUPPORTED = (
+    "In-memory SQLite (`:memory:`) cannot be used as a migration source or target; "
+    "pass a file path to --db-path or omit it."
+)
 
 MESSAGES = {
     TARGET_UNREACHABLE: "Docelowy serwer ArcadeDB pod adresem {url} jest nieosiągalny: {reason}",
@@ -115,4 +119,8 @@ MESSAGES = {
     SPECIFY_WHAT_TO_DO: "Podaj --to server, --to sqlite, --resume albo --abort.",
     RESUME_DB_PATH_MISMATCH: (
         "Przerwana migracja jest przypisana do bazy SQLite {expected}; pomiń --db-path albo podaj tę ścieżkę."),
+    MEMORY_DB_UNSUPPORTED: (
+        "Baza SQLite w pamięci (`:memory:`) nie może być źródłem ani celem migracji; "
+        "podaj ścieżkę do pliku w --db-path albo pomiń tę opcję."
+    ),
 }

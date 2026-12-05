@@ -126,7 +126,7 @@ def test_the_current_schema_is_the_frozen_version_6_schema(tmp_path):
         backend.init_schema()
         current = {normalized(sql) for (sql,) in backend._conn().execute(
             "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND type IN ('table', 'index') "
-            "AND sql NOT LIKE \"CREATE TABLE '%\"")}
+            "AND sql NOT LIKE 'CREATE TABLE ''%'")}
     finally:
         backend.close()
     assert SQLITE_SCHEMA_VERSION == 6, "a new schema version needs a frozen fixture of the one before it"

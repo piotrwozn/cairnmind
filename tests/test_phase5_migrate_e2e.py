@@ -467,8 +467,12 @@ def _source_table_counts(settings: Settings) -> dict[str, int]:
     collection list is the one the copy loop uses, so a collection missing from it is neither copied nor compared (#547)."""
     with sqlite3.connect(f"file:{sqlite_db_path(settings)}?mode=ro", uri=True) as conn:
         names = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        # The meta table is read on its own below; the full-text tables and their shadow tables are indexes of chunks/records.
-        tables = [n for n in names if not n.startswith("sqlite_") and "_fts" not in n and n != "devbrain_meta"]
+        # The meta table is read on its own below; full-text and vec0 shadow/index tables are derived indexes.
+        tables = [
+            n
+            for n in names
+            if not n.startswith(("sqlite_", "vec0_")) and "_fts" not in n and n != "devbrain_meta"
+        ]
         return {n: conn.execute(f'SELECT count(*) FROM "{n}"').fetchone()[0] for n in tables}
 
 

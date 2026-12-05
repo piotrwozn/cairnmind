@@ -8,6 +8,7 @@ record and the reason; the workspace's key travels with the request (terminal_cl
 from __future__ import annotations
 
 from cairnmind.memory.memory_published_secrets import MAX_RELEASE_REASON
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal.terminal_notices import about
 from cairnmind.terminal.terminal_person_act import RECORD, agreed, record_line, refused, typed
 
@@ -59,7 +60,7 @@ async def release_record(app):
         return
     payload = {"project": project_id, "reason": form["reason"], "worktree": app.workspace_data.get("worktree")}
     try:
-        result = await app.request("POST", f"/api/inspector/records/{record['id']}/release", json=payload)
+        result = await app.request("POST", f"/api/inspector/records/{safe_path_segment(record['id'], 'record_id')}/release", json=payload)
     except (OSError, ValueError, RuntimeError) as exc:
         app.tell(scope, about(project_id), app.t("The record was not released." if refused(exc) else RELEASE_UNCLEAR)
                  + " " + broker_error_text(exc, app.t), "error")

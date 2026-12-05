@@ -67,7 +67,11 @@ _DRIVE_REMOTE = 4  # Win32 GetDriveTypeW constant
 
 
 def metrics_path(data_dir: Path) -> Path:
-    return Path(data_dir).expanduser().resolve() / "runtime" / "sqlite-metrics.json"
+    try:
+        base = Path(data_dir).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        base = Path(data_dir)
+    return base / "runtime" / "sqlite-metrics.json"
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -87,11 +91,11 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def load_sqlite_metrics(data_dir: Path) -> dict[str, Any]:
-    path = metrics_path(data_dir)
     try:
+        path = metrics_path(data_dir)
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return {}
 
 
@@ -109,7 +113,7 @@ def record_sqlite_metrics(data_dir: Path, snapshot: dict[str, Any], *, now: floa
         "sqlite_vec_loaded": bool(snapshot.get("sqlite_vec_loaded", existing.get("sqlite_vec_loaded", False))),
         "updated_at": ts,
     }
-    with suppress(OSError):
+    with suppress(OSError, RuntimeError):
         _atomic_write_json(metrics_path(data_dir), merged)
     return merged
 
@@ -204,7 +208,7 @@ def detect_filesystem_risk(
     if not raw.startswith("/"):
         try:
             resolved_str = str(Path(raw).expanduser().resolve())
-        except OSError:
+        except (OSError, RuntimeError, ValueError):
             resolved_str = raw
 
     if mounts_text is None:
@@ -263,7 +267,10 @@ def _read_db_counts(db_path: Path | str, store: Any = None) -> tuple[int, int, i
     if str(db_path) == ":memory:":
         return 0, 0, 0
     path = Path(db_path)
-    if not path.is_file():
+    try:
+        if not path.is_file():
+            return 0, 0, 0
+    except OSError:
         return 0, 0, 0
 
     db_bytes = 0
@@ -314,7 +321,13 @@ def evaluate_sqlite_health(
     """Evaluate SQLite database size, scale metrics, and filesystem safety (read-only)."""
     limits = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     db_path = sqlite_db_path(settings)
-    db_exists = str(db_path) == ":memory:" or Path(db_path).is_file()
+    if str(db_path) == ":memory:":
+        db_exists = True
+    else:
+        try:
+            db_exists = Path(db_path).is_file()
+        except OSError:
+            db_exists = False
     persisted = load_sqlite_metrics(settings.data_dir)
     live = (
         store.backend.metrics_snapshot()
@@ -412,6 +425,6 @@ def maybe_emit_scale_hint(
     target_stream = stream if stream is not None else sys.stderr
     print(f"Cairnmind hint: {summary}", file=target_stream)
     existing["last_warned_at"] = ts
-    with suppress(OSError):
+    with suppress(OSError, RuntimeError):
         _atomic_write_json(metrics_path(settings.data_dir), existing)
     return True
