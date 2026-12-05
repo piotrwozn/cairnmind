@@ -154,7 +154,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             root = match_registered_root(worktree, [row["path"] for row in registered])
             if root is None:
                 from cairnmind.storage.sql import unregistered_root
-                _io.refuse(unregistered_root(Path(worktree).expanduser().resolve(), selected))
+                _io.refuse(unregistered_root(canonical_disk_path(worktree), selected))
             selected = {**selected, "root": root}
         args = list(ctx.args)
         if args[:1] == ["--"]:

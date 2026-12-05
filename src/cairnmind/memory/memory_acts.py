@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from uuid import uuid4
 
 from cairnmind.memory.memory_published_format import (
@@ -24,7 +23,7 @@ from cairnmind.memory.memory_published_format import (
     sha256_text,
 )
 from cairnmind.memory.secret_mask import note_metadata
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_null
 
@@ -43,7 +42,7 @@ def act_context(store, project_id, worktree=None) -> dict:
         registered = db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
         root = match_registered_root(worktree, [row["path"] for row in registered])
         if root is None:
-            raise ValueError(unregistered_root(Path(worktree).expanduser().resolve(), rows[0]))
+            raise ValueError(unregistered_root(canonical_disk_path(worktree), rows[0]))
     values: dict[str, str | None] = {"actor_name": None, "branch": None, "commit": None}
     if not root:
         return values

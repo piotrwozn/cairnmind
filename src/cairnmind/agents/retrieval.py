@@ -483,7 +483,7 @@ class Retriever:
         requested = worktree if worktree is not None else project["root"]
         matched = match_registered_root(requested, [str(r) for r in roots])
         if matched is None:
-            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+            raise ValueError(unregistered_root(canonical_disk_path(requested), project))
         return project["id"], canonical_disk_path(matched), roots
 
     _prepare_source_scope_metadata = staticmethod(_prepare_source_scope_metadata)

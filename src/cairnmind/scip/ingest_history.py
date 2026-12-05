@@ -638,7 +638,11 @@ def register_default_histories(store, project_id: str, root: Path, *, import_his
     import_hist = import_history if import_history_fn is None else import_history_fn
     project = store.resolve_project(project_id)
     roots = _roots(store, project)
-    root = Path(root).resolve()
+    try:
+        root = Path(root).resolve()
+    except (OSError, RuntimeError, ValueError):
+        from cairnmind.storage.sql import unregistered_root
+        raise ValueError(unregistered_root(root, project)) from None
     if root not in roots:
         from cairnmind.storage.sql import unregistered_root
         raise ValueError(unregistered_root(root, project))

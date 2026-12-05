@@ -874,11 +874,18 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
             if removed:
                 raise unknown_removed(value, removed, self.data_dir)
             raise ValueError(f"Unknown project: {value}. {UNKNOWN_PROJECT_NEXT}")
-        written = Path(value).expanduser()
+        try:
+            written = Path(value).expanduser()
+        except (OSError, RuntimeError, ValueError):
+            raise ValueError(f"Unknown project: {value} (invalid path)") from None
         if not written.is_absolute() and (recorded or not self.relative_paths):
             raise ValueError(f"Unknown project: {value} (a relative path is not accepted here; give an absolute one)")
         path = canonical_disk_path(written)
-        if not recorded and not path.exists():
+        try:
+            path_exists = path.exists()
+        except OSError:
+            path_exists = False
+        if not recorded and not path_exists:
             raise ValueError(f"Unknown project: {value} (no such file or folder)")
         candidates = [
             r for r in self.find("project_roots")

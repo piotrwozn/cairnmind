@@ -830,7 +830,7 @@ class MemoryManager:
         rows = db_find(reader, "project_roots", {"project_id": project_id}, columns=("path",))
         matched = match_registered_root(requested, [r["path"] for r in rows if isinstance(r.get("path"), str)])
         if matched is None:
-            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+            raise ValueError(unregistered_root(canonical_disk_path(requested), project))
         return project, canonical_disk_path(matched)
 
     @staticmethod
@@ -1225,8 +1225,12 @@ class MemoryManager:
         if ((expected_snapshot_id is not None and expected_snapshot_id != snapshot_id)
                 or (expected_project_id is not None and expected_project_id != project_id)):
             raise MemoryConflict("Memory package identity changed after inspection")
-        expanded = Path(root).expanduser()
-        if not expanded.resolve().is_dir():
+        try:
+            expanded = Path(root).expanduser()
+            is_target_dir = expanded.resolve().is_dir()
+        except (OSError, RuntimeError, ValueError):
+            is_target_dir = False
+        if not is_target_dir:
             raise ValueError("Memory import target must be an existing directory")
         root = canonical_disk_path(expanded)
         self.store.require_safe_project_root(root)

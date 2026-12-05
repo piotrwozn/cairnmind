@@ -55,7 +55,17 @@ def _birth(pid):
 
 
 def _resolve_path_str(raw: str) -> str:
-    return str(Path(raw).resolve(strict=False))
+    try:
+        return str(Path(raw).resolve(strict=False))
+    except (OSError, RuntimeError, ValueError):
+        return raw
+
+
+def _is_dir_safe(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def _data_dir_in_roots(data_dir: Path, roots: list[str]) -> bool:
@@ -383,15 +393,23 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
         if not isinstance(value["root"], str):
             raise HTTPException(422, "Give the path of an existing project folder.")
         root = await asyncio.to_thread(normalize_path, value["root"])
-        if not await asyncio.to_thread(root.is_dir):
+        if not await asyncio.to_thread(_is_dir_safe, root):
             raise HTTPException(422, "The project folder does not exist.")
         from cairnmind.memory.memory_paths import MEMORY_RELATIVE, snapshot_directory
-        manifest = (snapshot_directory(root) or root / MEMORY_RELATIVE) / "manifest.json"
         # Presence is enough: parsing/validation belongs to memory inspect and
         # import dry-run. A corrupt snapshot must not cause a new UUID to be
         # registered before the user can resolve or import it.
-        present = await asyncio.to_thread(lambda: manifest.exists() or is_link(manifest))
-        return {"root": str(root), "memory_snapshot": str(manifest.parent) if present else None}
+        def _find_snapshot() -> str | None:
+            try:
+                manifest = (snapshot_directory(root) or root / MEMORY_RELATIVE) / "manifest.json"
+                if manifest.exists() or is_link(manifest):
+                    return str(manifest.parent)
+                return None
+            except (OSError, RuntimeError, ValueError):
+                return None
+
+        snapshot_path = await asyncio.to_thread(_find_snapshot)
+        return {"root": str(root), "memory_snapshot": snapshot_path}
 
     @app.post("/api/projects/clone")
     async def clone_project_repository(request: Request):
@@ -426,7 +444,7 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
                 if not isinstance(value["parent"], str):
                     raise ValueError("Give a valid folder path.")
                 parent = await asyncio.to_thread(normalize_path, value["parent"])
-                if not await asyncio.to_thread(parent.is_dir):
+                if not await asyncio.to_thread(_is_dir_safe, parent):
                     raise ValueError("The parent folder does not exist.")
                 target = parent / source.default_name
             else:

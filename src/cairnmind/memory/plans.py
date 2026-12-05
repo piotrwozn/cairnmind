@@ -23,7 +23,7 @@ from cairnmind.memory.confirmation import (
     kept_verdict,
 )
 from cairnmind.memory.secret_mask import note_metadata
-from cairnmind.pal.path_spelling import match_registered_root
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.storage.domain_types import PlanRecord, TaskRecord
 from cairnmind.storage.sql import clean_row, json_text, unregistered_root, utc_now
 from cairnmind.storage.storage_query import (
@@ -192,7 +192,7 @@ class PlanManager:
         rows = db_find(tx, "project_roots", {"project_id": project_id}, columns=("path",))
         matched = match_registered_root(requested, [row["path"] for row in rows])
         if matched is None:
-            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+            raise ValueError(unregistered_root(canonical_disk_path(requested), project))
         return matched
 
     def get(self, project_id: str, plan_id: str) -> dict[str, Any]:

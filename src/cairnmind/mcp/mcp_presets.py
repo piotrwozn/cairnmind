@@ -316,7 +316,7 @@ def config_path_for_client(
     if scope == "user" and not spec.supports_user:
         raise ValueError(f"Client {client!r} does not have a user-scoped MCP config.")
 
-    root = canonical_disk_path(project_root.expanduser())
+    root = canonical_disk_path(project_root)
     home_dir = (home or Path.home()).expanduser()
     environ = dict(os.environ if env is None else env)
     plat = _platform_name(system)
@@ -394,6 +394,13 @@ def resolve_executable(executable: str | None = None) -> tuple[str, list[str]]:
     return str(resolved), warnings
 
 
+def _safe_resolve_str(path: Path) -> str:
+    try:
+        return str(path.expanduser().resolve())
+    except (OSError, RuntimeError, ValueError):
+        return str(path)
+
+
 def build_server_entry(
     client: str,
     settings: Settings,
@@ -407,15 +414,15 @@ def build_server_entry(
     """Build the client-specific MCP server configuration entry (never with consent-bypass keys)."""
     spec = CLIENT_SPECS[client]
     command, warnings = resolve_executable(executable)
-    project_str = str(project_root.expanduser().resolve())
-    data_dir_str = str(settings.data_dir.expanduser().resolve())
+    project_str = _safe_resolve_str(project_root)
+    data_dir_str = _safe_resolve_str(settings.data_dir)
     use_native = spec.native_project_mode and scope == "project" and not external
 
     base_args = ["-I", "-m", "cairnmind", "--data-dir", data_dir_str, "mcp"]
     if not use_native:
         base_args.extend(["--client", "external", "--project", project_str])
         if worktree is not None:
-            base_args.extend(["--worktree", str(worktree.expanduser().resolve())])
+            base_args.extend(["--worktree", _safe_resolve_str(worktree)])
 
     if client == "vscode":
         entry: dict[str, Any] = {"type": "stdio", "command": command, "args": base_args}
@@ -939,7 +946,7 @@ def detect_installed_clients(
     system: str | None = None,
 ) -> list[dict[str, Any]]:
     """Detect installed MCP clients on the machine or configured in the repository (read-only)."""
-    root = canonical_disk_path(project_root.expanduser())
+    root = canonical_disk_path(project_root)
     home_dir = (home or Path.home()).expanduser()
     environ = dict(os.environ if env is None else env)
     path_var = environ.get("PATH", os.defpath)
@@ -993,7 +1000,12 @@ def discover_configured_presets(
     """Read-only scan of project and user config files for configured Cairnmind MCP presets."""
     found: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
-    base = canonical_disk_path((project_root or Path.cwd()).expanduser())
+    try:
+        raw_root = project_root if project_root is not None else Path.cwd()
+        expanded_root = raw_root.expanduser()
+    except (OSError, RuntimeError, ValueError):
+        expanded_root = project_root if project_root is not None else Path(".")
+    base = canonical_disk_path(expanded_root)
 
     for name, spec in CLIENT_SPECS.items():
         if name == "generic":
@@ -1004,14 +1016,14 @@ def discover_configured_presets(
         if spec.supports_user:
             scopes.append("user")
         for scope in scopes:
-            path = config_path_for_client(name, scope, base, home=home, env=env, system=system)
-            if path is None:
-                continue
             try:
+                path = config_path_for_client(name, scope, base, home=home, env=env, system=system)
+                if path is None:
+                    continue
                 assert_safe_preset_path(path, scope, base if scope == "project" else None)
-            except ValueError:
-                continue
-            if not path.is_file():
+                if not path.is_file():
+                    continue
+            except (OSError, ValueError, RuntimeError):
                 continue
             key_path = f"{name}:{scope}:{path}"
             if key_path in seen_paths:

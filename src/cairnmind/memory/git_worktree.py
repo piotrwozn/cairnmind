@@ -17,7 +17,7 @@ def _root(store, project_id, worktree=None) -> Path:
     registered = db_find(store, "project_roots", {"project_id": project["id"]}, columns=("path",))
     matched = match_registered_root(requested, [row["path"] for row in registered])
     if matched is None:
-        raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+        raise ValueError(unregistered_root(canonical_disk_path(requested), project))
     return Path(matched)
 
 

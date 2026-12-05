@@ -9,7 +9,6 @@ import base64
 import hashlib
 import json
 from collections import Counter
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -99,7 +98,7 @@ class Inspector:
         if worktree:
             matched = match_registered_root(worktree, raw_roots)
             if matched is None:
-                raise ValueError(unregistered_root(Path(worktree).expanduser().resolve(), project))
+                raise ValueError(unregistered_root(canonical_disk_path(worktree), project))
             root = canonical_disk_path(matched)
         all_b = memory_bindings(self.store, project["id"])
         for_b = foreign_memory_bindings(self.store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
