@@ -62,7 +62,13 @@ def read_tree(directory):
         if is_link(entry):
             errors.append((_shown(name), "symbolic links are not allowed"))
         elif entry.is_file() and name in STATIC_FILES:
-            files[name] = _read(entry, MAX_FILE_BYTES)
+            if entry.stat().st_size > MAX_FILE_BYTES:
+                errors.append((name, "the file is larger than 1 MiB"))
+            else:
+                try:
+                    files[name] = _read(entry, MAX_FILE_BYTES)
+                except ValueError as exc:
+                    errors.append((name, "the file is larger than 1 MiB" if "byte budget" in str(exc) else str(exc)))
         elif entry.is_dir() and name in DIRECTORIES:
             for child in sorted(entry.iterdir()):
                 relative = f"{name}/{child.name}"
@@ -73,7 +79,10 @@ def read_tree(directory):
                 elif child.stat().st_size > MAX_FILE_BYTES:
                     errors.append((relative, "the file is larger than 1 MiB"))
                 else:
-                    files[relative] = _read(child, MAX_FILE_BYTES)
+                    try:
+                        files[relative] = _read(child, MAX_FILE_BYTES)
+                    except ValueError as exc:
+                        errors.append((relative, "the file is larger than 1 MiB" if "byte budget" in str(exc) else str(exc)))
         else:
             errors.append((_shown(name), "unknown entry"))
         total = sum(len(data) for data in files.values())
