@@ -373,26 +373,32 @@ def require_idle(settings, store, project: dict) -> None:
 def _folder_files(root: str) -> list[str]:
     from cairnmind.memory.memory_paths import RESERVED_DIRECTORIES
     base = Path(root)
-    real_base = base.resolve()
+    try:
+        real_base = base.resolve()
+    except (OSError, RuntimeError):
+        return [str(base / d) for d in RESERVED_DIRECTORIES if os.path.lexists(base / d)]
     found = []
     for relative in INSTALLED_FILES:
         rel = Path(relative)
         cur = base
         linked = False
-        for part in rel.parts:
-            cur = cur / part
-            if is_link(cur):
-                linked = True
-                break
-        if linked:
-            continue
-        path = base / rel
-        if (
-            not path.parent.exists()
-            or not path.parent.resolve().is_relative_to(real_base)
-            or not os.path.lexists(path)
-            or not path.is_file()
-        ):
+        try:
+            for part in rel.parts:
+                cur = cur / part
+                if is_link(cur):
+                    linked = True
+                    break
+            if linked:
+                continue
+            path = base / rel
+            if (
+                not path.parent.exists()
+                or not path.parent.resolve().is_relative_to(real_base)
+                or not os.path.lexists(path)
+                or not path.is_file()
+            ):
+                continue
+        except (OSError, RuntimeError):
             continue
         try:
             with os.fdopen(open_no_follow(path, os.O_RDONLY, private_on_create=False), "rb") as handle:

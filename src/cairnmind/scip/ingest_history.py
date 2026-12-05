@@ -662,17 +662,15 @@ def poll_imports(
 
 
 def register_default_histories(store, project_id: str, root: Path, *, import_history_fn=None) -> dict:
+    from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
+
     import_hist = import_history if import_history_fn is None else import_history_fn
     project = store.resolve_project(project_id)
     roots = _roots(store, project)
-    try:
-        root = Path(root).resolve()
-    except (OSError, RuntimeError, ValueError):
+    if match_registered_root(root, roots) is None:
         from cairnmind.storage.sql import unregistered_root
-        raise ValueError(unregistered_root(root, project)) from None
-    if root not in roots:
-        from cairnmind.storage.sql import unregistered_root
-        raise ValueError(unregistered_root(root, project))
+        shown = canonical_disk_path(root) if root else root
+        raise ValueError(unregistered_root(shown, project))
     codex_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
     claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
     locations = [(codex_home / "sessions", "codex"), (codex_home / "archived_sessions", "codex"), (claude_home / "projects", "claude")]

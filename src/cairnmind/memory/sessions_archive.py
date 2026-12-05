@@ -221,6 +221,8 @@ class _SessionArchiveMixin:
                 raise TimeoutError("Resume preparation deadline exceeded")
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Hook spool payload must be a JSON object")
                 if not _scope_contains(root, payload.get("cwd")):
                     continue
                 if payload.get("transcript_path"):

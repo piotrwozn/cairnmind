@@ -1328,17 +1328,18 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             if not explicit_file_ref and source["kind"] == "document" and not path.exists():
                 ignored_result = _ignored_source_result()
                 return ignored_result if ignored_result is not None else source
-            active = db_find(
-                store,
-                "sources",
-                [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
-                columns=("id",),
-            )
-            for row in active:
-                _deactivate_source(store, row["id"])
-            # The index changed although no file's size or times did: if the file comes back
-            # untouched (a parent directory renamed away and back), it must be indexed again.
-            forget_index_signature(store, project["id"])
+            if not getattr(store, "read_only", False):
+                active = db_find(
+                    store,
+                    "sources",
+                    [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
+                    columns=("id",),
+                )
+                for row in active:
+                    _deactivate_source(store, row["id"])
+                # The index changed although no file's size or times did: if the file comes back
+                # untouched (a parent directory renamed away and back), it must be indexed again.
+                forget_index_signature(store, project["id"])
             return {**source, "is_current": False, "deleted": True}
     except OSError as exc:
         return {**source, "freshness_warning": str(exc)}
@@ -1361,6 +1362,8 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         latest = _source_before(store, project["id"], candidate_uri)
         if latest and latest["sha256"] == digest:
             return latest
+    if getattr(store, "read_only", False):
+        return {**source, "is_current": False, "freshness_warning": "Source changed on disk and store is read-only"}
     index_project(store, project["id"])
     for candidate_uri in candidate_uris:
         refreshed = _source_before(store, project["id"], candidate_uri)
