@@ -1,13 +1,13 @@
 """Cross-platform process control, command formatting, and Job Object / process-group kill tests."""
 from __future__ import annotations
 
-import os
 import signal
 import subprocess
 import sys
 import time
 
 import pytest
+from conftest import own_module
 
 from cairnmind.pal import process_control, process_identity
 
@@ -97,7 +97,7 @@ def test_process_job_terminate_handles_killpg_eperm(monkeypatch):
         raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(process_control, "IS_WINDOWS", False)
-    monkeypatch.setattr(os, "killpg", fake_killpg, raising=False)
+    own_module(monkeypatch, process_control, "os", killpg=fake_killpg)
 
     job = process_control.ProcessJob()
     job._pid = 424242
