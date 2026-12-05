@@ -235,9 +235,13 @@ def test_pulse_source_relative_path_and_drift_enforce_root_uri_and_ownership(
     # Case-sensitive disagreement between uri and metadata.path fails closed when icase is False.
     with monkeypatch.context() as mp:
         mp.setattr(pulse_mod, "ignores_case", lambda _p: False)
-        cs_mismatch = {"id": "s-cs", "kind": "code", "uri": (c_parent / "src" / "ok.py").as_uri(),
-                       "metadata": {"root": str(c_parent), "path": "src/OK.py"}}
-        assert _source_relative_path(cs_mismatch, c_parent) is None
+        if sys.platform != "win32":
+            cs_mismatch = {"id": "s-cs", "kind": "code", "uri": (c_parent / "src" / "ok.py").as_uri(),
+                           "metadata": {"root": str(c_parent), "path": "src/OK.py"}}
+            assert _source_relative_path(cs_mismatch, c_parent) is None
+        cs_rel_mismatch = {"id": "s-cs-rel", "kind": "code", "uri": "src/ok.py",
+                           "metadata": {"path": "src/OK.py"}}
+        assert _source_relative_path(cs_rel_mismatch, c_parent) is None
 
     # macOS NFC/NFD-mixed uri and metadata.path remain accepted as the same path.
     with monkeypatch.context() as mp:

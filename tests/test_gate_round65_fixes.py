@@ -96,8 +96,8 @@ def test_ui_file_context_and_spa_fallback_handle_bad_paths_without_500(
         if sys.platform != "win32":
             status, _, _ = inspect_ui_file(repo, overlong, allow_in_root_absolute=False)
             assert status == "bad_request"
-        status_abs, _, _ = inspect_ui_file(repo, str(repo / overlong), allow_in_root_absolute=True)
-        assert status_abs in ("bad_request", "forbidden")
+            status_abs, _, _ = inspect_ui_file(repo, str(repo / overlong), allow_in_root_absolute=True)
+            assert status_abs in ("bad_request", "forbidden")
 
         with TestClient(app, base_url="http://127.0.0.1:4310") as client:
             if sys.platform != "win32":
@@ -113,6 +113,10 @@ def test_ui_file_context_and_spa_fallback_handle_bad_paths_without_500(
             with monkeypatch.context() as mp:
                 mp.setattr(Path, "resolve", enmetoolong_resolve)
                 assert inspect_ui_file(repo, "overlong_sim.py", allow_in_root_absolute=False)[0] == "bad_request"
+                assert (
+                    inspect_ui_file(repo, str(repo / "overlong_sim.py"), allow_in_root_absolute=True)[0]
+                    in ("bad_request", "forbidden")
+                )
                 resp_sim = client.get("/api/ui/file-context", params={"path": "overlong_sim.py"}, headers=headers)
                 assert resp_sim.status_code == 400
     finally:

@@ -359,6 +359,21 @@ class McpServer:
             await asyncio.gather(self._spawning, return_exceptions=True)
             self._owned()
         process = self.process
+        tracked_births: dict[int, str] = {}
+        if IS_WINDOWS:
+            tracked_pids: set[int] = set()
+            if process is not None and isinstance(getattr(process, "pid", None), int):
+                tracked_pids.add(process.pid)
+            if self._job is not None:
+                get_pids = getattr(self._job, "member_pids", None)
+                if callable(get_pids):
+                    raw_pids = get_pids()
+                    if isinstance(raw_pids, Iterable):
+                        tracked_pids.update(int(p) for p in raw_pids)
+            for mpid in tracked_pids:
+                mbirth = process_start(mpid, running=True)
+                if mbirth is not None:
+                    tracked_births[mpid] = mbirth
         if process is not None:
             self._fail_pending("mcp_server_unavailable")
             self._signal(process, getattr(signal, "SIGTERM", 15))
@@ -374,14 +389,20 @@ class McpServer:
                     transport.close()
             if reaped:
                 self.process = None  # the handle is kept until the process is reaped
-        if self._job is not None:
-            running = getattr(self._job, "running", None)
-            if IS_WINDOWS and callable(running):
+        if IS_WINDOWS:
+            running = getattr(self._job, "running", None) if self._job is not None else None
+            if callable(running) or tracked_births:
                 deadline = asyncio.get_running_loop().time() + 5.0
                 for _ in range(250):
-                    if running() is not True or asyncio.get_running_loop().time() >= deadline:
+                    job_alive = callable(running) and running() is True
+                    members_alive = any(
+                        process_start(mpid, running=True) == mbirth
+                        for mpid, mbirth in tracked_births.items()
+                    )
+                    if (not job_alive and not members_alive) or asyncio.get_running_loop().time() >= deadline:
                         break
                     await asyncio.sleep(0.02)
+        if self._job is not None:
             self._job.close()
             self._job = None
         reader, self._reader = self._reader, None

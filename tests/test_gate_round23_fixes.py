@@ -565,7 +565,7 @@ def test_ignore_rules_directory_priority_slash_classes_and_whitespace(tmp_path: 
     }
     _init_git_repo(esc_git, esc_files)
     shutil.copytree(esc_git, esc_nongit)
-    shutil.rmtree(esc_nongit / ".git")
+    shutil.rmtree(esc_nongit / ".git", onexc=_onexc)
     m_egit = IgnoreMatcher(esc_git)
     m_eng = IgnoreMatcher(esc_nongit)
     for query in ("-.py", "..py", "0.py", "A.py", "Z.py", "].py", "\\.py", "a.py", "b.py", "z.py"):
@@ -583,7 +583,7 @@ def test_ignore_rules_directory_priority_slash_classes_and_whitespace(tmp_path: 
     }
     _init_git_repo(ws_git, ws_files)
     shutil.copytree(ws_git, ws_nongit)
-    shutil.rmtree(ws_nongit / ".git")
+    shutil.rmtree(ws_nongit / ".git", onexc=_onexc)
 
     for matcher, walker_root in ((IgnoreMatcher(ws_git), ws_git), (IgnoreMatcher(ws_nongit), ws_nongit)):
         assert matcher.is_ignored(" #space.py") is True

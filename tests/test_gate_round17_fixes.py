@@ -303,10 +303,14 @@ def test_ignore_matcher_loads_folder_spec_before_pruning_subdirs(tmp_path: Path)
 
 
 def test_retriever_graph_normalizes_deep_node_label_slicing_across_tmpdir_lengths(tmp_path: Path) -> None:
-    deep_rel = ("sub/" * 55) + "deep_target.py"
-    files = {deep_rel: "DEEP_TOKEN = 42\n"}
     short_base = tmp_path / "s"
-    long_base = tmp_path.joinpath(*(["spaced eval dir segment"] * 12))
+    short_repo = short_base / "cairnmind-repo-eval-11111111"
+    depth = max(10, (440 - len(str(short_repo)) - len("/deep_target.py")) // 4)
+    deep_rel = ("sub/" * depth) + "deep_target.py"
+    files = {deep_rel: "DEEP_TOKEN = 42\n"}
+    long_base = tmp_path
+    while len(str(long_base / "cairnmind-repo-eval-22222222" / deep_rel)) <= 505:
+        long_base = long_base / "spaced eval dir segment"
 
     r_short, _ = _init_repo(short_base, files, name="cairnmind-repo-eval-11111111")
     r_long, _ = _init_repo(long_base, files, name="cairnmind-repo-eval-22222222")
