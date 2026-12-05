@@ -50,6 +50,7 @@ from cairnmind.pal.private_files import (
     make_private,
     open_no_follow,
     pread_at,
+    write_durable_private,
 )
 from cairnmind.storage.storage_query import db_find
 
@@ -374,17 +375,43 @@ def doctor(settings: Settings) -> dict[str, Any]:
     return result
 
 
+def _assert_inside_root(root: Path, path: Path) -> None:
+    rel = path.relative_to(root)
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if is_link(cur):
+            raise ValueError(f"{cur} must not be a symbolic link; original file left unchanged")
+    real_root = root.resolve()
+    if (path.parent.exists() and not path.parent.resolve().is_relative_to(real_root)) or (
+        path.exists() and not path.resolve().is_relative_to(real_root)
+    ):
+        raise ValueError(f"{path} resolves outside {root}; original file left unchanged")
+
+
 def _write_changed(path: Path, text: str, *, new_mode: int = 0o666) -> bool:
     """Back up original content once per change, then atomically replace it."""
-    previous = path.read_bytes() if path.exists() else None
+    if is_link(path):
+        raise ValueError(f"{path} must not be a symbolic link; original file left unchanged")
+    if is_link(path.parent):
+        raise ValueError(f"{path.parent} must not be a symbolic link; original file left unchanged")
+    previous: bytes | None = None
+    previous_mode: int | None = None
+    if path.exists():
+        fd = open_no_follow(path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stream:
+            previous_mode = stat.S_IMODE(os.fstat(stream.fileno()).st_mode)
+            previous = stream.read()
     encoded = text.encode("utf-8")
     if previous == encoded:
         return False
-    previous_mode = stat.S_IMODE(path.stat().st_mode) if previous is not None else None
     path.parent.mkdir(parents=True, exist_ok=True)
     if previous is not None:
         backup = path.with_name(f"{path.name}.cairnmind-backup-{time.time_ns()}")
-        shutil.copy2(path, backup)
+        if is_link(backup):
+            raise ValueError(f"{backup} must not be a symbolic link; original file left unchanged")
+        write_durable_private(backup, previous, mode=previous_mode if previous_mode is not None else 0o600,
+                              prefix=f".{backup.name}.")
     temporary = path.with_name(f".{path.name}.cairnmind-{uuid4().hex}.tmp")
     descriptor = open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                                 0o600 if previous_mode is not None else new_mode)
@@ -801,10 +828,11 @@ def install_integrations(settings: Settings, project: dict[str, Any],
             continue
         instructions = root / ("AGENTS.md" if client == "codex" else "CLAUDE.md")
         try:
+            _assert_inside_root(root, instructions)
             if _merge_instructions(instructions, project, settings):
                 results["changed"].append(str(instructions))
             info["instructions_configured"] = True
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RuntimeError) as exc:
             results["warnings"].append(str(exc))
         operations = []
         if info["mcp"]:
@@ -818,18 +846,20 @@ def install_integrations(settings: Settings, project: dict[str, Any],
                     results["warnings"].append(note)
         for operation, path in operations:
             try:
+                _assert_inside_root(root, path)
                 if operation(path, settings):
                     results["changed"].append(str(path))
                 info["mcp_configured"] = True
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 results["warnings"].append(str(exc))
         if info["hooks"]:
             path = root / ".codex" / "hooks.json" if client == "codex" else root / ".claude" / "settings.local.json"
             try:
+                _assert_inside_root(root, path)
                 if _merge_hooks(path, settings, client):
                     results["changed"].append(str(path))
                 info["hooks_configured"] = True
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 results["warnings"].append(str(exc))
         else:
             results["warnings"].append(f"{client}: hooks unavailable/unverified; verified native launch is not supported.")
@@ -846,7 +876,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
                 elif recorder is True:
                     results["warnings"].append(RECORDER_ON.format(path=RECORDER_PATH))
                 info["recorder_configured"] = note is None
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 results["warnings"].append(str(exc))
     if recorder is not None and "claude" in clients and not told:  # Claude Code absent or its MCP unverified: the choice is still saved
         results["warnings"].append(RECORDER_ON.format(path=RECORDER_PATH) if recorder else RECORDER_OFF)
@@ -1061,7 +1091,11 @@ def hook(settings: Settings, payload: dict[str, Any], client: str) -> dict[str, 
     temporary = event_path.with_suffix(".tmp")
     data = {key: payload.get(key) for key in ("hook_event_name", "cwd", "transcript_path", "session_id")}
     data["client"] = client
-    data["cwd"] = data["cwd"] or str(Path.cwd())
+    if not data["cwd"]:
+        try:
+            data["cwd"] = str(Path.cwd())
+        except OSError:
+            data["cwd"] = ""
     data["event_id"] = event_id
     # Under both keys for one release: a service of an earlier version that is still running
     # reads the earlier key, and without it the event would lose its session.
@@ -1071,7 +1105,7 @@ def hook(settings: Settings, payload: dict[str, Any], client: str) -> dict[str, 
     if isinstance(data.get("transcript_path"), str) and data["transcript_path"]:
         try:
             data["transcript_watermark"] = _transcript_watermark(Path(data["transcript_path"]))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             data["transcript_watermark_error"] = type(exc).__name__
     fd = open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
@@ -1167,7 +1201,13 @@ def _hook_startup_context(settings: Settings, payload: dict[str, Any]) -> dict[s
             if (prepared.get("status") != "ready" or prepared.get("session_id") != session_id
                     or packet.get("id") != packet_id or packet.get("session_id") != session_id):
                 return pending("the captured packet is no longer the exact ready launcher packet")
-            cwd = canonical_disk_path(payload.get("cwd") or Path.cwd())
+            raw_cwd = payload.get("cwd")
+            if not raw_cwd:
+                try:
+                    raw_cwd = Path.cwd()
+                except OSError:
+                    return pending("the current working directory could not be determined")
+            cwd = canonical_disk_path(raw_cwd)
             root = packet.get("worktree")
             if not isinstance(root, str) or not root or not path_within(cwd, root):
                 return pending("the prepared packet does not match this registered worktree")
@@ -1182,7 +1222,7 @@ def _hook_startup_context(settings: Settings, payload: dict[str, Any]) -> dict[s
             if len(context.encode("utf-8")) > HOOK_PACKET_LIMIT_BYTES:
                 return pending("the exact packet exceeds the bounded hook output budget; read it through MCP")
             return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except (httpx.HTTPError, ValueError, AttributeError, OSError, RuntimeError, TypeError):
         return pending("the exact prepared packet could not be obtained from the local service")
 
 

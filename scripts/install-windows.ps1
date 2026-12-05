@@ -213,7 +213,7 @@ function Get-LiveToolProcesses {
         [string]$Kind
     )
     $pids = @()
-    if (-not $PythonExe) { return $pids }
+    if (-not $PythonExe) { return ,$pids }
     $needle = $PythonExe.ToLowerInvariant()
     try {
         $procs = Get-CimInstance Win32_Process -ErrorAction Stop
@@ -235,7 +235,18 @@ function Get-LiveToolProcesses {
             }
         }
     }
-    return $pids
+    return ,$pids
+}
+
+function Invoke-Native {
+    param([scriptblock]$Action)
+    $_prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Action
+    } finally {
+        $ErrorActionPreference = $_prevErrorAction
+    }
 }
 
 # --- Pre-install checks ---
@@ -291,8 +302,10 @@ $installLog = [System.IO.Path]::GetTempFileName()
 
 try {
     Write-Output "Preparing dependencies from uv.lock..."
-    & uv export --directory $packageDir --locked --no-dev --no-emit-project `
-        --format requirements-txt --output-file $constraintsFile | Out-Null
+    Invoke-Native {
+        & uv export --directory $packageDir --locked --no-dev --no-emit-project `
+            --format requirements-txt --output-file $constraintsFile
+    } | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Err "uv export failed (exit code $LASTEXITCODE)."
         exit $LASTEXITCODE
@@ -300,9 +313,17 @@ try {
 
     Begin-Upgrade
 
-    $toolDir = (& uv tool dir).Trim()
-    $toolBinDir = (& uv tool dir --bin).Trim()
-    $toolList = (& uv tool list 2>$null) -join "`n"
+    $toolDir = ((Invoke-Native { & uv tool dir }) -join "`n").Trim()
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "uv tool dir failed (exit code $LASTEXITCODE)."
+        exit $LASTEXITCODE
+    }
+    $toolBinDir = ((Invoke-Native { & uv tool dir --bin }) -join "`n").Trim()
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err "uv tool dir --bin failed (exit code $LASTEXITCODE)."
+        exit $LASTEXITCODE
+    }
+    $toolList = (Invoke-Native { & uv tool list 2>$null }) -join "`n"
 
     if ($toolList -match '(?m)^cairnmind ') {
         $existingPython = Join-Path (Join-Path (Join-Path $toolDir "cairnmind") "Scripts") "python.exe"
@@ -318,15 +339,15 @@ try {
             exit 1
         }
         $runs = Get-LiveToolProcesses -PythonExe $existingPython -Kind "runs"
-        if ($runs -and $runs.Count -gt 0) {
+        if ($null -ne $runs -and $runs.Count -gt 0) {
             $joined = $runs -join ", "
             Write-Err "Coding sessions started with cairnmind run of the installed version are open, processes: $joined"
             Write-Err "Finish there and exit the coding client, then run this installer again."
             exit 1
         }
         if (Test-Path -LiteralPath $existingBin) {
-            & $existingBin cockpit stop 2>$null | Out-Null
-            & $existingBin stop 2>$null | Out-Null
+            Invoke-Native { & $existingBin cockpit stop 2>$null } | Out-Null
+            Invoke-Native { & $existingBin stop 2>$null } | Out-Null
         }
     }
 
@@ -339,8 +360,10 @@ try {
     $copilotState = if ($toolList -match '(?m)^cairnmind ') { Get-CopilotProfileState $installedPython } else { "no" }
     if ($copilotState -eq "yes") {
         $packageSpec = "$packageDir[copilot]"
-        & uv export --directory $packageDir --locked --no-dev --no-emit-project --extra copilot `
-            --format requirements-txt --output-file $constraintsFile | Out-Null  # the SDK's own dependencies stay locked
+        Invoke-Native {
+            & uv export --directory $packageDir --locked --no-dev --no-emit-project --extra copilot `
+                --format requirements-txt --output-file $constraintsFile  # the SDK's own dependencies stay locked
+        } | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Err "uv export failed (exit code $LASTEXITCODE)."
             exit $LASTEXITCODE
@@ -351,7 +374,7 @@ try {
     }
 
     Write-Output "Installing Cairnmind from $packageDir..."
-    & uv tool install --python $installPython --reinstall --constraints $constraintsFile $packageSpec *> $installLog
+    Invoke-Native { & uv tool install --python $installPython --reinstall --constraints $constraintsFile $packageSpec *> $installLog }
     if ($LASTEXITCODE -ne 0) {
         $code = $LASTEXITCODE
         Get-Content -LiteralPath $installLog -ErrorAction SilentlyContinue | ForEach-Object { Write-Err $_ }
@@ -378,23 +401,22 @@ marks = json.load(sys.stdin).get("confirmations_before_rule")
 if marks:
     print(INIT_MARKED.format(marked=marks["marked_as_a_persons"], left=marks["still_before_the_rule"]))
 "@
-        $InitJson | & $cairnmindPython -I -c $pyCode
+        Invoke-Native { $InitJson | & $cairnmindPython -I -c $pyCode }
         if ($LASTEXITCODE -ne 0) {
             Write-Err "The result of init could not be read; it said:"
             Write-Err $InitJson
         }
     }
 
-    $storedMode = (& $cairnmindPython -I -c "from cairnmind.config import Settings; from cairnmind.storage.database_mode import engine_mode; print(engine_mode(Settings.load()))" 2>$null)
-    if ($storedMode) { $storedMode = $storedMode.Trim() }
+    $storedMode = ((Invoke-Native { & $cairnmindPython -I -c "from cairnmind.config import Settings; from cairnmind.storage.database_mode import engine_mode; print(engine_mode(Settings.load()))" 2>$null }) -join "`n").Trim()
 
     if ($connectUrl) {
         $shownUrl = $connectUrl -replace '^([a-zA-Z]+://)[^/@]*@', '$1' -replace '[?#].*$', ''
         Write-Output ""
         Write-Output "This installation only connects to the database at $shownUrl; no engine is installed."
-        & $cairnmindBin engine status *> $null
+        Invoke-Native { & $cairnmindBin engine status *> $null }
         if ($LASTEXITCODE -eq 0) {
-            $initSaid = (& $cairnmindBin init --json) -join "`n"
+            $initSaid = (Invoke-Native { & $cairnmindBin init --json }) -join "`n"
             if ($LASTEXITCODE -eq 0) {
                 Show-InitMarks $initSaid
             } else {
@@ -410,13 +432,13 @@ if marks:
     } elseif ($engineInDocker -or $storedMode -eq "docker") {
         Write-Output ""
         Write-Output "The engine runs in Docker: no ArcadeDB is downloaded here; cairnmind init downloads its image."
-        $initSaid = (& $cairnmindBin init --json) -join "`n"
+        $initSaid = (Invoke-Native { & $cairnmindBin init --json }) -join "`n"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Show-InitMarks $initSaid
-        & $cairnmindBin engine status *> $null
+        Invoke-Native { & $cairnmindBin engine status *> $null }
     } else {
-        $present = (& $cairnmindPython -I -c "from cairnmind.config import Settings; from cairnmind.storage.engine import runtime_dir; print('yes' if (runtime_dir(Settings.load()) / 'lib').is_dir() else 'no')" 2>$null)
-        if ($present -and $present.Trim() -eq "yes") {
+        $present = ((Invoke-Native { & $cairnmindPython -I -c "from cairnmind.config import Settings; from cairnmind.storage.engine import runtime_dir; print('yes' if (runtime_dir(Settings.load()) / 'lib').is_dir() else 'no')" 2>$null }) -join "`n").Trim()
+        if ($present -eq "yes") {
             Write-Output ""
             Write-Output "The pinned ArcadeDB release is already installed here; nothing is downloaded."
         } else {
@@ -426,31 +448,31 @@ if marks:
         $arcadeDist = $env:CAIRNMIND_ARCADE_DIST
         if (-not $arcadeDist) { $arcadeDist = $env:DEVBRAIN_ARCADE_DIST }
         if ($arcadeDist) {
-            & $cairnmindBin engine install --distribution $arcadeDist | Out-Null
+            Invoke-Native { & $cairnmindBin engine install --distribution $arcadeDist } | Out-Null
         } else {
-            & $cairnmindBin engine install | Out-Null
+            Invoke-Native { & $cairnmindBin engine install } | Out-Null
         }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $initSaid = (& $cairnmindBin init --json) -join "`n"
+        $initSaid = (Invoke-Native { & $cairnmindBin init --json }) -join "`n"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Show-InitMarks $initSaid
-        & $cairnmindBin engine status *> $null
+        Invoke-Native { & $cairnmindBin engine status *> $null }
     }
 
     if ($PullModels) {
-        & $cairnmindBin models list *> $null
+        Invoke-Native { & $cairnmindBin models list *> $null }
         if ($LASTEXITCODE -ne 0) {
             Write-Err "Cannot reach Ollama. Start Ollama, then run cairnmind models pull."
             exit 1
         }
-        & $cairnmindBin models pull
+        Invoke-Native { & $cairnmindBin models pull }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
     if ($Autostart) {
         Write-Output ""
         Write-Output "Registering per-user Windows Task Scheduler autostart..."
-        & $cairnmindBin service autostart install | Out-Null
+        Invoke-Native { & $cairnmindBin service autostart install } | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Err "Warning: could not register Task Scheduler autostart (run 'cairnmind service autostart install' later)."
         }
@@ -468,9 +490,9 @@ if marks:
 
     Write-Output ""
     Write-Output "Checking the installation..."
-    $doctorJson = (& $cairnmindBin doctor) -join "`n"
+    $doctorJson = (Invoke-Native { & $cairnmindBin doctor }) -join "`n"
     $doctorExit = $LASTEXITCODE
-    $doctorJson | & $cairnmindPython -I -m cairnmind.cli_cmds.doctor_attention
+    Invoke-Native { $doctorJson | & $cairnmindPython -I -m cairnmind.cli_cmds.doctor_attention }
     exit $doctorExit
 } finally {
     End-Upgrade

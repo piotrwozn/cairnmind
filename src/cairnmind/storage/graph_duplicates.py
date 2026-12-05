@@ -30,6 +30,11 @@ EDGES_REPAIRED = ("Graph edges of project {project} that the database stored twi
                   "were removed, and the graph was counted again.")
 IN_PROJECT = ("Project {project} holds graph vertices stored twice under one id ({vertices}) or graph edges ({edges}). "
               "`cairnmind index {project}` removes the extra ones, with no file changed.")
+IN_REMOVED_PROJECT = (
+    "Removed project {project} (id {id}) holds graph vertices stored twice under one id ({vertices}) "
+    "or graph edges ({edges}). Bring it back with `cairnmind project add` and run `cairnmind index`, "
+    "or delete its memory in the workspace."
+)
 MESSAGES = {
     REPAIRED: ("Wierzchołki grafu projektu {project}, które baza zapisała dwa razy pod jednym id: {count}. Nadmiarowe "
                "usunięto, krawędzie, które trzymały, zapisano ponownie, a graf policzono jeszcze raz."),
@@ -37,6 +42,11 @@ MESSAGES = {
                      "usunięto, a graf policzono jeszcze raz."),
     IN_PROJECT: ("Projekt {project} ma wierzchołki grafu zapisane dwa razy pod jednym id ({vertices}) lub krawędzie ({edges}). "
                  "`cairnmind index {project}` usuwa nadmiarowe, bez zmiany żadnego pliku."),
+    IN_REMOVED_PROJECT: (
+        "Usunięty projekt {project} (id {id}) ma wierzchołki grafu zapisane dwa razy pod jednym id ({vertices}) "
+        "lub krawędzie ({edges}). Przywróć go przez `cairnmind project add` i uruchom `cairnmind index`, "
+        "albo skasuj jego pamięć w środowisku terminalowym."
+    ),
 }
 
 
@@ -69,8 +79,24 @@ def by_project(reader) -> list[dict]:
         for row in reader.query(f"SELECT project_id, count(*) AS n, count(DISTINCT id) AS d FROM {table} GROUP BY project_id"):
             if isinstance(row.get("project_id"), str) and int(row.get("n") or 0) > int(row.get("d") or 0):
                 found.setdefault(row["project_id"], {"vertices": 0, "edges": 0})[key] = int(row["n"]) - int(row["d"])
-    names = {row["id"]: row["name"] for row in reader.query("SELECT id,name FROM projects")}
-    return [{"project": names.get(identifier, identifier), **counts} for identifier, counts in sorted(found.items())]
+    projects = {
+        row["id"]: row
+        for row in reader.query("SELECT id,name,removed_name,removed_at FROM projects")
+        if isinstance(row.get("id"), str)
+    }
+    out: list[dict] = []
+    for identifier, counts in sorted(found.items()):
+        proj = projects.get(identifier) or {}
+        if proj.get("removed_at") or (proj and not proj.get("name")):
+            out.append({
+                "project": proj.get("name") or proj.get("removed_name") or identifier,
+                "id": identifier,
+                "removed": True,
+                **counts,
+            })
+        else:
+            out.append({"project": proj.get("name") or identifier, **counts})
+    return out
 
 
 def _position(rid: str) -> tuple[int, int]:

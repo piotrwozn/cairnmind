@@ -41,7 +41,8 @@ def key_error(key) -> str | None:
     return "Invalid finding key"
 
 
-def save_finding(store, project_id, key, content, kind, status, *, session_id=None, now=None, worktree=None):
+def save_finding(store, project_id, key, content, kind, status, *, session_id=None, now=None, worktree=None,
+                 context=None):
     """Store the typed text as the record's only source, then the record; once per key.
 
     Runs inside the caller's write transaction, which holds the store's writer lock, so a second
@@ -84,8 +85,10 @@ def save_finding(store, project_id, key, content, kind, status, *, session_id=No
     if not session_id:
         # Who typed it, on which branch and commit, read when it is saved: a confirmed form travels with
         # published memory (#170) under this name, never under one read at publish time.
-        from cairnmind.memory.memory_acts import act_context
-        metadata.update(act_context(store, project_id, worktree))
+        if context is None:
+            from cairnmind.memory.memory_acts import act_context
+            context = act_context(store, project_id, worktree)
+        metadata.update(context)
     # Indexed with its known secrets replaced (#182); the text itself is kept as typed.
     from cairnmind.memory.secret_mask import note_metadata
     source = store.snapshot(project_id, uri, content, "manual", note_metadata(store.settings, content, metadata))

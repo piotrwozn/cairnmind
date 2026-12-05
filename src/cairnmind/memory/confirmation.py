@@ -31,6 +31,7 @@ import os
 import sys
 
 from cairnmind.config import session_value
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.pal.terminal_safe import safe_text
 
 MARK = "confirmation"
@@ -503,8 +504,14 @@ def person_source(store, project_id, text, *, route="cli", origin=None, action="
     context = context if context is not None else act_context(store, project_id, worktree)
     metadata = {"origin": origin or source_origin, "role": "user", **context}
     audit = {"actor": "local_user", **context, "action": action, "text_chars": len(text)}
-    return store.snapshot(project_id, f"{prefix}{uuid4()}", json.dumps(audit, ensure_ascii=False, sort_keys=True),
-                          "manual", metadata)
+    audit_text = json.dumps(audit, ensure_ascii=False, sort_keys=True)
+    return store.snapshot(
+        project_id,
+        f"{prefix}{uuid4()}",
+        audit_text,
+        "manual",
+        note_metadata(store.settings, audit_text, metadata),
+    )
 
 
 def remember_as_person(store, project_id, record, sources=None, *, route="cli"):
@@ -514,7 +521,11 @@ def remember_as_person(store, project_id, record, sources=None, *, route="cli"):
     evaluation seed data does not need. The note source is written here and is the one the store checks the
     act against.
     """
+    context = None
+    if route in PERSON_ROUTES and not getattr(getattr(store, "_local", None), "transaction", None):
+        from cairnmind.memory.memory_acts import act_context
+        context = act_context(store, project_id)
     with store.transaction():
-        note = person_source(store, project_id, record.get("content") or "confirmed", route=route)
+        note = person_source(store, project_id, record.get("content") or "confirmed", route=route, context=context)
         with store.person_act(route, note["id"]):
             return store.remember(project_id, record, [*(sources or []), note["id"]])

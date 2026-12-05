@@ -74,7 +74,7 @@ def test_sessions_same_generation_and_merge_targets_edges(tmp_path):
 
 
 def test_memory_published_import_stubs_store_and_plans_edges(monkeypatch):
-    imp = mpi.PublishedImporter(SimpleNamespace())
+    imp = mpi.PublishedImporter(SimpleNamespace(find=lambda *a, **kw: []))
 
     # _placement missing plan -> {}
     assert imp._placement({}, "missing", "t1") == {}

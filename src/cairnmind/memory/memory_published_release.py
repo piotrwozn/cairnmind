@@ -13,6 +13,8 @@ beside its sources, cited by no revision, and honoured only for the exact values
 """
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 from uuid import uuid4
 
@@ -29,7 +31,8 @@ from cairnmind.memory.memory_published_secrets import (
     release_problem,
     scan_text,
 )
-from cairnmind.pal.private_files import is_link
+from cairnmind.memory.secret_mask import note_metadata
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.storage.sql import clean_row, utc_now
 from cairnmind.storage.storage_query import all_of, any_of, db_find, eq
 
@@ -60,21 +63,55 @@ def registered_secrets(settings, environ=None):
         raise SecretsRefused(f"The secrets registered here cannot be read, so they cannot be kept out: {exc}") from None
 
 
-def _read_config(path):
-    if is_link(path):
-        raise SecretRulesError(f"{path.name} must not be a symbolic link")
-    if not path.is_file():
+def _read_config(path, *, root: Path | None = None):
+    path = Path(path)
+    try:
+        if root is not None:
+            base = Path(root)
+            rel = path.relative_to(base)
+            cur = base
+            for part in rel.parts[:-1]:
+                cur = cur / part
+                if is_link(cur):
+                    raise SecretRulesError(f"{CONFIG} must not traverse a symbolic link")
+            if is_link(path):
+                raise SecretRulesError(f"{path.name} must not be a symbolic link")
+            if path.parent.exists() and not path.parent.resolve().is_relative_to(base.resolve()):
+                raise SecretRulesError(f"{CONFIG} must stay inside the project root")
+        elif is_link(path):
+            raise SecretRulesError(f"{path.name} must not be a symbolic link")
+        if not os.path.lexists(path) or not path.is_file():
+            return None
+    except SecretRulesError:
+        raise
+    except (OSError, RuntimeError, ValueError):
+        raise SecretRulesError(f"{path.name} cannot be read safely") from None
+    try:
+        fd = open_no_follow(path, os.O_RDONLY, private_on_create=False)
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
         return None
-    if path.stat().st_size > 64 * 1024:
+    except OSError:
+        raise SecretRulesError(f"{path.name} cannot be read safely") from None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            if st.st_size > 64 * 1024:
+                raise SecretRulesError(f"{path.name} is larger than 64 KiB")
+            raw = handle.read(64 * 1024 + 1)
+    except OSError:
+        raise SecretRulesError(f"{path.name} cannot be read safely") from None
+    if len(raw) > 64 * 1024:
         raise SecretRulesError(f"{path.name} is larger than 64 KiB")
     try:
-        return path.read_text(encoding="utf-8")
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
         raise SecretRulesError(f"{path.name} is not UTF-8") from None
 
 
 def config_text(root):
-    return _read_config(Path(root) / CONFIG)
+    return _read_config(Path(root) / CONFIG, root=Path(root))
 
 
 def publication_rules(root, settings) -> Rules:
@@ -199,7 +236,12 @@ def release(store, project_id, record_id, reason, worktree=None):
         raise ValueError(f"The release cannot be written: it {problem}")
     if not present():
         raise ConfirmationRefused(PROOF_MISSING)  # a person's act needs the workspace's key (#306)
-    source = store.snapshot(project_id, "release://" + str(uuid4()), passage, "manual",
-                            {"origin": RELEASE_ORIGIN, "role": "user", "record_id": record_id})
+    source = store.snapshot(
+        project_id,
+        "release://" + str(uuid4()),
+        passage,
+        "manual",
+        note_metadata(store.settings, passage, {"origin": RELEASE_ORIGIN, "role": "user", "record_id": record_id}),
+    )
     return {"record_id": record_id, "path": path, "release_source_id": source["id"],
             "released": [described(hit) for hit in hits], "reason": reason}

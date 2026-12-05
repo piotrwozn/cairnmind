@@ -32,6 +32,7 @@ import tarfile
 import time
 import urllib.request
 import zipfile
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -178,7 +179,7 @@ def _path_indexer(name: str) -> str | None:
     def inside_cwd(candidate: Path) -> bool:
         try:
             return Path.cwd().resolve() in (candidate.resolve(), *candidate.resolve().parents)
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             return True
 
     entries = [e for e in os.environ.get("PATH", "").split(os.pathsep) if e and Path(e).is_absolute()]
@@ -352,33 +353,67 @@ def _run_managed_process(
     timeout: float = 300.0,
 ) -> tuple[int, str, str]:
     """Run subprocess in an isolated process group / Windows Job Object, killing whole tree on timeout."""
-    proc = subprocess.Popen(
-        argv,
-        cwd=str(cwd) if cwd is not None else None,
-        env=_indexer_env(),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        **job_popen_kwargs(),
-    )
-    job = ProcessJob()
-    job.adopt(proc.pid)
+    proc = None
+    job = None
+    waited = False
     try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(cwd) if cwd is not None else None,
+            env=_indexer_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **job_popen_kwargs(),
+        )
+        job = ProcessJob()
+        job.adopt(proc.pid)
         stdout_b, stderr_b = proc.communicate(timeout=timeout)
+        waited = True
     except subprocess.TimeoutExpired:
-        job.terminate()
-        try:
-            proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            kill_log.record(proc.pid)
-            proc.kill()
-            proc.communicate()
+        if job is not None:
+            with suppress(OSError):
+                job.terminate()
+        if proc is not None:
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                kill_log.record(proc.pid)
+                with suppress(OSError):
+                    proc.kill()
+                with suppress(OSError):
+                    proc.communicate()
+            except OSError:
+                with suppress(OSError):
+                    proc.kill()
+            waited = True
         raise ScipRunError(f"Command timed out after {timeout:.0f}s: {argv[0]}") from None
+    except OSError as exc:
+        if job is not None:
+            with suppress(OSError):
+                job.terminate()
+        raise ScipRunError(f"Failed to run {argv[0]}: {exc}") from exc
     except BaseException:
-        job.terminate()
+        if job is not None:
+            with suppress(OSError):
+                job.terminate()
         raise
     finally:
-        job.close()
+        if proc is not None and not waited:
+            with suppress(OSError):
+                proc.kill()
+            if hasattr(proc, "wait"):
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
+            for stream_name in ("stdout", "stderr"):
+                stream = getattr(proc, stream_name, None)
+                if stream is not None and hasattr(stream, "close"):
+                    with suppress(OSError):
+                        stream.close()
+        if job is not None:
+            job.close()
+    if proc is None:
+        raise ScipRunError(f"Failed to start {argv[0]}")
     stdout = stdout_b.decode("utf-8", "replace") if isinstance(stdout_b, bytes) else (stdout_b or "")
     stderr = stderr_b.decode("utf-8", "replace") if isinstance(stderr_b, bytes) else (stderr_b or "")
     return proc.returncode, stdout, stderr
@@ -597,8 +632,12 @@ def run_indexer(
     Caller is responsible for deleting the returned file's parent temp directory after
     ingestion (``cleanup_temp_index(path)``).
     """
-    root = Path(root).resolve()
-    if not root.is_dir():
+    try:
+        root = Path(root).resolve()
+        is_dir = root.is_dir()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ScipRunError(f"Project directory cannot be resolved: {exc}") from None
+    if not is_dir:
         raise ScipRunError(f"Project directory does not exist: {root}")
     resolved = installed or ensure_indexer(settings, indexer_id, allow_download=False)
     if resolved.status not in {"ready", "docker"}:

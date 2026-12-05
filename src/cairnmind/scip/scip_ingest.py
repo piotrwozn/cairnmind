@@ -11,12 +11,19 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote
 
 from cairnmind.config import Settings
-from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
+from cairnmind.memory.memory_paths import (
+    has_control_chars,
+    imported_source_ids,
+    normalize_file_uri_path,
+)
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
 from cairnmind.scip import scip_consent
 from cairnmind.scip.scip_manager import ScipError, cleanup_temp_index, ensure_indexer, run_indexer
 from cairnmind.scip.scip_proto import (
@@ -37,7 +44,7 @@ from cairnmind.scip.scip_registry import (
     detect_project_languages,
     indexers_for_languages,
 )
-from cairnmind.storage.storage_query import col, db_find, db_update_where, eq
+from cairnmind.storage.storage_query import col, db_find, db_update_where, eq, is_in, is_null
 
 SCIP_ANALYSIS_PREFIX = "scip-v1:"
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -93,7 +100,10 @@ def scip_to_file_analyses(
     version: str = "",
 ) -> dict[Path, dict[str, Any]]:
     """Convert a decoded ``ScipIndex`` into Cairnmind per-file analysis dicts keyed by resolved Path."""
-    real_root = Path(root).resolve()
+    try:
+        real_root = Path(root).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return {}
     tool_name = indexer or index.metadata.tool_info.name or "scip"
     tool_version = version or index.metadata.tool_info.version or "unknown"
 
@@ -110,10 +120,10 @@ def scip_to_file_analyses(
                 sym_info[info.symbol] = info
         if not doc.relative_path:
             continue
-        candidate = (real_root / PurePosixPath(doc.relative_path)).resolve()
         try:
+            candidate = (real_root / PurePosixPath(doc.relative_path)).resolve()
             candidate.relative_to(real_root)
-        except ValueError:
+        except (OSError, ValueError, RuntimeError):
             continue  # Never allow a SCIP document to escape the registered project root.
         doc_paths.append((canonical_disk_path(candidate), doc))
 
@@ -311,36 +321,107 @@ def _validate_registered_root(store, project_id: str, root: Path) -> Path:
     )
     matched = match_registered_root(root, [r["path"] for r in rows if isinstance(r.get("path"), str)])
     if matched is None:
-        resolved = Path(root).expanduser().resolve()
+        resolved = canonical_disk_path(root)
         raise ValueError(f"Root {resolved} is not registered for project {project_id}")
     return canonical_disk_path(matched)
 
 
 def stale_scip_files(store) -> dict[str, int]:
     """Per project, the files edited since an indexer described them: no SCIP symbols or edges until it runs again."""
+    active = {
+        row["id"]
+        for row in db_find(store, "projects", [is_null("removed_at")], columns=("id",))
+        if isinstance(row.get("id"), str)
+    }
+    if not active:
+        return {}
     counts: dict[str, int] = {}
     for row in db_find(store, "sources", (eq("is_current", True), eq("metadata.scip_stale", True)),
                        columns=("project_id",)):
-        counts[row["project_id"]] = counts.get(row["project_id"], 0) + 1
+        pid = row.get("project_id")
+        if isinstance(pid, str) and pid in active:
+            counts[pid] = counts.get(pid, 0) + 1
     return counts
 
 
-def _current_sources(store, project_id: str) -> dict[Path, dict[str, Any]]:
+def _current_sources(store, project_id: str, *, root: Path | None = None) -> dict[Path, dict[str, Any]]:
+    canon_root = canonical_disk_path(root) if root is not None else None
+    imported = imported_source_ids(store, project_id)
     rows = db_find(
         store,
         "sources",
-        {"project_id": project_id, "is_current": True},
-        columns=("id", "uri", "kind", "sha256", col("metadata.path", "path"),
-                 col("metadata.analysis_version", "analysis_version")),
+        [eq("project_id", project_id), eq("is_current", True), is_in("kind", ("code", "document", "file"))],
+        columns=(
+            "id",
+            "uri",
+            "kind",
+            "sha256",
+            "origin",
+            col("metadata.path", "path"),
+            col("metadata.root", "root"),
+            col("metadata.analysis_version", "analysis_version"),
+        ),
     )
+
+    def _decode_abs(raw: Any) -> tuple[Path | None, bool]:
+        if raw is None:
+            return None, False
+        if not isinstance(raw, str) or has_control_chars(raw):
+            return None, True
+        val = raw.strip()
+        if not val:
+            return None, False
+        if "://" in val:
+            if has_control_chars(unquote(val)):
+                return None, True
+            dec = normalize_file_uri_path(val)
+            if dec is None or not Path(dec).is_absolute():
+                return None, True
+            return Path(dec), False
+        if not Path(val).is_absolute():
+            return None, True
+        return Path(val), False
+
+    def _score(item: dict[str, Any], target_uri: str) -> tuple[int, int]:
+        uri_rank = 1 if item.get("uri") == target_uri else 0
+        kind_rank = {"code": 2, "document": 1}.get(str(item.get("kind") or ""), 0)
+        return (uri_rank, kind_rank)
+
     found: dict[Path, dict[str, Any]] = {}
     for row in rows:
-        raw_path = row.get("path") or row.get("uri")
-        if raw_path:
-            try:
-                found[canonical_disk_path(raw_path)] = row
-            except OSError:
+        if row.get("origin") == "portable_import" or row.get("id") in imported:
+            continue
+        r_root = row.get("root")
+        if r_root is not None:
+            if not isinstance(r_root, str) or has_control_chars(r_root):
                 continue
+            if r_root.strip():
+                if not Path(r_root).is_absolute():
+                    continue
+                if canon_root is not None and not same_path(r_root, canon_root):
+                    continue
+        fs_path, bad_path = _decode_abs(row.get("path"))
+        fs_uri, bad_uri = _decode_abs(row.get("uri"))
+        if bad_path or bad_uri:
+            continue
+        chosen = fs_path if fs_path is not None else fs_uri
+        if chosen is None:
+            continue
+        if fs_path is not None and fs_uri is not None and not same_path(fs_path, fs_uri):
+            continue
+        try:
+            canon = canonical_disk_path(chosen)
+        except OSError:
+            continue
+        if canon_root is not None and not path_within(canon, canon_root):
+            continue
+        if isinstance(r_root, str) and r_root.strip() and not path_within(canon, canonical_disk_path(r_root)):
+            continue
+        prev = found.get(canon)
+        target_uri = str(canon)
+        if prev is not None and _score(prev, target_uri) >= _score(row, target_uri):
+            continue
+        found[canon] = row
     return found
 
 
@@ -350,7 +431,7 @@ def _inside(root: Path, relative: str) -> Path:
         real_root = Path(root).resolve()
         path = (real_root / PurePosixPath(relative)).resolve()
         path.relative_to(real_root)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         raise ValueError(f"The path {relative!r} lies outside the repository.") from None
     return canonical_disk_path(path)
 
@@ -393,6 +474,14 @@ def write_manifest(scip_path: Path, root: Path) -> tuple[Path, int]:
     return out, len(rows)
 
 
+def _lookup_path_key(mapping: Mapping[Path, Any], path: Path) -> Any:
+    if path in mapping:
+        return mapping[path]
+    target = unicodedata.normalize("NFC", str(path))
+    matches = [k for k in mapping if unicodedata.normalize("NFC", str(k)) == target]
+    return mapping[matches[0]] if len(matches) == 1 else None
+
+
 def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[str, Any]],
                       content_hashes: Mapping[Path, str | None] | None) -> tuple[list[Any], list[dict[str, str]]]:
     """The documents that describe the stored content, and the others with the reason each is left out."""
@@ -401,12 +490,13 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
     for doc in decoded.documents:
         try:
             path = canonical_disk_path((root / PurePosixPath(doc.relative_path)).resolve())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             kept.append(doc)  # scip_to_file_analyses refuses it
             continue
-        row = by_path.get(path)
+        row = _lookup_path_key(by_path, path)
         if row is not None:
-            reason = _mismatch(doc, path, row, content_hashes)
+            resolved_path = next((k for k in by_path if by_path[k] is row), path)
+            reason = _mismatch(doc, resolved_path, row, content_hashes)
         else:  # no stored copy: counted as unmatched, but with hashes given the tree is still checked
             reason = None if content_hashes is None else _unstored_mismatch(path, content_hashes)
         if reason:
@@ -483,10 +573,10 @@ def apply_scip_index(
     tool_version = version or decoded.metadata.tool_info.version or "external"
 
     # Ensure source rows exist before attaching SCIP analyses.
-    by_resolved_path = _current_sources(store, pid)
+    by_resolved_path = _current_sources(store, pid, root=resolved_root)
     if not by_resolved_path:
         index_project(store, pid)
-        by_resolved_path = _current_sources(store, pid)
+        by_resolved_path = _current_sources(store, pid, root=resolved_root)
     kept_documents, skipped = _screen_documents(decoded, resolved_root, by_resolved_path, content_hashes)
     analyses = scip_to_file_analyses(
         ScipIndex(metadata=decoded.metadata, documents=kept_documents, external_symbols=decoded.external_symbols),
@@ -500,7 +590,7 @@ def apply_scip_index(
     refs_total = 0
 
     for abs_path, analysis in analyses.items():
-        row = by_resolved_path.get(abs_path)
+        row = _lookup_path_key(by_resolved_path, abs_path)
         if not row:
             unmatched += 1
             continue

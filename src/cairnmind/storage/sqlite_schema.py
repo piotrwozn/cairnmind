@@ -5,6 +5,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -322,15 +323,11 @@ class SQLiteTransaction:
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def command(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def script(self, statements: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def server_time_ms(self) -> int:
@@ -390,6 +387,12 @@ class SQLiteTransaction:
     ) -> list[dict[str, Any]]:
         return self._backend._group_count_rows(self._conn, collection, group_by, where, count_alias=count_alias)
 
+    def _require_writable(self) -> None:
+        if self._read_only or self._backend.read_only:
+            self._backend._require_writable()
+            from cairnmind.storage.store_readonly import ReadOnlyStoreError
+            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+
     def update_where(
         self,
         collection: str,
@@ -398,9 +401,7 @@ class SQLiteTransaction:
         remove_fields: Any = (),
         where: Any = (),
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         return self._backend._update_where_rows(
             self._conn, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
@@ -412,22 +413,16 @@ class SQLiteTransaction:
         *,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         return self._backend._delete_where_rows(self._conn, collection, where, limit=limit)
 
     def insert_document(self, collection: str, data: dict[str, Any]) -> dict[str, Any]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         self._backend._insert_row(self._conn, collection, data)
         return data
 
     def insert_documents(self, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         for row in rows:
             self._backend._insert_row(self._conn, collection, row)
         return list(rows)
@@ -439,9 +434,7 @@ class SQLiteTransaction:
         where: str,
         params: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def upsert_document(
@@ -450,9 +443,7 @@ class SQLiteTransaction:
         data: dict[str, Any],
         key_field: str = "id",
     ) -> dict[str, Any]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         self._backend._upsert_row(self._conn, collection, data, key_field=key_field)
         return data
 
@@ -462,9 +453,7 @@ class SQLiteTransaction:
         where: str = "",
         params: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        if self._read_only:
-            from cairnmind.storage.store_readonly import ReadOnlyStoreError
-            raise ReadOnlyStoreError("A store opened for reading cannot run a database command")
+        self._require_writable()
         raise NotImplementedError(_RAW_SQL_DISABLED)
 
     def create_vertex(self, collection: str, node: dict[str, Any]) -> dict[str, Any]:
@@ -500,16 +489,34 @@ class _SQLiteClientProxy:
     def server_time_ms(self) -> int:
         return self._backend.server_time_ms()
 
+    @contextmanager
+    def _fenced_write_tx(self):
+        from cairnmind.storage.store_writer import hold_wipe_writer, verify_wipe_writer_in_tx
+
+        self._backend._require_writable()
+        store = self._backend._store
+        if (
+            store is not None
+            and not getattr(store, "_in_takeover", False)
+            and getattr(store, "installation", None) is not None
+        ):
+            with hold_wipe_writer(store), self._backend.raw_transaction() as tx:
+                verify_wipe_writer_in_tx(store, tx, self._backend.list_collections())
+                yield tx
+        else:
+            with self._backend.raw_transaction() as tx:
+                yield tx
+
     def insert_document(self, collection: str, data: dict[str, Any]) -> dict[str, Any]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.insert_document(collection, data)
 
     def insert_documents(self, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.insert_documents(collection, rows)
 
     def upsert_document(self, collection: str, data: dict[str, Any], key_field: str = "id") -> dict[str, Any]:
-        with self._backend.raw_transaction() as tx:
+        with self._fenced_write_tx() as tx:
             return tx.upsert_document(collection, data, key_field=key_field)
 
     def query(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -566,9 +573,8 @@ class _SQLiteClientProxy:
         remove_fields: Any = (),
         where: Any = (),
     ) -> list[dict[str, Any]]:
-        return self._backend.update_where(
-            self._backend, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
-        )
+        with self._fenced_write_tx() as tx:
+            return tx.update_where(collection, set_fields=set_fields, remove_fields=remove_fields, where=where)
 
     def delete_where(
         self,
@@ -577,7 +583,8 @@ class _SQLiteClientProxy:
         *,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        return self._backend.delete_where(self._backend, collection, where, limit=limit)
+        with self._fenced_write_tx() as tx:
+            return tx.delete_where(collection, where, limit=limit)
 
     def transaction(self, commit_timeout: float = 30.0, *, commit: bool = True):
         return self._backend.raw_transaction(commit_timeout=commit_timeout, commit=commit)

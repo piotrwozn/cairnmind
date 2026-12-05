@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -321,20 +321,98 @@ def compile_sqlite_where(
             return f"{expr} IS NULL"
         if op == "is_not_null":
             return f"{expr} IS NOT NULL"
+        is_json_field = "." in node.field or node.field not in table_cols
+        prefix = f"{table_alias}." if table_alias else ""
+        type_expr = f"json_type({prefix}doc, '$.{node.field}')" if is_json_field else ""
         if op in {"in", "not_in"}:
-            slot = temp_slot[0]
-            temp_slot[0] += 1
-            clause, extra_params = sqlite_id_filter_sql(
-                conn, expr, list(node.value or ()), negated=(op == "not_in"), slot=slot
-            )
-            params.extend(extra_params)
-            return clause
+            items = list(node.value or ())
+            if not is_json_field:
+                slot = temp_slot[0]
+                temp_slot[0] += 1
+                clause, extra_params = sqlite_id_filter_sql(
+                    conn, expr, items, negated=(op == "not_in"), slot=slot
+                )
+                params.extend(extra_params)
+                return clause
+            if not items:
+                return "1=1" if op == "not_in" else "0=1"
+            bools = [v for v in items if isinstance(v, bool)]
+            dicts = [json_text(v) for v in items if isinstance(v, dict)]
+            lists = [json_text(v) for v in items if isinstance(v, list)]
+            ints = [v for v in items if type(v) is int]
+            floats = [v for v in items if isinstance(v, float)]
+            strs = [v for v in items if isinstance(v, str)]
+            or_clauses: list[str] = []
+            for bval in dict.fromkeys(bools):
+                params.append("true" if bval else "false")
+                or_clauses.append(f"{type_expr} = ?")
+            for jtype, group_vals in (
+                ("object", dicts),
+                ("array", lists),
+                ("integer", ints),
+                ("real", floats),
+                ("text", strs),
+            ):
+                if group_vals:
+                    slot = temp_slot[0]
+                    temp_slot[0] += 1
+                    clause, extra_params = sqlite_id_filter_sql(
+                        conn, expr, group_vals, negated=False, slot=slot
+                    )
+                    params.extend(extra_params)
+                    or_clauses.append(f"({type_expr} = '{jtype}' AND {clause})")
+            if not or_clauses:
+                return "1=1" if op == "not_in" else "0=1"
+            combined = "(" + " OR ".join(or_clauses) + ")"
+            if op == "in":
+                return combined
+            return f"({expr} IS NOT NULL AND NOT {combined})"
         if op == "like":
             params.append(_sqlite_param_val(node.value))
             return f"{expr} LIKE ?"
         if isinstance(node.value, FieldRef):
             rhs = sqlite_field_expr(table_cols, node.value.field, table_alias=table_alias)
             return f"{expr} {op} {rhs}"
+        if is_json_field and op in ("=", "!="):
+            val = node.value
+            if isinstance(val, bool):
+                params.append("true" if val else "false")
+                return f"{type_expr} = ?" if op == "=" else f"({expr} IS NOT NULL AND {type_expr} != ?)"
+            if isinstance(val, dict):
+                params.append(json_text(val))
+                return (
+                    f"({type_expr} = 'object' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'object' OR {expr} != ?))"
+                )
+            if isinstance(val, list):
+                params.append(json_text(val))
+                return (
+                    f"({type_expr} = 'array' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'array' OR {expr} != ?))"
+                )
+            if type(val) is int:
+                params.append(val)
+                return (
+                    f"({type_expr} = 'integer' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'integer' OR {expr} != ?))"
+                )
+            if isinstance(val, float):
+                params.append(val)
+                return (
+                    f"({type_expr} = 'real' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'real' OR {expr} != ?))"
+                )
+            if isinstance(val, str):
+                params.append(val)
+                return (
+                    f"({type_expr} = 'text' AND {expr} = ?)"
+                    if op == "="
+                    else f"({expr} IS NOT NULL AND ({type_expr} != 'text' OR {expr} != ?))"
+                )
         if op == "!=":
             params.append(_sqlite_param_val(node.value))
             return f"{expr} != ?"
@@ -606,10 +684,26 @@ def db_update_where(
     where: WhereInput = (),
 ) -> list[dict[str, Any]]:
     """Structured update/remove mutation against a Store, tx, or StorageBackend."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_update_where(
+                        tx, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+                    )
+        return target.update_where(
+            target, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+        )
     if callable(getattr(target, "update_where", None)):
         return target.update_where(
             collection, set_fields=set_fields, remove_fields=remove_fields, where=where
         )
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_update_where(
+                    tx, collection, set_fields=set_fields, remove_fields=remove_fields, where=where
+                )
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "update_where"):
         return backend.update_where(
@@ -641,8 +735,18 @@ def db_delete_where(
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     """Structured delete mutation against a Store, tx, or StorageBackend."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_delete_where(tx, collection, where, limit=limit)
+        return target.delete_where(target, collection, where, limit=limit)
     if callable(getattr(target, "delete_where", None)):
         return target.delete_where(collection, where, limit=limit)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_delete_where(tx, collection, where, limit=limit)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "delete_where"):
         return backend.delete_where(target, collection, where, limit=limit)
@@ -654,8 +758,18 @@ def db_delete_where(
 
 def db_insert_document(target: Any, collection: str, data: dict[str, Any]) -> dict[str, Any]:
     """Insert a single document through the structured StorageBackend / transaction API."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_insert_document(tx, collection, data)
+        return target.insert_document(target, collection, data)
     if callable(getattr(target, "insert_document", None)):
         return target.insert_document(collection, data)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_insert_document(tx, collection, data)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "insert_document"):
         return backend.insert_document(target, collection, data)
@@ -666,8 +780,18 @@ def db_insert_document(target: Any, collection: str, data: dict[str, Any]) -> di
 
 def db_insert_documents(target: Any, collection: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Batch-insert documents through the structured StorageBackend / transaction API."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_insert_documents(tx, collection, rows)
+        return target.insert_documents(target, collection, rows)
     if callable(getattr(target, "insert_documents", None)):
         return target.insert_documents(collection, rows)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_insert_documents(tx, collection, rows)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "insert_documents"):
         return backend.insert_documents(target, collection, rows)
@@ -703,6 +827,17 @@ def db_server_time_ms(target: Any) -> int:
     return milliseconds
 
 
+def extract_field_value(data: Mapping[str, Any], field: str) -> Any:
+    """Extract a scalar/nested field value using a dotted `validate_field_path` selector."""
+    validate_field_path(field)
+    cur: Any = data
+    for part in field.split("."):
+        if not isinstance(cur, Mapping) or part not in cur:
+            raise KeyError(field)
+        cur = cur[part]
+    return cur
+
+
 def db_upsert_document(
     target: Any,
     collection: str,
@@ -711,19 +846,26 @@ def db_upsert_document(
     key_field: str = "id",
 ) -> dict[str, Any]:
     """Upsert a document by `key_field` through the structured StorageBackend / transaction API."""
+    if getattr(target, "backend_kind", None) in {"sqlite", "arcade"}:
+        if callable(getattr(target, "transaction", None)):
+            with target.transaction() as tx:
+                if tx is not target:
+                    return db_upsert_document(tx, collection, data, key_field=key_field)
+        return target.upsert_document(target, collection, data, key_field=key_field)
     if callable(getattr(target, "upsert_document", None)):
         return target.upsert_document(collection, data, key_field=key_field)
+    if callable(getattr(target, "transaction", None)):
+        with target.transaction() as tx:
+            if tx is not target:
+                return db_upsert_document(tx, collection, data, key_field=key_field)
     backend = getattr(target, "backend", None)
     if backend is not None and hasattr(backend, "upsert_document"):
         return backend.upsert_document(target, collection, data, key_field=key_field)
-    if callable(getattr(target, "transaction", None)):
-        with target.transaction() as tx:
-            return db_upsert_document(tx, collection, data, key_field=key_field)
     setters = ",".join(f"{quote_name(key)}=:value_{key}" for key in data)
     params = {f"value_{key}": value for key, value in data.items()}
-    params["upsert_key"] = data[key_field]
+    params["upsert_key"] = extract_field_value(data, key_field)
     target.command(
-        f"UPDATE {_arcade_ident(collection)} SET {setters} UPSERT WHERE {_arcade_ident(key_field)}=:upsert_key",
+        f"UPDATE {_arcade_ident(collection)} SET {setters} UPSERT WHERE {quote_arcade_field(key_field)}=:upsert_key",
         params,
     )
     return data
@@ -732,5 +874,42 @@ def db_upsert_document(
 def folded_nfc(text: str) -> str:
     """Normalize to NFC and apply Unicode casefolding for literal substring matching."""
     return unicodedata.normalize("NFC", text).casefold()
+
+
+def graph_node_order_key(
+    kind: Any,
+    source_id: Any,
+    label: Any,
+    metadata: Any,
+    node_id: Any,
+) -> tuple[Any, ...]:
+    """Return a path-independent total sort key for graph nodes before applying SQL/BFS caps."""
+    import json
+
+    meta: dict[str, Any] = {}
+    if isinstance(metadata, dict):
+        meta = metadata
+    elif isinstance(metadata, str) and metadata.strip():
+        try:
+            parsed = json.loads(metadata)
+            if isinstance(parsed, dict):
+                meta = parsed
+        except (ValueError, TypeError):
+            meta = {}
+    raw_start = meta.get("line_start") if "line_start" in meta else meta.get("line")
+    raw_end = meta.get("line_end")
+    line_start = raw_start if isinstance(raw_start, int) and not isinstance(raw_start, bool) else 0
+    line_end = raw_end if isinstance(raw_end, int) and not isinstance(raw_end, bool) else 0
+    return (
+        str(kind or ""),
+        str(source_id or ""),
+        line_start,
+        line_end,
+        str(label or ""),
+        str(meta.get("kind") or ""),
+        str(meta.get("record_id") or ""),
+        str(meta.get("reason") or ""),
+        str(node_id or ""),
+    )
 
 

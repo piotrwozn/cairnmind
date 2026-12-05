@@ -22,6 +22,7 @@ from cairnmind.memory.memory_egress import ordered
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.pal.url_paths import safe_path_segment, validate_relative_api_path
 from cairnmind.storage.sql import clean_row, json_text
 from cairnmind.storage.storage_query import col, db_find, db_find_one, desc, eq, lte
 
@@ -462,6 +463,7 @@ class AgentMemoryClient:
         self.transport = transport
 
     async def _request(self, method, path, *, body=None, params=None):
+        validate_relative_api_path(path)
         timeout = self.settings.ask_timeout + 15 if path == "/ask" else 45
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=timeout, trust_env=False,
@@ -511,7 +513,7 @@ class AgentMemoryClient:
         return result
 
     async def status(self):
-        result = await self._request("GET", "/sessions/" + quote(self.session_id, safe=""))
+        result = await self._request("GET", "/sessions/" + safe_path_segment(self.session_id, "session_id"))
         if (result.get("session_id") != self.session_id or result.get("project_id") != self.project_id
                 or result.get("client") != self.client
                 or not isinstance(result.get("worktree"), str)

@@ -88,7 +88,7 @@ def test_diagnostics_require_existing_config_without_creating_it(tmp_path, monke
 
 
 @pytest.mark.parametrize(("arguments", "path", "params"), [
-    (["status", "--project", "demo"], "/status", {"project": "demo"}),
+    (["status", "--project", "demo"], "/status", {"project": "demo", "session_id": "logical-session"}),
     (["jobs", "list", "demo", "--state", "failed", "--kind", "extract", "--limit", "7"],
      "/jobs", {"project": "demo", "state": "failed", "kind": "extract", "limit": "7",
                "session_id": "logical-session"}),

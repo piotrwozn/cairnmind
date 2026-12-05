@@ -47,10 +47,10 @@ are resolved by exact name:
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from cairnmind.agents.retrieval import json_value, secondary_source, terms
-from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.memory.memory_paths import has_control_chars, memory_bindings
 from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
 from cairnmind.storage.arcade_backend import ArcadeBackend
 
@@ -193,7 +193,9 @@ def rank_definitions(question: str, rows: list[dict]) -> list[dict]:
                                          _KIND_ORDER.get(row["symbol"].get("kind"), 3) >= 2,
                                          -row["file_relevance"], row["shared_by"],
                                          _KIND_ORDER.get(row["symbol"].get("kind"), 3),
-                                         row["path"], int(row["symbol"].get("line_start") or 0), str(row.get("node_id", ""))))
+                                         row["path"], int(row["symbol"].get("line_start") or 0),
+                                         str(row["symbol"].get("name", "")), str(row["symbol"].get("kind", "")),
+                                         str(row.get("node_id", ""))))
 
 
 def pattern_words(question: str) -> list[str]:
@@ -308,7 +310,13 @@ def find_definitions(store, retriever, project_id: str, question: str, texts: li
         symbol = json_value(row.get("metadata"), {})
         symbol = symbol if isinstance(symbol, dict) else {}
         path = symbol.get("path")
-        if not isinstance(path, str) or not isinstance(row.get("source_id"), str):
+        if (
+            not isinstance(path, str)
+            or not path
+            or has_control_chars(path)
+            or not Path(path).is_absolute()
+            or not isinstance(row.get("source_id"), str)
+        ):
             continue
         resolved = resolve_under_roots(path, roots)
         if resolved is None or not same_path(resolved[0], canon_root):

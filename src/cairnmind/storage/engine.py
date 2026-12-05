@@ -13,9 +13,11 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from cairnmind.cli_cmds.first_start import (
     ENGINE_EXITED,
@@ -32,12 +34,14 @@ from cairnmind.pal.private_files import (
     IS_WINDOWS,
     atomic_replace,
     ensure_private_dir,
+    fsync_directory,
     is_link,
     is_reparse_point,
     make_private,
     make_private_best_effort,
     make_private_fd,
     open_no_follow,
+    write_durable_private,
 )
 from cairnmind.pal.process_control import detached_popen_kwargs, terminate_pid
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
@@ -160,19 +164,30 @@ def _matches_engine_state(command: list[str], state: Path, *, exact_flag: bool =
     return str(state) in "\0".join(command)
 
 
+def _read_process_record(path: Path) -> tuple[dict, int]:
+    """Read and validate an ``arcade/process.json`` record."""
+    info = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(info, dict):
+        raise TypeError("process metadata must be an object")
+    raw_pid = info["pid"]
+    if isinstance(raw_pid, (bool, float)):
+        raise TypeError("pid must be an integer")
+    pid = int(raw_pid)
+    if pid <= 0:
+        raise ValueError("pid must be positive")
+    return info, pid
+
+
 def managed_java_executable(settings: Settings) -> str | None:
     """Observe the managed process, rather than infer its binary from today's PATH."""
     state = settings.data_dir / "arcade"
     try:
-        record = json.loads((state / "process.json").read_text(encoding="utf-8"))
-        pid = int(record["pid"])
-        if pid <= 0:
-            return None
+        _, pid = _read_process_record(state / "process.json")
         command = process_identity.command_line(pid) or []
         if not _matches_engine_state(command, state, exact_flag=True):
             return None
         return process_identity.executable(pid)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
 
 
@@ -180,21 +195,58 @@ class ConnectOnly(ArcadeError):
     """An engine command on an installation that only connects to its database (#68): nothing was done."""
 
 
+def _place_engine_dir(staged: Path, destination: Path) -> None:
+    """Atomically stage `staged` into `destination`, clearing any partial prior directory."""
+    if is_link(destination) or is_reparse_point(destination):
+        raise ValueError(f"{destination} must not be a symbolic link")
+    previous: Path | None = None
+    if os.path.lexists(destination):
+        previous = destination.parent / f".stale-{destination.name}-{uuid4().hex}"
+        os.replace(destination, previous)
+    try:
+        os.replace(staged, destination)
+    except BaseException:
+        if previous is not None and os.path.lexists(previous) and not os.path.lexists(destination):
+            with suppress(OSError):
+                os.replace(previous, destination)
+        raise
+    if previous is not None and os.path.lexists(previous):
+        if previous.is_dir() and not is_link(previous):
+            shutil.rmtree(previous)
+        else:
+            previous.unlink(missing_ok=True)
+    with suppress(OSError):
+        fsync_directory(destination.parent)
+
+
 def install_engine(settings: Settings, distribution: Path | None = None) -> Path:
     if connect_only(settings):
         raise ConnectOnly(refusal(settings, "install an engine"))
     destination = runtime_dir(settings)
+    if is_link(destination) or is_reparse_point(destination):
+        raise ValueError(f"{destination} must not be a symbolic link")
     if (destination / "lib").is_dir():
         return destination
     ensure_private_dir(destination.parent)
     with locked_path(destination.parent / "install.lock"):
+        if is_link(destination) or is_reparse_point(destination):
+            raise ValueError(f"{destination} must not be a symbolic link")
         if (destination / "lib").is_dir():
             return destination
         if distribution is not None:
-            distribution = distribution.resolve(strict=True)
-            if not (distribution / "lib").is_dir():
+            try:
+                distribution = distribution.resolve(strict=True)
+                has_lib = (distribution / "lib").is_dir()
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise ValueError(f"ArcadeDB distribution is invalid or unreadable: {exc}") from exc
+            if not has_lib:
                 raise ValueError("ArcadeDB distribution must contain lib/")
-            shutil.copytree(distribution, destination)
+            with tempfile.TemporaryDirectory(prefix="arcade-install-", dir=destination.parent) as temp:
+                staged = Path(temp) / destination.name
+                shutil.copytree(distribution, staged)
+                if not (staged / "lib").is_dir():
+                    raise ArcadeError("ArcadeDB distribution copy has no server libraries")
+                _place_engine_dir(staged, destination)
             return destination
         version = settings.arcade_version
         if not version.replace(".", "").isdigit():
@@ -223,7 +275,7 @@ def install_engine(settings: Settings, distribution: Path | None = None) -> Path
             extracted = temp / "unpacked" / f"arcadedb-{version}"
             if not (extracted / "lib").is_dir():
                 raise ArcadeError("ArcadeDB release has no server libraries")
-            atomic_replace(extracted, destination)
+            _place_engine_dir(extracted, destination)
     return destination
 
 
@@ -324,14 +376,14 @@ def native_engine_pid(settings: Settings) -> int | None:
     from cairnmind.storage.engine_docker import NATIVE_UNKNOWN
     state = settings.data_dir / "arcade"
     try:
-        pid = int(json.loads((state / "process.json").read_text(encoding="utf-8"))["pid"])
+        _, pid = _read_process_record(state / "process.json")
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         raise ArcadeError(NATIVE_UNKNOWN.format(pid="unknown")) from None
     command = process_identity.command_line(pid)
     if command is None:
-        if not process_identity.alive(pid):
+        if not process_identity.alive(pid) or _is_posix_zombie(pid):
             return None
         raise ArcadeError(NATIVE_UNKNOWN.format(pid=pid))
     return pid if _matches_engine_state(command, state) else None
@@ -407,17 +459,21 @@ def start_engine(settings: Settings) -> dict:
         # Private like the other files of the data directory, whatever the umask (#238); a link is not followed.
         log_path = state / "engine.log"
         fd = open_no_follow(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        make_private_fd(fd, log_path)
         with os.fdopen(fd, "ab") as log:
+            make_private_fd(log.fileno(), log_path)
             if note:
                 log.write(note)
                 log.flush()
             process = subprocess.Popen(command, cwd=state, stdin=subprocess.DEVNULL,
                                        stdout=log, stderr=log, **detached_popen_kwargs())
         pid_file = state / "process.json"
-        pid_file.write_text(json.dumps({"pid": process.pid, "url": settings.arcade_url,
-                                       "root": str(state), "java_executable": java,
-                                       "started_at": time.time()}), encoding="utf-8")
+        write_durable_private(
+            pid_file,
+            json.dumps({"pid": process.pid, "url": settings.arcade_url,
+                        "root": str(state), "java_executable": java,
+                        "started_at": time.time()}),
+            prefix=".process-",
+        )
         for _ in range(120):
             if process.poll() is not None:
                 pid_file.unlink(missing_ok=True)
@@ -506,18 +562,41 @@ def own_engine_recorded(settings: Settings) -> bool:
         # ours can ever publish another port than the one this data directory names.
         return info is not None and is_ours(info, settings) and _running(info)
     try:
-        recorded = json.loads((settings.data_dir / "arcade" / "process.json").read_text(encoding="utf-8"))
+        recorded, _ = _read_process_record(settings.data_dir / "arcade" / "process.json")
         return recorded.get("url") == settings.arcade_url and native_engine_pid(settings) is not None
-    except (OSError, ValueError, AttributeError, ArcadeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, AttributeError, ArcadeError):
         return False
 
 
 def local_process_recorded(settings: Settings) -> bool:
     """Whether this data directory holds the record of an engine process it started (arcade/process.json)."""
-    return (settings.data_dir / "arcade" / "process.json").exists()
+    try:
+        return (settings.data_dir / "arcade" / "process.json").exists()
+    except OSError:
+        return False
 
 
 WINDOWS_STOP_SECONDS = 30  # how long a server asked to shut down may take to close its databases
+POSIX_STOP_SECONDS = 10.0  # how long a SIGTERM'd native JVM may take to flush WAL/DB files and exit
+STOP_KILL_WAIT_SECONDS = 5.0
+
+
+def _is_posix_zombie(pid: int) -> bool:
+    """Whether `pid` is a POSIX zombie (birth exists for running=False, None for running=True)."""
+    if IS_WINDOWS:
+        return False
+    return process_identity.start(pid, running=False) is not None and process_identity.start(pid, running=True) is None
+
+
+def _posix_engine_running(pid: int, birth: str | None) -> bool:
+    """Whether the POSIX engine process still runs (exits cleanly once gone, zombie, or PID-recycled)."""
+    if not process_identity.alive(pid):
+        return False
+    if birth is not None:
+        return process_identity.start(pid, running=True) == birth
+    if _is_posix_zombie(pid):
+        return False
+    return process_identity.group_running(pid) is not False
 
 
 def _stop_windows(settings: Settings, pid: int, state: Path) -> None:
@@ -567,27 +646,57 @@ def stop_engine(settings: Settings) -> dict:
         if connect_only(settings):
             raise ConnectOnly(refusal(settings, "stop an engine"))
         return {"stopping": False, "reason": "No managed process for this data directory"}
-    info = json.loads(file.read_text(encoding="utf-8"))
-    pid = int(info["pid"])
+    from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
+    try:
+        _, pid = _read_process_record(file)
+    except FileNotFoundError:
+        if connect_only(settings):
+            raise ConnectOnly(refusal(settings, "stop an engine")) from None
+        return {"stopping": False, "reason": "No managed process for this data directory"}
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid="unknown")) from None
     # The command line proves the process is this directory's engine: an unrelated reused PID is never killed,
     # and one whose command line cannot be read is not either (#226). A process that is gone is already stopped.
     try:
         argv = process_identity.command_line(pid)
         if argv is None:
-            if not process_identity.alive(pid):
+            if not process_identity.alive(pid) or _is_posix_zombie(pid):
                 raise ProcessLookupError
-            from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
             raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))  # alive, unreadable: named, never "foreign"
         if not _matches_engine_state(argv, state):
             raise ArcadeError("Managed ArcadeDB PID no longer belongs to this environment")
         if IS_WINDOWS:
             _stop_windows(settings, pid, state)
+            deadline = time.monotonic() + STOP_KILL_WAIT_SECONDS
+            while process_identity.alive(pid) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if process_identity.alive(pid):
+                raise ArcadeError(f"Managed ArcadeDB process {pid} did not stop")
         else:
-            os.kill(pid, signal.SIGTERM)
-        for _ in range(100):
-            if not process_identity.alive(pid) or not engine_status(settings)["available"]:
-                break
-            time.sleep(0.1)
+            birth = process_identity.start(pid, running=True)
+            if _posix_engine_running(pid, birth):
+                kill_log.record(pid)
+                os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + POSIX_STOP_SECONDS
+                while _posix_engine_running(pid, birth) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if _posix_engine_running(pid, birth):
+                    if birth is not None and process_identity.start(pid, running=True) != birth:
+                        pass
+                    else:
+                        current_argv = process_identity.command_line(pid)
+                        if current_argv is None:
+                            if _posix_engine_running(pid, birth):
+                                from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
+                                raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))
+                        elif _matches_engine_state(current_argv, state):
+                            kill_log.record(pid)
+                            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                            kill_deadline = time.monotonic() + STOP_KILL_WAIT_SECONDS
+                            while _posix_engine_running(pid, birth) and time.monotonic() < kill_deadline:
+                                time.sleep(0.1)
+                            if _posix_engine_running(pid, birth):
+                                raise ArcadeError(f"Managed ArcadeDB process {pid} did not stop")
     except ProcessLookupError:
         pass
     file.unlink(missing_ok=True)

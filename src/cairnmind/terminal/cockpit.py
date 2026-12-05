@@ -20,6 +20,7 @@ from fastapi import FastAPI, HTTPException
 from cairnmind import __version__
 from cairnmind.config import BROKER_NAMES, SESSION_NAMES, drop_env, tls_verify
 from cairnmind.pal.private_files import is_link
+from cairnmind.pal.url_paths import validate_relative_api_path
 from cairnmind.terminal.cockpit_handlers import (
     MAX_BODY as MAX_BODY,
 )
@@ -133,6 +134,10 @@ def create_cockpit_app(settings, *, runtime=None, proxy_transport=None, public_u
     async def upstream(method, path, *, params=None, data=None, person=None):
         # `person` is the workspace's proof of a person's act, passed on as the panel sent it; the broker
         # holds and checks nothing (person_proof, #214).
+        try:
+            validate_relative_api_path(path)
+        except ValueError:
+            raise HTTPException(400, "Invalid upstream API path.") from None
         if not service:
             # A client for each request loaded the system's certificate store (a plain http address needs none) and let
             # it go again, four times in one call of /api/state. No connection is kept: the service may have been restarted.

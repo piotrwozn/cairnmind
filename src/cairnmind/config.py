@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import sys
 import unicodedata
 from contextlib import suppress
@@ -13,7 +14,13 @@ from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.path_spelling import canonical_disk_path
-from cairnmind.pal.private_files import ensure_private_dir, is_link, read_text_shared, write_durable_private
+from cairnmind.pal.private_files import (
+    ensure_private_dir,
+    is_link,
+    owner_uid_mismatch,
+    read_text_shared,
+    write_durable_private,
+)
 
 # Environment variables are spelled CAIRNMIND_<NAME>. The earlier spelling DEVBRAIN_<NAME> is
 # still read, and still set for child processes, so that sessions, project files and shell
@@ -180,6 +187,42 @@ def _default_data_base(environ=None) -> Path:
     return Path("~/.local/share").expanduser()
 
 
+def _resolve_non_planted(raw: Path | str) -> Path:
+    from cairnmind.pal.system_links import passes_planted_link
+    try:
+        expanded = Path(raw).expanduser()
+        abs_path = Path(os.path.abspath(expanded))
+        if passes_planted_link(abs_path):
+            raise ValueError("Directory must belong to the user and be private.")
+        return abs_path.resolve(strict=False)
+    except ValueError:
+        raise
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+
+
+def _prepare_config_dir(root: Path) -> None:
+    from cairnmind.pal.system_links import passes_planted_link
+    try:
+        expanded = Path(root).expanduser()
+        if passes_planted_link(Path(os.path.abspath(expanded))):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not expanded.exists():
+            ensure_private_dir(expanded)
+            return
+        st = expanded.lstat()
+        if (
+            not stat.S_ISDIR(st.st_mode)
+            or owner_uid_mismatch(expanded) is not None
+            or (os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002))
+        ):
+            raise ValueError("Directory must belong to the user and be private.")
+    except ValueError:
+        raise
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+
+
 def default_data_dir(environ=None) -> Path:
     """Where this installation keeps its data when no --data-dir is given.
 
@@ -190,12 +233,12 @@ def default_data_dir(environ=None) -> Path:
     """
     chosen = _home_override(environ)
     if chosen:
-        return Path(chosen).expanduser().resolve()
+        return _resolve_non_planted(chosen)
     base = _default_data_base(environ)
     current, earlier = (base / name for name in DATA_DIR_NAMES)
     if _holds_a_store(earlier):
-        return earlier.resolve()
-    return current.resolve()
+        return _resolve_non_planted(earlier)
+    return _resolve_non_planted(current)
 
 
 def data_dir_note() -> str | None:
@@ -304,7 +347,10 @@ class Settings:
 
     @property
     def url(self) -> str:
-        return f"http://{self.host}:{self.port}"
+        host = self.host.strip()
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self.port}"
 
     @classmethod
     def load(
@@ -316,12 +362,11 @@ class Settings:
         db_path: str | None = None,
     ) -> Settings:
         """Read settings without filesystem writes unless initialization is explicit."""
-        raw_root = (data_dir or default_data_dir()).expanduser().resolve(strict=False)
+        raw_root = _resolve_non_planted(data_dir if data_dir is not None else default_data_dir())
         root = canonical_disk_path(raw_root)
         path = root / "config.json"
         if create:
-            if not root.exists():
-                ensure_private_dir(root)
+            _prepare_config_dir(root)
             root = canonical_disk_path(root)
             with (root / "config.lock").open("a", encoding="utf-8") as lock:
                 lock_exclusive(lock)
@@ -333,7 +378,7 @@ class Settings:
                 # Only the managed engine on this machine gets a generated password, kept in config.json
                 # as before (#72). The password of a database this installation only connects to (#68) is
                 # set where that server runs, and comes from the environment or a file.
-                from cairnmind.storage.database_mode import connect_only, savable
+                from cairnmind.storage.database_mode import connect_only_configured, savable
                 effective = replace(
                     obj,
                     storage_backend=backend or obj.storage_backend,
@@ -353,7 +398,7 @@ class Settings:
                     obj._origin["environment"].pop("arcade_connect_url", None)  # config.json holds it from now on
                     obj._origin["connect_saved"] = True
                     changed = True
-                if obj._origin.get("password") == "none" and not connect_only(effective):
+                if obj._origin.get("password") == "none" and not connect_only_configured(effective):
                     obj.arcade_password = secrets.token_urlsafe(32)
                     obj._origin["password"] = "config"  # noqa: S105 - origin label, not a secret
                     obj._origin["kept"].pop("arcade_password", None)
@@ -464,11 +509,14 @@ class Settings:
         obj = cls(data_dir=root, **values, _origin={"password": source, "problem": problem, "kept": kept,
                                                     "environment": environment, "database": named_database, "connect_problem": conflict,
                                                     "user": named_user, "raw_data_dir": raw_root})
+        if backend:
+            obj.storage_backend = backend
+        if db_path is not None:
+            obj.db_path = db_path.strip()
         return obj
 
     def save(self) -> None:
-        if not self.data_dir.exists():
-            ensure_private_dir(self.data_dir)
+        _prepare_config_dir(self.data_dir)
         values = asdict(self)
         values.pop("_origin", None)
         values["data_dir"] = str(self.data_dir)
@@ -501,8 +549,8 @@ def resolved_backend(settings: Settings) -> str:
         return "arcade"
     data_dir = Path(raw_dir)
     mig_path = data_dir / "runtime" / "migration-state.json"
-    if mig_path.is_file():
-        with suppress(OSError, ValueError):
+    with suppress(OSError, ValueError):
+        if mig_path.is_file():
             mig = json.loads(mig_path.read_text(encoding="utf-8"))
             if isinstance(mig, dict) and mig.get("cutover_done") is not True:
                 direction = mig.get("direction")
@@ -516,7 +564,10 @@ def resolved_backend(settings: Settings) -> str:
     has_arcade_db = False
     with suppress(OSError):
         has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
-    if (data_dir / "state.db").is_file() and not has_arcade_db:
+    has_state_db = False
+    with suppress(OSError):
+        has_state_db = (data_dir / "state.db").is_file()
+    if has_state_db and not has_arcade_db:
         return "sqlite"
     return "arcade"
 
@@ -527,6 +578,6 @@ def sqlite_db_path(settings: Settings) -> Path | str:
     if override == ":memory:":
         return ":memory:"
     if override:
-        return Path(override).expanduser().resolve()
-    return Path(settings.data_dir).expanduser().resolve() / "state.db"
+        return _resolve_non_planted(override)
+    return _resolve_non_planted(settings.data_dir) / "state.db"
 

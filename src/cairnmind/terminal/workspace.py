@@ -31,6 +31,7 @@ from cairnmind.pal.runtime_sockets import (
     socket_directory,
     workspace_namespace,
 )
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal import person_proof
 from cairnmind.terminal import workspace_activity as column
 from cairnmind.terminal import workspace_border as border
@@ -532,7 +533,7 @@ class WorkspaceManager:
                 return None
             info = json.loads(path.read_text(encoding="utf-8"))
             if (info.get("workspace_id") == self.workspace_id and info.get("birth")
-                    and process_start(info["pid"]) == info["birth"]):
+                    and process_start(info["pid"], running=True) == info["birth"]):
                 return info
         return None
 
@@ -1126,8 +1127,9 @@ def stop_workspace(settings, stop_clients=False):
     if stop_clients:
         for run_id in current["run_ids"]:
             try:
+                run_seg = safe_path_segment(run_id, "run_id")
                 try:
-                    run = manager.broker.request("GET", "/api/client-runs/" + run_id)
+                    run = manager.broker.request("GET", "/api/client-runs/" + run_seg)
                 except Exception as error:
                     if _unknown_run(error):
                         # The broker keeps no such run (its records were cleared): nothing runs to stop (#161).
@@ -1142,10 +1144,10 @@ def stop_workspace(settings, stop_clients=False):
                     ended.append(run_id)
                     finished[run_id] = run["lifecycle"]
                     with suppress(BrokerError, OSError, RuntimeError, ValueError, KeyError):
-                        manager.broker.request("POST", "/api/client-runs/" + run_id + "/stop",
+                        manager.broker.request("POST", "/api/client-runs/" + run_seg + "/stop",
                                                json={"generation": run["generation"]})
                     continue
-                result = manager.broker.request("POST", "/api/client-runs/" + run_id + "/stop", json={"generation": run["generation"]})
+                result = manager.broker.request("POST", "/api/client-runs/" + run_seg + "/stop", json={"generation": run["generation"]})
                 stopped.append(run_id)
                 lifecycle = result.get("lifecycle") if isinstance(result, dict) else None
                 finished[run_id] = lifecycle if lifecycle in _ENDED else "exited"
@@ -1194,7 +1196,7 @@ def take_control(settings, run_id, workspace_id="default"):
 
 def select_run(settings, run_id, workspace_id="default"):
     manager = WorkspaceManager(settings, workspace_id)
-    run = manager.broker.request("GET", "/api/client-runs/" + run_id)
+    run = manager.broker.request("GET", "/api/client-runs/" + safe_path_segment(run_id, "run_id"))
     if not isinstance(run, dict):
         raise ValueError("Invalid client run response.")
     if run.get("purpose") == "auth":
@@ -1210,7 +1212,7 @@ def select_run(settings, run_id, workspace_id="default"):
 
 def resume_run(settings, run_id, workspace_id="default"):
     manager = WorkspaceManager(settings, workspace_id)
-    run = manager.broker.request("GET", "/api/client-runs/" + run_id)
+    run = manager.broker.request("GET", "/api/client-runs/" + safe_path_segment(run_id, "run_id"))
     if not isinstance(run, dict):
         raise ValueError("Invalid client run response.")
     result = manager.broker.request("POST", "/api/client-runs", json={"project": run["project_id"], "worktree": run["worktree"],
@@ -1221,7 +1223,7 @@ def resume_run(settings, run_id, workspace_id="default"):
 
 def stop_run(settings, run_id, generation, workspace_id="default"):
     manager = WorkspaceManager(settings, workspace_id)
-    result = manager.broker.request("POST", "/api/client-runs/" + run_id + "/stop", json={"generation": generation})
+    result = manager.broker.request("POST", "/api/client-runs/" + safe_path_segment(run_id, "run_id") + "/stop", json={"generation": generation})
     manager.refresh()
     return result
 

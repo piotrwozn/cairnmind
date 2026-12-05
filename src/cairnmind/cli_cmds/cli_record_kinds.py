@@ -20,7 +20,9 @@ def register(app, initialized):
         from cairnmind.cli_cmds import io as _io
         from cairnmind.memory import record_kinds
         store = _io.store_for_read(ctx.obj)
-        _io.output(record_kinds.overview(store, _io.resolve_project(store, project)["id"]))
+        pid = _io.resolve_project(store, project)["id"]
+        _io.actor_scope(store, pid)
+        _io.output(record_kinds.overview(store, pid))
 
     def act():
         from cairnmind.cli_cmds import io as _io

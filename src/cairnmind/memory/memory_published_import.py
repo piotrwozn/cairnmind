@@ -27,7 +27,7 @@ from cairnmind.memory.memory_published_format import (
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.storage.sql import clean_row, evidence_time, insert_document, json_text, utc_now
-from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_update_where, is_in, ne
+from cairnmind.storage.storage_query import asc, db_find, db_find_one, db_update_where, eq, is_in, is_null, ne
 
 
 class _DryRun(Exception):
@@ -49,7 +49,28 @@ def _git_top(root):
                              "is another project's; nothing was imported") from exc
 
 
-def _own_directory(tx, directory, project_id):
+def _preflight_own_directory(store, directory, project_id):
+    """Compute DB roots and Git toplevels for `_own_directory` outside the writer transaction."""
+    if not isinstance(directory, (str, os.PathLike)):
+        return None, None
+    path = canonical_disk_path(directory)
+    tail = tuple(part.casefold() for part in path.parts[-len(PUBLISHED_RELATIVE.parts):])
+    if tail != tuple(part.casefold() for part in PUBLISHED_RELATIVE.parts):
+        return None, None
+    project = db_find_one(store, "projects", [eq("id", project_id), is_null("removed_at")], columns=("id",))
+    if project is None:
+        return None, None
+    holder = path.parents[len(PUBLISHED_RELATIVE.parts) - 1]
+    roots = sorted({
+        canonical_disk_path(row["path"])
+        for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",))
+    })
+    if not roots or any(same_path(holder, own) for own in roots):
+        return roots, {}
+    return roots, {root: _git_top(root) for root in roots}
+
+
+def _own_directory(tx, directory, project_id, *, precomputed_roots=None, precomputed_tops=None):
     """Refuse another project's published directory (#174).
 
     One repository can hold several projects, each publishing at its own root. A directory named
@@ -68,17 +89,23 @@ def _own_directory(tx, directory, project_id):
     if tail != tuple(part.casefold() for part in PUBLISHED_RELATIVE.parts):
         return
     holder = path.parents[len(PUBLISHED_RELATIVE.parts) - 1]
-    roots = [
+    roots = sorted({
         canonical_disk_path(row["path"])
         for row in db_find(tx, "project_roots", {"project_id": project_id}, columns=("path",))
-    ]
+    })
     if any(same_path(holder, own) for own in roots):
         return
     others = [
         canonical_disk_path(row["path"])
         for row in db_find(tx, "project_roots", [ne("project_id", project_id)], columns=("path",))
     ]
-    tops = [top for top in map(_git_top, sorted(roots)) if top is not None]
+    if precomputed_tops is not None:
+        if precomputed_roots is not None and roots != precomputed_roots:
+            from cairnmind.memory.memory import MemoryConflict
+            raise MemoryConflict("Registered project roots changed during import; retry")
+        tops = [top for root in roots if (top := precomputed_tops.get(root)) is not None]
+    else:
+        tops = [top for top in map(_git_top, roots) if top is not None]
     if any(same_path(holder, other) for other in others) or any(path_within(holder, top) for top in tops):
         from cairnmind.memory.memory import MemoryConflict
         raise MemoryConflict(f"{path} is the published memory of {holder}, not of this project's root; "
@@ -118,7 +145,7 @@ class PublishedImporter:
         self.store = store
 
     def import_published(self, directory, project_id, *, dry_run=False, bind=False, take_published=(), authorize=None,
-                         after=None, rules=None, replace_confirmed=False, expected_replaced=None):
+                         before_tx=None, after=None, rules=None, replace_confirmed=False, expected_replaced=None):
         """`directory` is a path or a {relative path: bytes} map (a commit read from Git, #172). `after(tx, tree,
         result)` runs in the same transaction once the tree is applied, before a dry run is rolled back.
 
@@ -142,13 +169,23 @@ class PublishedImporter:
                   "model_calls": 0}
         if authorize is not None and hasattr(authorize, "refresh"):
             authorize.refresh()  # hashes the worktree: never inside the transaction below (#255)
+        auth_code = getattr(authorize, "_code", None)
+        auth_refused = isinstance(auth_code, dict) and "error" in auth_code
+        precomputed_roots, precomputed_tops = (None, None)
+        if not auth_refused:
+            precomputed_roots, precomputed_tops = _preflight_own_directory(self.store, directory, project_id)
+            if before_tx is not None:
+                before_tx(tree)
         try:
             with self.store.transaction() as tx:
                 if authorize is not None:
                     authorize()
                 # A map read from a commit (#172) is the project's own directory by construction: it is read at
                 # the project root's prefix, so _own_directory (#174) only judges a path.
-                self._apply(tx, tree, project_id, bind, take, result, directory)
+                self._apply(
+                    tx, tree, project_id, bind, take, result, directory,
+                    precomputed_roots=precomputed_roots, precomputed_tops=precomputed_tops,
+                )
                 replaced = result["replaces_confirmed_here"]["records"]
                 if expected_replaced is not None and not dry_run and sorted(expected_replaced) != replaced:
                     # The person agreed to the list their check showed; any other list is not their choice (#304).
@@ -172,13 +209,17 @@ class PublishedImporter:
             return done.result
         return result
 
-    def _apply(self, tx, tree, project_id, bind, take, result, directory=None):
+    def _apply(self, tx, tree, project_id, bind, take, result, directory=None,
+               *, precomputed_roots=None, precomputed_tops=None):
         from cairnmind.memory.memory import MemoryConflict
-        project = db_find_one(tx, "projects", {"id": project_id}, required=True)
+        project = db_find_one(tx, "projects", [eq("id", project_id), is_null("removed_at")])
         if project is None:
-            raise LookupError(f"Unknown project: {project_id}")
+            raise ValueError(f"Unknown project: {project_id}")
         # Another project's directory first (#239): no binding or ID check could make it this project's.
-        _own_directory(tx, directory, project_id)
+        _own_directory(
+            tx, directory, project_id,
+            precomputed_roots=precomputed_roots, precomputed_tops=precomputed_tops,
+        )
         identity = project.get("publication_id")
         if identity not in (None, tree["project_id"]) and not bind:
             raise MemoryConflict(f"This project publishes as {identity}, but the directory belongs to "
@@ -392,11 +433,19 @@ class PublishedImporter:
 
     def _published_here(self, project_id, kind, record_id, versions, sources):
         """What this store would publish for the record now; empty when it would hold it."""
+        from cairnmind.memory.memory_paths import imported_source_ids, memory_bindings
         from cairnmind.memory.memory_published import Held, Publisher, select_history, source_ref
         root = Publisher(self.store).destination(project_id)[1]
+        bindings = memory_bindings(self.store, project_id)
+        imported_ids = imported_source_ids(self.store, project_id) if bindings else set()
 
         def as_source(source_id):
-            ref, passage = source_ref(sources[source_id], root)
+            ref, passage = source_ref(
+                sources[source_id],
+                root,
+                bindings=bindings,
+                imported_ids=imported_ids,
+            )
             return {"ref": ref, "passage": passage}
         try:
             return select_history(kind, record_id, versions, sources, as_source)

@@ -9,13 +9,19 @@ import base64
 import hashlib
 import json
 from collections import Counter
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from cairnmind.agents.agent import source_text
 from cairnmind.agents.retrieval import Retriever, public_record, public_source_metadata
-from cairnmind.memory.memory_paths import bound_metadata, memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    imported_source_ids,
+    memory_bindings,
+    record_is_imported,
+)
+from cairnmind.memory.secret_mask import note_metadata
 from cairnmind.memory.sensitivity import record_classes, source_sensitivity
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
@@ -92,17 +98,34 @@ class Inspector:
         if worktree:
             matched = match_registered_root(worktree, raw_roots)
             if matched is None:
-                raise ValueError(unregistered_root(Path(worktree).expanduser().resolve(), project))
+                raise ValueError(unregistered_root(canonical_disk_path(worktree), project))
             root = canonical_disk_path(matched)
-        return project, root, roots, memory_bindings(self.store, project["id"])
+        all_b = memory_bindings(self.store, project["id"])
+        for_b = foreign_memory_bindings(self.store, project["id"], bindings=all_b, registered_roots=roots) if all_b else []
+        imp = imported_source_ids(self.store, project["id"]) if all_b else set()
+        return project, root, roots, for_b, all_b, imp
 
     def _matches(self, scope, row, *, source=False):
-        project, root, roots, bindings = scope
+        project, root, roots, for_b = scope[:4]
+        all_b, imp = scope[4:6] if len(scope) >= 6 else (for_b, set())
         if root is None:
             return True
-        metadata = row.get("metadata") or {}
+        is_imp = (
+            (isinstance(row.get("id"), str) and row["id"] in imp)
+            if source
+            else record_is_imported(row, imp)
+        ) if all_b else False
+        bindings = all_b if is_imp else for_b
+        is_file_src = bool(source and row.get("kind") in {"code", "document", "file"})
+        metadata = Retriever._prepare_source_scope_metadata(
+            row.get("metadata") or {},
+            row.get("uri") if source else None,
+            file_path=is_file_src,
+            roots=roots,
+            kind=row.get("kind") if source else None,
+        )
         return Retriever._matches_scope(bound_metadata(self.store, project["id"], metadata, bindings=bindings),
-            root, roots, file_path=source and row.get("kind") in {"code", "document", "file"})
+            root, roots, file_path=is_file_src)
 
     @staticmethod
     def _header(row):
@@ -139,17 +162,42 @@ class Inspector:
             # Fetch only identity/scope fields for worktree filtering. Source
             # bodies and arbitrary metadata never enter list projections.
             scope_col = col("metadata.worktree", "worktree") if collection != "check_runs" else col("worktree")
+            cols = ["id", "kind", col("metadata.root", "root"), scope_col,
+                    col("metadata.worktree_root", "worktree_root"), col("metadata.path", "path")]
+            if collection == "records":
+                cols.extend(("origin", "source_ids", col("metadata.quote_ref", "quote_ref")))
+            elif collection == "sources":
+                cols.extend((
+                    "uri",
+                    col("metadata.relative_path", "relative_path"),
+                    col("metadata.evidence_ref", "evidence_ref"),
+                    col("metadata.portable_ref", "portable_ref"),
+                ))
+            elif collection == "check_runs":
+                cols.extend(("origin", "source_ids", "profile_source_id"))
             rows = db_find(
                 reader,
                 collection,
                 filters,
-                columns=["id", "kind", col("metadata.root", "root"), scope_col,
-                         col("metadata.worktree_root", "worktree_root"), col("metadata.path", "path")],
+                columns=cols,
                 order_by=[asc("id")],
             )
-            ids = [row["id"] for row in rows if self._matches(scope, {"kind": row.get("kind"),
-                "metadata": {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")}},
-                source=collection == "sources")]
+            ids = [row["id"] for row in rows if self._matches(scope, {
+                "id": row.get("id"),
+                "kind": row.get("kind"),
+                "uri": row.get("uri"),
+                "origin": row.get("origin"),
+                "profile_source_id": row.get("profile_source_id"),
+                "source_ids": row.get("source_ids"),
+                "metadata": {
+                    **({} if row.get("quote_ref") is None else {"quote_ref": row.get("quote_ref")}),
+                    **{
+                        key: row.get(key)
+                        for key in ("root", "worktree", "worktree_root", "path", "relative_path", "evidence_ref", "portable_ref")
+                        if row.get(key) is not None or key in ("root", "worktree", "worktree_root", "path")
+                    },
+                },
+            }, source=collection == "sources")]
             available = [identifier for identifier in ids if after is None or identifier > after]
             selected = available[:limit]
             source_cols = (
@@ -217,7 +265,12 @@ class Inspector:
             metadata = row.get("metadata", {}) if row else {}
             if row and collection == "check_runs":
                 metadata = {**metadata, "worktree": row.get("worktree")}
-            if not row or not self._matches(scope, {"metadata": metadata}):
+            if not row or not self._matches(scope, {
+                "origin": row.get("origin"),
+                "profile_source_id": row.get("profile_source_id"),
+                "source_ids": row.get("source_ids"),
+                "metadata": metadata,
+            }):
                 raise InspectorNotFound("Unknown entity in requested scope")
             if collection == "jobs":
                 row = self.store._public_job(row, detail=True)
@@ -429,8 +482,18 @@ class Inspector:
             audit = {"actor": "local_user", **context, "action": action, "record_id": record_id, "previous_version": expected_version,
                 "previous_status": old["status"], "status": status, "reason": (reason or "").strip(), "at": utc_now(),
                 "content_sha256": hashlib.sha256(old["content"].encode()).hexdigest(), **definition_fields(old)}
-            source = self.store.snapshot(pid, "review://" + str(uuid4()), json_text(audit), "manual",
-                                         {"origin": "local_user_review", "role": "user", "record_id": record_id})
+            audit_text = json_text(audit)
+            source = self.store.snapshot(
+                pid,
+                "review://" + str(uuid4()),
+                audit_text,
+                "manual",
+                note_metadata(
+                    self.store.settings,
+                    audit_text,
+                    {"origin": "local_user_review", "role": "user", "record_id": record_id},
+                ),
+            )
             update = {"id": record_id, "expected_version": expected_version, "status": status,
                       **({"expected_plan_version": expected_plan_version} if plan_id else {})}
             with self.store.person_act("inspector_review", source["id"]):  # The person's act (#177).
@@ -441,16 +504,77 @@ class Inspector:
         """Every row of the project's graph in the worktree's scope: read only when a page cannot be (#450)."""
         pid = scope[0]["id"]
         result = {}
+        imp_rec_ids: set[str] = set()
+        has_local_b = len(scope) >= 5 and scope[4] != scope[3]
         for table, selected in inspector_graph.FIELDS.items():
             # one list of fields (inspector_graph.FIELDS), read through the backend-neutral query
             columns = [col(*part.split(" AS ")) if " AS " in part else part for part in selected.split(",")]
+            if table == "records":
+                columns.extend(("origin", "source_ids", col("metadata.quote_ref", "quote_ref")))
+            elif table == "nodes":
+                columns.append("origin")
+            elif table == "record_revisions":
+                columns.extend((col("snapshot.origin", "origin"), col("snapshot.source_ids", "source_ids"), col("snapshot.metadata", "snap_meta")))
             rows = db_find(self.store, table, {"project_id": pid}, columns=columns, order_by=[asc("id")])
-            result[table] = [row for row in rows if self._matches(scope, {"kind": row.get("kind"),
-                "metadata": {key: row.get(key) for key in ("root", "worktree", "worktree_root", "path")}}, source=table == "sources")]
+            kept_rows = []
+            for row in rows:
+                row_meta = {
+                    key: row.get(key)
+                    for key in ("root", "worktree", "worktree_root", "path", "relative_path", "evidence_ref", "portable_ref")
+                    if row.get(key) is not None
+                }
+                if table == "records" and row.get("quote_ref") is not None:
+                    row_meta["quote_ref"] = row["quote_ref"]
+                if table == "record_revisions" and isinstance(row.get("snap_meta"), dict):
+                    row_meta = {**row["snap_meta"], **row_meta}
+                match_row: dict[str, Any] = {
+                    "id": row.get("id"),
+                    "kind": row.get("kind"),
+                    "uri": row.get("uri"),
+                    "origin": row.get("origin"),
+                    "source_id": row.get("source_id"),
+                    "source_ids": row.get("source_ids"),
+                    "metadata": row_meta,
+                }
+                if (
+                    (table == "record_revisions" and row.get("record_id") in imp_rec_ids)
+                    or (
+                        table == "nodes"
+                        and isinstance((nid := row.get("id")), str)
+                        and nid.startswith("record:")
+                        and nid.removeprefix("record:") in imp_rec_ids
+                    )
+                ):
+                    match_row["origin"] = "portable_import"
+                if self._matches(scope, match_row, source=table == "sources"):
+                    kept_rows.append(row)
+            result[table] = kept_rows
+            if table == "records" and has_local_b:
+                imp_rec_ids = {
+                    r["id"]
+                    for r in rows
+                    if record_is_imported(
+                        {
+                            "origin": r.get("origin"),
+                            "source_ids": r.get("source_ids"),
+                            **({} if r.get("quote_ref") is None else {"metadata": {"quote_ref": r["quote_ref"]}}),
+                        },
+                        scope[5],
+                    )
+                }
         if scope[1] is not None:
             source_ids = {row["id"] for row in result["sources"]}
             record_ids = {row["id"] for row in result["records"]}
-            result["nodes"] = [row for row in result["nodes"] if not row.get("source_id") or row["source_id"] in source_ids]
+            result["nodes"] = [
+                row
+                for row in result["nodes"]
+                if not (
+                    isinstance((nid := row.get("id")), str)
+                    and nid.startswith("record:")
+                    and nid.removeprefix("record:") not in record_ids
+                )
+                and (not row.get("source_id") or row["source_id"] in source_ids)
+            ]
             result["edges"] = [row for row in result["edges"] if not row.get("source_id") or row["source_id"] in source_ids]
             result["record_revisions"] = [row for row in result["record_revisions"] if row["record_id"] in record_ids]
         return result

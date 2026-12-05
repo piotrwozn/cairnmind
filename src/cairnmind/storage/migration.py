@@ -43,12 +43,13 @@ from uuid import uuid4
 
 import httpx
 
-from cairnmind.config import Settings, resolved_backend, session_value, sqlite_db_path, tls_verify
+from cairnmind.config import Settings, env_names, resolved_backend, sqlite_db_path, tls_verify
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import migration_messages as messages
 from cairnmind.storage import store_writer
 from cairnmind.storage.arcade import RESTORE_COMMIT_TIMEOUT
+from cairnmind.storage.database_credentials import DATABASE_NAME
 from cairnmind.storage.graph_transactions import await_vertices
 from cairnmind.storage.restore_claims import BackupClaims
 from cairnmind.storage.restore_staged import MARK
@@ -92,16 +93,26 @@ class MigrationParityError(MigrationError):
     """Canonical count or SHA-256 parity check failed; cutover aborted."""
 
 
+def _safe_data_dir(data_dir: Path) -> Path:
+    try:
+        return Path(data_dir).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return Path(data_dir)
+
+
 def migration_marker_path(data_dir: Path) -> Path:
-    return Path(data_dir).expanduser().resolve() / MIGRATION_MARKER_FILE
+    return _safe_data_dir(data_dir) / MIGRATION_MARKER_FILE
 
 
 def migration_state_path(data_dir: Path) -> Path:
-    return Path(data_dir).expanduser().resolve() / MIGRATION_STATE_REL
+    return _safe_data_dir(data_dir) / MIGRATION_STATE_REL
 
 
 def is_migration_in_progress(data_dir: Path) -> bool:
-    return migration_marker_path(data_dir).exists()
+    try:
+        return migration_marker_path(data_dir).exists()
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -410,8 +421,8 @@ def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
 
 def _configured_backend(settings: Settings) -> str | None:
     cfg_path = Path(settings.data_dir) / "config.json"
-    if cfg_path.is_file():
-        with suppress(OSError, ValueError):
+    with suppress(OSError, ValueError):
+        if cfg_path.is_file():
             raw = json.loads(cfg_path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 chosen = str(raw.get("storage_backend") or "").strip().lower()
@@ -437,7 +448,10 @@ def _configured_matches_target(settings: Settings, state: Mapping[str, Any], tar
     elif target_backend == "sqlite":
         recorded_db = state.get("target_db_path")
         if isinstance(recorded_db, str) and recorded_db.strip() and recorded_db.strip() != ":memory:":
-            return str(sqlite_db_path(settings)) == str(Path(recorded_db.strip()).expanduser().resolve())
+            try:
+                return str(sqlite_db_path(settings)) == str(Path(recorded_db.strip()).expanduser().resolve())
+            except (OSError, RuntimeError, ValueError):
+                return False
     return True
 
 
@@ -457,8 +471,11 @@ def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bo
     data_dir = Path(settings.data_dir)
     if _configured_backend(settings) is not None or _persisted_sqlite_configured(data_dir):
         return False
-    persisted = Settings.load(data_dir, create=False)
-    is_connect_only = connect_only_configured(persisted) or connect_only_configured(settings)
+    try:
+        persisted = Settings.load(data_dir, create=False)
+        is_connect_only = connect_only_configured(persisted) or connect_only_configured(settings)
+    except (OSError, ValueError, RuntimeError):
+        is_connect_only = connect_only_configured(settings)
     if direction == "sqlite_to_arcade":
         arcade_dbs = data_dir / "arcade" / "databases"
         with suppress(OSError):
@@ -466,9 +483,9 @@ def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bo
             if has_arcade_db and (data_dir / "state.db").is_file():
                 return True
     elif direction == "arcade_to_sqlite":
-        if (data_dir / "state.db").is_file():
-            arcade_dbs = data_dir / "arcade" / "databases"
-            with suppress(OSError):
+        with suppress(OSError):
+            if (data_dir / "state.db").is_file():
+                arcade_dbs = data_dir / "arcade" / "databases"
                 has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
                 if not has_arcade_db and not is_connect_only:
                     return True
@@ -509,9 +526,13 @@ def _wipe_existing_target(settings: Settings, backend: str, **open_kwargs: Any) 
         t_store.close()
 
 
+def _in_coding_session() -> bool:
+    return any(os.environ.get(key) for name in ("SESSION_ID", "PACKET_ID") for key in env_names(name))
+
+
 def abort_migration(settings: Settings) -> dict[str, Any]:
     """Abort an interrupted migration, cleaning partial target state while keeping source & config untouched."""
-    if session_value("SESSION_ID", strict=False):
+    if _in_coding_session():
         raise MigrationRefused(Said(messages.ABORT_IN_SESSION), code="in_session")
     data_dir = settings.data_dir
     state = load_migration_state(data_dir)
@@ -620,9 +641,9 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
 def _persisted_sqlite_configured(data_dir: Path) -> bool:
     """Return True if stored config.json explicitly pins SQLite or sets db_path."""
     cfg_path = data_dir / "config.json"
-    if not cfg_path.is_file():
-        return False
     with suppress(OSError, ValueError):
+        if not cfg_path.is_file():
+            return False
         raw = json.loads(cfg_path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             return (
@@ -646,10 +667,12 @@ def migrate(
     on_batch_written: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any]:
     """Migrate all 28 collections losslessly between embedded SQLite and ArcadeDB server."""
-    if session_value("SESSION_ID", strict=False):
+    if _in_coding_session():
         raise MigrationRefused(Said(messages.IN_SESSION), code="in_session")
     if batch_size < 1:
         raise MigrationRefused(Said(messages.INVALID_BATCH_SIZE), code="invalid_batch_size")
+    if (getattr(settings, "db_path", "") or "").strip() == ":memory:":
+        raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
 
     data_dir = settings.data_dir
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -711,8 +734,17 @@ def migrate(
         completed_collections = set()
         rows_copied = {}
 
-    if target_namespace and not target_namespace.replace("_", "").replace("-", "").isalnum():
-        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=target_namespace), code="invalid_namespace")
+    if (
+        resumed_source_db == ":memory:"
+        or resumed_target_db == ":memory:"
+        or ((source_backend == "sqlite" or target_backend == "sqlite") and str(sqlite_db_path(settings)) == ":memory:")
+    ):
+        raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
+
+    if target_namespace and (not isinstance(target_namespace, str) or not DATABASE_NAME.fullmatch(target_namespace)):
+        raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(target_namespace)), code="invalid_namespace")
+
+    effective_ns = target_namespace or settings.arcade_database
 
     # Lock exclusively so two migrations cannot overlap.
     lock_path = data_dir / MIGRATION_LOCK_FILE
@@ -720,7 +752,6 @@ def migrate(
     source_store = None
     target_store = None
     target_db_path_str = ""
-    effective_ns = target_namespace or settings.arcade_database
     created_target_sqlite = bool(existing_state.get("created_target_sqlite")) if existing_state else False
     created_target_arcade_db = bool(existing_state.get("created_target_database")) if existing_state else False
     started_fresh_without_checkpoint = not resume
@@ -759,11 +790,15 @@ def migrate(
                         "person_confirmations": existing_state.get("person_confirmations", "kept"),
                         "archived_sqlite": str(archived) if archived else None,
                         "service_reload": service_reload}
+            if target_backend == "arcade" and (not isinstance(effective_ns, str) or not DATABASE_NAME.fullmatch(effective_ns)):
+                raise MigrationRefused(Said(messages.INVALID_NAMESPACE, namespace=str(effective_ns)), code="invalid_namespace")
             # --- Step 1: Preflight ---
             if source_backend == "sqlite":
                 raw_src = resumed_source_db if (resume and resumed_source_db) else sqlite_db_path(settings)
-                source_db_path: Path | str | None = raw_src if str(raw_src) == ":memory:" else Path(raw_src)
-                if source_db_path is None or (str(source_db_path) != ":memory:" and not Path(source_db_path).is_file()):
+                if str(raw_src) == ":memory:":
+                    raise MigrationRefused(Said(messages.MEMORY_DB_UNSUPPORTED), code="invalid_db_path")
+                source_db_path: Path | None = Path(raw_src)
+                if not source_db_path.is_file():
                     raise MigrationRefused(Said(messages.SOURCE_MISSING, path=source_db_path), code="source_missing")
             else:
                 source_db_path = None
@@ -925,7 +960,7 @@ def migrate(
             _atomic_write_json(migration_state_path(data_dir), state)
             entered_transfer = True
 
-            step_transform = _migration_row_transform(claims, me.id if source_role == "reader" else None)
+            step_transform = _migration_row_transform(claims, me.id if (source_role == "reader" or src_writer_row is None) else None)
 
             # --- Step 3: Idempotent batched streaming transfer ---
             migrated_node_ids: set[str] = set()
@@ -982,7 +1017,7 @@ def migrate(
                 if source_role == "reader"
                 else None
             )
-            transform_fn = _migration_row_transform(verify_claims, me.id if source_role == "reader" else None)
+            transform_fn = _migration_row_transform(verify_claims, me.id if (source_role == "reader" or src_writer_row is None) else None)
             src_counts, src_digests, src_sha = compute_store_parity(
                 source_store, batch_size=batch_size, transform=transform_fn
             )

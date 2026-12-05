@@ -22,7 +22,7 @@ from cairnmind.pal.private_files import is_link
 from cairnmind.pal.system_links import system_spelling
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import insert_document, utc_now
-from cairnmind.storage.storage_query import db_find, db_find_one, db_update_where
+from cairnmind.storage.storage_query import db_find, db_find_one, db_update_where, is_null
 
 CARRIERS = ("repository", "checkout")
 SETTING = "publication_carrier"
@@ -62,7 +62,10 @@ def checkout_path(store, project_id, raw):
     # same directory can be written in another spelling, and a comparison of text would let it through (#230).
     if lies_in(path, data_dir) or lies_in(data_dir, path):
         raise ValueError(f"The checkout path {path} overlaps Cairnmind's own data directory")
-    names = {row["id"]: row["name"] for row in db_find(store, "projects", columns=("id", "name"))}
+    names = {
+        row["id"]: (row.get("name") or row["id"])
+        for row in db_find(store, "projects", [is_null("removed_at")], columns=("id", "name"))
+    }
     for row in db_find(store, "project_roots", columns=("project_id", "path")):
         root = Path(row["path"])
         name = names.get(row["project_id"], row["project_id"])

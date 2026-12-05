@@ -21,7 +21,14 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import UUID, uuid4
 
-from cairnmind.memory.memory_paths import EARLIER_MEMORY_RELATIVE, MEMORY_RELATIVE, snapshot_directory
+from cairnmind.memory.memory_paths import (
+    EARLIER_MEMORY_RELATIVE,
+    MEMORY_RELATIVE,
+    imported_source_ids,
+    is_file_backed_source,
+    memory_bindings,
+    snapshot_directory,
+)
 from cairnmind.memory.memory_size import WARN_FRACTION, package_size
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
@@ -813,7 +820,7 @@ class MemoryManager:
 
     def _scope(self, project_id, worktree=None, reader=None) -> tuple[dict, Path]:
         reader = reader or self.store
-        project = db_find_one(reader, "projects", {"id": project_id}, required=True)
+        project = db_find_one(reader, "projects", [eq("id", project_id), is_null("removed_at")])
         if project is None:
             raise ValueError(f"Unknown project: {project_id}")
         requested = worktree if worktree is not None else project["root"]
@@ -823,7 +830,7 @@ class MemoryManager:
         rows = db_find(reader, "project_roots", {"project_id": project_id}, columns=("path",))
         matched = match_registered_root(requested, [r["path"] for r in rows if isinstance(r.get("path"), str)])
         if matched is None:
-            raise ValueError(unregistered_root(Path(requested).expanduser().resolve(), project))
+            raise ValueError(unregistered_root(canonical_disk_path(requested), project))
         return project, canonical_disk_path(matched)
 
     @staticmethod
@@ -930,10 +937,24 @@ class MemoryManager:
         privacy = None
         if profile is not None:
             from cairnmind.memory.snapshot_privacy import apply_snapshot_privacy
+            proj_roots = [
+                r["path"]
+                for r in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
+                if isinstance(r.get("path"), str) and r["path"]
+            ]
+            all_b = memory_bindings(self.store, project_id)
+            wt_aliases: dict[str | Path, list[str | Path]] = {}
+            for origin, local in all_b:
+                wt_aliases.setdefault(local, []).append(str(origin))
+            imp_ids = imported_source_ids(self.store, project_id) if all_b else set()
             privacy = apply_snapshot_privacy(
                 payload, Path(captured["origin_root"]), profile=profile,
                 include_transcripts=include_transcripts, skip_uncommitted=skip_uncommitted,
                 redact=redact, settings=self.store.settings,
+                root_aliases=captured.get("root_aliases", ()),
+                extra_roots=proj_roots,
+                extra_root_aliases=wt_aliases,
+                imported_ids=imp_ids,
             )
             captured["counts"] = {table: len(payload[table]) for table in TABLES}
             captured["state_hash"] = _state_hash(payload)
@@ -1060,10 +1081,24 @@ class MemoryManager:
                 raise ValueError("Memory publication needs a real project directory")
             privacy = None
             if profile is not None:
+                proj_roots = [
+                    r["path"]
+                    for r in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
+                    if isinstance(r.get("path"), str) and r["path"]
+                ]
+                all_b = memory_bindings(self.store, project_id)
+                wt_aliases: dict[str | Path, list[str | Path]] = {}
+                for origin, local in all_b:
+                    wt_aliases.setdefault(local, []).append(str(origin))
+                imp_ids = imported_source_ids(self.store, project_id) if all_b else set()
                 privacy = apply_snapshot_privacy(
                     payload, root, profile=profile,
                     include_transcripts=include_transcripts, skip_uncommitted=skip_uncommitted,
                     redact=redact, settings=self.store.settings,
+                    root_aliases=captured.get("root_aliases", ()),
+                    extra_roots=proj_roots,
+                    extra_root_aliases=wt_aliases,
+                    imported_ids=imp_ids,
                 )
                 captured["counts"] = {table: len(payload[table]) for table in TABLES}
                 captured["state_hash"] = _state_hash(payload)
@@ -1190,8 +1225,12 @@ class MemoryManager:
         if ((expected_snapshot_id is not None and expected_snapshot_id != snapshot_id)
                 or (expected_project_id is not None and expected_project_id != project_id)):
             raise MemoryConflict("Memory package identity changed after inspection")
-        expanded = Path(root).expanduser()
-        if not expanded.resolve().is_dir():
+        try:
+            expanded = Path(root).expanduser()
+            is_target_dir = expanded.resolve().is_dir()
+        except (OSError, RuntimeError, ValueError):
+            is_target_dir = False
+        if not is_target_dir:
             raise ValueError("Memory import target must be an existing directory")
         root = canonical_disk_path(expanded)
         self.store.require_safe_project_root(root)
@@ -1211,6 +1250,11 @@ class MemoryManager:
                   **({"stale_refs": stale_refs} if stale_refs else {})}
         if authorize is not None and hasattr(authorize, "refresh"):
             authorize.refresh()  # hashes the worktree: never inside the transaction below (#255)
+        auth_code = getattr(authorize, "_code", None)
+        if healing_plan is not None and not (isinstance(auth_code, dict) and "error" in auth_code):
+            from cairnmind.memory.quote_healing_apply import preflight_indexed_files
+
+            preflight_indexed_files(healing_plan)
         with self.store.transaction() as tx:
             if authorize is not None:
                 authorize()
@@ -1455,9 +1499,14 @@ class MemoryManager:
             for row in payload["records"]:
                 if row["id"] in existing["records"]:
                     db_update_where(tx, "records", set_fields={"active_key": None}, where={"id": row["id"]})
+            def _is_foreign_file(src_row: dict, src_meta: dict | None = None) -> bool:
+                if src_row.get("kind") not in {"code", "document", "file"}:
+                    return False
+                check_row = src_row if src_meta is None else {**src_row, "metadata": src_meta}
+                return is_file_backed_source(check_row)
+
             for row in payload["sources"]:
-                if (row["id"] in existing["sources"] and not (row["kind"] in {"code", "document", "file"}
-                        and isinstance(row["metadata"].get("path"), str))):
+                if row["id"] in existing["sources"] and not _is_foreign_file(row):
                     db_update_where(tx, "sources", set_fields={"current_key": None}, where={"id": row["id"]})
             for table in TABLES:
                 for original in payload[table]:
@@ -1476,10 +1525,7 @@ class MemoryManager:
                                     for k, v in (row.get("metadata") or {}).items()
                                     if k != "portable_ref"
                                 }
-                                foreign_file = (
-                                    row["kind"] in {"code", "document", "file"}
-                                    and isinstance(clean_meta.get("path"), str)
-                                )
+                                foreign_file = _is_foreign_file(row, clean_meta)
                                 upgrade_fields = {
                                     "content": incoming_content,
                                     "sha256": incoming_sha,
@@ -1494,8 +1540,7 @@ class MemoryManager:
                                 if not foreign_file and not row["is_current"]:
                                     self.store.drop_chunks(tx, [row["id"]])
                                     self.store._delete_old_vectors(tx, [row["id"]])
-                            elif not (row["kind"] in {"code", "document", "file"}
-                                      and isinstance(row["metadata"].get("path"), str)):
+                            elif not _is_foreign_file(row):
                                 db_update_where(
                                     tx,
                                     "sources",
@@ -1511,7 +1556,7 @@ class MemoryManager:
                                     self.store.drop_chunks(tx, [row["id"]])
                                     self.store._delete_old_vectors(tx, [row["id"]])
                             continue
-                        foreign_file = row["kind"] in {"code", "document", "file"} and isinstance(row["metadata"].get("path"), str)
+                        foreign_file = _is_foreign_file(row)
                         current_source = row["is_current"] and not foreign_file
                         content_str = str(row.get("content") or "")
                         content_sha = hashlib.sha256(content_str.encode()).hexdigest()

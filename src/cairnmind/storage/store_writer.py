@@ -59,11 +59,14 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -72,7 +75,14 @@ from uuid import UUID, uuid4
 
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.path_spelling import canonical_disk_path, path_identity, same_path
-from cairnmind.pal.private_files import atomic_replace, make_private, read_text_shared
+from cairnmind.pal.private_files import (
+    atomic_replace,
+    ensure_private_dir,
+    make_private,
+    owner_uid_mismatch,
+    read_text_shared,
+)
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.storage import schema_messages
 from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, utc_now
@@ -233,16 +243,18 @@ def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
     if raw_dir != canon_dir and path_identity(raw_dir) == canon_id and same_path(raw_dir, canon_dir):
         candidates.add(raw_dir)
     cfg_path = canon_dir / "config.json"
-    if cfg_path.is_file():
+    try:
+        cfg = json.loads(read_text_shared(cfg_path)) if cfg_path.is_file() else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        cfg = None
+    if isinstance(cfg, dict) and isinstance(cfg.get("data_dir"), str) and cfg["data_dir"]:
         try:
-            cfg = json.loads(read_text_shared(cfg_path))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            cfg = None
-        if isinstance(cfg, dict) and isinstance(cfg.get("data_dir"), str) and cfg["data_dir"]:
             cfg_dir = Path(cfg["data_dir"]).expanduser().resolve()
-            # Accept config.json data_dir only when it names THIS exact directory inode (never a copied source).
-            if path_identity(cfg_dir) == canon_id and same_path(cfg_dir, canon_dir):
-                candidates.add(cfg_dir)
+        except (OSError, RuntimeError, ValueError):
+            cfg_dir = None
+        # Accept config.json data_dir only when it names THIS exact directory inode (never a copied source).
+        if cfg_dir is not None and path_identity(cfg_dir) == canon_id and same_path(cfg_dir, canon_dir):
+            candidates.add(cfg_dir)
     if sys.platform == "darwin":
         candidates.add(Path(unicodedata.normalize("NFD", str(canon_dir))))
     return {_fingerprint(candidate) for candidate in candidates}
@@ -250,11 +262,32 @@ def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
 
 def installation(data_dir: Path | str, *, original_dir: Path | str | None = None) -> Installation:
     """This data directory's installation, created on first use and renewed when the directory was copied."""
-    given_dir = Path(data_dir).expanduser().resolve()
-    canon_dir = canonical_disk_path(given_dir)
-    canon_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    canon_dir = canonical_disk_path(canon_dir)
-    raw_dir = Path(original_dir).expanduser().resolve() if original_dir is not None else given_dir
+    try:
+        raw_abs = Path(os.path.abspath(Path(data_dir).expanduser()))
+        if passes_planted_link(raw_abs):
+            raise ValueError("Directory must belong to the user and be private.")
+        given_dir = raw_abs.resolve()
+        canon_dir = canonical_disk_path(given_dir)
+        if passes_planted_link(canon_dir):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not canon_dir.exists():
+            ensure_private_dir(canon_dir)
+        else:
+            st = canon_dir.lstat()
+            if not stat.S_ISDIR(st.st_mode) or owner_uid_mismatch(canon_dir) is not None:
+                raise ValueError("Directory must belong to the user and be private.")
+            if os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002):
+                raise ValueError("Directory must belong to the user and be private.")
+        canon_dir = canonical_disk_path(canon_dir)
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+    if original_dir is not None:
+        try:
+            raw_dir = Path(original_dir).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            raw_dir = given_dir
+    else:
+        raw_dir = given_dir
     if not same_path(raw_dir, canon_dir):
         raw_dir = given_dir
     path = canon_dir / INSTALLATION_FILE
@@ -485,11 +518,11 @@ def require_writer(store) -> None:
         raise StoreWriterLost(store._writer_lost)
 
 
-def require_wipe_writer(store) -> None:
-    """Enforce read-only mode, cached fence state, and live writer ownership before wiping collections."""
-    from contextlib import nullcontext
-
+@contextmanager
+def hold_wipe_writer(store) -> Iterator[None]:
+    """Hold the local store writer lock and enforce live writer ownership around a wipe."""
     if store is None:
+        yield
         return
     writer_lost = getattr(store, "_writer_lost", None)
     if writer_lost:
@@ -499,10 +532,45 @@ def require_wipe_writer(store) -> None:
         raise StoreNotWriter(not_writer)
     if getattr(store, "read_only", False):
         raise StoreNotWriter("Store is opened in read-only mode.")
-    if getattr(store, "installation", None) is not None and getattr(store, "client", None) is not None:
-        lock_ctx = store._lock() if hasattr(store, "_lock") else nullcontext()
-        with lock_ctx:
+    if hasattr(store, "hold_writer_lock"):
+        lock_ctx = store.hold_writer_lock()
+    elif hasattr(store, "_lock"):
+        lock_ctx = store._lock()
+    else:
+        lock_ctx = nullcontext()
+    with lock_ctx:
+        if getattr(store, "installation", None) is not None and getattr(store, "client", None) is not None:
             require_writer(store)
+        yield
+
+
+def verify_wipe_writer_in_tx(store, tx, existing_types: set[str] | frozenset[str]) -> None:
+    """Verify inside the wipe transaction that this installation still holds writer ownership."""
+    if (
+        store is None
+        or getattr(store, "installation", None) is None
+        or "devbrain_meta" not in existing_types
+    ):
+        return
+    head_tx = (
+        db_find_one(tx, "journal_state", {"id": "current"}, columns=("writer",))
+        if "journal_state" in existing_types
+        else None
+    )
+    row = read_writer(tx)
+    if not row and not getattr(store, "_writer_lost", None):
+        return
+    named = head_tx.get("writer") if head_tx else None
+    reason = fence_reason(row, named, store.installation.id)
+    if reason:
+        store._writer_lost = reason
+        raise StoreWriterLost(reason)
+
+
+def require_wipe_writer(store) -> None:
+    """Enforce read-only mode, cached fence state, and live writer ownership before wiping collections."""
+    with hold_wipe_writer(store):
+        pass
 
 
 def valid_note(note) -> str | None:
@@ -527,44 +595,49 @@ def take_over(store, note: str | None = None) -> dict:
     if was_read_only and backend is not None and hasattr(backend, "set_writable"):
         backend.set_writable()
     try:
-        with store._lock(), client.transaction() as native:
-            has_head = ready or "journal_state" in (
-                store.backend.list_collections(native)
-                if hasattr(store, "backend")
-                else db_list_collections(native)
-            )
-            # The head first, as in settle: the stamp below changes it, so a claim or a takeover committed after
-            # this read makes this commit fail, and one committed before it is seen in the writer row read next.
-            head_row = db_find_one(native, "journal_state", {"id": "current"}, columns=("writer",)) if has_head else None
-            has_head, named = head_row is not None, head_row.get("writer") if head_row else None
-            row = read_writer(native)
-            previous = row.get("installation_id") if row else None
-            # The row names this installation and the head another one (mixed_reason): the head is put right.
-            repair = previous == me and named not in (None, me)
-            if previous == me and not repair:
-                store._writer_lost = None
-                return {"taken_over": False, "reason": "This installation is already the writer.", "writer": describe(row)}
-            if repair:
-                previous = named
-            now, host = utc_now(), label(socket.gethostname())  # now: the jobs' updated_at, as everywhere else
-            at = server_now(native)  # the writer row and its history: one clock for every installation (#372)
-            entry = {"installation_id": me, "previous": previous, "host": host, "at": at,
-                     "how": "repair" if repair else "takeover"}
-            if note:
-                entry["note"] = note
-            history = [*(row.get("history") or []), entry][-HISTORY_LIMIT:] if row else [entry]
-            values = {"installation_id": me, "host": host, "since": at, "history": history}
-            if row:
-                db_update_where(native, "devbrain_meta", set_fields=values, where={"name": "writer"})
-            else:
-                db_insert_document(native, "devbrain_meta", {"name": "writer", **values})
-            if has_head:
-                stamp(native, me)
-            released = 0
-            if ready:
-                tx = JournalTransaction(native, writer=me, check=lambda head, reader: None)
-                released = release_running_jobs(tx, now)
-                tx.flush()
+        with store._lock():
+            store._in_takeover = True
+            try:
+                with client.transaction() as native:
+                    has_head = ready or "journal_state" in (
+                        store.backend.list_collections(native)
+                        if hasattr(store, "backend")
+                        else db_list_collections(native)
+                    )
+                    # The head first, as in settle: the stamp below changes it, so a claim or a takeover committed after
+                    # this read makes this commit fail, and one committed before it is seen in the writer row read next.
+                    head_row = db_find_one(native, "journal_state", {"id": "current"}, columns=("writer",)) if has_head else None
+                    has_head, named = head_row is not None, head_row.get("writer") if head_row else None
+                    row = read_writer(native)
+                    previous = row.get("installation_id") if row else None
+                    # The row names this installation and the head another one (mixed_reason): the head is put right.
+                    repair = previous == me and named not in (None, me)
+                    if previous == me and not repair:
+                        store._writer_lost = None
+                        return {"taken_over": False, "reason": "This installation is already the writer.", "writer": describe(row)}
+                    if repair:
+                        previous = named
+                    now, host = utc_now(), label(socket.gethostname())  # now: the jobs' updated_at, as everywhere else
+                    at = server_now(native)  # the writer row and its history: one clock for every installation (#372)
+                    entry = {"installation_id": me, "previous": previous, "host": host, "at": at,
+                             "how": "repair" if repair else "takeover"}
+                    if note:
+                        entry["note"] = note
+                    history = [*(row.get("history") or []), entry][-HISTORY_LIMIT:] if row else [entry]
+                    values = {"installation_id": me, "host": host, "since": at, "history": history}
+                    if row:
+                        db_update_where(native, "devbrain_meta", set_fields=values, where={"name": "writer"})
+                    else:
+                        db_insert_document(native, "devbrain_meta", {"name": "writer", **values})
+                    if has_head:
+                        stamp(native, me)
+                    released = 0
+                    if ready:
+                        tx = JournalTransaction(native, writer=me, check=lambda head, reader: None)
+                        released = release_running_jobs(tx, now)
+                        tx.flush()
+            finally:
+                store._in_takeover = False
     finally:
         if was_read_only and getattr(store, "read_only", False) and backend is not None and hasattr(backend, "set_read_only"):
             backend.set_read_only()
@@ -701,6 +774,8 @@ def inspect(settings) -> dict:
     from cairnmind.storage.restore_staged import RestoreUnfinished
     from cairnmind.storage.store_readonly import StoreNotReady
     from cairnmind.store import Store
+
+    store = None
     try:
         store = Store.open_readonly(settings)
         store.installation = installation(settings.data_dir)
@@ -710,3 +785,6 @@ def inspect(settings) -> dict:
         return {"role": "unknown", "reason": str(exc), "restore_unfinished": True}
     except (StoreNotReady, ArcadeError, ValueError, OSError) as exc:
         return {"role": "unknown", "reason": str(exc)[:300]}
+    finally:
+        if store is not None:
+            store.close()

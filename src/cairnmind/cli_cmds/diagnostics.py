@@ -46,11 +46,15 @@ def register(apps: dict[str, typer.Typer]) -> None:
         _io._INVOCATION["data_dir"] = ctx.obj.data_dir
         _io._INVOCATION["as_json"] = "--json" in sys.argv[1:]
         if ctx.invoked_subcommand is None:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot open the terminal workspace; a person runs this command.")
             _io._launch_terminal_workspace(ctx)
 
     @app.command()
     def tui(ctx: typer.Context):
         """Open the Cairnmind terminal workspace (the same as the command without arguments)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot open the terminal workspace; a person runs this command.")
         _io._launch_terminal_workspace(ctx)
 
     @app.command("version")
@@ -68,17 +72,23 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @workspace_app.command("detach")
     def terminal_workspace_detach(ctx: typer.Context):
         """Detach the terminal view and keep the client sessions."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot detach the terminal workspace; a person runs this command.")
         from cairnmind.terminal.workspace import detach_workspace
         _io.output(detach_workspace(ctx.obj))
 
     @workspace_app.command("takeover")
     def terminal_workspace_takeover(ctx: typer.Context):
         """Take control in this terminal; the previous view becomes read-only."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot take over the terminal workspace; a person runs this command.")
         _io._launch_terminal_workspace(ctx, takeover=True)
 
     @workspace_app.command("stop")
     def terminal_workspace_stop(ctx: typer.Context, clients: bool = False):
         """Close the workspace; --clients also stops the sessions that belong to it."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot stop the terminal workspace; a person runs this command.")
         from cairnmind.terminal.workspace import stop_workspace
         _io.output(stop_workspace(ctx.obj, stop_clients=clients))
 
@@ -86,6 +96,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def cockpit_serve(ctx: typer.Context, port: int | None = None):
         """Run the cockpit server; normally the cairnmind command manages it."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot serve the cockpit; a person runs this command.")
         from cairnmind.terminal.cockpit import serve_cockpit
         serve_cockpit(ctx.obj, port=port)
 
@@ -98,6 +110,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @cockpit_app.command("stop")
     def cockpit_stop(ctx: typer.Context, clients: bool = False):
         """Stop the cockpit; --clients explicitly stops the managed terminals too."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot stop the cockpit; a person runs this command.")
         from cairnmind.terminal.cockpit import stop_cockpit
         result = stop_cockpit(ctx.obj, stop_clients=clients)
         from cairnmind.cli_cmds.first_start import WORKSPACE_RESTARTS_BROKER
@@ -152,6 +166,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Create the store, or open the one a connect-only installation was given.
 
         Downloads no models and changes no client configuration."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot initialize Cairnmind; a person runs this command.")
         from cairnmind.config import resolved_backend
         from cairnmind.storage.database_mode import clear_connect_only_fields, connect_only, engine_mode
         from cairnmind.storage.engine_docker import choose_engine_mode, start_docker_engine
@@ -350,7 +366,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 except Exception as exc:  # noqa: BLE001 - best-effort close of diagnostic client
                     _log.debug("Failed to close doctor read-only store client: %s", exc)
         result["pulse"] = pulse_report
-        result["mcp_presets"] = doctor_mcp_presets(project_root=project_root or Path.cwd())
+        preset_root = project_root
+        if preset_root is None:
+            try:
+                preset_root = Path.cwd()
+            except OSError:
+                preset_root = None
+        result["mcp_presets"] = doctor_mcp_presets(project_root=preset_root)
         result["storage_preflight"] = storage_preflight(ctx.obj, project_root=project_root)
         result["security_guards"] = security_guards_status(ctx.obj, project_root=project_root)
         if check_mcp:
@@ -546,6 +568,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         no_open: Annotated[bool, typer.Option("--no-open", help="Do not open a browser tab automatically.")] = False,
     ):
         """Serve the local Engineer Cockpit & Provenance Inspector web UI on localhost."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot start the UI server; a person runs this command.")
         import threading
         import webbrowser
 
@@ -589,6 +613,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def serve(ctx: typer.Context, defer_background_inference: bool = False):
         """Run the local service (the single owner of the GPU and the queue)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot start the shared service; a person runs this command.")
         import uvicorn
 
         from cairnmind.pal import memory_release
@@ -613,6 +639,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def stop(ctx: typer.Context, as_json: JSON_FLAG = False):
         """Stop only this store's service, without deleting data."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot stop the shared service; a person runs this command.")
         from cairnmind.cli_cmds import first_start
         from cairnmind.storage.engine import local_process_recorded
         from cairnmind.storage.engine_docker import container_recorded

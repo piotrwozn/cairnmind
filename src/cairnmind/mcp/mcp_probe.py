@@ -178,13 +178,20 @@ def probe_mcp_stdio(
                 backend = "sqlite"
                 backend_mode = "embedded"
 
+    project_str: str | None = None
+    if project_root:
+        try:
+            project_str = str(project_root.expanduser().resolve())
+        except (OSError, RuntimeError, ValueError):
+            project_str = str(project_root)
+
     result: dict[str, Any] = {
         "ok": False,
         "latency_ms": 0,
         "stdout_clean": True,
         "command": command,
         "args": list(args),
-        "project": str(project_root.expanduser().resolve()) if project_root else None,
+        "project": project_str,
         "backend": backend,
         "backend_mode": backend_mode,
         "protocol_version": None,
@@ -212,8 +219,10 @@ def probe_mcp_stdio(
         except OSError:
             pass
 
-    job = ProcessJob()
+    job: ProcessJob | None = None
+    proc: subprocess.Popen[bytes] | None = None
     try:
+        job = ProcessJob()
         # cast: the type checker reads `**dict[str, Any]` as possibly `text=True`; no text mode is asked for here.
         proc = cast("subprocess.Popen[bytes]", subprocess.Popen(
             [command, *args],
@@ -226,8 +235,22 @@ def probe_mcp_stdio(
         ))
         job.adopt(proc.pid)
     except OSError as exc:
-        job.close()
-        result["error"] = f"Failed to start MCP server process: {exc}"
+        if proc is not None:
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    with suppress(OSError):
+                        pipe.close()
+            if proc.poll() is None:
+                with suppress(OSError):
+                    proc.kill()
+            with suppress(OSError, subprocess.TimeoutExpired):
+                proc.wait(timeout=1.0)
+        if job is not None:
+            with suppress(OSError):
+                job.close()
+        from cairnmind.pal.terminal_safe import safe_text
+
+        result["error"] = f"Failed to start MCP server process: {safe_text(exc)}"
         result["latency_ms"] = max(1, int(round((time.perf_counter() - started) * 1000)))
         return result
 
@@ -259,7 +282,9 @@ def probe_mcp_stdio(
             result["error"] = err
             return result
         if "error" in init_resp:
-            result["error"] = f"MCP initialize failed: {init_resp['error']}"
+            from cairnmind.pal.terminal_safe import safe_text
+
+            result["error"] = f"MCP initialize failed: {safe_text(init_resp['error'])}"
             return result
 
         init_result = init_resp.get("result") or {}
@@ -279,7 +304,9 @@ def probe_mcp_stdio(
             result["error"] = err
             return result
         if "error" in tools_resp:
-            result["error"] = f"MCP tools/list failed: {tools_resp['error']}"
+            from cairnmind.pal.terminal_safe import safe_text
+
+            result["error"] = f"MCP tools/list failed: {safe_text(tools_resp['error'])}"
             return result
 
         tools_raw = (tools_resp.get("result") or {}).get("tools") or []
@@ -305,7 +332,9 @@ def probe_mcp_stdio(
         if proc.stderr:
             with suppress(OSError):
                 proc.stderr.close()
-        result["stderr_preview"] = b"".join(stderr_lines).decode("utf-8", errors="replace").strip()[:500]
+        from cairnmind.pal.terminal_safe import safe_text
+
+        result["stderr_preview"] = safe_text(b"".join(stderr_lines).decode("utf-8", errors="replace").strip()[:500])
         if not result["ok"] and result["stderr_preview"] and result["error"] and "Dirty stdout" not in result["error"]:
             result["error"] = f"{result['error']} (stderr: {result['stderr_preview'][:200]})"
         result["latency_ms"] = max(1, int(round((time.perf_counter() - started) * 1000)))

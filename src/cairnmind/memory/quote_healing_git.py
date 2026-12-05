@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from cairnmind.memory.memory import MemoryConflict
-from cairnmind.memory.memory_paths import git_pathspec
+from cairnmind.memory.memory_paths import git_pathspec, is_reserved_below, is_reserved_memory
 
 HEAL_AUDIT_PREFIX = "heal://"
 HEAL_AUDIT_ORIGIN = "quote_self_healing"
@@ -164,6 +164,7 @@ class HealingPlan:
     actions: list[PlannedHealAction]
     unchanged: list[str]
     skipped_reason: str | None = None
+    indexed_files: set[Path] | None = None
 
     def preview(self) -> dict[str, Any]:
         grouped: dict[str, list[dict[str, Any]]] = {
@@ -228,10 +229,14 @@ def is_healing_audit_source(row: Any) -> bool:
 # Phase 1A: Git diff scanning & hunk parsing (read-only)
 # ---------------------------------------------------------------------------
 
-def _git_run(root: Path, *args: str) -> bytes | None:
+def _git_run(root: Path, *args: str, literal_pathspecs: bool = True) -> bytes | None:
     try:
+        cmd = ["git"]
+        if literal_pathspecs:
+            cmd.append("--literal-pathspecs")
+        cmd.extend(["-C", str(root), *args])
         completed = subprocess.run(
-            ["git", "--literal-pathspecs", "-C", str(root), *args],
+            cmd,
             capture_output=True,
             timeout=30,
             check=False,
@@ -265,10 +270,17 @@ def scan_git_changes(root: Path, old_commit: str, new_commit: str, nested: tuple
 
     Returns `{old_relative_path: {"status": "M"|"R"|"D"|..., "new_path": str | None}}`.
     """
-    pathspec = git_pathspec(nested)
-    raw = _git_run(root, "diff", "--name-status", "-M", "-z", "--relative", old_commit, new_commit, *pathspec)
+    pathspec = git_pathspec(nested, root=root)
+    raw = _git_run(
+        root, "diff", "--name-status", "-M", "-z", "--relative", old_commit, new_commit, *pathspec,
+        literal_pathspecs=False,
+    )
     if raw is None:
         return {}
+
+    def _reserved(p: str) -> bool:
+        return is_reserved_memory(p) or is_reserved_below(p, nested, root=root)
+
     parts = [part for part in raw.decode("utf-8", "surrogateescape").split("\0") if part]
     changes: dict[str, dict[str, Any]] = {}
     index = 0
@@ -277,13 +289,20 @@ def scan_git_changes(root: Path, old_commit: str, new_commit: str, nested: tuple
         if code in ("R", "C") and index + 2 < len(parts):
             old_name, new_name = parts[index + 1], parts[index + 2]
             if code == "R":
-                changes[old_name] = {"status": "R", "new_path": new_name}
-            else:
+                old_res, new_res = _reserved(old_name), _reserved(new_name)
+                if not old_res and not new_res:
+                    changes[old_name] = {"status": "R", "new_path": new_name}
+                elif old_res and not new_res:
+                    changes[new_name] = {"status": "A", "new_path": new_name}
+                elif not old_res and new_res:
+                    changes[old_name] = {"status": "D", "new_path": None}
+            elif not _reserved(new_name):
                 changes[new_name] = {"status": "C", "new_path": new_name, "copied_from": old_name}
             index += 3
         elif index + 1 < len(parts):
             name = parts[index + 1]
-            changes[name] = {"status": code, "new_path": None if code == "D" else name}
+            if not _reserved(name):
+                changes[name] = {"status": code, "new_path": None if code == "D" else name}
             index += 2
         else:
             break
@@ -334,8 +353,12 @@ def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
 
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{4,64}", commit):
         return None
+    try:
+        resolved_root = root.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
     norm_rel = normalize_safe_rel_path(relative_path)
-    if norm_rel is None or is_excluded_rel_path(root.resolve(), norm_rel, check_ignore=False):
+    if norm_rel is None or is_excluded_rel_path(resolved_root, norm_rel, check_ignore=False):
         return None
     tree_raw = _git_run(root, "ls-tree", "-z", commit, "--", f"./{norm_rel}")
     if tree_raw is None:
@@ -368,7 +391,10 @@ def read_worktree_file(root: Path, relative_path: str, *, ignore_matcher: Any = 
     from cairnmind.pal.private_files import is_link
     from cairnmind.scip.ingest_walk import _is_secret, is_excluded_rel_path, normalize_safe_rel_path
 
-    resolved_root = root.resolve()
+    try:
+        resolved_root = root.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
     norm_rel = normalize_safe_rel_path(relative_path)
     if norm_rel is None or is_excluded_rel_path(resolved_root, norm_rel, ignore_matcher=ignore_matcher, check_ignore=True):
         return None
@@ -401,7 +427,7 @@ def read_worktree_file(root: Path, relative_path: str, *, ignore_matcher: Any = 
             return None
         raw = path.read_bytes()
         return None if b"\0" in raw else raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, RuntimeError, UnicodeDecodeError):
         return None
 
 

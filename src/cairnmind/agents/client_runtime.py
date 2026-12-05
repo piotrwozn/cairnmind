@@ -48,6 +48,7 @@ from cairnmind.pal.private_files import (
 )
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.runtime_sockets import MAX_SOCKET_PATH, prepare_socket_base, socket_directory
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal.runtime_selection import resolve_tmux
 
 LIVE = {"starting", "running", "stopping"}
@@ -107,6 +108,7 @@ class NativeRuntime:
             self.binary = None
             self._binary_error = str(exc)
         self._channels: dict[str, _Channel] = {}
+        self._closing: set[_Channel] = set()
 
     def diagnostics(self):
         result = {"available": False, "minimum_version": "3.4", "backend": "tmux", "version": None,
@@ -304,7 +306,8 @@ class NativeRuntime:
         if not row.get("session_id"):
             return {}
         try:
-            result = httpx.get(self.settings.url + "/sessions/" + row["session_id"],
+            sid_seg = safe_path_segment(row["session_id"], "session_id")
+            result = httpx.get(self.settings.url + "/sessions/" + sid_seg,
                 headers={"Authorization": f"Bearer {self.settings.token}"}, timeout=2, trust_env=False,
                 verify=tls_verify(self.settings.url))
             result.raise_for_status()
@@ -343,7 +346,7 @@ class NativeRuntime:
                 runs.append(self.start(project, slot["client"], slot_id=slot["id"],
                                        resume=resume, installation=installation, model=slot.get("model"),
                                        profile_id=slot.get("profile_id")))
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 # Classifications are fixed; raw native/auth output is never retained.
                 code = str(exc).partition(":")[0]
                 allowed = {"login_required", "client_missing", "client_unsupported", "native_resume_unavailable",
@@ -532,6 +535,10 @@ class NativeRuntime:
             raise ValueError("Invalid terminal connection ID")
         channel = self._channels.get(run_id)
         if channel is None or channel.closed:
+            if channel is not None:
+                self._closing.add(channel)
+                if channel._close_task is not None:
+                    channel._close_task.add_done_callback(lambda _t, ch=channel: self._closing.discard(ch))
             channel = _Channel(self, row)
             self._channels[run_id] = channel
         if connection_id in channel.attachments:
@@ -540,17 +547,36 @@ class NativeRuntime:
         channel.attachments[connection_id] = attachment
         if channel.controller is None:
             channel.controller = connection_id
-        attachment.queue.put_nowait({"type": "status", "run": row})
-        # tmux owns the VT screen. It redraws after reconnect rather than
-        # replaying an incomplete byte ring as if it were a complete screen.
-        if channel.process.poll() is None:
-            await asyncio.to_thread(self._tmux, "refresh-client", "-t", channel.tty, check=False)
+        try:
+            attachment.queue.put_nowait({"type": "status", "run": row})
+            # tmux owns the VT screen. It redraws after reconnect rather than
+            # replaying an incomplete byte ring as if it were a complete screen.
+            if channel.process.poll() is None:
+                await asyncio.to_thread(self._tmux, "refresh-client", "-t", channel.tty, check=False)
+        except BaseException:
+            await asyncio.shield(attachment.close())
+            raise
         return attachment
 
     async def aclose(self):
         # A slow terminal detachment must not add another timeout for every
         # open project. Native panes stay alive independently in tmux.
-        await asyncio.gather(*(channel.close() for channel in list(self._channels.values())))
+        channels = list(dict.fromkeys([*self._channels.values(), *self._closing]))
+        await asyncio.gather(*(channel.close() for channel in channels))
+
+
+def _stop_popen(process: subprocess.Popen[bytes]) -> None:
+    """Terminate and wait for a child Popen process, escalating to SIGKILL on timeout."""
+    if process.poll() is None:
+        with suppress(OSError):
+            process.terminate()
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        with suppress(OSError):
+            process.kill()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            process.wait(timeout=3)
 
 
 class _Channel:
@@ -563,6 +589,7 @@ class _Channel:
     fd: int
     tty: str
     process: subprocess.Popen[bytes]
+    _close_task: asyncio.Task[None] | None
 
     def __init__(self, runtime, row):
         if sys.platform == "win32" or fcntl is None or termios is None:
@@ -571,22 +598,44 @@ class _Channel:
         self.attachments = {}
         self.controller = None
         self.closed = False
+        self._close_task = None
         self.loop = asyncio.get_running_loop()
         master, slave = os.openpty()
-        self.fd, self.tty = master, os.ttyname(slave)
-        os.set_blocking(master, False)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        env = dict(os.environ)
-        env.pop("TMUX", None)
-        env.pop("TMUX_PANE", None)
-        env.update(TERM="xterm-256color")
+        slave_open = True
+        proc: subprocess.Popen[bytes] | None = None
+        reader_added = False
         try:
-            self.process = subprocess.Popen([sys.executable, "-I", "-m", "cairnmind.terminal.native_worker", "--attach",
-                "--tmux-bin", runtime.binary, "--socket", str(runtime.socket), "--session", row["tmux_session"]],
-                stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
-        finally:
-            os.close(slave)
-        self.loop.add_reader(master, self._read)
+            self.fd, self.tty = master, os.ttyname(slave)
+            os.set_blocking(master, False)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+            env = dict(os.environ)
+            env.pop("TMUX", None)
+            env.pop("TMUX_PANE", None)
+            env.update(TERM="xterm-256color")
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-I", "-m", "cairnmind.terminal.native_worker", "--attach",
+                     "--tmux-bin", runtime.binary, "--socket", str(runtime.socket), "--session", row["tmux_session"]],
+                    stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True,
+                )
+            finally:
+                slave_open = False
+                os.close(slave)
+            self.process = proc
+            self.loop.add_reader(master, self._read)
+            reader_added = True
+        except BaseException:
+            if slave_open:
+                with suppress(OSError):
+                    os.close(slave)
+            if reader_added:
+                with suppress(OSError, RuntimeError, ValueError):
+                    self.loop.remove_reader(master)
+            with suppress(OSError):
+                os.close(master)
+            if proc is not None:
+                _stop_popen(proc)
+            raise
 
     def publish(self, event):
         for attachment in list(self.attachments.values()):
@@ -601,6 +650,8 @@ class _Channel:
                 attachment.queue.put_nowait({"type": "gap", "reason": "slow_consumer"})
 
     def _read(self):
+        if self.closed:
+            return
         try:
             data = os.read(self.fd, 32768)
         except BlockingIOError:
@@ -610,25 +661,30 @@ class _Channel:
         if data:
             self.publish({"type": "output", "data": data})
         else:
-            self.loop.remove_reader(self.fd)
+            with suppress(OSError, RuntimeError, ValueError):
+                self.loop.remove_reader(self.fd)
             self.publish({"type": "status", "run": {**self.row, "attachment_closed": True}})
-            self.loop.create_task(self.close())
+            self.closed = True
+            if self._close_task is None:
+                self._close_task = self.loop.create_task(self._close_impl())
+
+    async def _close_impl(self):
+        try:
+            with suppress(OSError, RuntimeError, ValueError):
+                self.loop.remove_reader(self.fd)
+            # Detach only this cockpit terminal client, never its native pane.
+            with suppress(OSError, ValueError, subprocess.SubprocessError):
+                await asyncio.to_thread(self.runtime._tmux, "detach-client", "-t", self.tty, check=False)
+        finally:
+            with suppress(OSError):
+                os.close(self.fd)
+            await asyncio.to_thread(_stop_popen, self.process)
 
     async def close(self):
-        if self.closed:
-            return
         self.closed = True
-        self.loop.remove_reader(self.fd)
-        # Detach only this cockpit terminal client, never its native pane.
-        await asyncio.to_thread(self.runtime._tmux, "detach-client", "-t", self.tty, check=False)
-        os.close(self.fd)
-        if self.process.poll() is None:
-            self.process.terminate()
-        try:
-            await asyncio.to_thread(self.process.wait, timeout=3)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            await asyncio.to_thread(self.process.wait, timeout=3)
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close_impl())
+        await asyncio.shield(self._close_task)
 
 
 class TerminalAttachment:

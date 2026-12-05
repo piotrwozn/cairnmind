@@ -10,6 +10,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, DataTable, Footer, Header, Input, Select, Static
 
 from cairnmind.pal.terminal_safe import plain, safe_text
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal import terminal_theme
 from cairnmind.terminal.terminal_detail import (  # noqa: F401
     EVIDENCE_LABELS,
@@ -317,7 +318,7 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
             if view == "tasks":
                 params["kind"] = "task"
             params.update(getattr(self, "filters", {}))
-        result = await self.request("GET", "/api/inspector/" + collection, params=params)
+        result = await self.request("GET", "/api/inspector/" + safe_path_segment(collection, "collection"), params=params)
         if scope != self._scope_version or view != self.view:
             return
         self.history_owner = None
@@ -457,13 +458,16 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
             if collection == "inbox" and self.source_view == "normalized":
                 self.source_view = "raw"
             params.update(view=self.source_view, offset=offset, limit=65536)
-        result = await self.request("GET", f"/api/inspector/{collection}/{identifier}", params=params)
+        col_seg = safe_path_segment(collection, "collection")
+        id_seg = safe_path_segment(identifier, "identifier")
+        result = await self.request("GET", f"/api/inspector/{col_seg}/{id_seg}", params=params)
         if (scope, ticket) != (self._scope_version, self._entity_request):
             return
         candidate = result.get("record", result.get("item", result.get("source", result)))
         plan_version = None
         if collection == "records" and candidate.get("metadata", {}).get("plan_ref"):
-            plan = await self.request("GET", "/api/inspector/plans/" + candidate["metadata"]["plan_ref"], params=self.params())
+            plan_ref = safe_path_segment(candidate["metadata"]["plan_ref"], "plan_id")
+            plan = await self.request("GET", "/api/inspector/plans/" + plan_ref, params=self.params())
             if (scope, ticket) != (self._scope_version, self._entity_request):
                 return
             plan_version = plan.get("item", plan).get("version")
@@ -563,7 +567,7 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
         if plan_version is not None:
             payload["expected_plan_version"] = plan_version
         try:
-            await self.request("POST", f"/api/inspector/records/{record['id']}/review", json=payload)
+            await self.request("POST", f"/api/inspector/records/{safe_path_segment(record['id'], 'record_id')}/review", json=payload)
         except (OSError, ValueError, RuntimeError) as exc:
             shown = scope == self._scope_version and await reloaded(lambda: self.open_entity(record["id"], "records"))
             if refused(exc):
@@ -636,7 +640,11 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
             return
         owner = self.entity["id"]
         kind = self.entity_kind
-        result = await self.request("GET", f"/api/inspector/{kind}/{owner}/revisions", params={**self.params(), "cursor": cursor, "limit": 100})
+        result = await self.request(
+            "GET",
+            f"/api/inspector/{safe_path_segment(kind, 'collection')}/{safe_path_segment(owner, 'owner_id')}/revisions",
+            params={**self.params(), "cursor": cursor, "limit": 100},
+        )
         self.rows = {**(self.rows if cursor else {}), **{r["id"]: r for r in result.get("items", [])}}
         self.next_cursor = result.get("next_cursor")
         self.render_rows(list(self.rows.values()))
@@ -650,10 +658,11 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
             self.notice(self.t("This version has no owner identity."))
             return
         path = "records" if owner_type == "record" else "plans"
+        owner_seg = safe_path_segment(owner, "owner_id")
         cursor = None
         scope = self._scope_version
         while True:
-            result = await self.request("GET", f"/api/inspector/{path}/{owner}/revisions", params={**self.params(), "cursor": cursor, "limit": 100})
+            result = await self.request("GET", f"/api/inspector/{path}/{owner_seg}/revisions", params={**self.params(), "cursor": cursor, "limit": 100})
             if scope != self._scope_version:
                 return
             row = next((r for r in result.get("items", []) if r.get("id") == selection.get("id") or r.get("version") == selection.get("revision")), None)
@@ -765,18 +774,21 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
                 if value:
                     await self.load_memory()
             elif action == "import":
+                from cairnmind.terminal.terminal_published_import import folder_error, full_path
+
                 checked = {}
                 async def check_import(values):
                     if scope != self._scope_version:
                         raise FieldError("root", self.t("The project changed. Close this form and open it again."))
-                    payload = {"path": values["path"], "root": values["root"]}
+                    payload = {"path": full_path(values["path"]), "root": full_path(values["root"])}
                     if values["name"]:
                         payload["name"] = values["name"]
                     checked["result"] = await self.request("POST", "/api/memory/import", json={**payload, "dry_run": True})
                     checked["payload"] = payload
                 value = await self.push_screen_wait(FormModal(self.t("Check memory import"), [
-                    Field("path", self.t("Snapshot folder or manifest.json"), required=True),
-                    Field("root", self.t("Destination folder"), self.workspace_data.get("worktree") or "", True, folder=True),
+                    Field("path", self.t("Snapshot folder or manifest.json"), required=True, validator=folder_error),
+                    Field("root", self.t("Destination folder"), self.workspace_data.get("worktree") or "", True,
+                          validator=folder_error, folder=True),
                     Field("name", self.t("Local name (optional)"))],
                     note=self.t("Import does not start models or clients. It preserves history; checks from another computer remain historical."),
                     submit=self.t("Check import"), on_submit=check_import))

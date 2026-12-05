@@ -273,9 +273,9 @@ def _prepare_worker(settings):
                 raise CopilotError("copilot_runtime_invalid")
             relative = entrypoint.relative_to(staged).as_posix()
             files = _tree_manifest(staged)
-            if bundle.exists():
-                from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_reparse_point
-                if is_reparse_point(bundle) or (
+            if os.path.lexists(bundle):
+                from cairnmind.pal.private_files import IS_WINDOWS, atomic_replace, is_link, is_reparse_point
+                if is_link(bundle) or is_reparse_point(bundle) or (
                     sys.platform != "win32" and not IS_WINDOWS and bundle.lstat().st_uid != os.getuid()
                 ):
                     raise CopilotError("copilot_runtime_invalid")

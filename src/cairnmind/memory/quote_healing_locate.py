@@ -35,7 +35,7 @@ def _context_lines(
     excluded = exclude or set()
     before: list[str] = []
     idx = line_start - 2  # 0-based line immediately before line_start
-    while idx >= 0 and len(before) < window:
+    while 0 <= idx < len(lines) and len(before) < window:
         stripped = lines[idx].strip()
         if stripped and stripped not in excluded:
             before.append(stripped)
@@ -44,7 +44,7 @@ def _context_lines(
 
     after: list[str] = []
     idx = line_end  # 0-based line immediately after line_end
-    while idx < len(lines) and len(after) < window:
+    while 0 <= idx < len(lines) and len(after) < window:
         stripped = lines[idx].strip()
         if stripped and stripped not in excluded:
             after.append(stripped)
@@ -66,7 +66,21 @@ def _context_overlap(orig: list[str], cand: list[str], *, from_end: bool = False
 def _adjacent_lines(lines: list[str], start: int, end: int) -> tuple[str | None, str | None]:
     """The lines directly above `start` and below `end` (1-based, as they are), `None` where the file ends."""
     body = lines[:-1] if lines and lines[-1] == "" else lines  # the empty piece after a final newline is no line
-    return (body[start - 2] if 2 <= start <= len(body) + 1 else None, body[end] if end < len(body) else None)
+    return (body[start - 2] if 2 <= start <= len(body) + 1 else None, body[end] if 1 <= end < len(body) else None)
+
+
+def _validated_line_bounds(
+    lines: list[str], norm_quote: str, start: object, end: object
+) -> tuple[int | None, int | None]:
+    """Return `(start, end)` only if both are exact ints within `1..len(lines)` containing `norm_quote`."""
+    if (
+        type(start) is int
+        and type(end) is int
+        and 1 <= start <= end <= len(lines)
+        and norm_quote in "\n".join(lines[start - 1 : end])
+    ):
+        return start, end
+    return None, None
 
 
 def _find_exact_occurrences(content: str, quote: str, *, full_lines: bool) -> list[tuple[int, int, str]]:
@@ -290,7 +304,8 @@ def locate_and_validate_quote(
     old_lines = norm_old.split("\n")
     new_lines = norm_new.split("\n")
 
-    # Resolve original line bounds if not supplied.
+    # Resolve original line bounds if not supplied or invalid/ungrounded.
+    old_line_start, old_line_end = _validated_line_bounds(old_lines, norm_quote, old_line_start, old_line_end)
     if old_line_start is None or old_line_end is None:
         old_hits = _find_exact_occurrences(norm_old, norm_quote, full_lines=False)
         if not old_hits:

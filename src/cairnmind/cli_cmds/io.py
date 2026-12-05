@@ -9,7 +9,8 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, suppress
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from functools import wraps
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -29,6 +30,7 @@ from cairnmind.pal.service_token import (
     foreign_service_text,
     refused_token,
 )
+from cairnmind.pal.url_paths import validate_relative_api_path
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.said import Said
 
@@ -52,6 +54,7 @@ def _stderr_is_terminal() -> bool:
 def _format_cli_stderr(prefix: str, message: str) -> str:
     """Format a stderr line, applying human remediation in interactive terminals and NO_COLOR hygiene."""
     from cairnmind.cli_cmds.cli_human import format_human_error, strip_ansi
+    from cairnmind.pal.terminal_safe import safe_text
     shown = message
     if not _INVOCATION.get("as_json") and _stderr_is_terminal():
         human = format_human_error(message)
@@ -60,7 +63,7 @@ def _format_cli_stderr(prefix: str, message: str) -> str:
     line = _pasteable(f"{prefix}{shown}")
     if os.environ.get("NO_COLOR"):
         line = strip_ansi(line)
-    return line
+    return safe_text(line)
 
 
 JSON_FLAG = Annotated[bool, typer.Option(
@@ -198,12 +201,12 @@ def resolve_project(store, identifier: Any, *, recorded: bool = False) -> dict[s
     return selected
 
 
-_RESOLVE = frozenset({"project", "scope"})
+_RESOLVE = frozenset({"project", "scope", "session"})
 
 
 READ_KINDS = {
-    "records": _RESOLVE | {"record"},
-    "task list": _RESOLVE | {"record", "check"},
+    "records": _RESOLVE | {"record", "memory", "source"},
+    "task list": _RESOLVE | {"record", "check", "memory", "source"},
     "plan list": _RESOLVE | {"plan"},
     "plan show": _RESOLVE | {"plan", "record"},
     "plan next": _RESOLVE | {"plan", "record", "check"},
@@ -216,7 +219,8 @@ READ_KINDS = {
     "scan": _RESOLVE | {"record", "source", "memory", "node", "edge", "graph"},
     "usage": _RESOLVE,
     "proposed": _RESOLVE | {"record", "source", "memory"},
-    "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory", "session"},
+    "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory"},
+    "source": _RESOLVE | {"source", "memory"},
 }
 
 
@@ -226,9 +230,11 @@ def actor_scope(store, project_id: str, worktree: Path | str | None = None):
 
     session_id = session_value("SESSION_ID")
     if session_id:
-        session = db_find_one(store, "sessions", {"id": session_id}, columns=["project_id", "worktree"])
+        session = db_find_one(store, "sessions", {"id": session_id}, columns=["project_id", "worktree", "status"])
         if not session or session["project_id"] != project_id:
             raise ValueError("resume_required: command project differs from the session")
+        if session.get("status") == "dropped":
+            raise ValueError("Session has been dropped")
         if worktree and not same_path(worktree, session["worktree"]):
             raise ValueError("resume_required: command worktree differs from the session")
         return session["worktree"]
@@ -240,22 +246,45 @@ def actor_scope(store, project_id: str, worktree: Path | str | None = None):
 
 
 @contextmanager
-def actor_write(store, settings: Settings, project_id: str, worktree: Path | str | None = None):
+def actor_write(
+    store,
+    settings: Settings,
+    project_id: str,
+    worktree: Path | str | None = None,
+    *,
+    before_tx: Callable[[str | None], AbstractContextManager[Any]] | None = None,
+):
     """Native CLI commands inherit the launcher's logical session; manual repair stays possible."""
+    from cairnmind.memory.sessions import SessionManager, session_write_mark
+
     session_id = session_value("SESSION_ID")
     code = None
+    manager = None
+    preflight_cm: AbstractContextManager[Any] = nullcontext()
     if session_id:
         from cairnmind.memory.integrations import drain_hook_spool
-        from cairnmind.memory.sessions import SessionManager
         drain_hook_spool(settings, store)
         manager = SessionManager(store, settings)
         # Hashed before the transaction: inside it, a slow worktree let ArcadeDB expire it (#255).
         code = manager.code_scope(session_id)
-    with store.transaction():
+        scope_pair = code.get("scope") if "error" not in code else None
+        if (
+            before_tx is not None
+            and scope_pair is not None
+            and scope_pair[0] == project_id
+            and (not worktree or same_path(worktree, scope_pair[1]))
+        ):
+            preflight_cm = before_tx(scope_pair[1])
+    elif before_tx is not None:
+        preflight_cm = before_tx(None)
+    with preflight_cm, store.transaction():
         scope = actor_scope(store, project_id, worktree)
-        if session_id:
+        mark = None
+        if session_id and manager is not None:
             manager.require_ack(session_id, code=code)
-        yield scope
+            _, mark = session_write_mark(store, project_id, session_id)
+        with store.write_origin(mark), store.session_write(session_id):
+            yield scope
 
 
 _START_WAIT = 60  # seconds a start, and a wait for a service that holds the lock, give the service to answer
@@ -671,12 +700,15 @@ def caller_path(project: str, registered=lambda: frozenset()) -> str:
     id or name wins over a local folder of the same spelling (a project called ``web/api``), as it does in
     Store.resolve_project and the MCP server; when the service cannot tell, the value is sent as given and
     the service decides (it refuses a relative path rather than guessing)."""
-    if project.startswith((".", "~")) or "/" in project:
-        local = Path(project).expanduser()
-        if local.exists():
-            known = registered()
-            if known is not None and project not in known:
-                return str(local.resolve())
+    if project.startswith((".", "~")) or "/" in project or os.sep in project:
+        try:
+            local = Path(project).expanduser()
+            if local.exists():
+                known = registered()
+                if known is not None and project not in known:
+                    return str(local.resolve())
+        except (OSError, RuntimeError, ValueError):
+            pass
     return project
 
 
@@ -698,6 +730,7 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
     # session=False sends no session of the launched agent (a replay asks for the logged scope, #15);
     # raise_refusal=True raises ServiceRefusal instead of ending the command; matched=True: the caller matched the
     # service by instance id and it is reached whatever its version (stop, #319).
+    validate_relative_api_path(path)
     if start_service:
         if not matched:
             _ensure_service_or_refuse(settings)
@@ -705,11 +738,16 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
         refuse("No existing Cairnmind configuration; run `cairnmind init` explicitly.")
     else:
         _refuse_other_version(settings)  # a diagnostic starts nothing and sends nothing to another version (#319)
-    retry_job = path.startswith("/jobs/") and path.endswith("/retry")
+    parts = path[1:].split("/")
+    retry_job = len(parts) == 3 and parts[0] == "jobs" and parts[2] == "retry"
     if not session:
         pass
+    elif method.upper() == "POST" and path == "/sessions/prepare":
+        if session_value("SESSION_ID"):
+            raise typer.BadParameter("resume_required: a model session cannot prepare another session")
     elif (method.upper() == "POST" and (retry_job or path in {
             "/remember", "/findings", "/checkpoint", "/plans/save", "/plans/activate",
+            "/sessions/context", "/sessions/ack",
             "/memory/snapshot", "/memory/import", "/memory/heal", "/memory/publish", "/memory/import-published",
             "/memory/import-commit", "/memory/carrier"})
             or method.upper() == "PATCH" and path == "/memory/settings"):
@@ -726,7 +764,11 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
             payload = dict(kwargs.get("json") or {})
             payload["session_id"] = session_id
             kwargs["json"] = payload
-    elif method.upper() == "GET" and (path in {"/context", "/checks", "/jobs", "/memory/status", "/memory/heal-audit"}
+    elif method.upper() == "GET" and path.startswith("/sessions/"):
+        session_id = session_value("SESSION_ID")
+        if session_id and path != f"/sessions/{session_id}":
+            raise typer.BadParameter("resume_required: another session cannot be inspected")
+    elif method.upper() == "GET" and (path in {"/status", "/context", "/checks", "/jobs", "/memory/status", "/memory/heal-audit"}
                                       or path.startswith("/jobs/")):
         session_id = session_value("SESSION_ID")
         if session_id:

@@ -36,6 +36,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def engine_install(ctx: typer.Context, distribution: Path | None = None):
         """Download the pinned ArcadeDB engine and verify its SHA-256 (about 87 MB)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot install the database engine; a person runs this command.")
         from cairnmind.storage.engine import install_engine
         with _io._engine_command():
             path = install_engine(ctx.obj, distribution)
@@ -52,6 +54,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 "--build", help="With --docker: build the image on this machine from the files shipped with "
                                 "Cairnmind, instead of downloading it.")] = False):
         """Start the database engine in its saved mode, or in the one --docker or --native names."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot start the database engine; a person runs this command.")
         if docker and native:
             raise typer.BadParameter("Choose one of --docker and --native.")
         if build and not docker:
@@ -76,6 +80,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def engine_stop(ctx: typer.Context, as_json: JSON_FLAG = False):
         """Stop the database engine; a Docker engine's container is removed, the data stays, and `engine start` runs it again."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot stop the database engine; a person runs this command.")
         from cairnmind.storage.database_mode import connect_only
         from cairnmind.storage.engine import local_process_recorded, stop_engine
         from cairnmind.storage.engine_docker import container_recorded
@@ -106,6 +112,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         The new user's password is the one configured for it: CAIRNMIND_ARCADE_PASSWORD or arcade_password_file.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot create database users; a person runs this command.")
         from cairnmind.storage.database_credentials import admin_password, create_user
         admin = admin_password(str(admin_password_file.expanduser().absolute()))
         _io.output(create_user(ctx.obj, admin))
@@ -119,8 +127,16 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Read-only: it never starts the engine or the service and changes nothing. Prints no record or source text."""
         from cairnmind.storage.store_size import measure
-        store = _io.store_for_read(ctx.obj)
-        report = measure(store, _io.resolve_project(store, project)["id"] if project is not None else None)
+        if project is None:
+            if _io.session_value("SESSION_ID"):
+                raise typer.BadParameter("A model session cannot measure the whole store; pass its own project.")
+            store = _io.store_for_read(ctx.obj)
+            report = measure(store, None)
+        else:
+            store = _io.store_for_read(ctx.obj)
+            pid = _io.resolve_project(store, project)["id"]
+            _io.actor_scope(store, pid)
+            report = measure(store, pid)
         if as_json:
             _io.output(report)
         else:
@@ -168,6 +184,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         Nothing searches them. Every source stays with its full text and hash, so evidence citing an old version is still readable and checkable. Short transactions, safe to stop and run again (#186).
         """
         from cairnmind.storage.replaced_chunks import drop_replaced_chunks
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot drop replaced chunks across all projects; a person runs this command.")
         _io.output(drop_replaced_chunks(_io.store_for(ctx.obj), batch=batch, max_batches=max_batches))
 
     @store_app.command("prune-backups")
@@ -230,6 +248,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.memory.memory_models import from_settings
         from cairnmind.service import schedule_embeddings
         settings = ctx.obj
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot rebuild vectors; a person runs this command.")
         from cairnmind.agents.knowledge_mode import needs_models
         why = needs_models(settings, "cairnmind rebuild-vectors")
         if why:
@@ -252,7 +272,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         namespace, fingerprint = asyncio.run(identity())
         store.delete_embeddings(pid)
         held: dict = {}
-        count = schedule_embeddings(store, namespace, settings=settings, report=held)
+        count = schedule_embeddings(store, namespace, project_ids=[pid], settings=settings, report=held)
         result = {"project": pid, "missing_vectors_queued": count, "namespace": namespace, "sources_preserved": True}
         if fingerprint is not None:
             result["embedding_fingerprint"] = fingerprint
@@ -265,6 +285,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def export(ctx: typer.Context, destination: ExportArg, project: str | None = None, markdown: bool = False):
         """Write the records and sources, of one project or all, as JSON or Markdown for reading. Not a backup."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot export the store; a person runs this command.")
         store = _io.store_for(ctx.obj, notice=False)  # it only reads, so a reader is not shown the refusal-like notice
         pid = _io.resolve_project(store, project)["id"] if project else None
         data = store.export(pid)
@@ -288,6 +310,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                                         "folder and is created when missing.")]):
         """Write a compressed, checksummed backup of the whole store. Reads only: also works on a reader."""
         # Taken as typed: a Path would drop the trailing slash that says the destination is a folder (#244).
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot back up the store; a person runs this command.")
         target = Path(destination).expanduser()
         if destination.endswith(("/", os.sep)):
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -302,6 +326,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         A person's confirmations in the backup are kept only while the workspace is open; otherwise each becomes the backup's claim and accepted record kinds are withdrawn."""
         # A missing path or a folder is refused while the arguments are read, before the store or engine is touched.
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot restore the store; a person runs this command.")
         with _io._service_stopped(ctx.obj, "Run cairnmind stop first; the service still holds the store lock",
                               "Run cairnmind stop first; restoring requires a stopped service"):
             from cairnmind.storage.restore_claims import checked_restore
@@ -355,6 +381,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @autostart_app.command("install")
     def service_autostart_install(ctx: typer.Context):
         """Register per-user Windows Task Scheduler autostart (LogonTrigger + RestartOnFailure)."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot change service autostart; a person runs this command.")
         from cairnmind.pal.service_autostart import install as autostart_install
         try:
             _io.output(autostart_install(ctx.obj))
@@ -364,6 +392,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @autostart_app.command("remove")
     def service_autostart_remove(ctx: typer.Context):
         """Remove per-user Windows Task Scheduler autostart for this data directory."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot change service autostart; a person runs this command.")
         from cairnmind.pal.service_autostart import remove as autostart_remove
         try:
             _io.output(autostart_remove(ctx.obj))

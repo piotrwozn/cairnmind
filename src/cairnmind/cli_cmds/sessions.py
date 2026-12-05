@@ -24,6 +24,7 @@ from cairnmind.cli_cmds.cli_arguments import (
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
 from cairnmind.config import MCP_PROBE_MAX_TIMEOUT, MCP_PROBE_TIMEOUT, Settings
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root
+from cairnmind.pal.url_paths import safe_path_segment
 
 _log = logging.getLogger(__name__)
 
@@ -36,6 +37,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @sessions_app.command("prepare")
     @initialized
     def session_prepare(ctx: typer.Context, project: ProjectArg, client: SessionClientArg, worktree: Path | None = None):
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot prepare another session; a person runs this command.")
         result = _io.request(ctx.obj, "POST", "/sessions/prepare", json={"project": project, "client": client,
                          "worktree": str(canonical_disk_path(worktree)) if worktree else None})
         _io.output(result)
@@ -45,11 +48,21 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @sessions_app.command("show")
     @initialized
     def session_show(ctx: typer.Context, session_id: SessionIdArg):
-        _io.output(_io.request(ctx.obj, "GET", f"/sessions/{session_id}"))
+        actor = _io.session_value("SESSION_ID")
+        if actor and actor != session_id:
+            raise typer.BadParameter("Another session cannot be inspected")
+        try:
+            sid_seg = safe_path_segment(session_id, "session_id")
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from None
+        _io.output(_io.request(ctx.obj, "GET", f"/sessions/{sid_seg}"))
 
     @sessions_app.command("context")
     @initialized
     def session_context(ctx: typer.Context, session_id: SessionIdArg):
+        actor = _io.session_value("SESSION_ID")
+        if actor and actor != session_id:
+            raise typer.BadParameter("Another session cannot be inspected")
         _io.output(_io.request(ctx.obj, "POST", "/sessions/context", json={"session_id": session_id}))
 
     @sessions_app.command("ack")
@@ -76,6 +89,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     help="Also generate and safely merge an MCP preset for this client (repeatable, e.g. cursor, vscode, zed).",
                 )] = None):
         """Add the project's MCP server, hooks and instructions, keeping the existing configuration."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot install project integrations; a person runs this command.")
         from cairnmind.memory.integrations import install_integrations
         if recorder and no_recorder:
             raise typer.BadParameter("Choose one of --recorder and --no-recorder.")
@@ -98,7 +113,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     result["changed"].append(preset["path"])
                 result["warnings"].extend(preset.get("warnings") or [])
             result["mcp_presets"] = presets_out
-        files = ", ".join(safe_text(Path(os.path.relpath(path, root)).as_posix()) for path in result["changed"]) or first_start.NOTHING_WRITTEN
+        def _display_changed_path(path: str) -> str:
+            try:
+                return Path(os.path.relpath(path, root)).as_posix()
+            except ValueError:
+                return Path(path).as_posix()
+
+        files = ", ".join(safe_text(_display_changed_path(path)) for path in result["changed"]) or first_start.NOTHING_WRITTEN
         from cairnmind.memory.integrations import missing_parts
         installed = {client: info for client, info in result["clients"].items() if info.get("installed")}
         # Connected is the rule a verified launch uses; an installed client that fails it is named with what it lacks.
@@ -126,6 +147,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @initialized
     def run(ctx: typer.Context, project: ProjectArg, client: ClientArg, worktree: Path | None = None):
         """Start Codex or Claude Code in the project, bound to its memory. Arguments after -- go to the client."""
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot launch a nested client session; a person runs this command.")
         from cairnmind.memory.integrations import run_client
         _io._refuse_during_upgrade()
         _io._ensure_service_or_refuse(ctx.obj)
@@ -137,7 +160,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             root = match_registered_root(worktree, [row["path"] for row in registered])
             if root is None:
                 from cairnmind.storage.sql import unregistered_root
-                _io.refuse(unregistered_root(Path(worktree).expanduser().resolve(), selected))
+                _io.refuse(unregistered_root(canonical_disk_path(worktree), selected))
             selected = {**selected, "root": root}
         args = list(ctx.args)
         if args[:1] == ["--"]:
@@ -260,6 +283,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Supports JSON, JSONC (VS Code, Zed) and TOML (Codex) with atomic replacement and `<file>.cairnmind.bak` backups. Without `--write`, previews the generated preset or diff without touching any files.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot generate MCP client presets; a person runs this command.")
         from cairnmind.mcp.mcp_presets import (
             SUPPORTED_CLIENTS,
             detect_installed_clients,
@@ -318,15 +343,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
             if as_json:
                 _io.output(payload)
             else:
+                from cairnmind.pal.terminal_safe import safe_text
+
                 for preset in presets:
                     for warning in preset.get("warnings") or []:
-                        typer.echo(f"Warning: {warning}", err=True)
+                        typer.echo(f"Warning: {safe_text(warning)}", err=True)
                     action = "Wrote" if preset["written"] else ("Unchanged" if do_write else "Preview")
-                    typer.echo(f"[{action}] {preset['client']} ({preset['scope']}): {preset['path']}")
+                    typer.echo(f"[{action}] {safe_text(preset['client'])} ({safe_text(preset['scope'])}): {safe_text(preset['path'])}")
                     if not do_write and preset.get("diff"):
-                        typer.echo(preset["diff"].rstrip("\n"))
+                        typer.echo(safe_text(preset["diff"].rstrip("\n")))
                     elif not do_write:
-                        typer.echo(preset["content"].rstrip("\n"))
+                        typer.echo(safe_text(preset["content"].rstrip("\n")))
             return
 
         if client is None:
@@ -344,24 +371,27 @@ def register(apps: dict[str, typer.Typer]) -> None:
             write=do_write,
             force=force,
         )
+        from cairnmind.pal.terminal_safe import safe_text
+
         for warning in preset.get("warnings") or []:
-            typer.echo(f"Warning: {warning}", err=True)
+            typer.echo(f"Warning: {safe_text(warning)}", err=True)
         if as_json:
             _io.output(preset)
             return
         if stdout_only or client == "generic":
-            typer.echo(preset["content"].rstrip("\n"))
+            content = preset["content"].rstrip("\n")
+            typer.echo(safe_text(content) if _io._stdout_is_terminal() else content)
             return
         if do_write:
             status_word = "Updated" if preset["written"] else "Already up to date"
-            backup_note = f" (backup: {preset['backup']})" if preset.get("backup") else ""
-            typer.echo(f"{status_word} {preset['client']} preset at {preset['path']}{backup_note}")
+            backup_note = f" (backup: {safe_text(preset['backup'])})" if preset.get("backup") else ""
+            typer.echo(f"{status_word} {safe_text(preset['client'])} preset at {safe_text(preset['path'])}{backup_note}")
             return
         # Dry-run preview: print diff when file exists and differs, otherwise print full generated config.
         if preset.get("path") and Path(preset["path"]).exists() and preset.get("diff"):
-            typer.echo(preset["diff"].rstrip("\n"))
+            typer.echo(safe_text(preset["diff"].rstrip("\n")))
         else:
-            typer.echo(preset["content"].rstrip("\n"))
+            typer.echo(safe_text(preset["content"].rstrip("\n")))
 
     @mcp_app.command("test-connection")
     def mcp_test_connection(
@@ -402,15 +432,21 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Fails hard if any non-JSON-RPC byte is emitted on stdout or if the handshake exceeds `--timeout`.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot probe MCP client presets; a person runs this command.")
         import tomllib
 
         from cairnmind.mcp.mcp_presets import (
             CLIENT_SPECS,
+            ConfigSyntaxError,
+            assert_safe_preset_path,
             build_server_entry,
             config_path_for_client,
             parse_json_or_jsonc,
+            validate_cairnmind_probe_entry,
         )
         from cairnmind.mcp.mcp_probe import probe_mcp_stdio
+        from cairnmind.pal.terminal_safe import safe_text
 
         project_root = _resolve_mcp_project_root(ctx.obj, project)
         command = ""
@@ -421,15 +457,33 @@ def register(apps: dict[str, typer.Typer]) -> None:
         if client is not None:
             if client not in CLIENT_SPECS:
                 raise typer.BadParameter(f"Unsupported MCP client: {client!r}")
+            if scope is not None and scope not in ("project", "user"):
+                raise typer.BadParameter("--scope must be 'project' or 'user'")
             spec = CLIENT_SPECS[client]
             resolved_scope = scope or spec.default_scope
             path = config_path_for_client(client, resolved_scope, project_root)
             loaded_entry = None
+            if path is not None:
+                try:
+                    assert_safe_preset_path(path, resolved_scope, project_root)
+                except ValueError as exc:
+                    raise typer.BadParameter(safe_text(str(exc))) from exc
             if path is not None and path.is_file():
-                raw = path.read_text(encoding="utf-8")
-                doc = tomllib.loads(raw) if spec.file_format == "toml" else parse_json_or_jsonc(
-                    raw, path, allow_jsonc=(spec.file_format == "jsonc")
-                )
+                try:
+                    raw = path.read_text(encoding="utf-8")
+                    doc = tomllib.loads(raw) if spec.file_format == "toml" else parse_json_or_jsonc(
+                        raw, path, allow_jsonc=(spec.file_format == "jsonc")
+                    )
+                except (
+                    OSError,
+                    UnicodeDecodeError,
+                    tomllib.TOMLDecodeError,
+                    ConfigSyntaxError,
+                    RecursionError,
+                ) as exc:
+                    raise typer.BadParameter(
+                        f"Cannot read MCP config {safe_text(path)}: {safe_text(exc)}"
+                    ) from None
                 container = doc.get(spec.root_key)
                 if isinstance(container, dict) and isinstance(container.get(name), dict):
                     loaded_entry = container[name]
@@ -438,15 +492,20 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 loaded_entry, _ = build_server_entry(
                     client, ctx.obj, project_root, scope=resolved_scope, worktree=worktree
                 )
-            cmd_field = loaded_entry.get("command")
-            if isinstance(cmd_field, dict):
-                command = str(cmd_field.get("path", ""))
-                args = [str(a) for a in (cmd_field.get("args") or [])]
-                env = cmd_field.get("env") if isinstance(cmd_field.get("env"), dict) else None
+                cmd_field = loaded_entry.get("command")
+                if isinstance(cmd_field, dict):
+                    command = str(cmd_field.get("path", ""))
+                    args = [str(a) for a in (cmd_field.get("args") or [])]
+                    env = cmd_field.get("env") if isinstance(cmd_field.get("env"), dict) else None
+                else:
+                    command = str(cmd_field or "")
+                    args = [str(a) for a in (loaded_entry.get("args") or [])]
+                    env = loaded_entry.get("env") if isinstance(loaded_entry.get("env"), dict) else None
             else:
-                command = str(cmd_field or "")
-                args = [str(a) for a in (loaded_entry.get("args") or [])]
-                env = loaded_entry.get("env") if isinstance(loaded_entry.get("env"), dict) else None
+                try:
+                    command, args, env = validate_cairnmind_probe_entry(loaded_entry)
+                except ValueError as exc:
+                    raise typer.BadParameter(safe_text(str(exc))) from exc
         else:
             entry, _ = build_server_entry(
                 "generic", ctx.obj, project_root, scope="stdout", worktree=worktree, external=True
@@ -474,7 +533,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     f"{result['tools_count']} tools, backend={result['backend']}:{result['backend_mode']})"
                 )
             else:
-                typer.echo(f"MCP Handshake: FAILED ({result['latency_ms']} ms): {result['error']}")
+                from cairnmind.pal.terminal_safe import safe_text
+
+                typer.echo(f"MCP Handshake: FAILED ({result['latency_ms']} ms): {safe_text(result['error'])}")
         if not result["ok"]:
             raise typer.Exit(1)
 
@@ -490,4 +551,6 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 typer.echo(json.dumps(result, ensure_ascii=False))
         except Exception as exc:
             # Never corrupt the coding client's protocol or block a turn on memory failures.
-            typer.echo(f"Cairnmind hook: {exc}", err=True)
+            from cairnmind.pal.terminal_safe import safe_text
+
+            typer.echo(f"Cairnmind hook: {safe_text(exc)}", err=True)

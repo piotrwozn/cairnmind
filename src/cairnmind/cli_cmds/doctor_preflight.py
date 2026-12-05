@@ -22,8 +22,11 @@ _NETWORK_FS_TYPES = frozenset({"nfs", "nfs4", "cifs", "smb", "smb3", "smbfs", "f
 def _nearest_existing_parent(path: Path) -> Path | None:
     current = path
     while True:
-        if current.exists():
-            return current
+        try:
+            if current.exists():
+                return current
+        except OSError:
+            return None
         parent = current.parent
         if parent == current:
             return None
@@ -52,7 +55,7 @@ def _mount_fs_type(path: Path) -> str | None:
                 best_mount = mount_point
                 best_fs = fs_type
         return best_fs
-    except OSError:
+    except (OSError, RuntimeError, ValueError):
         return None
 
 
@@ -68,30 +71,33 @@ def _in_docker() -> bool:
 
 def _check_writable(path: Path) -> tuple[bool, bool, str | None]:
     """Return (exists, writable, uid_warning) without creating or modifying anything."""
-    exists = path.exists()
-    target = path if exists else _nearest_existing_parent(path)
-    if target is None:
+    try:
+        exists = path.exists()
+        target = path if exists else _nearest_existing_parent(path)
+        if target is None:
+            return False, False, None
+        writable = os.access(target, os.W_OK | os.X_OK)
+        uid_warning = None
+        if exists:
+            mismatch = private_files.owner_uid_mismatch(path)
+            if mismatch is not None:
+                file_uid, euid = mismatch
+                uid_warning = (
+                    f"{path} is owned by UID {file_uid} while this process runs as UID {euid}; "
+                    "permissions may fail in Docker/WSL."
+                )
+        return exists, writable, uid_warning
+    except (OSError, RuntimeError, ValueError):
         return False, False, None
-    writable = os.access(target, os.W_OK | os.X_OK)
-    uid_warning = None
-    if exists:
-        mismatch = private_files.owner_uid_mismatch(path)
-        if mismatch is not None:
-            file_uid, euid = mismatch
-            uid_warning = (
-                f"{path} is owned by UID {file_uid} while this process runs as UID {euid}; "
-                "permissions may fail in Docker/WSL."
-            )
-    return exists, writable, uid_warning
 
 
 def storage_preflight(settings: Settings, project_root: Path | None = None) -> dict[str, Any]:
     """Check directory write permissions, UID ownership, Docker/WSL2 and slow/network mounts."""
-    data_dir = settings.data_dir.expanduser()
     try:
+        data_dir = settings.data_dir.expanduser()
         data_resolved = data_dir.resolve()
-    except OSError:
-        data_resolved = data_dir.absolute()
+    except (OSError, RuntimeError, ValueError):
+        data_resolved = settings.data_dir.absolute()
 
     warnings: list[str] = []
     checks: list[dict[str, Any]] = []
@@ -99,7 +105,10 @@ def storage_preflight(settings: Settings, project_root: Path | None = None) -> d
 
     targets: list[tuple[str, Path]] = [("data_dir", data_resolved)]
     if project_root is not None:
-        root = project_root.expanduser().resolve()
+        try:
+            root = project_root.expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            root = project_root
         targets.append(("project_cairnmind", root / ".cairnmind"))
         targets.append(("project_memory", root / MEMORY_RELATIVE))
 
@@ -148,11 +157,14 @@ def security_guards_status(settings: Settings, project_root: Path | None = None)
     """Read-only summary of Cairnmind's active security contracts."""
     snapshot_profile = "none"
     if project_root is not None:
-        root = project_root.expanduser().resolve()
-        if (root / PUBLISHED_RELATIVE).is_dir():
-            snapshot_profile = "team"
-        elif (root / MEMORY_RELATIVE).is_dir():
-            snapshot_profile = "local"
+        try:
+            root = project_root.expanduser().resolve()
+            if (root / PUBLISHED_RELATIVE).is_dir():
+                snapshot_profile = "team"
+            elif (root / MEMORY_RELATIVE).is_dir():
+                snapshot_profile = "local"
+        except (OSError, RuntimeError, ValueError):
+            snapshot_profile = "none"
     return {
         "read_before_write_ack": True,
         "person_acts_require_workspace": True,
@@ -170,7 +182,7 @@ def resolve_doctor_project_root(store, project: str | None = None) -> tuple[dict
 
         selected, root = _resolve_project_and_root(store, project, None)
         return selected, root
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, OSError, RuntimeError):
         return None, None
 
 
@@ -212,7 +224,17 @@ def doctor_mcp_handshake(
     timeout: float = MCP_PROBE_TIMEOUT,
 ) -> dict[str, Any]:
     """Run a bounded (default 15 s, at most 60 s) stdio JSON-RPC handshake probe for `cairnmind doctor --check-mcp`."""
-    target_root = (project_root or Path.cwd()).expanduser().resolve()
+    try:
+        target_root = (project_root or Path.cwd()).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        return {
+            "ok": False,
+            "stdout_clean": False,
+            "tools": [],
+            "tools_count": 0,
+            "latency_ms": 0,
+            "error": f"Project path could not be resolved: {exc}",
+        }
     entry, _ = build_server_entry(
         "generic",
         settings,

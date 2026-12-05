@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text, quote_name
-from cairnmind.storage.storage_query import folded_nfc
+from cairnmind.storage.storage_query import folded_nfc, graph_node_order_key
 
 GRAPH_ROWS_PER_REQUEST = 250
 WORDS_PER_FTS_BATCH = 200
@@ -124,10 +123,11 @@ class _ArcadeGraphMixin:
     ) -> dict[str, Any] | None:
         if not 1 <= dimension <= 8192:
             raise ValueError("Unsupported embedding dimension")
-        if not self._store.query("SELECT id FROM projects WHERE id=:id", {"id": project_id}):
-            return None
         type_name = vector_type_name(project_id, namespace, dimension)
         index_name = f"{type_name}[vector]"
+        if not self._store.query("SELECT id FROM projects WHERE id=:id AND removed_at IS NULL", {"id": project_id}):
+            self._vector_indexes.pop(type_name, None)
+            return None
         if type_name in self._vector_indexes:
             if self._store.query("SELECT id FROM vector_indexes WHERE id=:id", {"id": type_name}):
                 return self._vector_indexes[type_name]
@@ -153,6 +153,7 @@ class _ArcadeGraphMixin:
             try:
                 self._store._require_project(tx, project_id)
             except ValueError:
+                self._vector_indexes.pop(type_name, None)
                 return None
             self.upsert_document(tx, "vector_indexes", values, key_field="id")
         self._vector_indexes[type_name] = values
@@ -383,13 +384,18 @@ class _ArcadeGraphMixin:
             return any(term in folded_label for term in folded_words)
 
         rows = self._store.query(
-            "SELECT id, source_id, label FROM nodes WHERE project_id=:project AND is_current=true "
+            "SELECT id, kind, source_id, label, metadata FROM nodes WHERE project_id=:project AND is_current=true "
             "AND id IN :eligible_nodes "
-            "AND (metadata.status IS NULL OR metadata.status<>'superseded') "
-            "ORDER BY id ASC",
+            "AND (metadata.status IS NULL OR metadata.status<>'superseded')",
             {"project": project_id, "eligible_nodes": eligible_nodes},
         )
-        return [{"id": row["id"]} for row in islice((r for r in rows if matches(r)), cap)]
+        matched = [r for r in rows if matches(r)]
+        matched.sort(
+            key=lambda r: graph_node_order_key(
+                r.get("kind"), r.get("source_id"), r.get("label"), r.get("metadata"), r.get("id")
+            )
+        )
+        return [{"id": row["id"]} for row in matched[:cap]]
 
     def traverse_graph(
         self,
@@ -409,12 +415,17 @@ class _ArcadeGraphMixin:
         if not seed_cands:
             return []
         seed_rows = self._store.query(
-            "SELECT id FROM nodes WHERE project_id=:project AND is_current=true "
+            "SELECT id, kind, source_id, label, metadata FROM nodes WHERE project_id=:project AND is_current=true "
             "AND id IN :cands "
-            "AND (metadata.status IS NULL OR metadata.status<>'superseded') "
-            f"ORDER BY id ASC LIMIT {cap}",
+            "AND (metadata.status IS NULL OR metadata.status<>'superseded')",
             {"project": project_id, "cands": seed_cands},
         )
+        seed_rows.sort(
+            key=lambda r: graph_node_order_key(
+                r.get("kind"), r.get("source_id"), r.get("label"), r.get("metadata"), r.get("id")
+            )
+        )
+        seed_rows = seed_rows[:cap]
         visited: dict[str, int] = {str(r["id"]): 0 for r in seed_rows if isinstance(r.get("id"), str)}
         frontier: list[str] = list(visited)
         eligible_edge_set = {e for e in eligible_edges if isinstance(e, str)}
@@ -438,11 +449,15 @@ class _ArcadeGraphMixin:
                 if not cand_ids:
                     break
                 valid_rows = self._store.query(
-                    "SELECT id FROM nodes WHERE project_id=:project AND is_current=true "
+                    "SELECT id, kind, source_id, label, metadata FROM nodes WHERE project_id=:project AND is_current=true "
                     "AND id IN :cands "
-                    "AND (metadata.status IS NULL OR metadata.status<>'superseded') "
-                    "ORDER BY id ASC",
+                    "AND (metadata.status IS NULL OR metadata.status<>'superseded')",
                     {"project": project_id, "cands": cand_ids},
+                )
+                valid_rows.sort(
+                    key=lambda r: graph_node_order_key(
+                        r.get("kind"), r.get("source_id"), r.get("label"), r.get("metadata"), r.get("id")
+                    )
                 )
                 next_frontier: list[str] = []
                 for row in valid_rows:

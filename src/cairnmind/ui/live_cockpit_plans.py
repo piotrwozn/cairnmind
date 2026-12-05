@@ -3,14 +3,25 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 
-from cairnmind.memory.memory_paths import bound_metadata, is_reserved_memory, memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    has_control_chars,
+    imported_source_ids,
+    is_reserved_memory,
+    memory_bindings,
+    normalize_file_uri_path,
+    origin_relative_parts,
+    record_is_imported,
+    source_expected_sha256,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path, has_alias, relative_path_within
 from cairnmind.pal.private_files import is_link
 from cairnmind.scip.ignore_rules import IgnoreMatcher
@@ -19,8 +30,11 @@ from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import (
     asc,
     db_find,
+    db_find_one,
     desc,
+    eq,
     is_in,
+    is_null,
 )
 from cairnmind.ui.graph import _sha256_bytes, find_quote_lines_in_text
 from cairnmind.ui.schemas import (
@@ -36,23 +50,93 @@ from cairnmind.ui.schemas import (
     inspect_ui_file,
     make_origin,
     person_act_refused,
-    safe_file_fingerprint,
     utc_now,
 )
 
 log = logging.getLogger(__name__)
 
 
+def _has_explicit_line_bounds(meta: Mapping[str, Any]) -> bool:
+    """Return True if metadata or quote_ref carries explicit positive integer line bounds."""
+    qref = meta.get("quote_ref")
+    if isinstance(qref, dict):
+        qstart = qref.get("line_start")
+        qend = qref.get("line_end")
+        if (type(qstart) is int and qstart >= 1) or (type(qend) is int and qend >= 1):
+            return True
+    if (
+        (type(meta.get("line_start")) is int and meta["line_start"] >= 1)
+        or (type(meta.get("line_end")) is int and meta["line_end"] >= 1)
+    ):
+        return True
+    pinned = meta.get("evidence_lines")
+    return (
+        isinstance(pinned, list)
+        and len(pinned) == 2
+        and all(type(x) is int and x >= 1 for x in pinned)
+    )
+
+
 def normalized_line_bounds(meta: dict[str, Any]) -> tuple[int, int]:
-    """Return validated 1-based inclusive line bounds from record metadata."""
-    raw_start = meta.get("line_start")
-    raw_end = meta.get("line_end")
-    line_start = raw_start if isinstance(raw_start, int) and not isinstance(raw_start, bool) and raw_start >= 1 else 1
-    if isinstance(raw_end, int) and not isinstance(raw_end, bool) and raw_end >= 1:
-        line_end = max(line_start, raw_end)
+    """Return validated 1-based inclusive line bounds from record metadata or healed `quote_ref`."""
+    qref = meta.get("quote_ref")
+    if isinstance(qref, dict) and type(qref.get("line_start")) is int and qref["line_start"] >= 1:
+        raw_start: Any = qref.get("line_start")
+        raw_end: Any = qref.get("line_end")
     else:
-        line_end = max(line_start, 20)
+        raw_start = meta.get("line_start")
+        raw_end = meta.get("line_end")
+        if not (type(raw_start) is int and raw_start >= 1):
+            pinned = meta.get("evidence_lines")
+            if isinstance(pinned, list) and len(pinned) == 2 and all(type(x) is int and x >= 1 for x in pinned):
+                raw_start, raw_end = pinned[0], pinned[1]
+    line_start = raw_start if type(raw_start) is int and raw_start >= 1 else 1
+    line_end = max(line_start, raw_end) if type(raw_end) is int and raw_end >= 1 else max(line_start, 20)
     return line_start, line_end
+
+
+def select_record_file_source(
+    store: Any,
+    pid: str,
+    rec: Mapping[str, Any],
+    sources_by_id: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Pick the authoritative file source for `rec`: pinned `quote_ref` -> latest `is_current` -> latest file source."""
+    file_kinds = {"code", "document", "file"}
+
+    def _get_src(sid: Any) -> dict[str, Any] | None:
+        if not isinstance(sid, str) or not sid:
+            return None
+        src = sources_by_id.get(sid) if sources_by_id is not None else None
+        if src is None and store is not None:
+            try:
+                src = db_find_one(
+                    store,
+                    "sources",
+                    {"id": sid, "project_id": pid},
+                    columns=["id", "uri", "kind", "sha256", "is_current", "metadata"],
+                )
+            except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+                src = None
+        return src if isinstance(src, dict) and src.get("kind") in file_kinds else None
+
+    raw_meta = rec.get("metadata")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    qref = meta.get("quote_ref")
+    if isinstance(qref, dict):
+        pinned = _get_src(qref.get("source_id"))
+        if pinned is not None:
+            return pinned
+
+    file_srcs: list[dict[str, Any]] = []
+    for sid in rec.get("source_ids") or ():
+        src = _get_src(sid)
+        if src is not None:
+            file_srcs.append(src)
+    for src in reversed(file_srcs):
+        if src.get("is_current"):
+            return src
+    return file_srcs[-1] if file_srcs else None
 
 
 def safe_display_rel_path(
@@ -63,12 +147,16 @@ def safe_display_rel_path(
 ) -> str:
     """Validate an unreadable/deleted candidate relative path without traversing outside `root_path`."""
     for cand_disp in candidates:
-        if not isinstance(cand_disp, str) or "\0" in cand_disp or not cand_disp.strip():
+        if not isinstance(cand_disp, str) or has_control_chars(cand_disp) or not cand_disp.strip():
             continue
         raw_disp = cand_disp.strip()
         native_disp = Path(raw_disp)
         if native_disp.is_absolute():
-            rel_cand = relative_path_within(native_disp, root_path) if root_path.is_dir() else None
+            rel_cand = (
+                relative_path_within(native_disp, root_path)
+                if (root_path.is_dir() or (not root_path.exists() and not is_link(root_path)))
+                else None
+            )
             if not rel_cand or rel_cand == ".":
                 continue
             disp_rel = PurePosixPath(rel_cand)
@@ -134,24 +222,32 @@ def _roots_for_target(
     target_path: str,
     preferred_root: str | None = None,
 ) -> list[tuple[Path, Any]]:
-    pref_canon = (
-        canonical_disk_path(preferred_root)
-        if isinstance(preferred_root, str) and preferred_root.strip()
-        else None
-    )
     ordered = list(roots)
-    if pref_canon is not None:
+    if isinstance(preferred_root, str) and preferred_root.strip():
+        if "\x00" in preferred_root:
+            return []
+        win_pref = PureWindowsPath(preferred_root)
+        if not Path(preferred_root).is_absolute() and (
+            win_pref.is_absolute() or bool(win_pref.drive) or bool(win_pref.root)
+        ):
+            return []
+        pref_canon = canonical_disk_path(preferred_root)
         matched_pref = [item for item in ordered if item[0] == pref_canon]
-        if matched_pref:
-            ordered = matched_pref
+        if not matched_pref:
+            return []
+        ordered = matched_pref
     raw = target_path.strip()
+    if "\x00" in raw:
+        return ordered[:1]
     if raw and Path(raw).is_absolute():
         nat = Path(raw)
         in_roots = [
             item
             for item in ordered
-            if item[0].is_dir() and relative_path_within(nat, item[0]) not in (None, ".")
+            if (item[0].is_dir() or (not item[0].exists() and not is_link(item[0])))
+            and relative_path_within(nat, item[0]) not in (None, ".")
         ]
+        in_roots.sort(key=lambda item: (-len(item[0].parts), str(item[0])))
         return in_roots or ordered[:1]
     return ordered
 
@@ -180,14 +276,15 @@ def _inspect_claim_target_with_root(
     if not raw:
         return "no_file", "", None, None
     candidates = _roots_for_target(roots, raw, preferred_root=preferred_root)
-    last_missing: tuple[Path, Any] | None = None
-    last_missing_rel: str | None = None
+    first_missing: tuple[Path, Any] | None = None
+    first_missing_rel: str | None = None
     for cand_root, cand_ignore in candidates:
         status, rel_posix, raw_bytes = inspect_ui_file(
             cand_root,
             raw,
             ignore_matcher=cand_ignore,
             allow_in_root_absolute=True,
+            distinct_ignored_missing=True,
         )
         if status == "ok" and rel_posix is not None and raw_bytes is not None:
             return "ok", rel_posix, raw_bytes, cand_root
@@ -195,12 +292,14 @@ def _inspect_claim_target_with_root(
             return status, rel_posix, None, cand_root
         if status == "forbidden":
             return "blocked", "", None, None
-        if status in {"not_found", "missing_root"}:
-            last_missing = (cand_root, cand_ignore)
-            last_missing_rel = rel_posix
-    if last_missing is not None:
-        cand_root, cand_ignore = last_missing
-        rel_path = last_missing_rel or safe_display_rel_path(
+        if status == "ignored_missing":
+            continue
+        if status in {"not_found", "missing_root"} and first_missing is None:
+            first_missing = (cand_root, cand_ignore)
+            first_missing_rel = rel_posix
+    if first_missing is not None:
+        cand_root, cand_ignore = first_missing
+        rel_path = first_missing_rel or safe_display_rel_path(
             (*fallback_candidates, raw),
             cand_root,
             ignore_matcher=cand_ignore,
@@ -226,7 +325,200 @@ def _inspect_claim_target(
     return status, rel_path, raw_bytes
 
 
-def resolve_claim_source_details(
+def _effective_bindings_and_imported(
+    store: Any,
+    pid: str,
+    bindings: Any,
+    imported_ids: set[str] | None,
+) -> tuple[Any, set[str]]:
+    eff_bindings = bindings
+    if eff_bindings is None:
+        if store is None:
+            return (), set()
+        try:
+            eff_bindings = memory_bindings(store, pid)
+        except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+            return (), set()
+    if not eff_bindings:
+        return eff_bindings, set()
+    if imported_ids is not None:
+        return eff_bindings, imported_ids
+    if store is None:
+        return eff_bindings, set()
+    try:
+        return eff_bindings, imported_source_ids(store, pid)
+    except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+        return eff_bindings, set()
+
+
+def _effective_binding_state(
+    store: Any,
+    pid: str,
+    bindings: Any,
+    imported_ids: set[str] | None,
+) -> tuple[Any, Any, set[str]]:
+    eff_bindings, eff_imported = _effective_bindings_and_imported(store, pid, bindings, imported_ids)
+    if not eff_bindings:
+        return eff_bindings, (), set()
+    if store is None:
+        return eff_bindings, (), eff_imported
+    try:
+        eff_for_bindings = foreign_memory_bindings(store, pid, bindings=eff_bindings)
+    except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+        eff_for_bindings = ()
+    return eff_bindings, eff_for_bindings, eff_imported
+
+
+def _source_raw_fs_path(smeta: Mapping[str, Any], src: Mapping[str, Any]) -> tuple[str, bool]:
+    """Return `(fs_path, blocked_uri)` for a file source, decoding `file://` URIs when `metadata.path` is absent."""
+    meta_root = smeta.get("root")
+    if isinstance(meta_root, str) and has_control_chars(meta_root):
+        return "", True
+    meta_path = smeta.get("path")
+    if isinstance(meta_path, str) and meta_path:
+        if has_control_chars(meta_path):
+            return "", True
+        if meta_path.strip():
+            return meta_path, False
+    raw_uri = src.get("uri")
+    if not isinstance(raw_uri, str) or not raw_uri:
+        return "", False
+    if has_control_chars(raw_uri):
+        return "", True
+    if not raw_uri.strip():
+        return "", False
+    if "://" in raw_uri:
+        decoded = normalize_file_uri_path(raw_uri)
+        if isinstance(decoded, str) and decoded.strip() and not has_control_chars(decoded):
+            return decoded, False
+        return "", True
+    return raw_uri, False
+
+
+def _match_registered_root_for_path(
+    store: Any,
+    pid: str,
+    fs_path: str,
+    *,
+    roots: Sequence[tuple[Path, Any]] | None = None,
+) -> str | None:
+    """Resolve the deepest registered project root containing absolute `fs_path`, if any."""
+    if not fs_path or "\x00" in fs_path or not Path(fs_path).is_absolute():
+        return None
+    canon_fs = str(canonical_disk_path(fs_path))
+    raw_roots: list[str] = []
+    if roots is not None:
+        raw_roots = [str(item[0]) for item in roots]
+    else:
+        if store is None:
+            return None
+        try:
+            rows = db_find(store, "project_roots", {"project_id": pid}, columns=["path"])
+            raw_roots.extend(row["path"] for row in rows if isinstance(row.get("path"), str) and row["path"].strip())
+            proj = db_find_one(store, "projects", [eq("id", pid), is_null("removed_at")], columns=["root"])
+            if isinstance(proj, dict) and isinstance(proj.get("root"), str) and proj["root"].strip():
+                raw_roots.append(proj["root"])
+        except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+            return None
+    candidates: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw_root in raw_roots:
+        if "\x00" in raw_root:
+            continue
+        canon_root = str(canonical_disk_path(raw_root)) if Path(raw_root).is_absolute() else raw_root
+        if canon_root in seen:
+            continue
+        seen.add(canon_root)
+        candidates.append((raw_root, canon_root))
+    candidates.sort(key=lambda item: (-len(Path(item[1]).parts), item[1]))
+    for raw_root, canon_root in candidates:
+        if (
+            origin_relative_parts(fs_path, raw_root) is not None
+            or origin_relative_parts(canon_fs, canon_root) is not None
+        ):
+            return canon_root
+    return None
+
+
+def preferred_claim_root(
+    store: Any,
+    pid: str,
+    rec: Mapping[str, Any],
+    sources_by_id: Mapping[str, dict[str, Any]] | None = None,
+    *,
+    bindings: Any = None,
+    imported_ids: set[str] | None = None,
+) -> str | None:
+    """Resolve the preferred registered root string associated with a claim record, if any."""
+    raw_meta = rec.get("metadata")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    eff_bindings, eff_for_bindings, eff_imported = _effective_binding_state(store, pid, bindings, imported_ids)
+    src = select_record_file_source(store, pid, rec, sources_by_id)
+    if src is not None:
+        raw_smeta = src.get("metadata")
+        smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
+        src_id = src.get("id")
+        raw_target, blocked_uri = _source_raw_fs_path(smeta, src)
+        if not blocked_uri:
+            src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
+            if src_b:
+                bound_src = bound_metadata(
+                    store,
+                    pid,
+                    {"path": raw_target, "root": smeta.get("root")},
+                    bindings=src_b,
+                )
+                pref_root = bound_src.get("root") or smeta.get("root")
+                if not (isinstance(pref_root, str) and pref_root.strip()) and raw_target:
+                    for origin, local in src_b:
+                        if origin_relative_parts(raw_target, origin) is not None:
+                            pref_root = str(local)
+                            break
+            else:
+                pref_root = smeta.get("root")
+            if not (isinstance(pref_root, str) and pref_root.strip()) and raw_target:
+                pref_root = _match_registered_root_for_path(store, pid, raw_target)
+            if isinstance(pref_root, str) and pref_root.strip() and not has_control_chars(pref_root):
+                return pref_root.strip()
+    rec_b = eff_bindings if record_is_imported(rec, eff_imported) else eff_for_bindings
+    if rec_b:
+        bound_meta = bound_metadata(
+            store,
+            pid,
+            {"root": meta.get("root"), "worktree": meta.get("worktree")},
+            bindings=rec_b,
+        )
+        pref_meta = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
+    else:
+        pref_meta = meta.get("root") or meta.get("worktree")
+    if isinstance(pref_meta, str) and pref_meta.strip() and not has_control_chars(pref_meta):
+        return pref_meta.strip()
+    return None
+
+
+def safe_multi_root_file_fingerprint(
+    roots: Sequence[tuple[Path, Any]],
+    path: str,
+    *,
+    preferred_root: str | None = None,
+) -> tuple[bool, str | None]:
+    """Resolve the first passing UI file fingerprint across registered project roots."""
+    for cand_root, cand_ignore in _roots_for_target(roots, path, preferred_root=preferred_root):
+        status, _, raw = inspect_ui_file(
+            cand_root,
+            path,
+            ignore_matcher=cand_ignore,
+            allow_in_root_absolute=False,
+            distinct_ignored_missing=True,
+        )
+        if status == "forbidden":
+            return False, None
+        if status == "ok" and raw is not None:
+            return True, _sha256_bytes(raw)
+    return False, None
+
+
+def _resolve_claim_source_details_with_root(
     store: Any,
     pid: str,
     rec: dict[str, Any],
@@ -236,19 +528,14 @@ def resolve_claim_source_details(
     bindings: Any = None,
     ignore_matcher: Any = None,
     project_roots: Sequence[tuple[Path, Any]] | None = None,
-) -> tuple[str, int, int, str, str, str, bool | None]:
-    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256, disk_status, disk_quote_survives)`."""
+    imported_ids: set[str] | None = None,
+) -> tuple[str, int, int, str, str, str, bool | None, Path | None]:
+    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256, disk_status, disk_quote_survives, matched_root)`."""
     raw_meta = rec.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     quote = str(meta.get("evidence") or "")
-    file_src = next(
-        (
-            sources_by_id[sid]
-            for sid in (rec.get("source_ids") or [])
-            if sid in sources_by_id and sources_by_id[sid].get("kind") in {"code", "document", "file"}
-        ),
-        None,
-    )
+    eff_bindings, eff_for_bindings, eff_imported = _effective_binding_state(store, pid, bindings, imported_ids)
+    file_src = select_record_file_source(store, pid, rec, sources_by_id)
     roots = (
         list(project_roots)
         if project_roots is not None
@@ -259,37 +546,84 @@ def resolve_claim_source_details(
     disk_sha = ""
     disk_status = "no_file"
     disk_quote_survives: bool | None = None
+    matched_root: Path | None = None
     line_start, line_end = normalized_line_bounds(meta)
     if file_src:
         raw_smeta = file_src.get("metadata")
         smeta = raw_smeta if isinstance(raw_smeta, dict) else {}
-        bound_src = bound_metadata(
-            store,
-            pid,
-            {"path": smeta.get("path") or file_src.get("uri") or "", "root": smeta.get("root")},
-            bindings=bindings,
-        )
-        recorded_sha = str(file_src.get("sha256") or "")
-        pref_root = bound_src.get("root") or smeta.get("root")
-        disk_status, rel_path, raw_bytes = _inspect_claim_target(
-            roots,
-            str(bound_src.get("path") or ""),
-            preferred_root=pref_root if isinstance(pref_root, str) else None,
-            fallback_candidates=(smeta.get("relative_path"),),
-        )
+        src_id = file_src.get("id")
+        raw_target, blocked_uri = _source_raw_fs_path(smeta, file_src)
+        recorded_sha = source_expected_sha256(file_src)
+        if blocked_uri:
+            disk_status, rel_path, raw_bytes, matched_root = "blocked", "", None, None
+        else:
+            src_b = eff_bindings if (isinstance(src_id, str) and src_id in eff_imported) else eff_for_bindings
+            if src_b:
+                bound_src = bound_metadata(
+                    store,
+                    pid,
+                    {"path": raw_target, "root": smeta.get("root")},
+                    bindings=src_b,
+                )
+                target_path = str(bound_src.get("path") or "")
+                pref_root = bound_src.get("root") or smeta.get("root")
+                if not (isinstance(pref_root, str) and pref_root.strip()) and raw_target:
+                    for origin, local in src_b:
+                        if origin_relative_parts(raw_target, origin) is not None:
+                            pref_root = str(local)
+                            break
+            else:
+                target_path = str(raw_target)
+                pref_root = smeta.get("root")
+            if not (isinstance(pref_root, str) and pref_root.strip()) and target_path:
+                pref_root = _match_registered_root_for_path(store, pid, target_path, roots=roots)
+            disk_status, rel_path, raw_bytes, matched_root = _inspect_claim_target_with_root(
+                roots,
+                target_path,
+                preferred_root=pref_root if isinstance(pref_root, str) else None,
+                fallback_candidates=(smeta.get("relative_path"),),
+            )
         if disk_status == "ok" and raw_bytes is not None:
             disk_sha = _sha256_bytes(raw_bytes)
             text = raw_bytes.decode("utf-8", errors="replace")
             if quote.strip():
                 disk_quote_survives = _quote_present_in_text(quote, text)
-            line_start, line_end = find_quote_lines_in_text(text, quote)
+                if disk_quote_survives:
+                    line_start, line_end = find_quote_lines_in_text(text, quote)
+                elif not _has_explicit_line_bounds(meta) and store is not None:
+                    arch_text = file_src.get("content")
+                    if not isinstance(arch_text, str) and isinstance(src_id, str) and src_id:
+                        try:
+                            full_src = db_find_one(
+                                store,
+                                "sources",
+                                {"id": src_id, "project_id": pid},
+                                columns=["content"],
+                            )
+                            arch_text = full_src.get("content") if isinstance(full_src, dict) else None
+                        except (ArcadeError, OSError, ValueError, TypeError, RuntimeError, KeyError, AttributeError):
+                            arch_text = None
+                    if isinstance(arch_text, str) and arch_text and _quote_present_in_text(quote, arch_text):
+                        line_start, line_end = find_quote_lines_in_text(arch_text, quote)
     else:
         meta_path = meta.get("source_path")
         if isinstance(meta_path, str) and meta_path.strip():
-            pref_root = meta.get("root") or meta.get("worktree")
-            disk_status, rel_path, raw_bytes = _inspect_claim_target(
+            rec_b = eff_bindings if record_is_imported(rec, eff_imported) else eff_for_bindings
+            if rec_b:
+                bound_meta = bound_metadata(
+                    store,
+                    pid,
+                    {"root": meta.get("root"), "worktree": meta.get("worktree"), "path": meta_path.strip()},
+                    bindings=rec_b,
+                )
+                target_path = str(bound_meta.get("path") or meta_path.strip()).strip()
+                pref_root = bound_meta.get("root") or bound_meta.get("worktree") or meta.get("root") or meta.get("worktree")
+            else:
+                target_path = meta_path.strip()
+                pref_root = meta.get("root") or meta.get("worktree")
+            disk_status, rel_path, raw_bytes, matched_root = _inspect_claim_target_with_root(
                 roots,
-                meta_path.strip(),
+                target_path,
                 preferred_root=pref_root if isinstance(pref_root, str) else None,
             )
             if disk_status == "ok" and raw_bytes is not None:
@@ -299,6 +633,35 @@ def resolve_claim_source_details(
                     disk_quote_survives = _quote_present_in_text(quote, text)
                     if disk_quote_survives:
                         line_start, line_end = find_quote_lines_in_text(text, quote)
+    return rel_path, line_start, line_end, recorded_sha, disk_sha, disk_status, disk_quote_survives, matched_root
+
+
+def resolve_claim_source_details(
+    store: Any,
+    pid: str,
+    rec: dict[str, Any],
+    sources_by_id: dict[str, dict[str, Any]],
+    root_path: Path,
+    *,
+    bindings: Any = None,
+    ignore_matcher: Any = None,
+    project_roots: Sequence[tuple[Path, Any]] | None = None,
+    imported_ids: set[str] | None = None,
+) -> tuple[str, int, int, str, str, str, bool | None]:
+    """Resolve safe `(source_path, line_start, line_end, recorded_sha256, current_disk_sha256, disk_status, disk_quote_survives)`."""
+    rel_path, line_start, line_end, recorded_sha, disk_sha, disk_status, disk_quote_survives, _ = (
+        _resolve_claim_source_details_with_root(
+            store,
+            pid,
+            rec,
+            sources_by_id,
+            root_path,
+            bindings=bindings,
+            ignore_matcher=ignore_matcher,
+            project_roots=project_roots,
+            imported_ids=imported_ids,
+        )
+    )
     return rel_path, line_start, line_end, recorded_sha, disk_sha, disk_status, disk_quote_survives
 
 
@@ -369,7 +732,13 @@ class _LivePlansMixin:
         *,
         ignore_matcher: Any = None,
         plan_rows: list[dict[str, Any]] | None = None,
+        project_roots: Sequence[tuple[Path, Any]] | None = None,
     ) -> list[dict[str, Any]]:
+        roots = (
+            list(project_roots)
+            if project_roots is not None
+            else collect_project_roots(self.store, pid, root_path, ignore_matcher)
+        )
         rows = (
             list(plan_rows)
             if plan_rows is not None
@@ -444,7 +813,7 @@ class _LivePlansMixin:
             fps = dict(meta.get("file_fingerprints") or {})
             for path in linked:
                 if path not in fps:
-                    ok, sha = safe_file_fingerprint(root_path, path, ignore_matcher=ignore_matcher)
+                    ok, sha = safe_multi_root_file_fingerprint(roots, path)
                     if ok and sha:
                         fps[path] = sha
             out.append({
@@ -550,7 +919,13 @@ class _LivePlansMixin:
             "state_rev": rev,
         }
 
-    def create_fact(self, req: CreateFactRequest, project_arg: str | None = None) -> dict[str, Any]:
+    def create_fact(
+        self,
+        req: CreateFactRequest,
+        project_arg: str | None = None,
+        *,
+        preferred_root: str | None = None,
+    ) -> dict[str, Any]:
         self._require_writable()
         proj = self._resolve_project(project_arg)
         pid = proj["id"]
@@ -561,14 +936,33 @@ class _LivePlansMixin:
         matched_root: Path | None = None
         if path:
             roots = collect_project_roots(self.store, pid, root_path)
-            target_status, rel_path, raw_bytes, found_root = _inspect_claim_target_with_root(roots, path)
+            pref_canon = (
+                canonical_disk_path(preferred_root)
+                if isinstance(preferred_root, str) and preferred_root.strip()
+                else None
+            )
+            registered_roots = {r for r, _ in roots}
+            target_status, rel_path, raw_bytes, found_root = _inspect_claim_target_with_root(
+                roots, path, preferred_root=preferred_root
+            )
+            explicit_anchor = (
+                (pref_canon is not None and pref_canon in registered_roots)
+                or (
+                    found_root is not None
+                    and Path(path).is_absolute()
+                    and found_root.is_dir()
+                    and relative_path_within(Path(path), found_root) not in (None, ".")
+                )
+            )
             if target_status == "ok" and raw_bytes is not None:
                 stored_path = rel_path
                 disk_sha = _sha256_bytes(raw_bytes)
                 matched_root = found_root
             elif target_status != "blocked" and rel_path:
                 stored_path = rel_path
-                if target_status in {"too_large", "io_error"}:
+                if target_status in {"too_large", "io_error"} or (
+                    target_status == "not_found" and explicit_anchor
+                ):
                     matched_root = found_root
         quote = req.verbatim_quote.strip()
         line_end = max(req.line_start, req.line_end)
@@ -581,7 +975,7 @@ class _LivePlansMixin:
             "recorded_sha256": disk_sha,
             "requires_person_confirmation": True,
         }
-        if matched_root is not None and matched_root != root_path:
+        if matched_root is not None:
             metadata["root"] = str(matched_root)
         try:
             saved = self._remember_proposed(
@@ -633,6 +1027,7 @@ class _LivePlansMixin:
         bindings: Any,
         ignore_matcher: Any,
         project_roots: Sequence[tuple[Path, Any]] | None = None,
+        imported_ids: set[str] | None = None,
     ) -> dict[str, Any]:
         """Project a stored `plan_revisions` / `record_revisions` snapshot into a uniform UI DTO shape."""
         if entity_kind == "plan":
@@ -706,16 +1101,28 @@ class _LivePlansMixin:
         if "verbatim_quote" in raw_snap and "metadata" not in raw_snap:
             return dict(raw_snap)
         meta = _as_dict(raw_snap.get("metadata"))
-        rel_path, line_start, line_end, recorded_sha, _ = resolve_claim_source_location(
+        rel_path, line_start, line_end, recorded_sha, _, disk_status, _, matched_root = (
+            _resolve_claim_source_details_with_root(
+                self.store,
+                pid,
+                raw_snap,
+                sources_by_id,
+                root_path,
+                bindings=bindings,
+                ignore_matcher=ignore_matcher,
+                project_roots=project_roots,
+                imported_ids=imported_ids,
+            )
+        )
+        explicit_pref = preferred_claim_root(
             self.store,
             pid,
             raw_snap,
             sources_by_id,
-            root_path,
             bindings=bindings,
-            ignore_matcher=ignore_matcher,
-            project_roots=project_roots,
+            imported_ids=imported_ids,
         )
+        carry_source_root = matched_root is not None and (disk_status != "not_found" or bool(explicit_pref))
         return {
             "id": str(raw_snap.get("id") or ""),
             "kind": str(raw_snap.get("kind") or "fact"),
@@ -728,6 +1135,7 @@ class _LivePlansMixin:
             "line_end": line_end,
             "verbatim_quote": str(meta.get("evidence") or ""),
             "recorded_sha256": recorded_sha,
+            **({"source_root": str(matched_root)} if carry_source_root else {}),
             "updated_at": str(raw_snap.get("updated_at") or raw_snap.get("created_at") or utc_now()),
             "version": int(raw_snap.get("version") or 1),
             "origin": origin,
@@ -748,6 +1156,7 @@ class _LivePlansMixin:
         ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
         project_roots = collect_project_roots(self.store, pid, root_path, ignore_matcher)
         bindings = memory_bindings(self.store, pid)
+        _, imported_ids = _effective_bindings_and_imported(self.store, pid, bindings, None)
         versions: list[dict[str, Any]] = []
         if entity_kind == "plan":
             rev_rows = db_find(
@@ -788,12 +1197,17 @@ class _LivePlansMixin:
                 {"project_id": pid, "record_id": entity_id},
                 order_by=[asc("version")],
             )
-            source_ids = sorted({
-                sid
-                for r in rev_rows
-                for sid in (_as_dict(r.get("snapshot")).get("source_ids") or [])
-                if isinstance(sid, str)
-            })
+            source_ids_set: set[str] = set()
+            for r in rev_rows:
+                snap_obj = _as_dict(r.get("snapshot"))
+                for sid in snap_obj.get("source_ids") or []:
+                    if isinstance(sid, str):
+                        source_ids_set.add(sid)
+                qref = _as_dict(_as_dict(snap_obj.get("metadata")).get("quote_ref"))
+                qsid = qref.get("source_id")
+                if isinstance(qsid, str) and qsid:
+                    source_ids_set.add(qsid)
+            source_ids = sorted(source_ids_set)
             source_rows = (
                 db_find(
                     self.store,
@@ -818,6 +1232,7 @@ class _LivePlansMixin:
                     bindings=bindings,
                     ignore_matcher=ignore_matcher,
                     project_roots=project_roots,
+                    imported_ids=imported_ids,
                 )
                 versions.append({
                     "version": int(r.get("version") or 1),
@@ -896,6 +1311,12 @@ class _LivePlansMixin:
                 "line_start": snap.get("line_start", meta.get("line_start")),
                 "line_end": snap.get("line_end", meta.get("line_end")),
             })
+            pref_root = snap.get("source_root") or meta.get("root") or meta.get("worktree")
+            if not (isinstance(pref_root, str) and pref_root.strip()) and chosen.get("reason") == "current_state":
+                proj_row = self._resolve_project(project_arg)
+                rec = db_find_one(self.store, "records", {"id": entity_id, "project_id": proj_row["id"]})
+                if rec is not None:
+                    pref_root = preferred_claim_root(self.store, proj_row["id"], rec)
             created = self.create_fact(
                 CreateFactRequest(
                     kind=(
@@ -914,6 +1335,7 @@ class _LivePlansMixin:
                     verbatim_quote=quote_val,
                 ),
                 project_arg=project_arg,
+                preferred_root=str(pref_root).strip() if isinstance(pref_root, str) and pref_root.strip() else None,
             )
             return {
                 "ok": True,

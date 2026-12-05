@@ -638,7 +638,7 @@ def count_rows(
 
 
 def status(store: Any, project_id: str | None = None) -> dict[str, Any]:
-    store._require_project(store, project_id)
+    store._require_project(store, project_id, allow_removed=True)
     counts: dict[str, Any] = {
         key: store._count(key, project_id)
         for key in ("sources", "chunks", "records", "nodes", "edges", "embeddings")

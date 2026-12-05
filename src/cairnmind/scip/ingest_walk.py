@@ -120,7 +120,13 @@ def normalize_safe_rel_path(relative_path: str) -> str | None:
     if win.drive or win.root:
         return None
     parts = PurePosixPath(relative_path.replace("\\", "/")).parts
-    if not parts or any(part in ("", ".", "..") or part.casefold() == ".git" for part in parts):
+    if not parts or any(
+        part in ("", ".", "..")
+        or part.casefold() == ".git"
+        or bool(PureWindowsPath(part).drive)
+        or bool(PureWindowsPath(part).root)
+        for part in parts
+    ):
         return None
     return "/".join(parts)
 
@@ -179,7 +185,7 @@ class _NestedMemory:
             return False
         if self._bases is None:
             self._bases = nested_reserved(self.store, self.root)
-        return is_reserved_below(Path(*parts), self._bases)
+        return is_reserved_below(Path(*parts), self._bases, root=self.root)
 
 
 def _walk_args(store, root: Path, errors: list[OSError], links: list | None = None):
@@ -203,7 +209,10 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
     """
     from cairnmind.scip.ignore_rules import (
         CAIRNMINDIGNORE,
+        GITIGNORE,
+        find_ignore_entry,
         git_check_ignore,
+        git_ignore_case,
         is_git_worktree,
         is_unicode_insensitive,
         load_spec_file,
@@ -223,8 +232,15 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 or (bool(excluded_ids) and path_identity(path) in excluded_ids))
 
     def link(item: Path) -> bool:
-        if not is_link(item):
-            return False
+        try:
+            if not is_link(item):
+                return False
+        except OSError as exc:
+            if errors is not None:
+                if not exc.filename:
+                    exc.filename = str(item)
+                errors.append(exc)
+            return True
         if links is not None:
             # What the link says, one call: a chain, a loop and a broken link need no more, as every link inside the
             # root is noted too. (A link outside the root that leads back in is not: it is treated as today.)
@@ -237,13 +253,21 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 links.append((str(item), None))
         return True
 
-    def matches(rules_map: dict[Path, pathspec.GitIgnoreSpec], item: Path, is_dir: bool = False) -> bool:
+    use_git = is_git_worktree(root)
+    git_icase = git_ignore_case(root, default=icase) if use_git else icase
+
+    def matches(
+        rules_map: dict[Path, pathspec.GitIgnoreSpec],
+        item: Path,
+        is_dir: bool = False,
+        *,
+        ignore_case: bool = icase,
+    ) -> bool:
         return match_specs(
             root, rules_map, item.relative_to(root).as_posix(),
-            is_dir=is_dir, ignore_case=icase, normalize_nfc=norm_nfc,
+            is_dir=is_dir, ignore_case=ignore_case, normalize_nfc=norm_nfc,
         )
 
-    use_git = is_git_worktree(root)
     candidates: list[Path] = []
     for directory, dirs, names in os.walk(root, followlinks=False,
                                           onerror=errors.append if errors is not None else None):
@@ -251,14 +275,16 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
         if is_memory_path(folder, root) or left_out(folder):
             dirs[:] = []
             continue
-        ignore = folder / ".gitignore"
-        loaded_git = load_spec_file(ignore, ignore_case=icase, normalize_nfc=norm_nfc)
-        if loaded_git is not None:
-            git_rules[folder] = loaded_git
-        cm_ignore = folder / CAIRNMINDIGNORE
-        loaded_cm = load_spec_file(cm_ignore, ignore_case=icase, normalize_nfc=norm_nfc)
-        if loaded_cm is not None:
-            cm_rules[folder] = loaded_cm
+        ignore = find_ignore_entry(folder, names, GITIGNORE, ignore_case=icase)
+        if ignore is not None:
+            loaded_git = load_spec_file(ignore, ignore_case=git_icase, normalize_nfc=norm_nfc)
+            if loaded_git is not None:
+                git_rules[folder] = loaded_git
+        cm_ignore = find_ignore_entry(folder, names, CAIRNMINDIGNORE, ignore_case=icase)
+        if cm_ignore is not None:
+            loaded_cm = load_spec_file(cm_ignore, ignore_case=icase, normalize_nfc=norm_nfc)
+            if loaded_cm is not None:
+                cm_rules[folder] = loaded_cm
 
         dirs[:] = sorted(
             name for name in sorted(dirs)  # sorted before the links are noted: the same order every round
@@ -268,7 +294,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             and not (folder.name.casefold() == ".memory" and name.casefold() in ("cairnmind", "devbrain"))
             and not left_out(folder / name)
             and not matches(cm_rules, folder / name, True)
-            and not matches(git_rules, folder / name, True)
+            and not matches(git_rules, folder / name, True, ignore_case=git_icase)
         )
         for name in sorted(names):
             path = folder / name
@@ -282,7 +308,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 continue
             if use_git:
                 candidates.append(path)
-            elif not matches(git_rules, path):
+            elif not matches(git_rules, path, ignore_case=git_icase):
                 yield path
 
     if use_git and candidates:
@@ -292,7 +318,7 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
             if git_ignored is not None:
                 if rel not in git_ignored:
                     yield path
-            elif not matches(git_rules, path):
+            elif not matches(git_rules, path, ignore_case=git_icase):
                 yield path
 
 

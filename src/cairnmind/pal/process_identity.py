@@ -382,46 +382,56 @@ def _win32_open(pid: int) -> Any:
     return kernel32.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
 
 
+def _win32_open_running(kernel32: Any, pid: int) -> tuple[Any, bool]:
+    # The exit code is set when TerminateProcess is called, while the process still holds its handles (and so its
+    # file locks) until its last thread is gone; the process object is signalled only then. So wait on the object.
+    handle = kernel32.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION | _WIN_SYNCHRONIZE, False, pid)
+    if handle:
+        return handle, True
+    return _win32_open(pid), False  # no right to wait on it (another user's process): the exit code is all there is
+
+
+def _win32_handle_running(kernel32: Any, handle: Any, synchronize: bool) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    if synchronize:
+        return kernel32.WaitForSingleObject(handle, 0) == _WIN_WAIT_TIMEOUT
+    code = wintypes.DWORD(0)
+    if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+        return False
+    return code.value == _WIN_STILL_ACTIVE
+
+
 def _win32_alive(pid: int) -> bool:
     if sys.platform != "win32":
         return False
     import ctypes
-    from ctypes import wintypes
 
     kernel32, _, _ = _win32_libs()
-    # The exit code is set when TerminateProcess is called, while the process still holds its handles (and so its
-    # file locks) until its last thread is gone; the process object is signalled only then. So wait on the object.
-    handle = kernel32.OpenProcess(_WIN_PROCESS_QUERY_LIMITED_INFORMATION | _WIN_SYNCHRONIZE, False, pid)
-    synchronize = bool(handle)
-    if not handle:
-        handle = _win32_open(pid)  # no right to wait on it (another user's process): the exit code is all there is
+    handle, synchronize = _win32_open_running(kernel32, pid)
     if not handle:
         err = ctypes.get_last_error()
         return err == _WIN_ERROR_ACCESS_DENIED
     try:
-        if synchronize:
-            return kernel32.WaitForSingleObject(handle, 0) == _WIN_WAIT_TIMEOUT
-        code = wintypes.DWORD(0)
-        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return False
-        return code.value == _WIN_STILL_ACTIVE
+        return _win32_handle_running(kernel32, handle, synchronize)
     finally:
         kernel32.CloseHandle(handle)
 
 
 def _win32_birth(pid: int, running: bool) -> str | None:
     import ctypes
-    from ctypes import wintypes
 
     kernel32, _, _ = _win32_libs()
-    handle = _win32_open(pid)
+    if running:
+        handle, synchronize = _win32_open_running(kernel32, pid)
+    else:
+        handle, synchronize = _win32_open(pid), False
     if not handle:
         return None
     try:
-        if running:
-            code = wintypes.DWORD(0)
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != _WIN_STILL_ACTIVE:
-                return None
+        if running and not _win32_handle_running(kernel32, handle, synchronize):
+            return None
         creation = ctypes.c_uint64(0)
         exit_t = ctypes.c_uint64(0)
         kernel_t = ctypes.c_uint64(0)

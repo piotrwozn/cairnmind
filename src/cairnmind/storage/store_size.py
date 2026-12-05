@@ -224,36 +224,53 @@ def _collections(store, project_id):
 
 def _tree(path: Path) -> dict:
     """The size of the files under a path (or of the file), without following links; sizes only."""
+    absent = {"path": str(path), "exists": False, "files": 0, "bytes": 0}
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return absent
+    if is_link(path) or stat.S_ISLNK(info.st_mode):
+        return absent
+    if stat.S_ISREG(info.st_mode):
+        return {"path": str(path), "exists": True, "files": 1, "bytes": info.st_size}
+    if not stat.S_ISDIR(info.st_mode):
+        return absent
     total = files = 0
-    if path.is_file() and not is_link(path):
-        return {"path": str(path), "exists": True, "files": 1, "bytes": path.stat().st_size}
-    if not path.is_dir() or is_link(path):
-        return {"path": str(path), "exists": False, "files": 0, "bytes": 0}
     for root, _directories, names in os.walk(path, followlinks=False):
         for name in names:
             try:
-                info = os.lstat(os.path.join(root, name))
+                entry = os.lstat(os.path.join(root, name))
             except OSError:
                 continue  # removed while walking
             files += 1
-            total += info.st_size
+            total += entry.st_size
     return {"path": str(path), "exists": True, "files": files, "bytes": total}
 
 
 def _backups(directory: Path) -> dict:
     groups = {name: {"count": 0, "bytes": 0} for name in ("scheduled", "before_schema", "before_restore", "other")}
-    if directory.is_dir() and not is_link(directory):
-        for path in directory.iterdir():
-            # A backup still being written, or left by a killed one, takes space too: it counts as other.
-            if (not path.is_file() or is_link(path)
-                    or path.name.startswith(".") and not path.name.startswith(TEMPORARY_PREFIX)):
+    try:
+        entries = list(directory.iterdir()) if (directory.is_dir() and not is_link(directory)) else []
+    except OSError:
+        entries = []
+    for path in entries:
+        if path.name.startswith(".") and not path.name.startswith(TEMPORARY_PREFIX):
+            continue
+        try:
+            if is_link(path):
                 continue
-            stem = next((path.name[:-len(suffix)] for suffix in BACKUP_SUFFIXES if path.name.endswith(suffix)), None)
-            group = ("scheduled" if stem is not None and stem.isdigit() else
-                     "before_schema" if path.name.startswith("before-schema-") else
-                     "before_restore" if path.name.startswith("before-restore-") else "other")
-            groups[group]["count"] += 1
-            groups[group]["bytes"] += path.stat().st_size
+            info = os.lstat(path)
+        except OSError:
+            continue  # completed, pruned, or removed while listing
+        # A backup still being written, or left by a killed one, takes space too: it counts as other.
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            continue
+        stem = next((path.name[:-len(suffix)] for suffix in BACKUP_SUFFIXES if path.name.endswith(suffix)), None)
+        group = ("scheduled" if stem is not None and stem.isdigit() else
+                 "before_schema" if path.name.startswith("before-schema-") else
+                 "before_restore" if path.name.startswith("before-restore-") else "other")
+        groups[group]["count"] += 1
+        groups[group]["bytes"] += info.st_size
     # Each safety backup by name (#190): nothing deletes them but `cairnmind store prune-backups`.
     from cairnmind.storage.store_prune import safety_backups
     safety = [{key: entry[key] for key in ("name", "kind", "bytes", "modified")} for entry in safety_backups(directory)]
@@ -263,18 +280,21 @@ def _backups(directory: Path) -> dict:
 def _old_engine_logs(log: Path) -> dict:
     """The engine.log.<n> copies that engine.rotate_log keeps beside engine.log (#190); links are not counted."""
     files = total = 0
-    if log.parent.is_dir() and not is_link(log.parent):
-        for path in log.parent.iterdir():
-            suffix = path.name[len(log.name) + 1:]
-            if not path.name.startswith(log.name + ".") or not suffix.isdigit():
-                continue
-            try:
-                info = os.lstat(path)
-            except OSError:
-                continue  # removed while listing
-            if stat.S_ISREG(info.st_mode):
-                files += 1
-                total += info.st_size
+    try:
+        entries = list(log.parent.iterdir()) if (log.parent.is_dir() and not is_link(log.parent)) else []
+    except OSError:
+        entries = []
+    for path in entries:
+        suffix = path.name[len(log.name) + 1:]
+        if not path.name.startswith(log.name + ".") or not suffix.isdigit():
+            continue
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue  # removed while listing
+        if stat.S_ISREG(info.st_mode):
+            files += 1
+            total += info.st_size
     return {"path": str(log.parent), "exists": files > 0, "files": files, "bytes": total}
 
 
@@ -282,8 +302,21 @@ def _disk(settings) -> dict:
     data = Path(settings.data_dir)
     agents = data / "runtime" / "agents"
     journals = _tree(agents)
-    sessions = sum(1 for path in agents.iterdir() if path.is_dir() and not is_link(path)) \
-        if journals["exists"] else 0
+    sessions = 0
+    if journals["exists"]:
+        try:
+            agent_entries = list(agents.iterdir()) if (agents.is_dir() and not is_link(agents)) else []
+        except OSError:
+            agent_entries = []
+        for path in agent_entries:
+            try:
+                if is_link(path):
+                    continue
+                info = os.lstat(path)
+            except OSError:
+                continue
+            if not stat.S_ISLNK(info.st_mode) and stat.S_ISDIR(info.st_mode):
+                sessions += 1
     journals = {"path": journals["path"], "exists": journals["exists"], "sessions": sessions,
                 "files": journals["files"], "bytes": journals["bytes"]}
     from cairnmind.storage.database_mode import storage_summary

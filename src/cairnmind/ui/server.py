@@ -6,6 +6,7 @@ requested; live production servers never import mock state.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import sys
@@ -134,6 +135,8 @@ def _bind_cockpit_routes(
         path: str = Query(min_length=1, max_length=2048),
         lineStart: int = Query(default=1, ge=1),
         lineEnd: int = Query(default=60, ge=1),
+        claimId: str | None = Query(default=None, max_length=256),
+        claim_id: str | None = Query(default=None, max_length=256),
         project_id: str | None = None,
         project: str | None = Query(default=None),
         mock: int | None = Query(default=None),
@@ -141,8 +144,14 @@ def _bind_cockpit_routes(
         if _use_mock(mock):
             return _mock().file_context(path, lineStart, lineEnd)
         adapter = _require_live()
+        selected_claim = (claimId or claim_id or "").strip() or None
         return await asyncio.to_thread(
-            adapter.file_context, path, lineStart, lineEnd, _pick_project(project_id, project)
+            adapter.file_context,
+            path,
+            lineStart,
+            lineEnd,
+            _pick_project(project_id, project),
+            claim_id=selected_claim,
         )
 
     @router.get(f"{p}/events")
@@ -584,9 +593,21 @@ def create_ui_app(
         async def spa_fallback(full_path: str):
             if full_path.startswith("api/") or full_path == "api":
                 return JSONResponse({"detail": "Not found"}, status_code=404)
-            candidate = (dist / full_path).resolve()
-            if full_path and candidate.is_relative_to(dist) and candidate.is_file():
-                return FileResponse(candidate)
+            if "\0" in full_path:
+                return JSONResponse({"detail": "Invalid path"}, status_code=400)
+            if full_path:
+                try:
+                    candidate = (dist / full_path).resolve()
+                    if candidate.is_relative_to(dist) and candidate.is_file():
+                        return FileResponse(candidate)
+                except ValueError:
+                    return JSONResponse({"detail": "Invalid path"}, status_code=400)
+                except OSError as exc:
+                    if exc.errno in (errno.ENAMETOOLONG, errno.EINVAL) or getattr(exc, "winerror", None) in (123, 206):
+                        return JSONResponse({"detail": "Invalid path"}, status_code=400)
+                    return JSONResponse({"detail": "Not found"}, status_code=404)
+                except RuntimeError:
+                    return JSONResponse({"detail": "Not found"}, status_code=404)
             return FileResponse(dist / "index.html")
     else:
         parents = Path(__file__).resolve().parents

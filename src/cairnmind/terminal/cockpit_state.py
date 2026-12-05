@@ -41,8 +41,18 @@ _EXCLUDED = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache_
 
 def _snapshot(root: Path) -> str | None:
     from cairnmind.memory.memory_paths import snapshot_directory
-    found = snapshot_directory(root)
-    return str(found) if found is not None and (found / "manifest.json").is_file() else None
+    try:
+        found = snapshot_directory(root)
+        return str(found) if found is not None and (found / "manifest.json").is_file() else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def normalize_path(value: str | Path) -> Path:
@@ -56,7 +66,10 @@ def normalize_path(value: str | Path) -> Path:
             text = result.stdout.strip()
         except (OSError, subprocess.SubprocessError):
             text = "/mnt/" + text[0].lower() + "/" + text[3:].replace("\\", "/")
-    return Path(text).expanduser().resolve()
+    try:
+        return Path(text).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("Give a valid folder path.") from None
 
 
 def _private_directory(path: Path) -> None:
@@ -172,7 +185,7 @@ class CockpitState:
                 if not isinstance(roots, list) or len(roots) > 32:
                     raise ValueError("Invalid list of folders to scan.")
                 selected = list(dict.fromkeys(str(normalize_path(p)) for p in roots if isinstance(p, str)))
-                if len(selected) != len(roots) or any(not Path(p).is_dir() for p in selected):
+                if len(selected) != len(roots) or any(not _safe_is_dir(Path(p)) for p in selected):
                     raise ValueError("Folders to scan must exist and be unique.")
                 value["scan_roots"] = selected
             if "default_slots" in changes:
@@ -246,7 +259,7 @@ class ProjectDiscovery:
         if not isinstance(roots, list) or not 1 <= len(roots) <= 32:
             raise ValueError("Choose folders to scan.")
         paths = list(dict.fromkeys(normalize_path(p) for p in roots if isinstance(p, str)))
-        if len(paths) != len(roots) or any(not p.is_dir() for p in paths):
+        if len(paths) != len(roots) or any(not _safe_is_dir(p) for p in paths):
             raise ValueError("The chosen folders must exist and be unique.")
         if self._thread and self._thread.is_alive():
             raise ValueError("A scan is already running; cancel it first.")

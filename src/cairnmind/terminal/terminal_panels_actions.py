@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from textual import work
 
+from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal.terminal_connection_hints import connection_hint
 from cairnmind.terminal.terminal_i18n_messages import broker_error_text
 from cairnmind.terminal.terminal_notices import about as notice_about
@@ -181,18 +182,20 @@ class _SidebarActionsMixin:
         self.notice(f"{base} {extra_notice}" if extra_notice else base)
 
     async def import_memory_form(self, path="", root="", name=""):
+        from cairnmind.terminal.terminal_published_import import folder_error, full_path
+
         checked = {}
 
         async def validate(values):
-            payload = {"path": values["path"], "root": values["root"]}
+            payload = {"path": full_path(values["path"]), "root": full_path(values["root"])}
             if values["name"]:
                 payload["name"] = values["name"]
             checked["preview"] = await self.request("POST", "/api/memory/import", json={**payload, "dry_run": True})
             checked["payload"] = payload
 
         value = await self.push_screen_wait(FormModal(self.t("Check memory import"), [
-            Field("path", self.t("Snapshot or manifest.json"), path, True),
-            Field("root", self.t("Destination folder"), root, True, folder=True),
+            Field("path", self.t("Snapshot or manifest.json"), path, True, validator=folder_error),
+            Field("root", self.t("Destination folder"), root, True, validator=folder_error, folder=True),
             Field("name", self.t("Local name (optional)"), name)],
             note=self.t("Import preserves project identity. Checks from another computer remain historical."),
             submit=self.t("Check import"), on_submit=validate))
@@ -634,7 +637,7 @@ class _SidebarActionsMixin:
         action = await self.push_screen_wait(ChoiceModal(profile["label"], choices))
         if action is None:
             return
-        base = "/api/profiles/" + identifier
+        base = "/api/profiles/" + safe_path_segment(identifier, "profile_id")
         if action in {"edit", "advanced"}:
             self.edit_profiles(identifier, advanced=action == "advanced")
         elif action == "native_login":
@@ -750,7 +753,7 @@ class _SidebarActionsMixin:
                 await asyncio.to_thread(manager.stop_run, self.settings, identifier, run.get("generation"), self.workspace_id)
                 self.notice("The session was stopped.")
             elif action == "interrupt":
-                await self.request("POST", f"/api/client-runs/{identifier}/interrupt", json={"generation": run.get("generation")})
+                await self.request("POST", f"/api/client-runs/{safe_path_segment(identifier, 'run_id')}/interrupt", json={"generation": run.get("generation")})
             elif action == "resume":
                 await asyncio.to_thread(manager.resume_run, self.settings, identifier, self.workspace_id)
             elif action == "new":

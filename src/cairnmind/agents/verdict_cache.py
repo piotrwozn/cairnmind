@@ -130,6 +130,7 @@ class VerdictCache:
     def _connect(self, *, create: bool = True) -> sqlite3.Connection | None:
         if not create and not self.path.is_file():
             return None
+        conn: sqlite3.Connection | None = None
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             existed = self.path.exists()
@@ -150,7 +151,15 @@ class VerdictCache:
                     make_private(self.path)
             return conn
         except (OSError, sqlite3.Error):
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
             return None
+        except BaseException:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
+            raise
 
     def get(self, key: str) -> dict[str, Any] | None:
         if not cache_enabled():

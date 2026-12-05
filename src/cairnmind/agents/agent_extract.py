@@ -26,6 +26,8 @@ from cairnmind.agents.extraction_input import extraction_schema as _extraction_s
 from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.agents.retrieval import json_value
 from cairnmind.memory.memory_egress import REMOTE_NOT_ALLOWED, held_back_class
+from cairnmind.memory.memory_paths import normalize_file_uri_path
+from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.storage.storage_query import any_of, asc, db_find, eq, is_in, is_null, like, not_in
 from cairnmind.store import validate_task_state
 
@@ -100,6 +102,7 @@ def _extraction_failure_reason(error: Exception) -> str:
             return "task_state_invalid"
         if message in {
             "Task depends_on must be a list of task IDs",
+            "Task depends_on must not contain duplicates",
             "Task dependencies must be active tasks from the same project",
             "Task dependencies must not contain a cycle",
         }:
@@ -366,7 +369,78 @@ class _KnowledgeExtractionMixin:
         if cls._monotonic() >= deadline:
             raise TimeoutError("Extraction exceeded its existing time budget")
 
-    def _link_candidates(self, project_id: str, quote: str) -> list[dict]:
+    def _registered_roots_desc(self, project_id: str) -> list[Path]:
+        return sorted(
+            {
+                canonical_disk_path(row["path"])
+                for row in db_find(self.store, "project_roots", {"project_id": project_id}, columns=("path",))
+                if isinstance(row.get("path"), str) and row["path"].strip() and "\x00" not in row["path"]
+            },
+            key=lambda p: (-len(p.parts), str(p)),
+        )
+
+    def _source_root_for_link(self, project_id: str, source: dict) -> Path | None:
+        roots = self._registered_roots_desc(project_id)
+        if len(roots) <= 1:
+            return None
+        s_meta = json_value(source.get("metadata"), {})
+        if not isinstance(s_meta, dict):
+            s_meta = {}
+        for field in ("root", "worktree", "worktree_root"):
+            raw = s_meta.get(field)
+            if isinstance(raw, str) and raw.strip() and "\x00" not in raw and Path(raw).is_absolute():
+                matched = next((r for r in roots if same_path(raw, r)), None)
+                if matched is not None:
+                    return matched
+                cand = canonical_disk_path(raw)
+                owner = next((r for r in roots if path_within(cand, r)), None)
+                if owner is not None:
+                    return owner
+        raw_path = s_meta.get("path")
+        if not (isinstance(raw_path, str) and raw_path.strip() and "\x00" not in raw_path):
+            raw_uri = source.get("uri")
+            if isinstance(raw_uri, str) and "://" in raw_uri:
+                raw_path = normalize_file_uri_path(raw_uri)
+            else:
+                raw_path = raw_uri
+        if isinstance(raw_path, str) and raw_path.strip() and "\x00" not in raw_path and Path(raw_path).is_absolute():
+            cand = canonical_disk_path(raw_path)
+            return next((r for r in roots if path_within(cand, r)), None)
+        return None
+
+    @staticmethod
+    def _node_matches_source_root(row: dict, source_root: Path | None, roots: list[Path]) -> bool:
+        if source_root is None:
+            return True
+        n_meta = json_value(row.get("metadata"), {})
+        if not isinstance(n_meta, dict):
+            n_meta = {}
+        for field in ("root", "worktree", "worktree_root"):
+            raw = n_meta.get(field)
+            if isinstance(raw, str) and raw.strip():
+                if "\x00" in raw:
+                    return False
+                if Path(raw).is_absolute():
+                    return same_path(raw, source_root)
+        raw_path = n_meta.get("path")
+        if isinstance(raw_path, str) and raw_path.strip():
+            if "\x00" in raw_path:
+                return False
+            if Path(raw_path).is_absolute():
+                cand = canonical_disk_path(raw_path)
+                owner = next((r for r in roots if path_within(cand, r)), None)
+                if owner is not None:
+                    return same_path(owner, source_root)
+        return True
+
+    def _link_candidates(
+        self,
+        project_id: str,
+        quote: str,
+        *,
+        source_root: Path | None = None,
+        registered_roots: list[Path] | None = None,
+    ) -> list[dict]:
         """Bounded file/symbol nodes whose label or file name is named in the quote.
 
         The parser writes ``file`` nodes labelled by path and ``symbol`` nodes labelled
@@ -379,6 +453,9 @@ class _KnowledgeExtractionMixin:
         names = sorted(token for token in tokens if len(token) >= 4)[:128]
         if not names:
             return []
+        roots = registered_roots if registered_roots is not None else (
+            self._registered_roots_desc(project_id) if source_root is not None else []
+        )
         # A constant or field is linked only when the quote writes a compound name (with "_" or
         # "."): every module may define a "logger" or "client", and prose uses PROJECT or ROOT
         # as placeholders, but SCHEMA_VERSION or Settings.port names one definition.
@@ -390,7 +467,7 @@ class _KnowledgeExtractionMixin:
         ]
         if compound:
             symbol_filter.append(is_in("label", compound))
-        rows = db_find(
+        raw_rows = db_find(
             self.store,
             "nodes",
             [
@@ -400,10 +477,11 @@ class _KnowledgeExtractionMixin:
                 is_in("label", names),
                 any_of(*symbol_filter),
             ],
-            columns=("id", "label"),
+            columns=("id", "label", "metadata"),
             order_by=(asc("label"), asc("id")),
             limit=200,
         )
+        rows = [row for row in raw_rows if self._node_matches_source_root(row, source_root, roots)]
         seen = {row["id"] for row in rows}
         file_names = sorted({Path(token).name for token in tokens
                              if "." in Path(token).name and len(Path(token).name) >= 4})[:16]
@@ -417,11 +495,15 @@ class _KnowledgeExtractionMixin:
                     eq("kind", "file"),
                     like("label", "%" + name),
                 ],
-                columns=("id", "label"),
+                columns=("id", "label", "metadata"),
                 limit=20,
             ):
                 # LIKE treats '_' as a wildcard and ignores separators; confirm the exact name.
-                if row["id"] not in seen and PureWindowsPath(row["label"]).name == name:
+                if (
+                    row["id"] not in seen
+                    and PureWindowsPath(row["label"]).name == name
+                    and self._node_matches_source_root(row, source_root, roots)
+                ):
                     seen.add(row["id"])
                     rows.append(row)
         return rows
@@ -438,6 +520,8 @@ class _KnowledgeExtractionMixin:
         existing = [r for r in self.store.list_records(project_id) if r["id"] not in older_ids]
         seen = {r["content"].strip().casefold() for r in existing}
         existing_keys = {r["key"]: r for r in existing if r.get("status") != "superseded"}
+        source_root = self._source_root_for_link(project_id, source)
+        reg_roots = self._registered_roots_desc(project_id) if source_root is not None else []
         for item in records[:6]:
             self._extraction_deadline(deadline)
             if not isinstance(item, dict):
@@ -511,7 +595,9 @@ class _KnowledgeExtractionMixin:
             # Store.remember owns canonical vertices and revision/task metadata.
             # Query bounded candidates in ArcadeDB; never scan the whole graph in Python.
             diagnostics["persistence_stage"] = "read_graph"
-            candidates = self._link_candidates(project_id, quote)
+            candidates = self._link_candidates(
+                project_id, quote, source_root=source_root, registered_roots=reg_roots
+            )
             for candidate in candidates:
                 self._extraction_deadline(deadline)
                 label = candidate["label"]

@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from pathlib import Path, PureWindowsPath
 from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 
 from cairnmind.memory.confirmation import kept_verdict
-from cairnmind.memory.memory_paths import memory_bindings
+from cairnmind.memory.memory_paths import (
+    bound_metadata,
+    foreign_memory_bindings,
+    memory_bindings,
+    record_is_imported,
+)
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.scip.ignore_rules import IgnoreMatcher
 from cairnmind.storage.arcade import ArcadeError
@@ -23,11 +29,13 @@ from cairnmind.storage.storage_query import (
     desc,
     eq,
     is_in,
+    is_null,
     ne,
 )
 from cairnmind.storage.store_validation import degraded_origin
 from cairnmind.ui.event_bus import UiEventBus
 from cairnmind.ui.graph import (
+    MAX_CONTEXT_FILE_BYTES,
     _build_graph_from_entities,
     _classify_reason_code,
     _utc_now,
@@ -35,14 +43,18 @@ from cairnmind.ui.graph import (
 )
 from cairnmind.ui.live_cockpit_ops import _LiveOpsMixin
 from cairnmind.ui.live_cockpit_plans import (
+    _effective_bindings_and_imported,
     _LivePlansMixin,
     _project_claim_title,
+    _resolve_claim_source_details_with_root,
+    _roots_for_target,
     collect_project_roots,
-    resolve_claim_source_details,
+    preferred_claim_root,
 )
 from cairnmind.ui.schemas import (
     classify_audit_origin,
     classify_record_origin,
+    inspect_ui_file,
 )
 
 log = logging.getLogger(__name__)
@@ -130,7 +142,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 return self.store.resolve_project(selected)
             except ValueError as exc:
                 raise HTTPException(404, str(exc)) from None
-        row = db_find_one(self.store, "projects", order_by=[desc("updated_at"), asc("id")])
+        row = db_find_one(self.store, "projects", [is_null("removed_at")], order_by=[desc("updated_at"), asc("id")])
         if not row:
             raise HTTPException(404, "No projects registered in Cairnmind store. Run `cairnmind ui --mock` to preview.")
         return row
@@ -183,12 +195,28 @@ class LiveUiAdapter(LiveCockpitMixin):
             order_by=[desc("updated_at")],
             limit=50,
         )
+        ack_ids = sorted({s["ack_id"] for s in session_rows if isinstance(s.get("ack_id"), str) and s["ack_id"]})
+        ack_by_id: dict[str, dict[str, Any]] = {}
+        if ack_ids:
+            ack_by_id = {
+                row["id"]: row
+                for row in db_find(self.store, "resume_acks", [eq("project_id", pid), is_in("id", ack_ids)])
+                if isinstance(row.get("id"), str)
+            }
         ack_rows = db_find(
             self.store,
             "resume_acks",
             {"project_id": pid},
-            order_by=[desc("recorded_at")],
+            order_by=[desc("created_at")],
             limit=200,
+        )
+        ack_rows = sorted(
+            ack_rows,
+            key=lambda r: (
+                str(r.get("created_at") or r.get("recorded_at") or ""),
+                int(r.get("epoch") or 0),
+            ),
+            reverse=True,
         )
         latest_ack_by_session: dict[str, dict[str, Any]] = {}
         for row in ack_rows:
@@ -197,11 +225,16 @@ class LiveUiAdapter(LiveCockpitMixin):
                 latest_ack_by_session[sid] = row
 
         sessions_out: list[dict[str, Any]] = []
+        session_manager: Any = None
+        session_code_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        real_session_store = hasattr(self.store, "list_records")
         for s in session_rows:
             if s.get("status") == "dropped":
                 continue
             sid = s["id"]
-            ack = latest_ack_by_session.get(sid)
+            ack = (
+                ack_by_id.get(s["ack_id"]) if isinstance(s.get("ack_id"), str) else None
+            ) or latest_ack_by_session.get(sid)
             active_pkt = s.get("packet_id") or s.get("active_packet_id")
             acked_pkt = (
                 (active_pkt if s.get("ack_id") else None)
@@ -209,13 +242,39 @@ class LiveUiAdapter(LiveCockpitMixin):
                 or (ack.get("packet_id") if ack else None)
             )
             synced = bool(active_pkt and acked_pkt and active_pkt == acked_pkt)
-            ack_rev = state_rev if synced else max(0, state_rev - 1)
+            if synced and real_session_store and ("ack_id" in s or "epoch" in s):
+                if session_manager is None:
+                    from cairnmind.memory.sessions import SessionManager
+
+                    session_manager = SessionManager(self.store, self.settings)
+                try:
+                    if session_manager._write_refusal(s, None) is not None or session_manager._own_continuity(s):
+                        synced = False
+                    else:
+                        scope_key = (str(s.get("project_id") or pid), str(s.get("worktree") or proj["root"]))
+                        if scope_key not in session_code_cache:
+                            s_for_code = {**s, "project_id": scope_key[0], "worktree": scope_key[1]}
+                            session_code_cache[scope_key] = session_manager._code(s_for_code)
+                        session_manager._acknowledged_state(sid, None, session_code_cache[scope_key])
+                except (
+                    ArcadeError,
+                    OSError,
+                    ValueError,
+                    LookupError,
+                    TypeError,
+                    RuntimeError,
+                    KeyError,
+                    AttributeError,
+                ):
+                    synced = False
+            cur_rev = state_rev if synced else max(1, state_rev)
+            ack_rev = cur_rev if synced else max(0, cur_rev - 1)
             sessions_out.append({
                 "id": sid,
                 "client": str(s.get("client") or "external"),
                 "worktree": str(s.get("worktree") or proj["root"]),
                 "acknowledged_rev": ack_rev,
-                "current_state_rev": state_rev,
+                "current_state_rev": cur_rev,
                 "sync_status": "SYNCED" if synced else "OUTDATED_ACK",
                 "packet_id": acked_pkt or active_pkt or "",
                 "packet_hash": str((ack or {}).get("packet_hash") or "")[:16],
@@ -236,9 +295,17 @@ class LiveUiAdapter(LiveCockpitMixin):
         claim_records = [r for r in all_records if r.get("kind") != "task"]
         states = evidence_states(self.store, pid, all_records, quotes=True) if all_records else {}
 
-        source_ids = sorted({
-            sid for r in all_records for sid in (r.get("source_ids") or []) if isinstance(sid, str)
-        })
+        source_ids_set: set[str] = set()
+        for r in all_records:
+            for sid in r.get("source_ids") or []:
+                if isinstance(sid, str):
+                    source_ids_set.add(sid)
+            rmeta = r.get("metadata")
+            if isinstance(rmeta, dict):
+                qref = rmeta.get("quote_ref")
+                if isinstance(qref, dict) and isinstance(qref.get("source_id"), str) and qref["source_id"]:
+                    source_ids_set.add(qref["source_id"])
+        source_ids = sorted(source_ids_set)
         source_rows = (
             db_find(
                 self.store,
@@ -274,7 +341,9 @@ class LiveUiAdapter(LiveCockpitMixin):
                 checks_by_task.setdefault(tid, []).append(chk)
 
         claims_out: list[dict[str, Any]] = []
-        claims_by_source_path: dict[str, list[str]] = {}
+        claims_by_source_path: dict[str, list[tuple[str, Path | None]]] = {}
+        claim_roots_by_id: dict[str, str | None] = {}
+        _, imported_ids = _effective_bindings_and_imported(self.store, pid, bindings, None)
         for rec in claim_records:
             st = states.get(rec["id"], {})
             ev_state = st.get("evidence_state", "unverified")
@@ -289,7 +358,8 @@ class LiveUiAdapter(LiveCockpitMixin):
                 disk_sha,
                 disk_status,
                 disk_quote_survives,
-            ) = resolve_claim_source_details(
+                matched_root,
+            ) = _resolve_claim_source_details_with_root(
                 self.store,
                 pid,
                 rec,
@@ -298,6 +368,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 bindings=bindings,
                 ignore_matcher=ignore_matcher,
                 project_roots=project_roots,
+                imported_ids=imported_ids,
             )
 
             raw_quote_survives = st.get("quote_survives")
@@ -345,32 +416,120 @@ class LiveUiAdapter(LiveCockpitMixin):
                 "version": int(rec.get("version") or 1),
                 "origin": classify_record_origin(rec, provenance_status=prov_status),
             })
+            claim_roots_by_id[rec["id"]] = str(matched_root) if matched_root is not None else None
             if rel_path:
-                claims_by_source_path.setdefault(rel_path, []).append(rec["id"])
+                claims_by_source_path.setdefault(rel_path, []).append((rec["id"], matched_root))
 
         # 3. Tasks & Test Gates
+        registered_root_set = {r for r, _ in project_roots}
+        foreign_bindings = foreign_memory_bindings(
+            self.store, pid, bindings=bindings, registered_roots=registered_root_set
+        )
+        wt_states = db_find(self.store, "worktree_states", {"project_id": pid})
+        active_wt_by_plan: dict[str, list[Path]] = {}
+        for ws in wt_states:
+            apid = ws.get("active_plan_id")
+            raw_ws_wt = ws.get("worktree")
+            if isinstance(apid, str) and apid and isinstance(raw_ws_wt, str) and raw_ws_wt.strip() and "\x00" not in raw_ws_wt:
+                win_ws = PureWindowsPath(raw_ws_wt)
+                if not Path(raw_ws_wt).is_absolute() and (win_ws.is_absolute() or bool(win_ws.drive) or bool(win_ws.root)):
+                    continue
+                ws_canon = canonical_disk_path(raw_ws_wt)
+                if ws_canon in registered_root_set and ws_canon not in active_wt_by_plan.get(apid, ()):
+                    active_wt_by_plan.setdefault(apid, []).append(ws_canon)
+
+        def _reg_root_if_local(raw_val: Any) -> Path | None:
+            if not isinstance(raw_val, str) or not raw_val.strip() or "\x00" in raw_val:
+                return None
+            win_val = PureWindowsPath(raw_val)
+            if not Path(raw_val).is_absolute() and (win_val.is_absolute() or bool(win_val.drive) or bool(win_val.root)):
+                return None
+            cand = canonical_disk_path(raw_val)
+            return cand if cand in registered_root_set else None
+
         tasks_out: list[dict[str, Any]] = []
         for task in task_records:
             raw_meta = task.get("metadata")
             meta = raw_meta if isinstance(raw_meta, dict) else {}
             plan_id = meta.get("plan_ref") or ""
             plan = plans_by_id.get(plan_id)
-            task_checks = checks_by_task.get(task["id"], [])
-            latest_check = task_checks[0] if task_checks else None
+            task_is_imp = record_is_imported(task, imported_ids)
+            t_bindings = bindings if task_is_imp else foreign_bindings
+
+            raw_explicit_fields = [meta.get(f) for f in ("root", "worktree", "worktree_root")]
+            has_raw_task_wt = any(isinstance(v, str) and v.strip() for v in raw_explicit_fields)
+            explicit_canon: Path | None = None
+            unregistered_explicit = False
+            if has_raw_task_wt:
+                mapped_tmeta = (
+                    bound_metadata(
+                        self.store,
+                        pid,
+                        {"root": meta.get("root"), "worktree": meta.get("worktree"), "worktree_root": meta.get("worktree_root")},
+                        bindings=t_bindings,
+                    )
+                    if t_bindings
+                    else meta
+                )
+                for f in ("root", "worktree", "worktree_root"):
+                    fval = mapped_tmeta.get(f)
+                    if isinstance(fval, str) and fval.strip():
+                        cand = _reg_root_if_local(fval)
+                        if cand is not None:
+                            explicit_canon = cand
+                            break
+                        unregistered_explicit = True
+                        break
+            else:
+                plan_wts = active_wt_by_plan.get(plan_id, [])
+                if len(plan_wts) == 1:
+                    explicit_canon = plan_wts[0]
+
+            scoped_checks: list[tuple[dict[str, Any], Path | None]] = []
+            if not unregistered_explicit:
+                for chk in checks_by_task.get(task["id"], []):
+                    raw_wt = chk.get("worktree")
+                    if isinstance(raw_wt, str) and raw_wt.strip():
+                        chk_bindings = (
+                            bindings
+                            if chk.get("origin") == "portable_import" or task_is_imp
+                            else foreign_bindings
+                        )
+                        mapped_chk_wt = (
+                            str(bound_metadata(self.store, pid, {"worktree": raw_wt}, bindings=chk_bindings).get("worktree") or raw_wt).strip()
+                            if chk_bindings
+                            else raw_wt.strip()
+                        )
+                        chk_canon = _reg_root_if_local(mapped_chk_wt)
+                        if chk_canon is None:
+                            continue
+                        if explicit_canon is not None and chk_canon != explicit_canon:
+                            continue
+                        scoped_checks.append((chk, chk_canon))
+                    else:
+                        if explicit_canon is not None:
+                            if len(project_roots) == 1 and explicit_canon == canonical_disk_path(root_path):
+                                scoped_checks.append((chk, None))
+                        elif len(project_roots) == 1:
+                            scoped_checks.append((chk, None))
+
+            latest_check, latest_chk_canon = scoped_checks[0] if scoped_checks else (None, None)
+            check_root = str(explicit_canon or latest_chk_canon or root_path)
             ver = None
-            try:
-                ver = verification_status(self.store, task, str(root_path))
-            except (
-                ArcadeError,
-                OSError,
-                subprocess.SubprocessError,
-                ValueError,
-                TypeError,
-                RuntimeError,
-                KeyError,
-                AttributeError,
-            ) as exc:
-                log.debug("Verification status unavailable for task %s: %s", task["id"], exc)
+            if not unregistered_explicit:
+                try:
+                    ver = verification_status(self.store, task, check_root)
+                except (
+                    ArcadeError,
+                    OSError,
+                    subprocess.SubprocessError,
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                    KeyError,
+                    AttributeError,
+                ) as exc:
+                    log.debug("Verification status unavailable for task %s: %s", task["id"], exc)
 
             gate_status = "MISSING"
             profile_name = (meta.get("required_profiles") or ["default"])[0]
@@ -383,19 +542,30 @@ class LiveUiAdapter(LiveCockpitMixin):
                 ran_at = latest_check.get("ended_at")
                 fp_val = str(latest_check.get("profile_hash") or latest_check.get("task_definition_hash") or "")
                 sha_short = fp_val[:7] if fp_val else None
-                if ver and ver.get("stale"):
-                    gate_status = "STALE_CODE"
-                elif latest_check.get("passed") is True:
-                    gate_status = "PASS"
-                else:
+                ver_status = ver.get("status") if isinstance(ver, dict) else None
+                is_fresh = bool(
+                    isinstance(ver, dict)
+                    and ver.get("stale") is not True
+                    and (ver_status == "fresh" if ver_status is not None else ver.get("stale") is False)
+                )
+                if latest_check.get("passed") is not True:
                     gate_status = "FAIL"
+                elif not is_fresh:
+                    gate_status = "STALE_CODE"
+                else:
+                    gate_status = "PASS"
 
-            # Link claims touching overlapping scope/source paths
+            # Link claims touching overlapping scope/source paths (isolated by explicit worktree when multi-root)
             scope_paths = [str(p) for p in (meta.get("scope") or []) if isinstance(p, str)]
+            eff_task_wt = explicit_canon or latest_chk_canon
+            task_wt: Any = eff_task_wt if (len(project_roots) > 1 and eff_task_wt is not None) else None
             linked_claims: list[str] = []
-            for path_key, cids in claims_by_source_path.items():
-                if any(path_key == sp or path_key.startswith(sp.rstrip("/") + "/") for sp in scope_paths):
-                    linked_claims.extend(cids)
+            if not unregistered_explicit:
+                for path_key, entries in claims_by_source_path.items():
+                    if any(path_key == sp or path_key.startswith(sp.rstrip("/") + "/") for sp in scope_paths):
+                        for cid, croot in entries:
+                            if task_wt is None or croot is None or croot == task_wt:
+                                linked_claims.append(cid)
             if not linked_claims:
                 st = states.get(task["id"], {})
                 task_ev_state = st.get("evidence_state")
@@ -445,7 +615,12 @@ class LiveUiAdapter(LiveCockpitMixin):
             })
 
         # 4. Graph (4 deterministic columns)
-        graph = _build_graph_from_entities(claims_out, tasks_out)
+        graph = _build_graph_from_entities(
+            claims_out,
+            tasks_out,
+            primary_root=str(root_path),
+            claim_roots=claim_roots_by_id,
+        )
 
         # 5. Audit log (in-memory MCP bus + stored session_events)
         audit_entries = list(self.bus.recent_audit(100, project_id=pid))
@@ -454,7 +629,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 self.store,
                 "session_events",
                 {"project_id": pid},
-                order_by=[desc("recorded_at")],
+                order_by=[desc("created_at"), desc("recorded_at")],
                 limit=50,
             )
             seen_ids = {e["id"] for e in audit_entries}
@@ -462,12 +637,12 @@ class LiveUiAdapter(LiveCockpitMixin):
                 eid = str(ev.get("id") or f"sev-{uuid4().hex[:8]}")
                 if eid in seen_ids:
                     continue
-                kind = str(ev.get("kind") or "session_event")
+                kind = str(ev.get("kind") or ev.get("hook_event_name") or "session_event")
                 rejected = "refus" in kind or "reject" in kind or "stale" in kind
-                msg = str(ev.get("detail") or ev.get("message") or kind)
+                msg = str(ev.get("detail") or ev.get("message") or ev.get("reason") or kind)
                 audit_entries.append({
                     "id": eid,
-                    "timestamp": str(ev.get("recorded_at") or now),
+                    "timestamp": str(ev.get("created_at") or ev.get("recorded_at") or now),
                     "session_id": str(ev.get("session_id") or "local"),
                     "client": str(ev.get("client") or "mcp"),
                     "mcp_tool": kind,
@@ -483,7 +658,14 @@ class LiveUiAdapter(LiveCockpitMixin):
             entry.setdefault("origin", classify_audit_origin(entry))
         audit_entries.sort(key=lambda row: str(row.get("timestamp") or ""), reverse=True)
 
-        plans_out = self._project_plans(pid, root_path, tasks_out, ignore_matcher=ignore_matcher, plan_rows=plans)
+        plans_out = self._project_plans(
+            pid,
+            root_path,
+            tasks_out,
+            ignore_matcher=ignore_matcher,
+            plan_rows=plans,
+            project_roots=project_roots,
+        )
         # Approved means a person confirmed every current step (confirm_plan); adding a new unconfirmed step
         # invalidates plan approval until re-confirmed, and step_ids guard against limit=300 truncation.
         tasks_by_plan_ref: dict[str, list[dict[str, Any]]] = {}
@@ -540,17 +722,74 @@ class LiveUiAdapter(LiveCockpitMixin):
             },
         }
 
-    def file_context(self, path: str, line_start: int, line_end: int, project_arg: str | None = None) -> dict[str, Any]:
+    def file_context(
+        self,
+        path: str,
+        line_start: int,
+        line_end: int,
+        project_arg: str | None = None,
+        *,
+        claim_id: str | None = None,
+    ) -> dict[str, Any]:
         from cairnmind.memory.secret_mask import Masker, ingest_masker
 
         proj = self._resolve_project(project_arg)
+        pid = proj["id"]
         try:
             masker = ingest_masker(self.settings) if self.settings is not None else Masker()
         except ValueError:
             raise HTTPException(503, "The saved secrets cannot be read, so no file text is shown.") from None
-        return safe_read_file_context(
-            proj["root"], path, line_start=line_start, line_end=line_end, masker=masker
-        )
+        root_path = canonical_disk_path(proj["root"])
+        ignore_matcher = IgnoreMatcher(root_path) if root_path.is_dir() else None
+        project_roots = collect_project_roots(self.store, pid, root_path, ignore_matcher)
+        pref_root: str | None = None
+        if isinstance(claim_id, str) and claim_id.strip():
+            rec = db_find_one(self.store, "records", {"id": claim_id.strip(), "project_id": pid})
+            if rec is not None:
+                pref_root = preferred_claim_root(self.store, pid, rec)
+        candidates = _roots_for_target(project_roots, path, preferred_root=pref_root)
+        saw_missing_file = False
+        saw_ignored_missing = False
+        for cand_root, cand_ignore in candidates:
+            status, _, _ = inspect_ui_file(
+                cand_root,
+                path,
+                max_bytes=MAX_CONTEXT_FILE_BYTES,
+                ignore_matcher=cand_ignore,
+                allow_in_root_absolute=False,
+                distinct_ignored_missing=True,
+            )
+            if status == "bad_request":
+                if not isinstance(path, str) or not path.strip():
+                    raise HTTPException(400, "path is required")
+                raise HTTPException(400, "Invalid path")
+            if status == "forbidden":
+                raise HTTPException(
+                    403,
+                    "This file is private to the project (secret file, excluded, ignored, outside root, or a link) and is not shown.",
+                )
+            if status == "ignored_missing":
+                saw_ignored_missing = True
+                continue
+            if status == "too_large":
+                raise HTTPException(413, "File exceeds 1 MiB inspection limit")
+            if status == "io_error":
+                raise HTTPException(500, "Cannot read file")
+            if status == "ok":
+                return safe_read_file_context(
+                    cand_root, path, line_start=line_start, line_end=line_end, masker=masker
+                )
+            if status == "not_found":
+                saw_missing_file = True
+        if saw_missing_file:
+            normalized = path.replace("\\", "/").strip()
+            raise HTTPException(404, f"File not found: {normalized}")
+        if saw_ignored_missing:
+            raise HTTPException(
+                403,
+                "This file is private to the project (secret file, excluded, ignored, outside root, or a link) and is not shown.",
+            )
+        raise HTTPException(404, "Repository root does not exist")
 
     def reverify(self, project_arg: str | None = None) -> dict[str, Any]:
         from cairnmind.scip.ingest import index_project_if_changed
@@ -629,6 +868,7 @@ class LiveUiAdapter(LiveCockpitMixin):
                 "session_id": session_id,
                 "kind": "session_dropped_ui",
                 "detail": "Emergency session lock drop from Cairnmind UI",
+                "created_at": now,
                 "recorded_at": now,
             })
         rev = self._state_rev(pid)

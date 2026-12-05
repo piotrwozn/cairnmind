@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from uuid import UUID
 
 from cairnmind.terminal.terminal_notices import about
@@ -74,13 +75,18 @@ def full_path(value: str) -> str:
         from cairnmind.terminal.cockpit_state import normalize_path
         try:
             return str(normalize_path(value))
-        except ValueError:
+        except (OSError, ValueError, RuntimeError):
             return value
     return os.path.expanduser(value)
 
 
 def folder_error(value: str) -> str | None:
-    return None if os.path.isabs(full_path(value)) else FULL_PATH
+    resolved = full_path(value).strip()
+    if not resolved or "\x00" in resolved:
+        return FULL_PATH
+    if Path(resolved).is_absolute() or os.path.isabs(resolved) or resolved.startswith("/"):
+        return None
+    return FULL_PATH
 
 
 def taken_ids(value: str) -> list[str] | None:
