@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import shutil
 import textwrap
+from contextlib import suppress
+from functools import wraps
 
 from rich.cells import cell_len
 from textual import on
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, ScreenStackError
 from textual.binding import Binding
 from textual.containers import VerticalScroll
+from textual.css.query import QueryError
+from textual.dom import NoScreen
 from textual.widgets import Button, DataTable, Footer, Input, Static
 
 from cairnmind.cli_cmds.cli_human import NO_VERBATIM_EVIDENCE as _NO_VERBATIM_CODE
@@ -51,6 +55,17 @@ COMMANDS = (
     ("Notices", "Read the notices that were replaced on the notice line", "command", "notices"),
     ("Clone repository", "Clone from GitHub or Git and register", "command", "clone_project"),
 )
+
+
+def _ignore_teardown(fn):
+    """Ignore Textual widget-lookup errors after screen teardown."""
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        with suppress(QueryError, ScreenStackError, NoScreen):
+            return fn(*args, **kwargs)
+
+    return wrapper
 
 
 class CommandPaletteApp(App):
@@ -129,6 +144,7 @@ class CommandPaletteApp(App):
         if not self.help_only:
             self.call_after_refresh(self.fit_columns)
 
+    @_ignore_teardown
     def fit_columns(self):
         """Two fixed columns that fill the menu, so no row scrolls sideways; a cell keeps its full text.
 
@@ -149,6 +165,7 @@ class CommandPaletteApp(App):
             self.populate(self.query_one(Input).value, cursor=row)
             table.move_cursor(row=max(0, min(row, table.row_count - 1)))
 
+    @_ignore_teardown
     def populate(self, query, cursor=0):
         """A description longer than its column wraps onto more lines of its row instead of being cut.
         When the wrapped list would not fit the menu's height, only the chosen command shows its whole
@@ -179,6 +196,7 @@ class CommandPaletteApp(App):
         self.query_one("#command-empty").display = not self.rows
 
     @on(DataTable.RowHighlighted, "#commands")
+    @_ignore_teardown
     def expand_chosen(self):
         # The table's own cursor, not the event's row: a highlight left over from a redraw changes nothing.
         table = self.query_one(DataTable)
@@ -193,16 +211,19 @@ class CommandPaletteApp(App):
 
     @on(Input.Submitted, "#command-search")
     @on(DataTable.RowSelected, "#commands")
+    @_ignore_teardown
     def choose(self):
         table = self.query_one(DataTable)
         if table.row_count:
             self.exit(self.rows[table.cursor_coordinate.row])
 
+    @_ignore_teardown
     def action_next(self):
         if not self.help_only:
             table = self.query_one(DataTable)
             table.move_cursor(row=min(table.row_count - 1, table.cursor_row + 1))
 
+    @_ignore_teardown
     def action_previous(self):
         if not self.help_only:
             table = self.query_one(DataTable)
