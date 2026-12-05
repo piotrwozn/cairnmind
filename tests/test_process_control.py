@@ -1,6 +1,8 @@
 """Cross-platform process control, command formatting, and Job Object / process-group kill tests."""
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -84,3 +86,28 @@ def test_terminate_pid_stops_child():
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_process_job_terminate_handles_killpg_eperm(monkeypatch):
+    """Darwin killpg can return EPERM while a process group is tearing down or already zombie."""
+    signals_sent: list[tuple[int, int]] = []
+
+    def fake_killpg(pid: int, sig: int) -> None:
+        signals_sent.append((pid, sig))
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(process_control, "IS_WINDOWS", False)
+    monkeypatch.setattr(os, "killpg", fake_killpg, raising=False)
+
+    job = process_control.ProcessJob()
+    job._pid = 424242
+
+    monkeypatch.setattr(job, "running", lambda: False)
+    job.terminate(grace_seconds=0.05)
+    assert signals_sent == [(424242, signal.SIGTERM)]
+
+    signals_sent.clear()
+    monkeypatch.setattr(job, "running", lambda: True)
+    job.terminate(grace_seconds=0.01)
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+    assert signals_sent == [(424242, signal.SIGTERM), (424242, sigkill)]
