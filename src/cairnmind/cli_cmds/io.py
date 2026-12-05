@@ -764,7 +764,7 @@ def request(settings: Settings, method: str, path: str, *, start_service: bool =
         session_id = session_value("SESSION_ID")
         if session_id and path != f"/sessions/{session_id}":
             raise typer.BadParameter("resume_required: another session cannot be inspected")
-    elif method.upper() == "GET" and (path in {"/context", "/checks", "/jobs", "/memory/status", "/memory/heal-audit"}
+    elif method.upper() == "GET" and (path in {"/status", "/context", "/checks", "/jobs", "/memory/status", "/memory/heal-audit"}
                                       or path.startswith("/jobs/")):
         session_id = session_value("SESSION_ID")
         if session_id:

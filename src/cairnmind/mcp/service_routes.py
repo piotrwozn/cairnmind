@@ -376,17 +376,53 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
         return {"reloaded": True, "backend": ctx.active_backend_label()}
 
     @app.get("/status", dependencies=auth)
-    async def status(project: str | None = None) -> dict[str, Any]:
+    async def status(project: str | None = None, session_id: str | None = None) -> dict[str, Any]:
         from cairnmind.agents import knowledge_mode
         from cairnmind.cli_cmds.topology import topology
         from cairnmind.memory.project_folders import unavailable
         from cairnmind.storage.database_mode import storage_summary
 
-        pid = resolve_project(ctx, project)["id"] if project else None
+        if session_id is not None:
+            if not session_id.strip():
+                raise ValueError("Session status read requires a valid session_id")
+            if not project or not project.strip():
+                raise ValueError("Session status read requires a project")
+            pid = (await asyncio.to_thread(resolve_project, ctx, project))["id"]
+            await asyncio.to_thread(read_scope, ctx, pid, None, session_id)
+        else:
+            pid = (await asyncio.to_thread(resolve_project, ctx, project))["id"] if project else None
         result = await asyncio.to_thread(ctx.store.status, pid)
         error_rows = await asyncio.to_thread(ctx.store.recent_job_errors, pid)
         pipeline = await asyncio.to_thread(ctx.store.job_summary, pid)
         writer = await asyncio.to_thread(ctx.store.writer_state)
+        inf = ctx.inference_status()
+        if session_id is not None:
+            result = {**result, "unassigned_sources": 0, "inbox": 0}
+            scoped_ids = [pid] if pid in inf.get("project_ids", []) else []
+            scoped_inf = {
+                **inf,
+                "project_ids": scoped_ids,
+                "mode": (
+                    "deferred"
+                    if inf.get("mode") == "selected_projects" and not scoped_ids
+                    else inf.get("mode")
+                ),
+            }
+            bg = {
+                **ctx.background_status,
+                "scanner_error": None,
+                "scip_error": None,
+                "memory_error": None,
+                "inference": scoped_inf,
+            }
+            for key in ("scan_errors", "embedding_missing", "embedding_held_back"):
+                bg.pop(key, None)
+            inference_queue = 0
+            cached_answers = 0
+        else:
+            bg = {**ctx.background_status, "inference": inf}
+            inference_queue = ctx.inference.queue.qsize()
+            cached_answers = len(ctx.cache)
         # The service's own settings, loaded when it started; its model servers are not asked here, so the
         # evaluation reads "not checked" (cairnmind doctor checks it).
         report = {
@@ -394,10 +430,10 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
             "writer": writer,
             "storage": storage_summary(ctx.settings),
             "topology": topology(ctx.settings, writer=writer),
-            "background": {**ctx.background_status, "inference": ctx.inference_status()},
+            "background": bg,
             "pipeline_jobs": pipeline,
-            "inference_queue": ctx.inference.queue.qsize(),
-            "cached_answers": len(ctx.cache),
+            "inference_queue": inference_queue,
+            "cached_answers": cached_answers,
             "recent_job_errors": error_rows,
             "unavailable_folders": await asyncio.to_thread(unavailable, ctx.store, pid),
         }

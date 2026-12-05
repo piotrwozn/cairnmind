@@ -554,6 +554,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
     @app.command()
     def status(ctx: typer.Context, project: str | None = None):
         """Ask the running service for its queue, store and model state. Starts nothing."""
+        if (project is None or not project.strip()) and _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot inspect whole-store status; pass its own project.")
         result = _io.request(ctx.obj, "GET", "/status", start_service=False, params={"project": project} if project else {})
         # The address that was asked, so a report from another directory's service is recognised as such.
         _io.output({"service_url": ctx.obj.url, **result} if isinstance(result, dict) else result)

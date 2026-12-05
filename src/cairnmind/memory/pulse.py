@@ -20,10 +20,13 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 
 from cairnmind.config import Settings
 from cairnmind.memory.evidence import evidence_states, third_party_origin
@@ -33,12 +36,14 @@ from cairnmind.memory.memory_paths import (
     bound_metadata,
     foreign_memory_bindings,
     git_pathspec,
+    has_control_chars,
     imported_source_ids,
     is_reserved_below,
     is_reserved_memory,
     memory_bindings,
     nested_reserved,
     normalize_file_uri_path,
+    origin_relative_parts,
     snapshot_directory,
     source_expected_sha256,
     strip_relative_prefix,
@@ -244,12 +249,22 @@ def _file_sha256(path: Path) -> str | None:
     return digest if status == "ok" else None
 
 
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def _has_link_along(root: Path, rel_posix: str) -> bool:
-    """True if any path component along `root / rel_posix` is a symlink/reparse point."""
+    """True if any path component along `root / rel_posix` is a symlink/reparse point or unreadable."""
     cur = root
     for part in PurePosixPath(rel_posix).parts:
         cur = cur / part
-        if is_link(cur):
+        try:
+            if is_link(cur):
+                return True
+        except OSError:
             return True
     return False
 
@@ -304,7 +319,7 @@ def _parse_porcelain_v2_with_branch(
         if rel_root and rel_root != ".":
             prefix = rel_root.rstrip("/") + "/"
 
-    icase = ignores_case(root) if root.exists() else (os.name == "nt" or sys.platform == "darwin")
+    icase = ignores_case(root) if _safe_exists(root) else (os.name == "nt" or sys.platform == "darwin")
 
     nfc = sys.platform == "darwin"
 
@@ -654,6 +669,68 @@ def _latest_baseline(store: Store, project_id: str, root: Path) -> dict[str, Any
     return None
 
 
+def _is_os_absolute(path: str) -> bool:
+    win = PureWindowsPath(path)
+    return (
+        Path(path).is_absolute()
+        or PurePosixPath(path).is_absolute()
+        or win.is_absolute()
+        or bool(win.drive)
+        or bool(win.root)
+    )
+
+
+def _same_path_val(a: str, b: str) -> bool:
+    if Path(a).is_absolute() and Path(b).is_absolute():
+        return same_path(a, b)
+    return a.strip().replace("\\", "/").casefold() == b.strip().replace("\\", "/").casefold()
+
+
+def _decode_source_path_value(value: str) -> str | None:
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if "://" in stripped:
+        if has_control_chars(unquote(stripped)):
+            return None
+        decoded = normalize_file_uri_path(stripped)
+        if decoded is None or has_control_chars(decoded):
+            return None
+        return decoded
+    return stripped
+
+
+def _norm_rel_parts(parts: tuple[str, ...], *, ignore_case: bool, normalize_nfc: bool) -> tuple[str, ...]:
+    if normalize_nfc:
+        parts = tuple(unicodedata.normalize("NFC", part) for part in parts)
+    if ignore_case:
+        parts = tuple(part.casefold() for part in parts)
+    return parts
+
+
+def _collect_pulse_roots(
+    canon_root: Path,
+    *,
+    store: Store | None,
+    project_id: str | None,
+    roots: Iterable[Path | str] | None,
+) -> tuple[Path, ...]:
+    items: list[Path | str] = [canon_root]
+    if roots is not None:
+        items.extend(roots)
+    elif store is not None and project_id is not None:
+        for row in db_find(store, "project_roots", {"project_id": project_id}, columns=("path",)):
+            r_path = row.get("path")
+            if isinstance(r_path, str) and r_path.strip():
+                items.append(r_path)
+    unique: list[Path] = []
+    for item in items:
+        cp = canonical_disk_path(item)
+        if not any(same_path(cp, existing) for existing in unique):
+            unique.append(cp)
+    return tuple(unique)
+
+
 def _source_relative_path(
     source: dict[str, Any],
     root: Path,
@@ -664,57 +741,152 @@ def _source_relative_path(
     bindings: Any = None,
     foreign_bindings: Any = None,
     nested: tuple[Path, ...] = (),
+    roots: Iterable[Path | str] | None = None,
 ) -> str | None:
     """Resolve a file source's path relative to `root` without escaping `root`."""
+    canon_root = canonical_disk_path(root)
+    icase = ignores_case(canon_root) if _safe_exists(canon_root) else (os.name == "nt" or sys.platform == "darwin")
+    all_roots = _collect_pulse_roots(canon_root, store=store, project_id=project_id, roots=roots)
+
     raw_meta = source.get("metadata")
     meta = raw_meta if isinstance(raw_meta, dict) else {}
-    meta_root = meta.get("root")
-    if isinstance(meta_root, str) and "\x00" in meta_root:
+    raw_meta_root = meta.get("root")
+    if raw_meta_root is not None and (not isinstance(raw_meta_root, str) or has_control_chars(raw_meta_root)):
         return None
+    meta_root = raw_meta_root.strip() if isinstance(raw_meta_root, str) and raw_meta_root.strip() else None
+    if meta_root is not None and not _is_os_absolute(meta_root):
+        return None
+
     meta_path = meta.get("path")
-    if isinstance(meta_path, str) and meta_path:
-        if "\x00" in meta_path:
-            return None
-        raw_path: str | None = meta_path if meta_path.strip() else None
-    else:
-        raw_path = None
-    if raw_path is None:
-        raw_uri = source.get("uri")
-        if not isinstance(raw_uri, str) or not raw_uri or "\x00" in raw_uri:
-            return None
-        raw_path = normalize_file_uri_path(raw_uri) if "://" in raw_uri else raw_uri
-    if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path or "://" in raw_path:
+    if meta_path is not None and (not isinstance(meta_path, str) or has_control_chars(meta_path)):
         return None
+    raw_uri = source.get("uri")
+    if raw_uri is not None and (not isinstance(raw_uri, str) or has_control_chars(raw_uri)):
+        return None
+
+    m_val: str | None = None
+    if isinstance(meta_path, str) and meta_path.strip():
+        m_val = _decode_source_path_value(meta_path)
+        if m_val is None or "://" in m_val:
+            return None
+    u_val: str | None = None
+    if isinstance(raw_uri, str) and raw_uri.strip():
+        u_val = _decode_source_path_value(raw_uri)
+        if u_val is None or "://" in u_val:
+            return None
+
+    if m_val is not None and u_val is not None:
+        m_abs = _is_os_absolute(m_val)
+        u_abs = _is_os_absolute(u_val)
+        if m_abs and u_abs:
+            if not _same_path_val(m_val, u_val):
+                return None
+        elif m_abs != u_abs:
+            abs_v, rel_v = (m_val, u_val) if m_abs else (u_val, m_val)
+            rel_norm = PurePosixPath(_strip_dot_slash(rel_v.replace("\\", "/")))
+            if (
+                rel_norm.is_absolute()
+                or not rel_norm.parts
+                or any(p in ("", ".", "..") for p in rel_norm.parts)
+                or rel_norm.as_posix() == "."
+            ):
+                return None
+            if meta_root is not None:
+                orig_parts = origin_relative_parts(abs_v, meta_root)
+                if orig_parts is not None:
+                    win_mr = PureWindowsPath(meta_root)
+                    orig_icase = True if (bool(win_mr.drive) or meta_root.startswith(("\\\\", "//"))) else icase
+                    orig_nfc = sys.platform == "darwin"
+                    if _norm_rel_parts(orig_parts, ignore_case=orig_icase, normalize_nfc=orig_nfc) != _norm_rel_parts(
+                        rel_norm.parts, ignore_case=orig_icase, normalize_nfc=orig_nfc
+                    ):
+                        return None
+                elif Path(abs_v).is_absolute() and Path(meta_root).is_absolute():
+                    if not same_path(canonical_disk_path(Path(meta_root) / rel_norm), canonical_disk_path(abs_v)):
+                        return None
+                else:
+                    return None
+            elif len(all_roots) == 1 and Path(abs_v).is_absolute():
+                if not same_path(canonical_disk_path(canon_root / rel_norm), canonical_disk_path(abs_v)):
+                    return None
+            else:
+                return None
+        else:
+            m_parts = PurePosixPath(_strip_dot_slash(m_val.replace("\\", "/"))).parts
+            u_parts = PurePosixPath(_strip_dot_slash(u_val.replace("\\", "/"))).parts
+            if _norm_rel_parts(m_parts, ignore_case=icase, normalize_nfc=(sys.platform == "darwin")) != _norm_rel_parts(
+                u_parts, ignore_case=icase, normalize_nfc=(sys.platform == "darwin")
+            ):
+                return None
+
+    raw_path = m_val if m_val is not None else u_val
+    if not isinstance(raw_path, str) or not raw_path or has_control_chars(raw_path) or "://" in raw_path:
+        return None
+
+    if meta_root is not None and _is_os_absolute(raw_path):
+        orig_parts = origin_relative_parts(raw_path, meta_root)
+        if orig_parts is not None:
+            if not orig_parts:
+                return None
+        elif Path(raw_path).is_absolute() and Path(meta_root).is_absolute():
+            under_mr = resolve_under_roots(Path(raw_path), (canonical_disk_path(meta_root),))
+            if under_mr is None or under_mr[1] == ".":
+                return None
+        else:
+            return None
+
     sid = source.get("id")
     is_imp = isinstance(sid, str) and (imported is None or sid in imported)
     eff_b = bindings if is_imp else foreign_bindings
+    eff_root = meta_root
     if store is not None and project_id is not None and eff_b:
-        mapped = bound_metadata(store, project_id, {"path": raw_path}, bindings=eff_b).get("path")
-        if isinstance(mapped, str) and mapped:
-            raw_path = mapped
-    canon_root = canonical_disk_path(root) if root.exists() else root
-    icase = ignores_case(canon_root) if canon_root.exists() else (os.name == "nt" or sys.platform == "darwin")
+        bind_payload: dict[str, Any] = {"path": raw_path}
+        if meta_root is not None:
+            bind_payload["root"] = meta_root
+        mapped_meta = bound_metadata(store, project_id, bind_payload, bindings=eff_b)
+        mapped_path = mapped_meta.get("path")
+        if isinstance(mapped_path, str) and mapped_path:
+            if has_control_chars(mapped_path):
+                return None
+            raw_path = mapped_path
+        if meta_root is not None:
+            mapped_root = mapped_meta.get("root")
+            if isinstance(mapped_root, str) and mapped_root.strip():
+                if has_control_chars(mapped_root):
+                    return None
+                eff_root = mapped_root.strip()
+
+    if meta_root is not None and (
+        not isinstance(eff_root, str)
+        or not eff_root.strip()
+        or not Path(eff_root).is_absolute()
+        or not same_path(eff_root, canon_root)
+    ):
+        return None
+
     candidate = Path(raw_path)
-    win_cand = PureWindowsPath(raw_path)
     if candidate.is_absolute():
-        under = resolve_under_roots(candidate, (canon_root,))
-        if under is None or under[1] == ".":
+        under = resolve_under_roots(candidate, all_roots)
+        if under is None or under[1] == "." or not same_path(under[0], canon_root):
             return None
         rel = under[1]
-    elif win_cand.is_absolute() or bool(win_cand.drive) or bool(win_cand.root):
+    elif _is_os_absolute(raw_path):
         return None
     else:
+        if len(all_roots) > 1 and meta_root is None:
+            return None
         raw_rel = _strip_dot_slash(raw_path.replace("\\", "/"))
         parts = PurePosixPath(raw_rel).parts
         if not parts or any(p in ("", ".", "..") for p in parts):
             return None
-        if canon_root.exists() and (sys.platform == "darwin" or icase):
-            under_rel = resolve_under_roots(canon_root / PurePosixPath(*parts), (canon_root,))
-            if under_rel is None or under_rel[1] == ".":
-                return None
-            rel = under_rel[1]
-        else:
-            rel = PurePosixPath(*parts).as_posix()
+        under_rel = resolve_under_roots(canon_root / PurePosixPath(*parts), all_roots)
+        if under_rel is None or under_rel[1] == "." or not same_path(under_rel[0], canon_root):
+            return None
+        rel = (
+            under_rel[1]
+            if _safe_exists(canon_root) and (sys.platform == "darwin" or icase)
+            else PurePosixPath(*parts).as_posix()
+        )
     final_parts = PurePosixPath(rel).parts
     if not rel or rel == "." or not final_parts or any(p in ("", ".", "..") or p.casefold() == ".git" for p in final_parts):
         return None
@@ -725,7 +897,7 @@ def _source_relative_path(
         or is_managed_config_path(rel, case_insensitive=icase)
     ):
         return None
-    if canon_root.exists() and (_has_link_along(canon_root, rel) or escapes_root(canon_root / rel, canon_root)):
+    if _safe_exists(canon_root) and (_has_link_along(canon_root, rel) or escapes_root(canon_root / rel, canon_root)):
         return None
     return rel
 
@@ -829,7 +1001,8 @@ def _check_file_drift(
     for_bindings = foreign_memory_bindings(store, project_id, bindings=bindings) if bindings else []
     imported = imported_source_ids(store, project_id) if need_b else set()
 
-    canon_root = canonical_disk_path(root) if root.exists() else root
+    canon_root = canonical_disk_path(root)
+    all_roots = _collect_pulse_roots(canon_root, store=store, project_id=project_id, roots=None)
     checked_paths: set[str] = set()
     for source in effective_sources.values():
         rel = _source_relative_path(
@@ -841,6 +1014,7 @@ def _check_file_drift(
             bindings=bindings,
             foreign_bindings=for_bindings,
             nested=nested,
+            roots=all_roots,
         )
         if not rel:
             continue
@@ -874,6 +1048,7 @@ def _check_file_drift(
                 bindings=bindings,
                 foreign_bindings=for_bindings,
                 nested=nested,
+                roots=all_roots,
             )
             if not rel or rel in checked_paths:
                 continue
