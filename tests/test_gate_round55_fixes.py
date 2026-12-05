@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
+from conftest import own_module
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -204,19 +205,24 @@ async def test_api_providers_accept_empty_tool_arguments_in_anthropic_and_openai
     assert r_chat_plain["tool_calls"] == [{"id": "call_2", "name": "resume_context", "arguments": {}}]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PTY semantics")
 @pytest.mark.asyncio
 async def test_channel_close_awaits_in_flight_eof_cleanup_and_handles_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert client_runtime.fcntl is not None
     r_fd, w_fd = os.pipe()
     os.write(w_fd, b"")
     os.close(w_fd)
-    monkeypatch.setattr(os, "openpty", lambda: (r_fd, os.dup(r_fd)))
-    monkeypatch.setattr(os, "ttyname", lambda _fd: "/dev/ttys998")
-    monkeypatch.setattr(os, "set_blocking", lambda _fd, _b: None)
-    monkeypatch.setattr(client_runtime.fcntl, "ioctl", lambda *_a, **_kw: None)
+    own_module(monkeypatch, client_runtime, "sys", platform="linux")
+    monkeypatch.setattr(client_runtime, "fcntl", SimpleNamespace(ioctl=lambda *_a, **_kw: None))
+    monkeypatch.setattr(client_runtime, "termios", SimpleNamespace(TIOCSWINSZ=0))
+    own_module(
+        monkeypatch,
+        client_runtime,
+        "os",
+        openpty=lambda: (r_fd, os.dup(r_fd)),
+        ttyname=lambda _fd: "/dev/ttys998",
+        set_blocking=lambda _fd, _b: None,
+    )
 
     detach_entered = asyncio.Event()
     detach_release = asyncio.Event()
@@ -236,7 +242,7 @@ async def test_channel_close_awaits_in_flight_eof_cleanup_and_handles_cancellati
             return 0
 
     proc = _Proc()
-    monkeypatch.setattr(client_runtime.subprocess, "Popen", lambda *_a, **_kw: proc)
+    own_module(monkeypatch, client_runtime, "subprocess", Popen=lambda *_a, **_kw: proc)
 
     def _blocking_tmux(*_a, **_kw) -> None:
         # Block via polling event so concurrent asyncio callers interleave during await to_thread

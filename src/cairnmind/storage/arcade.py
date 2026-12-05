@@ -310,19 +310,21 @@ class ArcadeClient:
         return self._request("POST", "/api/v1/server", json={"command": command}).json()
 
     def database_exists(self) -> bool:
-        return self._request("GET", f"/api/v1/exists/{quote(self.database)}").json().get("result") is True
+        db = require_safe_database(self.database)
+        return self._request("GET", f"/api/v1/exists/{quote(db)}").json().get("result") is True
 
     def ensure_database(self) -> None:
-        response = self._request("GET", f"/api/v1/exists/{quote(self.database)}")
+        db = require_safe_database(self.database)
+        response = self._request("GET", f"/api/v1/exists/{quote(db)}")
         if response.json().get("result") is True:
             return
         if connect_only(self.settings) and not self._administrator:
             # A connect-only installation creates no database (#68): `cairnmind db create-user` does, once.
             raise ArcadeError(missing_database(self.settings))
         try:
-            self.server_command(f"create database {require_safe_database(self.database)}")
+            self.server_command(f"create database {db}")
         except ArcadeError:
-            if self._request("GET", f"/api/v1/exists/{quote(self.database)}").json().get("result") is not True:
+            if self._request("GET", f"/api/v1/exists/{quote(db)}").json().get("result") is not True:
                 raise
 
     @contextmanager

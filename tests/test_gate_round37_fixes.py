@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import own_module
 
 from cairnmind.agents.agent import KnowledgeAgent
 from cairnmind.cli_cmds import io as io_mod
@@ -47,7 +48,7 @@ def test_caller_path_resolves_windows_backslash_relative_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#807: caller_path treats os.sep ('\\\\' on Windows) as a path separator when unregistered."""
-    monkeypatch.setattr(io_mod.os, "sep", "\\")
+    own_module(monkeypatch, io_mod, "os", sep="\\")
     resolved_target = (tmp_path / "resolved").resolve()
     monkeypatch.setattr(Path, "exists", lambda self: str(self) in {r"dir\subdir", r"team\api"})
     monkeypatch.setattr(Path, "resolve", lambda self: resolved_target)

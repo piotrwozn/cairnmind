@@ -5,13 +5,12 @@ import asyncio
 import json
 import os
 import subprocess
-import sys
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import own_module
 
 from cairnmind.agents import client_runtime
 from cairnmind.agents.api_providers import ProviderError, make_provider
@@ -55,7 +54,6 @@ def _profile(provider: str) -> dict:
     }
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX zombie semantics")
 def test_engine_native_pid_and_stop_engine_treat_posix_zombie_as_stopped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -65,6 +63,7 @@ def test_engine_native_pid_and_stop_engine_treat_posix_zombie_as_stopped(
     process_file = state / "process.json"
     process_file.write_text(json.dumps({"pid": 999991}), encoding="utf-8")
 
+    monkeypatch.setattr(engine, "IS_WINDOWS", False)
     monkeypatch.setattr(engine, "engine_status", lambda _s: {"available": False})
     monkeypatch.setattr(process_identity, "command_line", lambda _pid: None)
     monkeypatch.setattr(process_identity, "alive", lambda _pid: True)
@@ -92,13 +91,13 @@ def test_engine_native_pid_and_stop_engine_treat_posix_zombie_as_stopped(
         engine.stop_engine(s)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX zombie semantics")
 def test_upgrade_mark_and_workspace_supervisor_treat_posix_zombie_as_stale(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mark = tmp_path / "index-build-in-progress"
     mark.write_bytes(b"999993\n1234.0001\n")
 
+    own_module(monkeypatch, upgrade_mark, "sys", platform="linux")
     monkeypatch.setattr(process_identity, "alive", lambda _pid: True)
     monkeypatch.setattr(process_identity, "command_line", lambda _pid: None)
     monkeypatch.setattr(process_identity, "executable", lambda _pid: None)
@@ -134,9 +133,7 @@ def test_upgrade_mark_and_workspace_supervisor_treat_posix_zombie_as_stale(
     assert isinstance(info, dict) and info["pid"] == 999994
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PTY semantics")
 def test_channel_init_and_close_cleanup_fds_and_process_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert client_runtime.fcntl is not None
     opened_pairs: list[tuple[int, int]] = []
 
     def _pipe_pair() -> tuple[int, int]:
@@ -188,28 +185,40 @@ def test_channel_init_and_close_cleanup_fds_and_process_on_failure(monkeypatch: 
                 raise subprocess.TimeoutExpired("dummy", timeout or 3)
             return 0
 
-    monkeypatch.setattr(os, "openpty", _pipe_pair)
-    monkeypatch.setattr(os, "ttyname", lambda _fd: "/dev/ttys999")
-    monkeypatch.setattr(os, "set_blocking", lambda _fd, _b: None)
+    own_module(monkeypatch, client_runtime, "sys", platform="linux")
+    monkeypatch.setattr(client_runtime, "termios", SimpleNamespace(TIOCSWINSZ=0))
+    own_module(
+        monkeypatch,
+        client_runtime,
+        "os",
+        openpty=_pipe_pair,
+        ttyname=lambda _fd: "/dev/ttys999",
+        set_blocking=lambda _fd, _b: None,
+    )
 
     runtime = SimpleNamespace(binary="tmux", socket="/tmp/s.sock", _tmux=lambda *a, **kw: None)
     row = {"tmux_session": "cm-test"}
 
     # 1. ioctl failure before Popen closes both master and slave
     loop1 = _Loop()
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop1)
+    own_module(monkeypatch, client_runtime, "asyncio", get_running_loop=lambda: loop1)
     monkeypatch.setattr(
-        client_runtime.fcntl,
-        "ioctl",
-        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("ioctl failed")),
+        client_runtime,
+        "fcntl",
+        SimpleNamespace(ioctl=lambda *_a, **_kw: (_ for _ in ()).throw(OSError("ioctl failed"))),
     )
     with pytest.raises(OSError, match="ioctl failed"):
         client_runtime._Channel(runtime, row)
     _assert_all_closed()
 
     # 2. Popen failure closes both master and slave
-    monkeypatch.setattr(client_runtime.fcntl, "ioctl", lambda *_a, **_kw: None)
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("popen failed")))
+    monkeypatch.setattr(client_runtime, "fcntl", SimpleNamespace(ioctl=lambda *_a, **_kw: None))
+    own_module(
+        monkeypatch,
+        client_runtime,
+        "subprocess",
+        Popen=lambda *_a, **_kw: (_ for _ in ()).throw(OSError("popen failed")),
+    )
     with pytest.raises(OSError, match="popen failed"):
         client_runtime._Channel(runtime, row)
     _assert_all_closed()
@@ -217,8 +226,8 @@ def test_channel_init_and_close_cleanup_fds_and_process_on_failure(monkeypatch: 
     # 3. add_reader failure after Popen closes master+slave AND terminates/waits process
     proc3 = _DummyProc(wait_timeout=True)
     loop3 = _Loop(fail_add=True)
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop3)
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: proc3)
+    own_module(monkeypatch, client_runtime, "asyncio", get_running_loop=lambda: loop3)
+    own_module(monkeypatch, client_runtime, "subprocess", Popen=lambda *_a, **_kw: proc3)
     with pytest.raises(RuntimeError, match="add_reader boom"):
         client_runtime._Channel(runtime, row)
     _assert_all_closed()
@@ -232,17 +241,15 @@ def test_channel_init_and_close_cleanup_fds_and_process_on_failure(monkeypatch: 
         socket="/tmp/s.sock",
         _tmux=lambda *_a, **_kw: (_ for _ in ()).throw(OSError("tmux dead")),
     )
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop4)
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: proc4)
+    own_module(monkeypatch, client_runtime, "asyncio", get_running_loop=lambda: loop4)
+    own_module(monkeypatch, client_runtime, "subprocess", Popen=lambda *_a, **_kw: proc4)
     ch = client_runtime._Channel(runtime4, row)
     asyncio.run(ch.close())
     _assert_all_closed()
     assert proc4.terminated == 1 and proc4.waits == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PTY semantics")
 def test_preview_terminal_init_and_close_cleanup_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert terminal_preview.fcntl is not None
     opened_pairs: list[tuple[int, int]] = []
 
     def _pipe_pair() -> tuple[int, int]:
@@ -277,20 +284,32 @@ def test_preview_terminal_init_and_close_cleanup_on_failure(monkeypatch: pytest.
                 raise OSError("wait failed")
             return 0
 
-    monkeypatch.setattr(os, "openpty", _pipe_pair)
-    monkeypatch.setattr(terminal_preview.fcntl, "ioctl", lambda *_a, **_kw: None)
-    monkeypatch.setattr(os, "set_blocking", lambda _fd, _b: None)
+    own_module(monkeypatch, terminal_preview, "sys", platform="linux")
+    monkeypatch.setattr(terminal_preview, "fcntl", SimpleNamespace(ioctl=lambda *_a, **_kw: None))
+    monkeypatch.setattr(terminal_preview, "termios", SimpleNamespace(TIOCSWINSZ=0))
+    own_module(
+        monkeypatch,
+        terminal_preview,
+        "os",
+        openpty=_pipe_pair,
+        set_blocking=lambda _fd, _b: None,
+    )
     manager = SimpleNamespace(binary="tmux", socket=Path("/tmp/p.sock"))
 
     # 1. Popen failure closes master and slave
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("popen failed")))
+    own_module(
+        monkeypatch,
+        terminal_preview,
+        "subprocess",
+        Popen=lambda *_a, **_kw: (_ for _ in ()).throw(OSError("popen failed")),
+    )
     with pytest.raises(OSError, match="popen failed"):
         terminal_preview.PreviewTerminal(manager)
     _assert_all_closed()
 
     # 2. Thread start failure stops process and closes master and slave
     proc2 = _DummyProc()
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: proc2)
+    own_module(monkeypatch, terminal_preview, "subprocess", Popen=lambda *_a, **_kw: proc2)
 
     class _FailThread:
         def __init__(self, **_kw) -> None:
@@ -299,7 +318,7 @@ def test_preview_terminal_init_and_close_cleanup_on_failure(monkeypatch: pytest.
         def start(self) -> None:
             raise RuntimeError("thread boom")
 
-    monkeypatch.setattr(threading, "Thread", _FailThread)
+    own_module(monkeypatch, terminal_preview, "threading", Thread=_FailThread)
     with pytest.raises(RuntimeError, match="thread boom"):
         terminal_preview.PreviewTerminal(manager)
     _assert_all_closed()
@@ -307,7 +326,7 @@ def test_preview_terminal_init_and_close_cleanup_on_failure(monkeypatch: pytest.
 
     # 2b. Even if _stop_preview_process raises during __init__ rollback, FDs still close
     proc2b = _DummyProc(fail_wait=True)
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: proc2b)
+    own_module(monkeypatch, terminal_preview, "subprocess", Popen=lambda *_a, **_kw: proc2b)
     with pytest.raises(OSError, match="wait failed"):
         terminal_preview.PreviewTerminal(manager)
     _assert_all_closed()
@@ -327,8 +346,8 @@ def test_preview_terminal_init_and_close_cleanup_on_failure(monkeypatch: pytest.
         def join(self, _timeout=None) -> None:
             joined["n"] += 1
 
-    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: proc3)
-    monkeypatch.setattr(threading, "Thread", _OkThread)
+    own_module(monkeypatch, terminal_preview, "subprocess", Popen=lambda *_a, **_kw: proc3)
+    own_module(monkeypatch, terminal_preview, "threading", Thread=_OkThread)
     pt = terminal_preview.PreviewTerminal(manager)
     with pytest.raises(OSError, match="wait failed"):
         pt.close()

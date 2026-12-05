@@ -1,14 +1,13 @@
 """Release-gate Round 52 regression tests (#837)."""
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 import pytest
-from conftest import make_symlink_or_skip
+from conftest import make_symlink_or_skip, own_module
 
 from cairnmind.config import Settings
 from cairnmind.memory import impact, impact_docs, scan
@@ -73,18 +72,17 @@ def test_install_engine_stages_distribution_and_recovers_partial_directory(
     # 1. Interrupted copytree leaves no partial destination behind
     s1 = Settings.load(tmp_path / "m1", create=True)
     dest1 = engine.runtime_dir(s1)
-    real_copytree = shutil.copytree
 
     def failing_copytree(src, dst, *args, **kwargs):
         Path(dst).mkdir(parents=True, exist_ok=True)
         (Path(dst) / "partial.txt").write_text("half", encoding="utf-8")
         raise OSError("disk interrupted")
 
-    monkeypatch.setattr(engine.shutil, "copytree", failing_copytree)
-    with pytest.raises(OSError, match="disk interrupted"):
-        engine.install_engine(s1, distribution=dist)
+    with monkeypatch.context() as mp:
+        own_module(mp, engine, "shutil", copytree=failing_copytree)
+        with pytest.raises(OSError, match="disk interrupted"):
+            engine.install_engine(s1, distribution=dist)
     assert not dest1.exists()
-    monkeypatch.setattr(engine.shutil, "copytree", real_copytree)
 
     # 2. Pre-existing partial non-empty directory without lib/ is replaced cleanly
     s2 = Settings.load(tmp_path / "m2", create=True)

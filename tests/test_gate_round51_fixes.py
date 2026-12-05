@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from conftest import make_symlink_or_skip
+from conftest import make_symlink_or_skip, own_module
 from typer.testing import CliRunner
 
 from cairnmind import cli
@@ -49,7 +49,8 @@ def test_store_size_and_stale_temporaries_survive_vanished_entries(
             raise FileNotFoundError(str(p))
         return real_lstat(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "lstat", racing_lstat)
+    own_module(monkeypatch, store_size, "os", lstat=racing_lstat)
+    own_module(monkeypatch, store_backup, "os", lstat=racing_lstat)
 
     res_backups = store_size._backups(backups)
     assert res_backups["scheduled"]["count"] == 1
