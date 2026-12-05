@@ -113,7 +113,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     result["changed"].append(preset["path"])
                 result["warnings"].extend(preset.get("warnings") or [])
             result["mcp_presets"] = presets_out
-        files = ", ".join(safe_text(Path(os.path.relpath(path, root)).as_posix()) for path in result["changed"]) or first_start.NOTHING_WRITTEN
+        def _display_changed_path(path: str) -> str:
+            try:
+                return Path(os.path.relpath(path, root)).as_posix()
+            except ValueError:
+                return Path(path).as_posix()
+
+        files = ", ".join(safe_text(_display_changed_path(path)) for path in result["changed"]) or first_start.NOTHING_WRITTEN
         from cairnmind.memory.integrations import missing_parts
         installed = {client: info for client, info in result["clients"].items() if info.get("installed")}
         # Connected is the rule a verified launch uses; an installed client that fails it is named with what it lacks.
@@ -337,15 +343,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
             if as_json:
                 _io.output(payload)
             else:
+                from cairnmind.pal.terminal_safe import safe_text
+
                 for preset in presets:
                     for warning in preset.get("warnings") or []:
-                        typer.echo(f"Warning: {warning}", err=True)
+                        typer.echo(f"Warning: {safe_text(warning)}", err=True)
                     action = "Wrote" if preset["written"] else ("Unchanged" if do_write else "Preview")
-                    typer.echo(f"[{action}] {preset['client']} ({preset['scope']}): {preset['path']}")
+                    typer.echo(f"[{action}] {safe_text(preset['client'])} ({safe_text(preset['scope'])}): {safe_text(preset['path'])}")
                     if not do_write and preset.get("diff"):
-                        typer.echo(preset["diff"].rstrip("\n"))
+                        typer.echo(safe_text(preset["diff"].rstrip("\n")))
                     elif not do_write:
-                        typer.echo(preset["content"].rstrip("\n"))
+                        typer.echo(safe_text(preset["content"].rstrip("\n")))
             return
 
         if client is None:
@@ -363,24 +371,27 @@ def register(apps: dict[str, typer.Typer]) -> None:
             write=do_write,
             force=force,
         )
+        from cairnmind.pal.terminal_safe import safe_text
+
         for warning in preset.get("warnings") or []:
-            typer.echo(f"Warning: {warning}", err=True)
+            typer.echo(f"Warning: {safe_text(warning)}", err=True)
         if as_json:
             _io.output(preset)
             return
         if stdout_only or client == "generic":
-            typer.echo(preset["content"].rstrip("\n"))
+            content = preset["content"].rstrip("\n")
+            typer.echo(safe_text(content) if _io._stdout_is_terminal() else content)
             return
         if do_write:
             status_word = "Updated" if preset["written"] else "Already up to date"
-            backup_note = f" (backup: {preset['backup']})" if preset.get("backup") else ""
-            typer.echo(f"{status_word} {preset['client']} preset at {preset['path']}{backup_note}")
+            backup_note = f" (backup: {safe_text(preset['backup'])})" if preset.get("backup") else ""
+            typer.echo(f"{status_word} {safe_text(preset['client'])} preset at {safe_text(preset['path'])}{backup_note}")
             return
         # Dry-run preview: print diff when file exists and differs, otherwise print full generated config.
         if preset.get("path") and Path(preset["path"]).exists() and preset.get("diff"):
-            typer.echo(preset["diff"].rstrip("\n"))
+            typer.echo(safe_text(preset["diff"].rstrip("\n")))
         else:
-            typer.echo(preset["content"].rstrip("\n"))
+            typer.echo(safe_text(preset["content"].rstrip("\n")))
 
     @mcp_app.command("test-connection")
     def mcp_test_connection(
@@ -427,6 +438,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         from cairnmind.mcp.mcp_presets import (
             CLIENT_SPECS,
+            ConfigSyntaxError,
             assert_safe_preset_path,
             build_server_entry,
             config_path_for_client,
@@ -434,6 +446,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             validate_cairnmind_probe_entry,
         )
         from cairnmind.mcp.mcp_probe import probe_mcp_stdio
+        from cairnmind.pal.terminal_safe import safe_text
 
         project_root = _resolve_mcp_project_root(ctx.obj, project)
         command = ""
@@ -454,12 +467,23 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 try:
                     assert_safe_preset_path(path, resolved_scope, project_root)
                 except ValueError as exc:
-                    raise typer.BadParameter(str(exc)) from exc
+                    raise typer.BadParameter(safe_text(str(exc))) from exc
             if path is not None and path.is_file():
-                raw = path.read_text(encoding="utf-8")
-                doc = tomllib.loads(raw) if spec.file_format == "toml" else parse_json_or_jsonc(
-                    raw, path, allow_jsonc=(spec.file_format == "jsonc")
-                )
+                try:
+                    raw = path.read_text(encoding="utf-8")
+                    doc = tomllib.loads(raw) if spec.file_format == "toml" else parse_json_or_jsonc(
+                        raw, path, allow_jsonc=(spec.file_format == "jsonc")
+                    )
+                except (
+                    OSError,
+                    UnicodeDecodeError,
+                    tomllib.TOMLDecodeError,
+                    ConfigSyntaxError,
+                    RecursionError,
+                ) as exc:
+                    raise typer.BadParameter(
+                        f"Cannot read MCP config {safe_text(path)}: {safe_text(exc)}"
+                    ) from None
                 container = doc.get(spec.root_key)
                 if isinstance(container, dict) and isinstance(container.get(name), dict):
                     loaded_entry = container[name]
@@ -481,7 +505,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 try:
                     command, args, env = validate_cairnmind_probe_entry(loaded_entry)
                 except ValueError as exc:
-                    raise typer.BadParameter(str(exc)) from exc
+                    raise typer.BadParameter(safe_text(str(exc))) from exc
         else:
             entry, _ = build_server_entry(
                 "generic", ctx.obj, project_root, scope="stdout", worktree=worktree, external=True

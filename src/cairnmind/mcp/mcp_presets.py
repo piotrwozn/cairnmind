@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import tomlkit
+from tomlkit.exceptions import TOMLKitError
 
 from cairnmind.config import Settings
 from cairnmind.memory.integrations import (
@@ -264,7 +265,7 @@ def parse_json_or_jsonc(text: str, path: Path | str = "<config>", *, allow_jsonc
     try:
         candidate = strip_jsonc(stripped) if allow_jsonc else stripped
         data = json.loads(candidate)
-    except (ValueError, ConfigSyntaxError) as exc:
+    except (ValueError, ConfigSyntaxError, RecursionError) as exc:
         raise ConfigSyntaxError(f"Cannot parse {path}: {exc}. Original file left unchanged.") from exc
     if not isinstance(data, dict):
         raise ConfigSyntaxError(f"Expected a JSON object at top level of {path}; original file left unchanged.")
@@ -581,7 +582,7 @@ def merge_toml_document(
     """Deep-merge `entry` into TOML text under `[mcp_servers.<server_name>]` preserving comments & siblings."""
     try:
         parsed = tomllib.loads(original_text) if original_text.strip() else {}
-    except tomllib.TOMLDecodeError as exc:
+    except (tomllib.TOMLDecodeError, RecursionError) as exc:
         raise ConfigSyntaxError(f"Cannot parse TOML in {path}: {exc}. Original file left unchanged.") from exc
 
     servers = parsed.get(root_key, {})
@@ -619,7 +620,10 @@ def merge_toml_document(
         tomllib.loads(rendered)
         return rendered
 
-    doc = tomlkit.parse(original_text)
+    try:
+        doc = tomlkit.parse(original_text)
+    except (TOMLKitError, RecursionError, ValueError) as exc:
+        raise ConfigSyntaxError(f"Cannot parse TOML in {path}: {exc}. Original file left unchanged.") from exc
     if root_key not in doc:
         parent = tomlkit.table(is_super_table=True)
         table = tomlkit.table()
@@ -878,7 +882,10 @@ def generate_preset(
         }
 
     assert_safe_preset_path(target_path, resolved_scope, project_root)
-    original_text = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
+    try:
+        original_text = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
+    except UnicodeDecodeError as exc:
+        raise ConfigSyntaxError(f"Cannot decode {target_path} as UTF-8: {exc}. Original file left unchanged.") from exc
     if spec.file_format == "toml":
         merged_text = merge_toml_document(
             original_text,
@@ -1046,12 +1053,14 @@ def _inspect_preset_file(path: Path, spec: ClientSpec) -> dict[str, Any] | None:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return None
+    except UnicodeDecodeError as exc:
+        return {"configured": False, "error": f"Cannot decode {path} as UTF-8: {exc}"}
     try:
         if spec.file_format == "toml":
             doc = tomllib.loads(text) if text.strip() else {}
         else:
             doc = parse_json_or_jsonc(text, path, allow_jsonc=(spec.file_format == "jsonc"))
-    except (ValueError, ConfigSyntaxError) as exc:
+    except (ValueError, ConfigSyntaxError, RecursionError) as exc:
         return {"configured": False, "error": str(exc)}
     container = doc.get(spec.root_key)
     if not isinstance(container, dict):
