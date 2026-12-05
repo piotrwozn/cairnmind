@@ -147,17 +147,20 @@ def test_ui_file_context_and_spa_fallback_handle_bad_paths_without_500(
         assert client.get("/tasks/123").status_code == 200
         assert client.get("/api/missing").status_code == 404
         assert client.get("/a%00b").status_code == 400
-        assert client.get("/" + ("a" * 300)).status_code == 400
         if sys.platform != "win32":
+            assert client.get("/" + ("a" * 300)).status_code == 400
             assert client.get("/loop").status_code == 404
         with monkeypatch.context() as mp:
             def loop_spa_resolve(self: Path, *args: object, **kwargs: object) -> Path:
                 if self.name == "sim_spa_loop":
                     raise RuntimeError("Symlink loop from test")
+                if self.name == "overlong_spa_sim":
+                    raise OSError(errno.ENAMETOOLONG, "Name too long")
                 return orig_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
 
             mp.setattr(Path, "resolve", loop_spa_resolve)
             assert client.get("/sim_spa_loop").status_code == 404
+            assert client.get("/overlong_spa_sim").status_code == 400
 
 
 def test_verification_symlink_loops_convert_to_value_error_or_safe_status(

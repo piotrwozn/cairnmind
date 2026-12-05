@@ -33,10 +33,10 @@ from cairnmind.mcp.mcp_schema import MAX_BLOCKS, MAX_RESULT_BYTES, admit, conver
 from cairnmind.mcp.mcp_schema import canonical as _canonical
 from cairnmind.mcp.mcp_schema import clean as _clean
 from cairnmind.mcp.mcp_schema import sha as _sha
-from cairnmind.pal import kill_log
+from cairnmind.pal import kill_log, process_identity
 from cairnmind.pal.process_control import IS_WINDOWS, ProcessJob, job_popen_kwargs
 from cairnmind.pal.process_identity import recorded
-from cairnmind.pal.process_identity import start as process_start
+from cairnmind.pal.process_identity import start as process_start  # noqa: F401 - monkeypatched in tests
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -371,7 +371,7 @@ class McpServer:
                     if isinstance(raw_pids, Iterable):
                         tracked_pids.update(int(p) for p in raw_pids)
             for mpid in tracked_pids:
-                mbirth = process_start(mpid, running=True)
+                mbirth = process_identity.start(mpid, running=True)
                 if mbirth is not None:
                     tracked_births[mpid] = mbirth
         if process is not None:
@@ -396,7 +396,7 @@ class McpServer:
                 for _ in range(250):
                     job_alive = callable(running) and running() is True
                     members_alive = any(
-                        process_start(mpid, running=True) == mbirth
+                        process_identity.start(mpid, running=True) == mbirth
                         for mpid, mbirth in tracked_births.items()
                     )
                     if (not job_alive and not members_alive) or asyncio.get_running_loop().time() >= deadline:

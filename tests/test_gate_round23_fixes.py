@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from fastapi import HTTPException
 
 from cairnmind.config import Settings, sqlite_db_path
 from cairnmind.memory.sessions import SessionManager
-from cairnmind.scip.ignore_rules import IgnoreMatcher, load_spec_file, match_specs
+from cairnmind.scip.ignore_rules import IgnoreMatcher, _normalize_rel_posix, load_spec_file, match_specs
 from cairnmind.scip.ingest import index_project
 from cairnmind.scip.ingest_walk import _files
 from cairnmind.storage.sqlite_backend import SQLiteBackend
@@ -572,6 +573,7 @@ def test_ignore_rules_directory_priority_slash_classes_and_whitespace(tmp_path: 
         assert m_egit.is_ignored(query) is m_eng.is_ignored(query), f"escaped range mismatch on {query}"
 
     # 3. Leading/trailing spaces in filenames must not be stripped by _normalize_rel_posix.
+    assert _normalize_rel_posix("trail.py ") == "trail.py "
     ws_git = tmp_path / "ws_git"
     ws_nongit = tmp_path / "ws_nongit"
     ws_files = {
@@ -579,15 +581,17 @@ def test_ignore_rules_directory_priority_slash_classes_and_whitespace(tmp_path: 
         " #space.py": "1\n",
         "normal.py": "1\n",
         " normal.py": "1\n",
-        "trail.py ": "1\n",
     }
+    if sys.platform != "win32":
+        ws_files["trail.py "] = "1\n"
     _init_git_repo(ws_git, ws_files)
     shutil.copytree(ws_git, ws_nongit)
     shutil.rmtree(ws_nongit / ".git", onexc=_onexc)
 
     for matcher, walker_root in ((IgnoreMatcher(ws_git), ws_git), (IgnoreMatcher(ws_nongit), ws_nongit)):
         assert matcher.is_ignored(" #space.py") is True
-        assert matcher.is_ignored("trail.py ") is True
+        if sys.platform != "win32":
+            assert matcher.is_ignored("trail.py ") is True
         assert matcher.is_ignored("normal.py") is True
         assert matcher.is_ignored(" normal.py") is False
         walked = sorted(p.relative_to(walker_root.resolve()).as_posix() for p in _files(walker_root.resolve()))
