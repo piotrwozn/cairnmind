@@ -904,11 +904,22 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         for row in kept:
             cand_fs, owner_canon, _ = resolved_map[row["id"]]
             if cand_fs is not None and owner_canon is not None:
-                if str(owner_canon) in away_canon and row.get("path") and row.get("root"):
-                    indexed[Path(row["path"])] = {
+                r_path, r_root = row.get("path"), row.get("root")
+                if (
+                    str(owner_canon) in away_canon
+                    and isinstance(r_path, str)
+                    and isinstance(r_root, str)
+                    and "://" not in r_path
+                    and "://" not in r_root
+                    and Path(r_path).is_absolute()
+                    and Path(r_root).is_absolute()
+                    and ".." not in Path(r_path).parts
+                    and ".." not in Path(r_root).parts
+                ):
+                    indexed[Path(os.path.normpath(r_path))] = {
                         "source": {"id": row["id"], "uri": row["uri"], "kind": row["kind"]},
                         "analysis": analyses[row["id"]],
-                        "root": Path(row["root"]),
+                        "root": Path(os.path.normpath(r_root)),
                     }
                 else:
                     indexed[cand_fs] = {
@@ -1032,12 +1043,17 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         source.get("origin") == "portable_import"
         or source_id in (scope.imported if scope else imported_source_ids(store, source["project_id"]))
     )
+    explicit_file_ref = (
+        raw_fs_path is not None
+        or has_file_uri
+        or source["kind"] == "file"
+        or has_meta_root
+        or imported
+    )
     if raw_fs_path is None:
-        if not (has_file_uri or source["kind"] == "file" or has_meta_root or imported):
-            return source
         if uri_fs_path is not None:
             raw_fs_path = uri_fs_path
-        elif isinstance(ev_rel, str) and ev_rel.strip():
+        elif explicit_file_ref and isinstance(ev_rel, str) and ev_rel.strip():
             if has_control_chars(ev_rel):
                 raise ValueError("Source path is outside registered roots or excluded")
             raw_fs_path = ev_rel
@@ -1251,11 +1267,42 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             or resolved.is_relative_to(store.data_dir)
             or same_or_below(resolved, path_identity(store.data_dir))):
         raise ValueError("Source path is outside registered roots or excluded")
+    def _ignored_source_result() -> dict | None:
+        for root, rooted in allowed_pairs:
+            if scope is not None:
+                matcher = scope.ignore_matchers.get(root)
+                if matcher is None:
+                    matcher = IgnoreMatcher(root)
+                    scope.ignore_matchers[root] = matcher
+            else:
+                matcher = IgnoreMatcher(root)
+            rel_candidates = [
+                cand.relative_to(root).as_posix()
+                for cand in (rooted, resolved)
+                if cand.is_relative_to(root)
+            ]
+            if rel_candidates and matcher.ignored_set(rel_candidates):
+                if not getattr(store, "read_only", False):
+                    active = db_find(
+                        store,
+                        "sources",
+                        [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
+                        columns=("id",),
+                    )
+                    for active_row in active:
+                        _deactivate_source(store, active_row["id"])
+                    forget_index_signature(store, project["id"])
+                return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}
+        return None
+
     candidate_uris = list(dict.fromkeys((str(resolved), str(source["uri"]))))
     if not path.is_file():
         if not any(root.is_dir() for root in allowed_roots):
             # As in index_project: an unavailable root is not a deletion of its files.
             return {**source, "freshness_warning": "Project root is unavailable; the current file cannot be checked"}
+        if not explicit_file_ref and source["kind"] == "document" and not path.exists():
+            ignored_result = _ignored_source_result()
+            return ignored_result if ignored_result is not None else source
         active = db_find(
             store,
             "sources",
@@ -1268,31 +1315,9 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         # untouched (a parent directory renamed away and back), it must be indexed again.
         forget_index_signature(store, project["id"])
         return {**source, "is_current": False, "deleted": True}
-    for root, rooted in allowed_pairs:
-        if scope is not None:
-            matcher = scope.ignore_matchers.get(root)
-            if matcher is None:
-                matcher = IgnoreMatcher(root)
-                scope.ignore_matchers[root] = matcher
-        else:
-            matcher = IgnoreMatcher(root)
-        rel_candidates = [
-            cand.relative_to(root).as_posix()
-            for cand in (rooted, resolved)
-            if cand.is_relative_to(root)
-        ]
-        if rel_candidates and matcher.ignored_set(rel_candidates):
-            if not getattr(store, "read_only", False):
-                active = db_find(
-                    store,
-                    "sources",
-                    [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
-                    columns=("id",),
-                )
-                for active_row in active:
-                    _deactivate_source(store, active_row["id"])
-                forget_index_signature(store, project["id"])
-            return {**source, "is_current": False, "freshness_warning": "Source no longer indexed"}
+    ignored_result = _ignored_source_result()
+    if ignored_result is not None:
+        return ignored_result
     if path.stat().st_size > MAX_FILE_BYTES:
         return {**source, "freshness_warning": "Current file exceeds indexing size limit"}
     try:
