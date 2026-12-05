@@ -380,8 +380,17 @@ def test_an_installer_ended_by_a_signal_or_an_error_removes_its_mark(tmp_path, n
     mark = tmp_path / ".local" / "state" / "cairnmind" / "upgrade-in-progress"
     failed = mark_script(tmp_path, "trap end_upgrade EXIT\nbegin_upgrade\nexit 1")
     assert failed.returncode == 1 and not mark.exists()
-    script = "set -euo pipefail\n" + installer_functions() + "\ntrap end_upgrade EXIT\nbegin_upgrade\necho ready\nsleep 30 &\nwait $!\n"
-    process = subprocess.Popen(["bash", "-c", script], env={**os.environ, "HOME": str(tmp_path)}, text=True,
+    script = "set -euo pipefail\n" + installer_functions() + "\ntrap end_upgrade EXIT\nbegin_upgrade\nsleep 30 &\npid=$!\necho ready\nwait \"$pid\"\n"
+    # Under nohup or a background runner, SIGHUP may be inherited as SIG_IGN; POSIX forbids a
+    # non-interactive bash shell from trapping a signal ignored on entry. Reset via execvp (no preexec_fn).
+    launch = [
+        sys.executable, "-c",
+        "import os, signal, sys; "
+        "signal.signal(getattr(signal, sys.argv[1]), signal.SIG_DFL); "
+        "os.execvp('bash', ['bash', '-c', sys.argv[2]])",
+        name, script,
+    ]
+    process = subprocess.Popen(launch, env={**os.environ, "HOME": str(tmp_path)}, text=True,
                                stdout=subprocess.PIPE, start_new_session=True)
     try:
         assert process.stdout.readline().strip() == "ready" and mark.read_text().strip() == str(process.pid)
