@@ -793,7 +793,22 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
                 if source_id in verdicts:
                     _, repl = verdicts[source_id]
                     if isinstance(repl, str) and repl in by_id and _matches_preferred(by_id[repl]):
-                        return by_id[repl]
+                        repl_row = by_id[repl]
+                        repl_rel = posix_path(_metadata(repl_row).get("relative_path") or "")
+                        if repl_rel:
+                            cmp_repl = unicodedata.normalize("NFC", repl_rel) if use_nfc else repl_rel
+                            if cmp_repl == key:
+                                return repl_row
+                        else:
+                            cited_src = cited_sources.get(source_id)
+                            cited_rel = (
+                                posix_path(_metadata(cited_src).get("relative_path") or "")
+                                if cited_src is not None
+                                else ""
+                            )
+                            cmp_cited = unicodedata.normalize("NFC", cited_rel) if use_nfc else cited_rel
+                            if not cited_rel or cmp_cited == key:
+                                return repl_row
                 src = cited_sources.get(source_id)
                 if src is not None and src.get("is_current") and src.get("kind") in _FILE_KINDS:
                     meta = _metadata(src)

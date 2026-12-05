@@ -181,3 +181,59 @@ def test_build_impact_and_doc_mentions_handle_nfd_and_case_diffs(
         )
         assert out["documents"]
         assert any(d["changed_in_range"] is True for d in out["documents"])
+
+
+def test_evidence_states_replacement_source_does_not_hijack_nfd_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nfc_name = unicodedata.normalize("NFC", "caf\u00e9.py")
+    nfd_name = unicodedata.normalize("NFD", "caf\u00e9.py")
+    cafe_code = "def brew() -> int:\n    return 1\n"
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def other() -> int:\n    return 1\n", encoding="utf-8", newline="\n")
+    (repo / nfc_name).write_text(cafe_code, encoding="utf-8", newline="\n")
+
+    settings = Settings.load(tmp_path / "data", create=True)
+    store = Store(settings.data_dir, backend="sqlite")
+    try:
+        proj = store.add_project("ev_multi", repo)
+        ingest.index_project(store, proj["id"])
+        srcs = store.find("sources", {"project_id": proj["id"], "kind": "code", "is_current": True})
+        by_rel = {unicodedata.normalize("NFC", s["metadata"]["relative_path"]): s for s in srcs}
+        src_a = by_rel["a.py"]
+        src_cafe = by_rel[nfc_name]
+        anchor = resolve_symbol_anchor(nfd_name, cafe_code, src_cafe["metadata"]["analysis"], symbol_name="brew")
+        assert anchor is not None
+
+        rec = store.remember(
+            proj["id"],
+            {
+                "kind": "decision",
+                "content": "Brew returns 1.",
+                "status": "proposed",
+                "metadata": {"evidence": "def brew() -> int:"},
+            },
+            [src_a["id"], src_cafe["id"]],
+            symbol_anchor={**anchor, "path": nfd_name},
+        )
+
+        # Modify a.py and re-index so src_a is replaced while caf\u00e9.py stays unchanged.
+        (repo / "a.py").write_text("def other() -> int:\n    return 2\n", encoding="utf-8", newline="\n")
+        ingest.index_project(store, proj["id"])
+
+        with monkeypatch.context() as mp:
+            mp.setattr(evidence.sys, "platform", "linux")
+            mp.setattr(evidence, "record_is_imported", lambda r, _imp: r["id"] == rec["id"])
+            states_imp = evidence.evidence_states(store, proj["id"], [rec], quotes=False)
+            assert states_imp[rec["id"]]["evidence_state"] == "anchored"
+            assert states_imp[rec["id"]]["symbol_state"] == "unchanged"
+
+        with monkeypatch.context() as mp:
+            mp.setattr(evidence.sys, "platform", "linux")
+            mp.setattr(evidence, "record_is_imported", lambda _r, _imp: False)
+            states_native = evidence.evidence_states(store, proj["id"], [rec], quotes=False)
+            assert states_native[rec["id"]]["symbol_state"] == "symbol_gone"
+    finally:
+        store.close()
