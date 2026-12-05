@@ -305,6 +305,8 @@ def test_refused_authorize_skips_published_and_healing_preflights(
         # Rename mod.py in another dir so import_snapshot creates a healed move if not skipped by RefusedAuth
         dest_repo = tmp_path / "dest-auth"
         subprocess.run(["git", "clone", "-q", str(repo), str(dest_repo)], check=True, capture_output=True)
+        _git(dest_repo, "config", "user.name", "Tester")
+        _git(dest_repo, "config", "user.email", "tester@example.invalid")
         (dest_repo / "mod.py").unlink()
         (dest_repo / "moved_mod.py").write_text(
             "def config():\n    PORT = 5432\n    return PORT\n", encoding="utf-8", newline="\n"

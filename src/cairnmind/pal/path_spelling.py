@@ -219,6 +219,13 @@ def _has_nul(path: str | os.PathLike[str]) -> bool:
     return "\x00" in os.fspath(path)
 
 
+def _safe_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
     """Canonicalize an expanded path's on-disk spelling (case and macOS NFC) while preserving missing tails."""
     if _has_nul(path):
@@ -234,11 +241,11 @@ def canonical_disk_path(path: str | os.PathLike[str]) -> Path:
         return resolved
     existing = resolved
     tail: list[str] = []
-    while not existing.exists() and existing != existing.parent:
+    while not _safe_exists(existing) and existing != existing.parent:
         tail.append(existing.name)
         existing = existing.parent
     canon = existing
-    if existing.exists():
+    if _safe_exists(existing):
         darwin_canon = _darwin_getpath(existing) if sys.platform == "darwin" else None
         if darwin_canon is not None:
             canon = darwin_canon

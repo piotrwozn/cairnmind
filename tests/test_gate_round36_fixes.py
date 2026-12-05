@@ -135,7 +135,7 @@ def test_post_memory_heal_stamps_origin_and_rechecks_ack_in_tx(
         c_repo = str(canonical_disk_path(repo))
         src = store.snapshot(
             pid,
-            f"file://{c_repo}/app.py",
+            (Path(c_repo) / "app.py").as_uri(),
             v1_code,
             "code",
             {"root": c_repo, "path": str(Path(c_repo) / "app.py"), "git_commit": sha_v1},
@@ -325,7 +325,7 @@ def test_evidence_states_ignore_polluted_current_sources_and_preferred_bypass(tm
         # Case B: record with preferred metadata.root=c_wt1 citing mismatched/blocked source must stay orphaned / symbol_gone.
         s_wt_mm = store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             v1_code,
             "code",
             {"root": c_wt1, "path": "app.py", "relative_path": "app.py"},
@@ -458,7 +458,7 @@ def test_scip_ingest_ignores_relative_cwd_and_non_code_collisions(
         )
         s_file_col = store.snapshot(
             pid,
-            f"file://{canonical_disk_path(repo / 'pkg' / 'engine.go')}",
+            canonical_disk_path(repo / "pkg" / "engine.go").as_uri(),
             "file scheme",
             "code",
             {"root": c_repo, "path": str(canonical_disk_path(repo / "pkg" / "engine.go"))},

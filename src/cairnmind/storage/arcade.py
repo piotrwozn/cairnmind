@@ -130,7 +130,6 @@ class ArcadeClient:
         if (not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
                 or "\\" in path or any(ord(char) < 32 for char in path)):
             raise ValueError("ArcadeDB requests require a relative endpoint path")
-        validate_relative_api_path(path, allow_query=True)
         if any(marker in path for marker in ("?", "#", ":", "@")):
             target = httpx.URL(path)
             base = getattr(self, "_parsed_base", None) or httpx.URL(self._base_url)
@@ -138,6 +137,7 @@ class ArcadeClient:
             if (target.scheme or target.host or target.fragment
                     or (resolved.scheme, resolved.host, resolved.port) != (base.scheme, base.host, base.port)):
                 raise ValueError("ArcadeDB requests must stay on the configured HTTP origin")
+        validate_relative_api_path(path, allow_query=True)
         if kwargs.pop("follow_redirects", False) is not False:
             raise ValueError("ArcadeDB redirects are not permitted")
         headers = kwargs.pop("headers", {})

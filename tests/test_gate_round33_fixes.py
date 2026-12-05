@@ -207,7 +207,7 @@ def test_quote_healing_enforces_uri_schemes_path_ownership_and_bindings(tmp_path
         )
         s_other_root = dst_store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             "VAL = 1\n",
             "code",
             {"relative_path": "app.py"},
@@ -242,7 +242,7 @@ def test_quote_healing_enforces_uri_schemes_path_ownership_and_bindings(tmp_path
         )
         s_uri_other_root_with_path = dst_store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             "VAL_URI_OTHER_PATH = 1\n",
             "code",
             {"root": c_wt1, "path": "app.py", "relative_path": "app.py"},

@@ -649,8 +649,7 @@ def test_ignore_rules_negated_classes_posix_classes_and_trailing_slash_parity(
         "c/file.txt": "1\n",
     }
     _init_git_repo(neg_git, neg_files)
-    shutil.copytree(neg_git, neg_nongit)
-    shutil.rmtree(neg_nongit / ".git")
+    shutil.copytree(neg_git, neg_nongit, ignore=shutil.ignore_patterns(".git"))
 
     spec = load_spec_file(neg_nongit / ".gitignore")
     assert spec is not None
@@ -710,8 +709,7 @@ def test_ignore_rules_negated_classes_posix_classes_and_trailing_slash_parity(
     ts_git = tmp_path / "ts_git"
     ts_nongit = tmp_path / "ts_nongit"
     _init_git_repo(ts_git, {".gitignore": "future_build/\na/b/\n", "real.py": "1\n"})
-    shutil.copytree(ts_git, ts_nongit)
-    shutil.rmtree(ts_nongit / ".git")
+    shutil.copytree(ts_git, ts_nongit, ignore=shutil.ignore_patterns(".git"))
     (ts_nongit / ".cairnmindignore").write_text("future_build/\na/b/\n", encoding="utf-8", newline="\n")
     (ts_nongit / ".gitignore").unlink()
 

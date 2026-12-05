@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -470,6 +471,14 @@ def write_manifest(scip_path: Path, root: Path) -> tuple[Path, int]:
     return out, len(rows)
 
 
+def _lookup_path_key(mapping: Mapping[Path, Any], path: Path) -> Any:
+    if path in mapping:
+        return mapping[path]
+    target = unicodedata.normalize("NFC", str(path))
+    matches = [k for k in mapping if unicodedata.normalize("NFC", str(k)) == target]
+    return mapping[matches[0]] if len(matches) == 1 else None
+
+
 def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[str, Any]],
                       content_hashes: Mapping[Path, str | None] | None) -> tuple[list[Any], list[dict[str, str]]]:
     """The documents that describe the stored content, and the others with the reason each is left out."""
@@ -481,9 +490,10 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
         except (OSError, ValueError):
             kept.append(doc)  # scip_to_file_analyses refuses it
             continue
-        row = by_path.get(path)
+        row = _lookup_path_key(by_path, path)
         if row is not None:
-            reason = _mismatch(doc, path, row, content_hashes)
+            resolved_path = next((k for k in by_path if by_path[k] is row), path)
+            reason = _mismatch(doc, resolved_path, row, content_hashes)
         else:  # no stored copy: counted as unmatched, but with hashes given the tree is still checked
             reason = None if content_hashes is None else _unstored_mismatch(path, content_hashes)
         if reason:
@@ -577,7 +587,7 @@ def apply_scip_index(
     refs_total = 0
 
     for abs_path, analysis in analyses.items():
-        row = by_resolved_path.get(abs_path)
+        row = _lookup_path_key(by_resolved_path, abs_path)
         if not row:
             unmatched += 1
             continue

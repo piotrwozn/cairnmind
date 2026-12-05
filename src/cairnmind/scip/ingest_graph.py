@@ -64,9 +64,8 @@ def _make_indexed_resolver(indexed: dict[Path, dict]) -> Callable[[Path | None],
 
     for key, entry in indexed.items():
         s_key = str(key)
-        if is_darwin:
-            nfc = unicodedata.normalize("NFC", s_key)
-            nfc_map[nfc] = None if nfc in nfc_map and nfc_map[nfc] != key else key
+        nfc = unicodedata.normalize("NFC", s_key)
+        nfc_map[nfc] = None if nfc in nfc_map and nfc_map[nfc] != key else key
         root = entry.get("root")
         root_icase = False
         if isinstance(root, Path):
@@ -88,10 +87,9 @@ def _make_indexed_resolver(indexed: dict[Path, dict]) -> Callable[[Path | None],
         if candidate in indexed:
             return candidate
         s_cand = str(candidate)
-        if is_darwin:
-            hit = nfc_map.get(unicodedata.normalize("NFC", s_cand))
-            if hit is not None:
-                return hit
+        hit = nfc_map.get(unicodedata.normalize("NFC", s_cand))
+        if hit is not None:
+            return hit
         if case_map:
             folded = (unicodedata.normalize("NFC", s_cand) if is_darwin else s_cand).casefold()
             hit = case_map.get(folded)

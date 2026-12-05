@@ -457,7 +457,7 @@ def test_index_project_reconciles_file_uri_relative_uri_and_file_kind_sources(
         c_repo = canonical_disk_path(repo)
         index_project(store, pid)
 
-        s_uri_meta = store.snapshot(pid, f"file://{c_repo / 'p1.py'}", "ONE = 1\n", "code", {"root": str(c_repo), "relative_path": "p1.py", "path": str(c_repo / "p1.py")})
+        s_uri_meta = store.snapshot(pid, (c_repo / "p1.py").as_uri(), "ONE = 1\n", "code", {"root": str(c_repo), "relative_path": "p1.py", "path": str(c_repo / "p1.py")})
         s_uri_bare = store.snapshot(pid, (c_repo / "p2.py").as_uri(), "TWO = 2\n", "code", {})
         s_rel_doc = store.snapshot(pid, "doc.md", "# Doc v1\n", "document", {"root": str(c_repo)})
         s_file_kind = store.snapshot(pid, str(c_repo / "f.py"), "F = 4\n", "file", {"root": str(c_repo), "relative_path": "f.py", "path": str(c_repo / "f.py")})

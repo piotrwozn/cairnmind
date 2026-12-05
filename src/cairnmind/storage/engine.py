@@ -662,7 +662,7 @@ def stop_engine(settings: Settings) -> dict:
                                 raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))
                         elif _matches_engine_state(current_argv, state):
                             kill_log.record(pid)
-                            os.kill(pid, signal.SIGKILL)
+                            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
                             kill_deadline = time.monotonic() + STOP_KILL_WAIT_SECONDS
                             while _posix_engine_running(pid, birth) and time.monotonic() < kill_deadline:
                                 time.sleep(0.1)

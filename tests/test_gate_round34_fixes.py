@@ -84,14 +84,14 @@ def test_ingest_validates_uri_path_agreement_and_meta_root(tmp_path: Path) -> No
         store.add_project_root(pid, wt2)
         s_wt_mismatch = store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             "VAL = 2\n",
             "code",
             {"root": c_wt1, "path": "app.py", "relative_path": "app.py"},
         )
         s_root_mismatch = store.snapshot(
             pid,
-            f"file://{c_wt1}/present.py",
+            (Path(c_wt1) / "present.py").as_uri(),
             "OK = 2\n",
             "code",
             {"root": c_wt2, "path": str(Path(c_wt1) / "present.py")},
@@ -190,7 +190,7 @@ def test_ingest_validates_uri_path_agreement_and_meta_root(tmp_path: Path) -> No
                     "id": "src-imp-bad-root-r34",
                     "project_id": pid,
                     "kind": "code",
-                    "uri": f"file://{c_wt1}/present.py",
+                    "uri": (Path(c_wt1) / "present.py").as_uri(),
                     "sha256": hashlib.sha256(b"OK = 3\n").hexdigest(),
                     "content": "OK = 3\n",
                     "created_at": utc_now(),
@@ -298,14 +298,14 @@ def test_evidence_states_reject_mismatched_uri_path_and_root(tmp_path: Path) -> 
 
         s_wt_mismatch = store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             code_v1,
             "code",
             {"root": c_wt1, "path": "app.py", "relative_path": "app.py"},
         )
         s_root_mismatch = store.snapshot(
             pid,
-            f"file://{c_wt1}/app.py",
+            (Path(c_wt1) / "app.py").as_uri(),
             code_v1,
             "code",
             {"root": c_wt2, "path": str(Path(c_wt1) / "app.py")},
@@ -359,7 +359,7 @@ def test_scan_and_impact_ignore_mismatched_uri_and_path_sources(
         )
         s_wt2_uri = store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             code_v1,
             "code",
             {"root": c_wt1, "path": "app.py", "relative_path": "app.py"},
@@ -373,14 +373,14 @@ def test_scan_and_impact_ignore_mismatched_uri_and_path_sources(
         )
         s_wt2_uri_abs = store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             "def compute():\n    return 2\n",
             "code",
             {"root": c_wt1, "path": str(Path(c_wt1) / "app.py")},
         )
         s_valid_rel = store.snapshot(
             pid,
-            f"file://{c_wt1}/app.py",
+            (Path(c_wt1) / "app.py").as_uri(),
             "def compute():\n    return 3\n",
             "code",
             {"root": c_wt1, "path": "app.py"},
@@ -453,14 +453,14 @@ def test_retrieval_and_inspector_fail_closed_on_uri_vs_path_mismatch(
         )
         s_wt2_uri_wt1_path = store.snapshot(
             pid,
-            f"file://{c_wt2}/app.py",
+            (Path(c_wt2) / "app.py").as_uri(),
             "UNIQUE_CROSS_URI_R34 = 1\n",
             "code",
             {"path": str(Path(c_wt1) / "app.py")},
         )
         s_ok = store.snapshot(
             pid,
-            f"file://{c_wt1}/app.py",
+            (Path(c_wt1) / "app.py").as_uri(),
             "UNIQUE_CLEAN_WT1_R34 = 1\n",
             "code",
             {"path": str(Path(c_wt1) / "app.py")},

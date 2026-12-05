@@ -139,10 +139,10 @@ def test_pulse_source_relative_path_rejects_traversal_symlinks_nested_and_local_
             {"root": foreign, "path": f"{foreign}/app.py", "relative_path": "app.py"},
         )
         all_b = [
-            (Path(c_wt1), Path(c_wt2)),
-            (Path(foreign), Path(c_wt2)),
+            (str(c_wt1), c_wt2),
+            (foreign, c_wt2),
         ]
-        for_b = [(Path(foreign), Path(c_wt2))]
+        for_b = [(foreign, c_wt2)]
         assert _source_relative_path(
             local_src,
             c_wt2,

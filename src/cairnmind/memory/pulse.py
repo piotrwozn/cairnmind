@@ -122,8 +122,14 @@ def is_managed_config_path(relative: str, *, case_insensitive: bool = False) -> 
     return any(marker in name for marker in MANAGED_BACKUP_MARKERS)
 
 
-def _is_nested_reserved(rel: str, nested: tuple[Path, ...], *, case_insensitive: bool) -> bool:
-    return is_reserved_below(rel, nested, case_insensitive=case_insensitive)
+def _is_nested_reserved(
+    rel: str,
+    nested: tuple[Path, ...],
+    *,
+    case_insensitive: bool,
+    normalize_nfc: bool = True,
+) -> bool:
+    return is_reserved_below(rel, nested, case_insensitive=case_insensitive, normalize_nfc=normalize_nfc)
 
 
 def _git_run(root: Path, *args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[bytes] | None:

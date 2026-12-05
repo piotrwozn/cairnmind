@@ -197,7 +197,7 @@ def test_quote_healing_rejects_relative_scope_and_uri_via_cwd(
         c_wt1 = str(canonical_disk_path(wt1))
         src = store.snapshot(
             pid,
-            f"file://{c_wt1}/app.py",
+            (Path(c_wt1) / "app.py").as_uri(),
             v1_code,
             "code",
             {"root": c_wt1, "path": str(Path(c_wt1) / "app.py"), "git_commit": sha_v1},
@@ -374,7 +374,7 @@ def test_memory_and_ingest_reject_relative_same_path_via_cwd(
         s_pub_rel = {
             "id": "src-pub-rel-r35",
             "kind": "code",
-            "uri": f"file://{c_wt1}/secret_rel.py",
+            "uri": (Path(c_wt1) / "secret_rel.py").as_uri(),
             "created_at": "2026-01-01T00:00:00Z",
             "metadata": {"root": wt1.name, "path": str(Path(c_wt1) / "secret_rel.py")},
         }
@@ -388,14 +388,14 @@ def test_memory_and_ingest_reject_relative_same_path_via_cwd(
         # memory_audit._audit_snapshot: ignores relative metadata.root while flagging matching absolute root.
         store.snapshot(
             pid,
-            f"file://{c_wt1}/secret_abs.py",
+            (Path(c_wt1) / "secret_abs.py").as_uri(),
             "A = 1\n",
             "code",
             {"root": c_wt1, "path": str(Path(c_wt1) / "secret_abs.py")},
         )
         store.snapshot(
             pid,
-            f"file://{c_wt1}/secret_rel.py",
+            (Path(c_wt1) / "secret_rel.py").as_uri(),
             "B = 1\n",
             "code",
             {"root": wt1.name, "path": str(Path(c_wt1) / "secret_rel.py")},

@@ -501,6 +501,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     canon_project_root = canonical_disk_path(project["root"])
     away_canon = {str(canonical_disk_path(folder["root"])) for folder in folders if folder["state"] != "available"}
     waiting: list[dict] = []
+    replaced_ids: set[str] = set()
 
     def finish(path, root, name, identity, settled, source, analysis, chunks: int, extract: bool):
         counts["chunks"] += chunks
@@ -521,6 +522,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
 
     def one_by_one(item):
         source = store.snapshot(project_id, item["uri"], item["content"], kind=item["kind"], metadata=item["metadata"])
+        if item.get("replaces"):
+            replaced_ids.add(item["replaces"])
         written = _write_chunks(store, project_id, source["id"], item["content"], item["chunk_metadata"])
         path, root, name, identity, settled = item["place"]
         finish(path, root, name, identity, settled, source, item["analysis"], written, item["extract"])
@@ -549,6 +552,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     if source is None:
                         one_by_one(item)  # another writer was first, or the file is too large to share: as before
                     else:
+                        if item.get("replaces"):
+                            replaced_ids.add(item["replaces"])
                         path, root, name, identity, settled = item["place"]
                         finish(path, root, name, identity, settled, source, item["analysis"], len(item["chunks"]), False)
                 group = group[len(written):]  # what a group too large to commit left over
@@ -823,7 +828,11 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             owner_canon, base_r, lex_path = max(lex_pairs, key=lambda pair: len(pair[0].parts))
             if matched_reg is not None and not same_path(owner_canon, matched_reg):
                 return None, None, False
-            if _has_link_below(lex_path, base_r):
+            try:
+                has_link = _has_link_below(lex_path, base_r)
+            except OSError:
+                has_link = False
+            if has_link:
                 return lex_path, owner_canon, True
         cand_fs = canonical_disk_path(raw_fs)
         owners = [cr for cr in canon_registered_roots if path_within(cand_fs, cr)]
@@ -849,11 +858,18 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 deleted.append(row["id"])
         elif cand_fs in seen_canon:
             canon_sid, canon_sha = indexed_canon[cand_fs]
-            if row["id"] != canon_sid and canon_sha is not None and row.get("sha256") != canon_sha:
+            if (
+                row["id"] != canon_sid
+                and row["id"] not in replaced_ids
+                and canon_sha is not None
+                and row.get("sha256") != canon_sha
+            ):
                 superseded_aliases.append(row["id"])
         elif not walk_errors and str(owner_canon) not in away_canon and owner_canon.is_dir():
             deleted.append(row["id"])
-    _deactivate_sources(store, [*deleted, *superseded_aliases])
+    to_deactivate = [*deleted, *superseded_aliases]
+    if to_deactivate:
+        _deactivate_sources(store, to_deactivate)
     counts["deleted"] += len(deleted)
     # The graph follows every current file source of the registered folders, not only the files this run read:
     # a folder that is away or a subfolder that could not be listed keeps its files in the graph, from the
@@ -888,11 +904,18 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         for row in kept:
             cand_fs, owner_canon, _ = resolved_map[row["id"]]
             if cand_fs is not None and owner_canon is not None:
-                indexed[cand_fs] = {
-                    "source": {"id": row["id"], "uri": row["uri"], "kind": row["kind"]},
-                    "analysis": analyses[row["id"]],
-                    "root": owner_canon,
-                }
+                if str(owner_canon) in away_canon and row.get("path") and row.get("root"):
+                    indexed[Path(row["path"])] = {
+                        "source": {"id": row["id"], "uri": row["uri"], "kind": row["kind"]},
+                        "analysis": analyses[row["id"]],
+                        "root": Path(row["root"]),
+                    }
+                else:
+                    indexed[cand_fs] = {
+                        "source": {"id": row["id"], "uri": row["uri"], "kind": row["kind"]},
+                        "analysis": analyses[row["id"]],
+                        "root": owner_canon,
+                    }
         counts.update(_build_graph(store, project_id, indexed, previous.get("graph") if previous else None, graph,
                                     False, tuple(links)))
         if counts.get("graph_unchanged") and graph_duplicates.stored_twice(store, project_id):
@@ -1003,7 +1026,15 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             uri_fs_path = raw_uri.strip()
 
     has_meta_and_uri = raw_fs_path is not None and uri_fs_path is not None
+    has_file_uri = isinstance(raw_uri, str) and raw_uri.strip().lower().startswith("file://")
+    has_meta_root = isinstance(meta_root, str) and bool(meta_root.strip())
+    imported = (
+        source.get("origin") == "portable_import"
+        or source_id in (scope.imported if scope else imported_source_ids(store, source["project_id"]))
+    )
     if raw_fs_path is None:
+        if not (has_file_uri or source["kind"] == "file" or has_meta_root or imported):
+            return source
         if uri_fs_path is not None:
             raw_fs_path = uri_fs_path
         elif isinstance(ev_rel, str) and ev_rel.strip():
@@ -1020,7 +1051,6 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     folders = scope.folders if scope else project_folders.folder_states(store, project)
     roots = [canonical_disk_path(folder["root"]) for folder in folders]
     bindings = scope.bindings if scope else memory_bindings(store, project["id"])
-    imported = source_id in (scope.imported if scope else imported_source_ids(store, project["id"]))
 
     def _is_abs_str(cand: str) -> bool:
         w = PureWindowsPath(cand)

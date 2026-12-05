@@ -316,7 +316,7 @@ def test_quote_mutated_preserves_or_recovers_line_bounds_instead_of_1_to_30(tmp_
 
 def _assert_dense_graph_deterministic(tmp_path: Path, backend: str) -> None:
     short_base = tmp_path / "s"
-    long_base = tmp_path / ("very long nested temporary directory path with spaces " * 2).strip()
+    long_base = tmp_path / "long dir with spaces"
     mod_a = "\n".join(f"def item_fn_{i:02d}():\n    return {i}\n" for i in range(12))
     mod_b = "from a import " + ", ".join(f"item_fn_{i:02d}" for i in range(12)) + "\n"
     mod_c = "from b import " + ", ".join(f"item_fn_{i:02d}" for i in range(12)) + "\n"

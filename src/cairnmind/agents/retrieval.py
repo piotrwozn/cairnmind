@@ -1069,6 +1069,23 @@ class Retriever:
                 ):
                     source = sources[qsid]
                 if source is None:
+                    primary = sources.get(ids[0]) if isinstance(ids[0], str) else None
+                    if (
+                        primary is not None
+                        and primary.get("kind") not in file_kinds
+                        and primary.get("is_current")
+                        and _record_source_in_scope(primary)
+                    ):
+                        attached_files = [
+                            sources[sid]
+                            for sid in ids
+                            if isinstance(sid, str)
+                            and sid in sources
+                            and sources[sid].get("kind") in file_kinds
+                        ]
+                        if worktree is None or not attached_files or any(_record_source_in_scope(c) for c in attached_files):
+                            source = primary
+                if source is None:
                     fsrcs = [
                         sources[sid]
                         for sid in ids

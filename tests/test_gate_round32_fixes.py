@@ -83,7 +83,7 @@ def test_get_checks_enforces_project_held_beyond_limit_and_profile_source_id(tmp
         conv_src = store.snapshot(pid, "transcript://task-conv", "conversation task", "transcript")
         prof_src = store.snapshot(
             pid,
-            f"file://{c_repo}/.cairnmind/checks.toml",
+            (Path(c_repo) / ".cairnmind" / "checks.toml").as_uri(),
             "[checks.unit]\n",
             "check_profile",
             {"root": c_repo},

@@ -33,6 +33,7 @@ def _git(root: Path, *args: str) -> str:
 def _init_git_repo(root: Path, files: dict[str, str]) -> str:
     root.mkdir(parents=True, exist_ok=True)
     _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "core.autocrlf", "false")
     _git(root, "config", "user.name", "Tester")
     _git(root, "config", "user.email", "tester@example.invalid")
     for rel, text in files.items():
@@ -283,6 +284,7 @@ def test_evidence_states_isolates_bound_imported_sources_and_file_uris_across_wo
         assert ev_uri[uri_rec["id"]]["symbol_state"] == "unchanged"
 
         ui = LiveUiAdapter(dst_store, dst_settings, bus=UiEventBus())
+        (wt1 / "app.py").write_text(app_v1, encoding="utf-8", newline="\n")
         snap_before = {c["id"]: c for c in ui.snapshot(pid)["claims"]}
         assert snap_before[uri_rec["id"]]["source_path"] == "app.py"
         assert snap_before[uri_rec["id"]]["provenance_status"] == "VERIFIED"
