@@ -226,6 +226,16 @@ def test_published_read_tree_and_release_config_handle_permission_errors(tmp_pat
         finally:
             os.chmod(cm_dir, 0o700)
 
+        # Symlinked .cairnmind preserves its exact SecretRulesError message (not swallowed by except ValueError).
+        outside = tmp_path / "outside_cm"
+        outside.mkdir()
+        (outside / "publication.toml").write_text("", encoding="utf-8")
+        sym_repo = tmp_path / "sym_repo"
+        sym_repo.mkdir()
+        os.symlink(outside, sym_repo / ".cairnmind")
+        with pytest.raises(SecretRulesError, match="must not traverse a symbolic link"):
+            memory_published_release.config_text(sym_repo)
+
 
 class _FakeBroker:
     def request(self, _method: str, path: str, *, params=None, json=None, timeout=20) -> dict[str, Any]:
@@ -358,5 +368,26 @@ def test_macos_nfd_nfc_parity_across_ingest_quote_healing_and_scan_diff(tmp_path
         (repo / nfd_name).write_text(code_v2 + "\n# later edit\n", encoding="utf-8", newline="\n")
         cur = ingest.current_source(store, live_codes[0]["id"])
         assert cur["is_current"] is True
+
+        # Unchanged-file re-index after clearing cache uses stored_path (NFC), keeping graph_fingerprint stable.
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "v3")
+        ingest.index_project(store, proj["id"])
+        fp_before = store.find("projects", {"id": proj["id"]}, columns=("graph_fingerprint",))[0]["graph_fingerprint"]
+        ingest._INDEXED.clear()
+        ingest._REMEMBERED.clear()
+        ingest.index_project(store, proj["id"])
+        fp_after = store.find("projects", {"id": proj["id"]}, columns=("graph_fingerprint",))[0]["graph_fingerprint"]
+        assert fp_before == fp_after
+
+        # git mv with core.precomposeunicode=false + NFD symbol_anchor re-anchors cleanly onto renamed file.
+        _git(repo, "config", "core.precomposeunicode", "false")
+        _git(repo, "mv", nfc_name, "renamed_nfd.py")
+        _git(repo, "commit", "-m", "rename_nfd")
+        ingest.index_project(store, proj["id"])
+        reanchored_heal = quote_healing.heal_project_quotes(store, proj["id"], worktree=repo)
+        assert len(reanchored_heal.get("healed") or []) == 1
+        updated_rec = store.find("records", {"id": rec["id"]})[0]
+        assert updated_rec["metadata"]["symbol_anchor"]["path"] == "renamed_nfd.py"
     finally:
         store.close()

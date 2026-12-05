@@ -82,6 +82,8 @@ def _read_config(path, *, root: Path | None = None):
             raise SecretRulesError(f"{path.name} must not be a symbolic link")
         if not os.path.lexists(path) or not path.is_file():
             return None
+    except SecretRulesError:
+        raise
     except (OSError, RuntimeError, ValueError):
         raise SecretRulesError(f"{path.name} cannot be read safely") from None
     try:

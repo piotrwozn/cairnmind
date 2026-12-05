@@ -363,9 +363,10 @@ def _plan_records_healing(
             hunk_cache[key] = git_diff_hunks(resolved_root, old_sha, target_sha, old_path, new_path)
         return hunk_cache[key]
 
-    from cairnmind.scip.ignore_rules import IgnoreMatcher
+    from cairnmind.scip.ignore_rules import IgnoreMatcher, is_unicode_insensitive
     from cairnmind.scip.ingest_walk import is_excluded_rel_path
 
+    norm_nfc = is_unicode_insensitive(resolved_root)
     ignore_matcher = IgnoreMatcher(resolved_root)
 
     for record in sorted(records, key=lambda r: str(r.get("id", ""))):
@@ -385,13 +386,27 @@ def _plan_records_healing(
 
         # Check Git diff between old_commit and target_sha when old_commit is reachable.
         new_path: str | None = old_path
+        git_old_path = old_path
+        git_new_path: str | None = old_path
         hunks: list[DiffHunk] | None = None
         entry: dict[str, Any] | None = None
         if old_commit and commit_exists(resolved_root, old_commit) and old_commit != target_sha:
             changed = changes_since(old_commit)
             entry = changed.get(old_path)
+            if entry is None and norm_nfc:
+                nfc_old = unicodedata.normalize("NFC", old_path)
+                for changed_key, changed_val in changed.items():
+                    if unicodedata.normalize("NFC", changed_key) == nfc_old:
+                        git_old_path = changed_key
+                        entry = changed_val
+                        break
             if entry is not None:
-                new_path = entry.get("new_path")
+                git_new_path = entry.get("new_path")
+                new_path = (
+                    unicodedata.normalize("NFC", git_new_path)
+                    if (norm_nfc and isinstance(git_new_path, str))
+                    else git_new_path
+                )
         if new_path is not None:
             excluded = is_excluded_rel_path(resolved_root, new_path, ignore_matcher=ignore_matcher, check_ignore=True)
             if (rel_in_scope is not None and not rel_in_scope(new_path)) or (excluded and new_path != old_path):
@@ -460,13 +475,13 @@ def _plan_records_healing(
                     continue
             elif entry is not None and old_commit:
                 # Use Git unified diff hunks when the archived source matches old_commit's blob.
-                committed_old = read_blob(old_commit, old_path)
+                committed_old = read_blob(old_commit, git_old_path)
                 if committed_old is not None and normalize_newlines(committed_old) == old_norm:
-                    hunks = read_hunks(old_commit, old_path, new_path)
+                    hunks = read_hunks(old_commit, git_old_path, git_new_path)
         # The file as it is on disk, never the committed text: an evidence state is a statement about the file.
         new_content = read_worktree_file(resolved_root, new_path, ignore_matcher=ignore_matcher) if new_path is not None else None
-        if hunks is not None and new_path is not None:
-            committed_new = read_blob(target_sha, new_path)
+        if hunks is not None and git_new_path is not None:
+            committed_new = read_blob(target_sha, git_new_path)
             if (
                 new_content is None
                 or committed_new is None
@@ -885,18 +900,25 @@ def _reanchor_healed_anchors(
     from cairnmind.scip.parsing import analyze_code
 
     meta = old_metadata if isinstance(old_metadata, Mapping) else {}
+    norm = (lambda value: unicodedata.normalize("NFC", value)) if sys.platform == "darwin" else (lambda value: value)
     old_pos = posix_path(outcome.old_path)
+    old_pos_cmp = norm(old_pos)
     new_pos = posix_path(outcome.new_path)
+    new_pos_cmp = norm(new_pos)
 
     old_anchor = validate_symbol_anchor(meta.get("symbol_anchor"))
-    need_symbol = old_anchor is not None and posix_path(old_anchor["path"]) == old_pos and new_file_content is not None
+    need_symbol = (
+        old_anchor is not None
+        and norm(posix_path(old_anchor["path"])) == old_pos_cmp
+        and new_file_content is not None
+    )
 
     raw_comment = meta.get("comment_anchor")
     need_comment = (
         isinstance(raw_comment, dict)
         and bool(raw_comment.get("tag"))
         and bool(raw_comment.get("text_sha256"))
-        and posix_path(raw_comment.get("path") or "") == old_pos
+        and norm(posix_path(raw_comment.get("path") or "")) == old_pos_cmp
     )
 
     raw_adr = meta.get("adr_anchor")
@@ -905,8 +927,8 @@ def _reanchor_healed_anchors(
         isinstance(raw_adr, dict)
         and bool(raw_adr.get("path"))
         and bool(raw_adr.get("text_sha256"))
-        and posix_path(raw_adr["path"]) == old_pos
-        and new_pos != old_pos
+        and norm(posix_path(raw_adr["path"])) == old_pos_cmp
+        and new_pos_cmp != old_pos_cmp
     ):
         updated_adr = {**raw_adr, "path": new_pos}
 

@@ -739,8 +739,8 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     write_waiting()
                 continue
             written = _write_chunks(store, project_id, source["id"], content, {"language": analysis["language"]})
-            finish(path, owner_root, name, identity, settled, source, analysis, written,
-                   path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"})
+            finish(stored_path, owner_root, name, identity, settled, source, analysis, written,
+                   stored_path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"})
         write_waiting()
 
     if stale:
