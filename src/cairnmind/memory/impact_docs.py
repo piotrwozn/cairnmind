@@ -37,10 +37,13 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 from cairnmind.memory.brief import _line
+from cairnmind.pal.private_files import is_link
 from cairnmind.scip.ignore_rules import IgnoreMatcher
 from cairnmind.scip.ingest import _is_secret, excluded_directory
 from cairnmind.scip.ingest_walk import normalize_safe_rel_path
@@ -93,10 +96,10 @@ def _doc_names(root, *, ignore_matcher=None):
             names.append(name)
     if names:
         matcher = ignore_matcher if ignore_matcher is not None else IgnoreMatcher(Path(root))
-        norm_map = {n: normalize_safe_rel_path(n) for n in names}
+        norm_map = {n: None if "\\" in n else normalize_safe_rel_path(n) for n in names}
         check_norms = [norm for norm in norm_map.values() if norm is not None]
         ignored = matcher.ignored_set(check_norms) if check_norms else set()
-        names = [n for n in names if norm_map[n] is None or norm_map[n] not in ignored]
+        names = [n for n in names if norm_map[n] is not None and norm_map[n] not in ignored]
     return sorted(names, key=lambda name: PurePosixPath(name).parts)
 
 
@@ -186,6 +189,43 @@ def _mentions(text, pattern, fenced=True):
     return found
 
 
+def _doc_is_absent(root: Path, doc: Any) -> bool:
+    """True only when every existing ancestor along `doc` is a plain directory and `doc` itself is missing."""
+    if not isinstance(doc, str) or not doc or "\x00" in doc or "\\" in doc or doc.startswith("/"):
+        return False
+    win_doc = PureWindowsPath(doc)
+    if win_doc.is_absolute() or bool(win_doc.drive) or bool(win_doc.root):
+        return False
+    parts = PurePosixPath(doc).parts
+    if not parts or any(
+        p in ("", ".", "..", "/")
+        or bool(PureWindowsPath(p).drive)
+        or bool(PureWindowsPath(p).root)
+        for p in parts
+    ):
+        return False
+    cur = Path(root)
+    for part in parts[:-1]:
+        cur = cur / part
+        try:
+            if is_link(cur):
+                return False
+            st = os.lstat(cur)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return False
+    try:
+        os.lstat(cur / parts[-1])
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def documentation_mentions(root, changed, symbols, *, ignore_matcher=None):
     """Documents that mention a changed definition, bounded; also the counters of what was not looked at."""
     names = _names(symbols)
@@ -210,7 +250,7 @@ def documentation_mentions(root, changed, symbols, *, ignore_matcher=None):
             files, total = files + 1, total + read[1]  # what was opened counts, usable or not
         if read is None or read[0] is None:
             # A tracked page that was deleted in the worktree is not a skipped one; anything else is.
-            result["skipped_documents"] += os.path.lexists(root / doc)
+            result["skipped_documents"] += not _doc_is_absent(root, doc)
             continue
         found = _mentions(read[0], pattern, doc.lower().endswith(FENCED_SUFFIXES))
         if found:

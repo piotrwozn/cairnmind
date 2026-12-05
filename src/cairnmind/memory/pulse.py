@@ -172,6 +172,23 @@ def _hash_open_fd(fd: int, *, fast_match: tuple[int, int] | None = None) -> tupl
                 os.close(fd)
 
 
+def _safe_rel_posix_parts(rel_posix: Any) -> tuple[str, ...] | None:
+    if not isinstance(rel_posix, str) or not rel_posix or "\x00" in rel_posix or "\\" in rel_posix:
+        return None
+    win_rel = PureWindowsPath(rel_posix)
+    if rel_posix.startswith("/") or win_rel.is_absolute() or bool(win_rel.drive) or bool(win_rel.root):
+        return None
+    parts = PurePosixPath(rel_posix).parts
+    if not parts or any(
+        p in ("", ".", "..", "/")
+        or bool(PureWindowsPath(p).drive)
+        or bool(PureWindowsPath(p).root)
+        for p in parts
+    ):
+        return None
+    return parts
+
+
 def _stat_and_hash_under_root(
     root: Path,
     rel_posix: str,
@@ -179,8 +196,8 @@ def _stat_and_hash_under_root(
     fast_match: tuple[int, int] | None = None,
 ) -> tuple[str, str | None]:
     """Safely open/stat/hash `root / rel_posix` without following symlinks or reparse points."""
-    parts = PurePosixPath(rel_posix).parts
-    if not parts or any(p in ("", ".", "..") for p in parts):
+    parts = _safe_rel_posix_parts(rel_posix)
+    if parts is None:
         return "invalid", None
     o_dir = getattr(os, "O_DIRECTORY", 0)
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -215,19 +232,24 @@ def _stat_and_hash_under_root(
                     os.close(dir_fd)
         return _hash_open_fd(fd, fast_match=fast_match)
 
-    if is_link(root):
-        return "invalid", None
-    cur = root
-    for part in parts[:-1]:
-        cur = cur / part
-        if is_link(cur):
+    try:
+        if is_link(root):
             return "invalid", None
-        if not cur.exists():
+        if not root.exists() or not root.is_dir():
             return "missing", None
-        if not cur.is_dir():
-            return "missing", None
-    target = cur / parts[-1]
-    if is_link(target):
+        cur = root
+        for part in parts[:-1]:
+            cur = cur / part
+            if is_link(cur):
+                return "invalid", None
+            if not cur.exists() or not cur.is_dir():
+                return "missing", None
+        target = cur / parts[-1]
+        if is_link(target):
+            return "invalid", None
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", None
+    except OSError:
         return "invalid", None
     try:
         fd = open_no_follow(target, os.O_RDONLY)
@@ -258,8 +280,11 @@ def _safe_exists(path: Path) -> bool:
 
 def _has_link_along(root: Path, rel_posix: str) -> bool:
     """True if any path component along `root / rel_posix` is a symlink/reparse point or unreadable."""
+    parts = _safe_rel_posix_parts(rel_posix)
+    if parts is None:
+        return True
     cur = root
-    for part in PurePosixPath(rel_posix).parts:
+    for part in parts:
         cur = cur / part
         try:
             if is_link(cur):
@@ -275,7 +300,7 @@ def _has_git_marker(path: Path) -> bool:
         return True
     current = path
     while True:
-        if (current / ".git").exists():
+        if _safe_exists(current / ".git"):
             return True
         parent = current.parent
         if parent == current:
@@ -286,7 +311,7 @@ def _has_git_marker(path: Path) -> bool:
 def _git_toplevel(root: Path) -> Path | None:
     """Resolve Git worktree toplevel with 0 subprocesses for standard repo/worktree roots and non-Git dirs."""
     resolved = canonical_disk_path(root)
-    if not os.environ.get("GIT_DIR") and (resolved / ".git").exists():
+    if not os.environ.get("GIT_DIR") and _safe_exists(resolved / ".git"):
         return resolved
     if not _has_git_marker(resolved):
         return None
@@ -888,7 +913,18 @@ def _source_relative_path(
             else PurePosixPath(*parts).as_posix()
         )
     final_parts = PurePosixPath(rel).parts
-    if not rel or rel == "." or not final_parts or any(p in ("", ".", "..") or p.casefold() == ".git" for p in final_parts):
+    if (
+        not rel
+        or rel == "."
+        or not final_parts
+        or any(
+            p in ("", ".", "..")
+            or p.casefold() == ".git"
+            or bool(PureWindowsPath(p).drive)
+            or bool(PureWindowsPath(p).root)
+            for p in final_parts
+        )
+    ):
         return None
     if (
         rel.startswith(("/", "../"))
@@ -1329,7 +1365,13 @@ def _check_snapshot_and_locks(
         root / ".cairnmind" / "migration.lock",
         root / MEMORY_RELATIVE / "migration.lock",
     ):
-        if lock_candidate.exists() or is_link(lock_candidate):
+        try:
+            has_lock = lock_candidate.exists() or is_link(lock_candidate)
+        except OSError as exc:
+            integrity_errors.append(f"Unable to inspect migration lock {lock_candidate}: {exc}")
+            broken_refs.append(f"lock:{lock_candidate}")
+            continue
+        if has_lock:
             integrity_errors.append(f"Blocked migration lock present: {lock_candidate}")
             broken_refs.append(f"lock:{lock_candidate}")
 
@@ -1348,21 +1390,37 @@ def _check_snapshot_and_locks(
                 broken_refs.append(f"plan:{active_plan['id']} -> missing task:{step_id}")
 
     # 3. Portable snapshot integrity in `.memory/cairnmind/` (or `.memory/devbrain/`).
-    if is_link(root / ".memory"):
+    try:
+        mem_is_link = is_link(root / ".memory")
+    except OSError as exc:
+        integrity_errors.append(f"Unable to inspect snapshot state under {root / '.memory'}: {exc}")
+        broken_refs.append("snapshot:.memory is unreadable")
+        return sorted(set(broken_refs)), integrity_errors
+    if mem_is_link:
         broken_refs.append("snapshot:.memory is missing or symlink")
         return sorted(set(broken_refs)), integrity_errors
-    snap_dir = snapshot_directory(root)
+    try:
+        snap_dir = snapshot_directory(root)
+    except OSError as exc:
+        integrity_errors.append(f"Unable to inspect snapshot directory under {root}: {exc}")
+        broken_refs.append("snapshot:.memory is unreadable")
+        return sorted(set(broken_refs)), integrity_errors
     if snap_dir is None:
         # Check if `.memory/cairnmind` exists with a broken or missing manifest.
         for candidate_rel in MEMORY_DIRECTORIES:
             candidate = root / candidate_rel
-            if is_link(candidate):
-                broken_refs.append(f"snapshot:{candidate_rel.as_posix()} is missing or symlink")
-                break
-            if candidate.is_dir() and any(candidate.iterdir()):
-                manifest = candidate / "manifest.json"
-                if not manifest.exists() and not is_link(manifest):
-                    broken_refs.append(f"snapshot:{candidate_rel.as_posix()}/manifest.json missing")
+            try:
+                if is_link(candidate):
+                    broken_refs.append(f"snapshot:{candidate_rel.as_posix()} is missing or symlink")
+                    break
+                if candidate.is_dir() and any(candidate.iterdir()):
+                    manifest = candidate / "manifest.json"
+                    if not manifest.exists() and not is_link(manifest):
+                        broken_refs.append(f"snapshot:{candidate_rel.as_posix()}/manifest.json missing")
+                    break
+            except OSError as exc:
+                integrity_errors.append(f"Unable to inspect snapshot directory {candidate}: {exc}")
+                broken_refs.append(f"snapshot:{candidate_rel.as_posix()} is unreadable")
                 break
     else:
         _verify_snapshot_dir(snap_dir, root, git, broken_refs)
@@ -1375,7 +1433,11 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
     from cairnmind.memory.memory import FORMATS, VERSION
 
     rel_snap = snap_dir.relative_to(root).as_posix()
-    if _has_link_along(root, rel_snap) or escapes_root(snap_dir, root) or not snap_dir.is_dir():
+    try:
+        is_dir = snap_dir.is_dir()
+    except OSError:
+        is_dir = False
+    if _has_link_along(root, rel_snap) or escapes_root(snap_dir, root) or not is_dir:
         broken_refs.append(f"snapshot:{rel_snap} is missing or symlink")
         return
     manifest_path = snap_dir / "manifest.json"
@@ -1429,14 +1491,7 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
             if not isinstance(rel_obj, str) or not rel_obj:
                 broken_refs.append(f"snapshot:{table} entry missing object path")
                 continue
-            obj_parts = PurePosixPath(rel_obj).parts
-            if (
-                "\\" in rel_obj
-                or "\x00" in rel_obj
-                or PurePosixPath(rel_obj).is_absolute()
-                or not obj_parts
-                or any(p in ("", ".", "..") for p in obj_parts)
-            ):
+            if _safe_rel_posix_parts(rel_obj) is None:
                 missing_objects += 1
                 if missing_objects <= 10:
                     broken_refs.append(f"snapshot:missing object {safe_text(rel_obj, limit=120)}")
@@ -1536,7 +1591,11 @@ def run_pulse(
 
     # Fast pre-check for top-level data_dir migration lock even if DB is unreachable.
     top_lock = settings.data_dir / "migration.lock"
-    if top_lock.exists() or is_link(top_lock):
+    try:
+        has_top_lock = top_lock.exists() or is_link(top_lock)
+    except OSError as exc:
+        return broken([str(exc)], actions=["Run `cairnmind doctor` to inspect storage readiness"])
+    if has_top_lock:
         return broken(
             [f"Blocked migration lock present: {top_lock}"],
             broken_refs=[f"lock:{top_lock}"],

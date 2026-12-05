@@ -120,7 +120,13 @@ def normalize_safe_rel_path(relative_path: str) -> str | None:
     if win.drive or win.root:
         return None
     parts = PurePosixPath(relative_path.replace("\\", "/")).parts
-    if not parts or any(part in ("", ".", "..") or part.casefold() == ".git" for part in parts):
+    if not parts or any(
+        part in ("", ".", "..")
+        or part.casefold() == ".git"
+        or bool(PureWindowsPath(part).drive)
+        or bool(PureWindowsPath(part).root)
+        for part in parts
+    ):
         return None
     return "/".join(parts)
 
