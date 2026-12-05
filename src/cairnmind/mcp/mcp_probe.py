@@ -212,8 +212,10 @@ def probe_mcp_stdio(
         except OSError:
             pass
 
-    job = ProcessJob()
+    job: ProcessJob | None = None
+    proc: subprocess.Popen[bytes] | None = None
     try:
+        job = ProcessJob()
         # cast: the type checker reads `**dict[str, Any]` as possibly `text=True`; no text mode is asked for here.
         proc = cast("subprocess.Popen[bytes]", subprocess.Popen(
             [command, *args],
@@ -226,7 +228,19 @@ def probe_mcp_stdio(
         ))
         job.adopt(proc.pid)
     except OSError as exc:
-        job.close()
+        if proc is not None:
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    with suppress(OSError):
+                        pipe.close()
+            if proc.poll() is None:
+                with suppress(OSError):
+                    proc.kill()
+            with suppress(OSError, subprocess.TimeoutExpired):
+                proc.wait(timeout=1.0)
+        if job is not None:
+            with suppress(OSError):
+                job.close()
         result["error"] = f"Failed to start MCP server process: {exc}"
         result["latency_ms"] = max(1, int(round((time.perf_counter() - started) * 1000)))
         return result

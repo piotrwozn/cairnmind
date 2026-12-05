@@ -41,7 +41,7 @@ def escapes_root(path: Path, root: Path) -> bool:
     try:
         resolved_root = root.expanduser().resolve()
         resolved_path = path.expanduser().resolve()
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return True
     return not resolved_path.is_relative_to(resolved_root)
 
@@ -475,7 +475,10 @@ class IgnoreMatcher:
     """Canonical matcher combining `.gitignore` (via Git when available) and `.cairnmindignore`."""
 
     def __init__(self, root: Path):
-        self.root = Path(root).expanduser().resolve()
+        try:
+            self.root = Path(root).expanduser().resolve()
+        except (OSError, ValueError, RuntimeError):
+            self.root = Path(root).expanduser()
         self._ignores_case = ignores_case(self.root)
         self._normalize_nfc = is_unicode_insensitive(self.root)
         self._git_repo = is_git_worktree(self.root)

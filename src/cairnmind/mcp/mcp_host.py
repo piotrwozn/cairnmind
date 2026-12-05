@@ -226,16 +226,24 @@ class McpServer:
         if self.process is None and spawn is not None and spawn.done():
             self._spawning = None
             if not spawn.cancelled() and spawn.exception() is None:
-                self.process = spawn.result()
-                self.birth = process_start(self.process.pid)
+                proc = spawn.result()
+                self.process = proc
+                self.birth = process_start(proc.pid)
                 if IS_WINDOWS:
-                    self._job = ProcessJob()
+                    job: ProcessJob | None = None
                     try:
-                        self._job.adopt(self.process.pid)  # an unheld process is ended there
+                        job = ProcessJob()
+                        self._job = job
+                        job.adopt(proc.pid)  # an unheld process is ended there
                     except OSError:
-                        self._job.close()
+                        if job is not None:
+                            with suppress(OSError):
+                                job.close()
                         self._job = None
-                        self.process = None
+                        with suppress(OSError):
+                            if proc.returncode is None:
+                                proc.kill()
+                        return False
         return self.process is not None
 
     async def start(self, deadline: float) -> list[Any]:
@@ -359,7 +367,12 @@ class McpServer:
             await self._reaped(process, 1)
             # Also after the leader exited: what is left of its group is killed.
             self._signal(process, getattr(signal, "SIGKILL", 9))
-            if await self._reaped(process, 5):
+            reaped = await self._reaped(process, 5)
+            transport = getattr(process, "_transport", None)
+            if transport is not None and not transport.is_closing():
+                with suppress(OSError):
+                    transport.close()
+            if reaped:
                 self.process = None  # the handle is kept until the process is reaped
         if self._job is not None:
             self._job.close()

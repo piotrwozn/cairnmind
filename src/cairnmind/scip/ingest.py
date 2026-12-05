@@ -965,11 +965,21 @@ def _lexical_path_under_root(spelled: Path, root: Path) -> Path | None:
         for left, right in zip(prefix.parts, root.parts, strict=True)
     ):
         return None
-    if any(is_link(Path(*spelled.parts[:idx])) for idx in range(2, len(prefix.parts) + 1)):
+    try:
+        if any(is_link(Path(*spelled.parts[:idx])) for idx in range(2, len(prefix.parts) + 1)):
+            return None
+    except OSError:
         return None
     if not same_path(prefix, root):
         return None
     return root.joinpath(*spelled.parts[len(root.parts):])
+
+
+def _safe_resolve_root(root: Path) -> Path | None:
+    try:
+        return root.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def _has_link_below(candidate: Path, root: Path) -> bool:
@@ -1225,7 +1235,10 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
                         and _lexical_path_under_root(spelled_path, canonical_disk_path(f["root"])) is not None
                         for f in folders)):
         return {**source, "freshness_warning": "Project root is unavailable; the current file cannot be checked"}
-    real_resolved = path.resolve()
+    try:
+        real_resolved = path.resolve()
+    except (OSError, ValueError, RuntimeError):
+        raise ValueError("Source path is outside registered roots or excluded") from None
     resolved = canonical_disk_path(path)
     allowed_pairs = [
         (root, rooted)
@@ -1233,7 +1246,8 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         if path.is_absolute()
         and (rooted := _lexical_path_under_root(spelled_path, root)) is not None
         and resolved.is_relative_to(root)
-        and path_within(real_resolved, root.resolve())
+        and (resolved_root := _safe_resolve_root(root)) is not None
+        and path_within(real_resolved, resolved_root)
     ]
     if isinstance(meta_root, str) and meta_root.strip():
         if not Path(meta_root).is_absolute():
@@ -1257,7 +1271,9 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
     )
     # A short 8.3 alias (`SSH~1`) and a data directory spelled with other letter case are not seen by the
     # name checks; they are refused by spelling and by identity (#230).
-    if (is_link(path) or not allowed_pairs
+    try:
+        refused = (
+            is_link(path) or not allowed_pairs
             or any(_has_link_below(rooted, root) for root, rooted in allowed_pairs)
             or _is_secret(path) or _is_secret(resolved) or in_excluded
             or any(has_alias(rooted, root) or has_alias(resolved, root) for root, rooted in allowed_pairs)
@@ -1265,23 +1281,31 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
             or any(_NestedMemory(store, root).covers(rooted) or _NestedMemory(store, root).covers(resolved)
                    for root, rooted in allowed_pairs)
             or resolved.is_relative_to(store.data_dir)
-            or same_or_below(resolved, path_identity(store.data_dir))):
+            or same_or_below(resolved, path_identity(store.data_dir))
+        )
+    except (OSError, ValueError, RuntimeError):
+        refused = True
+    if refused:
         raise ValueError("Source path is outside registered roots or excluded")
     def _ignored_source_result() -> dict | None:
         for root, rooted in allowed_pairs:
-            if scope is not None:
-                matcher = scope.ignore_matchers.get(root)
-                if matcher is None:
+            try:
+                if scope is not None:
+                    matcher = scope.ignore_matchers.get(root)
+                    if matcher is None:
+                        matcher = IgnoreMatcher(root)
+                        scope.ignore_matchers[root] = matcher
+                else:
                     matcher = IgnoreMatcher(root)
-                    scope.ignore_matchers[root] = matcher
-            else:
-                matcher = IgnoreMatcher(root)
-            rel_candidates = [
-                cand.relative_to(root).as_posix()
-                for cand in (rooted, resolved)
-                if cand.is_relative_to(root)
-            ]
-            if rel_candidates and matcher.ignored_set(rel_candidates):
+                rel_candidates = [
+                    cand.relative_to(root).as_posix()
+                    for cand in (rooted, resolved)
+                    if cand.is_relative_to(root)
+                ]
+                is_ignored = bool(rel_candidates and matcher.ignored_set(rel_candidates))
+            except (OSError, ValueError, RuntimeError):
+                raise ValueError("Source path is outside registered roots or excluded") from None
+            if is_ignored:
                 if not getattr(store, "read_only", False):
                     active = db_find(
                         store,
@@ -1296,29 +1320,36 @@ def current_source(store, source_id: str, scope=None, row: dict | None = None) -
         return None
 
     candidate_uris = list(dict.fromkeys((str(resolved), str(source["uri"]))))
-    if not path.is_file():
-        if not any(root.is_dir() for root in allowed_roots):
-            # As in index_project: an unavailable root is not a deletion of its files.
-            return {**source, "freshness_warning": "Project root is unavailable; the current file cannot be checked"}
-        if not explicit_file_ref and source["kind"] == "document" and not path.exists():
-            ignored_result = _ignored_source_result()
-            return ignored_result if ignored_result is not None else source
-        active = db_find(
-            store,
-            "sources",
-            [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
-            columns=("id",),
-        )
-        for row in active:
-            _deactivate_source(store, row["id"])
-        # The index changed although no file's size or times did: if the file comes back
-        # untouched (a parent directory renamed away and back), it must be indexed again.
-        forget_index_signature(store, project["id"])
-        return {**source, "is_current": False, "deleted": True}
+    try:
+        if not path.is_file():
+            if not any(root.is_dir() for root in allowed_roots):
+                # As in index_project: an unavailable root is not a deletion of its files.
+                return {**source, "freshness_warning": "Project root is unavailable; the current file cannot be checked"}
+            if not explicit_file_ref and source["kind"] == "document" and not path.exists():
+                ignored_result = _ignored_source_result()
+                return ignored_result if ignored_result is not None else source
+            active = db_find(
+                store,
+                "sources",
+                [eq("project_id", project["id"]), is_in("uri", candidate_uris), eq("is_current", True)],
+                columns=("id",),
+            )
+            for row in active:
+                _deactivate_source(store, row["id"])
+            # The index changed although no file's size or times did: if the file comes back
+            # untouched (a parent directory renamed away and back), it must be indexed again.
+            forget_index_signature(store, project["id"])
+            return {**source, "is_current": False, "deleted": True}
+    except OSError as exc:
+        return {**source, "freshness_warning": str(exc)}
     ignored_result = _ignored_source_result()
     if ignored_result is not None:
         return ignored_result
-    if path.stat().st_size > MAX_FILE_BYTES:
+    try:
+        file_size = path.stat().st_size
+    except OSError as exc:
+        return {**source, "freshness_warning": str(exc)}
+    if file_size > MAX_FILE_BYTES:
         return {**source, "freshness_warning": "Current file exceeds indexing size limit"}
     try:
         # Preserve BOM and CRLF exactly as archived by index_project.

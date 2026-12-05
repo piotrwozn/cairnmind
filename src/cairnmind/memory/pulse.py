@@ -1486,7 +1486,11 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
         broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} invalid manifest schema")
         return
 
-    snap_resolved = snap_dir.resolve()
+    try:
+        snap_resolved = snap_dir.resolve()
+    except (OSError, ValueError, RuntimeError):
+        broken_refs.append(f"snapshot:{manifest_path.relative_to(root).as_posix()} unreadable snapshot directory")
+        return
     missing_objects = 0
     for table, descriptors in manifest["objects"].items():
         if not isinstance(descriptors, list):
@@ -1512,7 +1516,7 @@ def _verify_snapshot_dir(snap_dir: Path, root: Path, git: dict[str, Any], broken
                     missing_objects += 1
                     if missing_objects <= 10:
                         broken_refs.append(f"snapshot:missing object {rel_obj}")
-            except OSError:
+            except (OSError, ValueError, RuntimeError):
                 missing_objects += 1
                 if missing_objects <= 10:
                     broken_refs.append(f"snapshot:unreadable object {rel_obj}")
@@ -1691,7 +1695,7 @@ def run_pulse(
         else:
             _, result = read_all()
         return finalize(result)
-    except (StoreNotReady, ArcadeError, OSError, ValueError) as exc:
+    except (StoreNotReady, ArcadeError, OSError, ValueError, RuntimeError) as exc:
         return broken([str(exc)])
     finally:
         if owns_store and hasattr(store, "client") and hasattr(store.client, "close"):

@@ -353,6 +353,7 @@ def execute_converter(entry: dict[str, Any], input_path: Path) -> bytes:
 
     with tempfile.TemporaryDirectory(prefix="cairnmind-importer-") as workdir:
         try:
+            job = ProcessJob()
             process = subprocess.Popen(
                 command,
                 cwd=workdir,
@@ -363,11 +364,23 @@ def execute_converter(entry: dict[str, Any], input_path: Path) -> bytes:
                 shell=False,
                 **job_popen_kwargs(),
             )
-            job = ProcessJob()
             job.adopt(process.pid)
         except OSError as exc:
+            if process is not None:
+                for stream in (process.stdout, process.stderr):
+                    if stream is not None:
+                        with suppress(OSError):
+                            stream.close()
+                if process.poll() is None:
+                    with suppress(OSError):
+                        process.kill()
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    process.wait(timeout=1.0)
+                process = None
             if job is not None:
-                job.close()
+                with suppress(OSError):
+                    job.close()
+                job = None
             raise ImporterExecutionError(f"Failed to start importer '{entry['name']}': {exc}") from None
 
         chunks: queue.Queue[tuple[str, bytes | None]] = queue.Queue()

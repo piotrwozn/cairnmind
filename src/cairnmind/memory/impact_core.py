@@ -99,16 +99,16 @@ def _safe_rel_parts(name: Any) -> tuple[str, ...] | None:
 
 
 def _has_parent_link_or_escapes(root: Path, parts: tuple[str, ...]) -> bool:
-    if is_link(root):
-        return True
-    cur = root
-    for part in parts[:-1]:
-        cur = cur / part
-        if is_link(cur):
-            return True
     try:
+        if is_link(root):
+            return True
+        cur = root
+        for part in parts[:-1]:
+            cur = cur / part
+            if is_link(cur):
+                return True
         return not root.joinpath(*parts).parent.resolve().is_relative_to(root.resolve())
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return True
 
 
@@ -135,9 +135,11 @@ def _open_no_follow_under_root(root: Path, parts: tuple[str, ...]) -> int:
 def _new_text(root, name):
     root = Path(root)
     parts = _safe_rel_parts(name)
-    if parts is None or _has_parent_link_or_escapes(root, parts):
+    if parts is None:
         return None
     try:
+        if _has_parent_link_or_escapes(root, parts):
+            return None
         fd = _open_no_follow_under_root(root, parts)
         with os.fdopen(fd, "rb") as handle:
             st = os.fstat(handle.fileno())
@@ -147,7 +149,7 @@ def _new_text(root, name):
         if len(raw) > MAX_FILE_BYTES or b"\0" in raw:
             return None
         return raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, ValueError, RuntimeError, UnicodeDecodeError):
         return None
 
 
@@ -184,7 +186,7 @@ def _on_disk(root, name):
         return "removed", None
     except IsADirectoryError:
         return "not-a-file", None
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return "unreadable", None
     digest = hashlib.sha256()
     buf = bytearray()
@@ -198,7 +200,7 @@ def _on_disk(root, name):
                 if total <= MAX_FILE_BYTES:
                     buf.extend(block)
                 total += len(block)
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return "unreadable", None
     text = None
     if total <= MAX_FILE_BYTES and b"\0" not in buf:
