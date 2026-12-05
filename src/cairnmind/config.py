@@ -378,7 +378,7 @@ class Settings:
                 # Only the managed engine on this machine gets a generated password, kept in config.json
                 # as before (#72). The password of a database this installation only connects to (#68) is
                 # set where that server runs, and comes from the environment or a file.
-                from cairnmind.storage.database_mode import connect_only, savable
+                from cairnmind.storage.database_mode import connect_only_configured, savable
                 effective = replace(
                     obj,
                     storage_backend=backend or obj.storage_backend,
@@ -398,7 +398,7 @@ class Settings:
                     obj._origin["environment"].pop("arcade_connect_url", None)  # config.json holds it from now on
                     obj._origin["connect_saved"] = True
                     changed = True
-                if obj._origin.get("password") == "none" and not connect_only(effective):
+                if obj._origin.get("password") == "none" and not connect_only_configured(effective):
                     obj.arcade_password = secrets.token_urlsafe(32)
                     obj._origin["password"] = "config"  # noqa: S105 - origin label, not a secret
                     obj._origin["kept"].pop("arcade_password", None)

@@ -38,12 +38,8 @@ def _path_segment(value: str, label: str) -> str:
 def _resolve_cli_path(path: Path, *, strict: bool = False) -> Path:
     try:
         return path.expanduser().resolve(strict=strict)
-    except FileNotFoundError:
-        if strict:
-            raise
-        raise ValueError(f"Invalid path: {path}") from None
-    except (OSError, RuntimeError) as exc:
-        raise ValueError(f"Invalid path: {path} ({exc})") from None
+    except RuntimeError as exc:
+        raise ValueError(f"Invalid path: {_io._shortened(str(path))} ({_io._shortened(str(exc))})") from None
 
 _CLONE_OPT = Annotated[str | None, typer.Option(
     "--clone", help="Clone a Git repository (owner/repo, HTTPS or SSH URL) before registering.")]
