@@ -27,6 +27,7 @@ import hashlib
 import os
 import re
 import subprocess
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -61,9 +62,9 @@ from cairnmind.memory.memory_paths import (
     source_expected_sha256,
 )
 from cairnmind.memory.symbol_anchor import posix_path
-from cairnmind.pal.path_spelling import canonical_disk_path, resolve_under_roots, same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case, resolve_under_roots, same_path
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
-from cairnmind.scip.ignore_rules import IgnoreMatcher
+from cairnmind.scip.ignore_rules import IgnoreMatcher, git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -503,6 +504,32 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
         raise ValueError(f"Git does not know the commit {_line(since, 80)!r} in {_line(root)}")
     ignore_matcher = IgnoreMatcher(root)
     changed = _changes(root, commit, nested_reserved(store, root), ignore_matcher=ignore_matcher)
+    norm_nfc = is_unicode_insensitive(root)
+    fold_case = ignores_case(root) or git_ignore_case(root, default=ignores_case(root))
+    changed_by_nfc: dict[str, str] = {}
+    changed_by_folded: dict[str, str] = {}
+    if norm_nfc or fold_case:
+        for ck in sorted(changed):
+            nfc_ck = unicodedata.normalize("NFC", ck) if norm_nfc else ck
+            if norm_nfc:
+                changed_by_nfc.setdefault(nfc_ck, ck)
+            if fold_case:
+                changed_by_folded.setdefault(nfc_ck.casefold(), ck)
+
+    def _resolve_changed_key(raw_name: Any) -> str | None:
+        if not isinstance(raw_name, str) or not raw_name:
+            return None
+        if raw_name in changed:
+            return raw_name
+        nfc_name = unicodedata.normalize("NFC", raw_name) if norm_nfc else raw_name
+        if norm_nfc:
+            hit = changed_by_nfc.get(nfc_name)
+            if hit is not None:
+                return hit
+        if fold_case:
+            return changed_by_folded.get(nfc_name.casefold())
+        return None
+
     symbols = _symbol_changes(root, commit, changed)
     roots = {canonical_disk_path(row["path"]) for row in db_find(
         store, "project_roots", {"project_id": project["id"]}, columns=("path",))} | {canonical_disk_path(root)}
@@ -617,13 +644,13 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
                 raw_npath = node.get("label")
         else:
             raw_npath = node.get("label")
-        name = local_name(raw_npath, imported=is_imp, meta_root=n_meta.get("root"))
-        if name not in changed:
+        changed_key = _resolve_changed_key(local_name(raw_npath, imported=is_imp, meta_root=n_meta.get("root")))
+        if changed_key is None:
             continue
-        link = {"via": "relates_to", "path": name, "change": _change_text(changed[name]),
+        link = {"via": "relates_to", "path": changed_key, "change": _change_text(changed[changed_key]),
                 "link_status": edge.get("status") or "observed"}
         if node["kind"] == "symbol":
-            known = symbols.get(name)
+            known = symbols.get(changed_key)
             if known is not None and node["label"] not in known:
                 continue  # the file changed, but the definition this record names did not
             if not written_as_code(node["label"], _metadata(records[edge["from_id"][7:]]).get("evidence")):
@@ -648,7 +675,7 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
             source = sources.get(source_id) if isinstance(source_id, str) else None
             if source is None:
                 continue
-            name = _resolve_source_local_rel(
+            changed_key = _resolve_changed_key(_resolve_source_local_rel(
                 store,
                 project["id"],
                 record,
@@ -660,12 +687,12 @@ def build_impact(store, project_id, since, worktree=None, *, pending=False):
                 imp=imp,
                 local_name_fn=local_name,
                 metadata_fn=_metadata,
-            )
-            if name not in changed:
+            ))
+            if changed_key is None:
                 continue
-            if "renamed_to" not in changed[name] and source_expected_sha256(source) == worktree_digest(name):
+            if "renamed_to" not in changed[changed_key] and source_expected_sha256(source) == worktree_digest(changed_key):
                 continue  # the record was written from the file as it is now: there is nothing newer to check
-            add(record["id"], {"via": "supported_by", "path": name, "change": _change_text(changed[name]),
+            add(record["id"], {"via": "supported_by", "path": changed_key, "change": _change_text(changed[changed_key]),
                                "snapshot": str(source.get("created_at") or "")[:10],
                                "snapshot_is_current": bool(source.get("is_current"))})
     states = evidence_states(store, project["id"], [records[record_id] for record_id in links

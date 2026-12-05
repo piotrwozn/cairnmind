@@ -39,12 +39,14 @@ import os
 import re
 import stat
 import subprocess
+import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from cairnmind.memory.brief import _line
+from cairnmind.pal.path_spelling import ignores_case
 from cairnmind.pal.private_files import is_link
-from cairnmind.scip.ignore_rules import IgnoreMatcher
+from cairnmind.scip.ignore_rules import IgnoreMatcher, git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.ingest import _is_secret, excluded_directory
 from cairnmind.scip.ingest_walk import normalize_safe_rel_path
 
@@ -240,6 +242,15 @@ def documentation_mentions(root, changed, symbols, *, ignore_matcher=None):
         return result
     pattern = re.compile(r"(?<![\w$])(" + "|".join(re.escape(name) for name in names) + r")(?![\w$])")
     real_root = root.resolve()
+    root_path = Path(root)
+    norm_nfc = is_unicode_insensitive(root_path)
+    fold_case = ignores_case(root_path) or git_ignore_case(root_path, default=ignores_case(root_path))
+    changed_nfc = {unicodedata.normalize("NFC", key) for key in changed} if norm_nfc else set()
+    changed_folded = (
+        {(unicodedata.normalize("NFC", key) if norm_nfc else key).casefold() for key in changed}
+        if fold_case
+        else set()
+    )
     entries, files, total = [], 0, 0
     for index, doc in enumerate(docs):
         if files >= MAX_FILES or total >= MAX_TOTAL_BYTES:
@@ -254,8 +265,14 @@ def documentation_mentions(root, changed, symbols, *, ignore_matcher=None):
             continue
         found = _mentions(read[0], pattern, doc.lower().endswith(FENCED_SUFFIXES))
         if found:
+            doc_norm = unicodedata.normalize("NFC", doc) if norm_nfc else doc
+            doc_changed = (
+                (doc in changed)
+                or (norm_nfc and doc_norm in changed_nfc)
+                or (fold_case and doc_norm.casefold() in changed_folded)
+            )
             # Paths and names go through the same sanitiser as the text report, so no control character leaves in JSON.
-            entries.append({"path": _shown(doc), "changed_in_range": doc in changed,
+            entries.append({"path": _shown(doc), "changed_in_range": doc_changed,
                             "mentions": [{"name": _line(name, 80), "lines": lines[:MAX_LINES],
                                           "more_lines": max(len(lines) - MAX_LINES, 0)}
                                          for name, lines in sorted(found.items())]})

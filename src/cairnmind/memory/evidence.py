@@ -30,6 +30,8 @@ The state is only as fresh as the last indexing of the project's files.
 """
 from __future__ import annotations
 
+import sys
+import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import unquote
@@ -500,24 +502,32 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
     from cairnmind.memory.symbol_anchor import find_symbol_in_analysis, posix_path, validate_symbol_anchor
     from cairnmind.scip.parsing import analyze_code
 
+    all_b, for_b, imported = _load_binding_ctx(store, project_id, binding_cache)
     anchors: dict[str, dict] = {}
     comments: dict[str, dict] = {}
     wanted_paths: set[str] = set()
     replacement_ids: set[str] = set()
 
+    def _add_wanted(rel_path: str, is_imp: bool) -> None:
+        wanted_paths.add(rel_path)
+        if sys.platform == "darwin" or is_imp:
+            wanted_paths.add(unicodedata.normalize("NFC", rel_path))
+            wanted_paths.add(unicodedata.normalize("NFD", rel_path))
+
     for record in records:
         own = _metadata(record)
+        rec_is_imp = record_is_imported(record, imported)
         anchor = validate_symbol_anchor(own.get("symbol_anchor"))
         if anchor is not None:
             anchors[record["id"]] = anchor
-            wanted_paths.add(anchor["path"])
+            _add_wanted(anchor["path"], rec_is_imp)
         comment = own.get("comment_anchor")
         if (isinstance(comment, dict) and isinstance(comment.get("tag"), str)
                 and isinstance(comment.get("path"), str) and isinstance(comment.get("text_sha256"), str)):
             clean_comment = {**comment, "path": posix_path(comment["path"])}
             comments[record["id"]] = clean_comment
             if clean_comment["path"]:
-                wanted_paths.add(clean_comment["path"])
+                _add_wanted(clean_comment["path"], rec_is_imp)
         if record["id"] in anchors or record["id"] in comments:
             for source_id in record.get("source_ids") or []:
                 if isinstance(source_id, str) and source_id in verdicts:
@@ -540,11 +550,13 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         columns=("id", "uri", "kind", "sha256", "created_at", "metadata"),
     ) if wanted_paths else []
 
-    all_b, for_b, imported = _load_binding_ctx(store, project_id, binding_cache)
     by_rel_root: dict[tuple[str, str], dict] = {}
     by_rel: dict[str, dict] = {}
     by_id: dict[str, dict] = {}
     roots_for_rel: dict[str, set[str]] = {}
+    by_rel_root_nfc: dict[tuple[str, str], dict] = {}
+    by_rel_nfc: dict[str, dict] = {}
+    roots_for_rel_nfc: dict[str, set[str]] = {}
 
     def register_current(row):
         if row.get("id") in imported and is_file_backed_source(row):
@@ -556,13 +568,18 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         rel = meta.get("relative_path")
         if isinstance(rel, str) and rel.strip():
             norm = posix_path(rel)
+            nfc_norm = unicodedata.normalize("NFC", norm)
             by_rel.setdefault(norm, row)
+            by_rel_nfc.setdefault(nfc_norm, row)
             root = meta.get("root")
             if isinstance(root, str) and root.strip() and "\x00" not in root and Path(root).is_absolute():
                 canon_r = str(canonical_disk_path(root))
                 by_rel_root[(norm, root)] = row
                 by_rel_root[(norm, canon_r)] = row
                 roots_for_rel.setdefault(norm, set()).add(canon_r)
+                by_rel_root_nfc[(nfc_norm, root)] = row
+                by_rel_root_nfc[(nfc_norm, canon_r)] = row
+                roots_for_rel_nfc.setdefault(nfc_norm, set()).add(canon_r)
 
     for row in current_rows:
         register_current(row)
@@ -737,11 +754,6 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
         if unmapped_foreign and not has_valid_local_source:
             return None
 
-        for root in preferred_roots:
-            hit = by_rel_root.get((target_path, root))
-            if hit is not None:
-                return hit
-
         def _matches_preferred(row: dict) -> bool:
             if not preferred_roots:
                 return not unmapped_foreign
@@ -767,21 +779,41 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
             }
             return bool(expanded & seen_pref)
 
-        # Fall back to the replacement source ID if the cited file was updated in place.
-        for source_id in record.get("source_ids") or []:
-            if source_id in verdicts:
-                _, repl = verdicts[source_id]
-                if isinstance(repl, str) and repl in by_id and _matches_preferred(by_id[repl]):
-                    return by_id[repl]
-            src = cited_sources.get(source_id)
-            if src is not None and src.get("is_current") and src.get("kind") in _FILE_KINDS:
-                meta = _metadata(src)
-                if posix_path(meta.get("relative_path") or "") == target_path and _matches_preferred(src):
-                    return src
-        if preferred_roots or unmapped_foreign:
+        def _find_with_map(key: str, *, use_nfc: bool) -> dict | None:
+            rel_root_map = by_rel_root_nfc if use_nfc else by_rel_root
+            rel_map = by_rel_nfc if use_nfc else by_rel
+            rel_roots_map = roots_for_rel_nfc if use_nfc else roots_for_rel
+            for root in preferred_roots:
+                hit = rel_root_map.get((key, root))
+                if hit is not None:
+                    return hit
+
+            # Fall back to the replacement source ID if the cited file was updated in place.
+            for source_id in record.get("source_ids") or []:
+                if source_id in verdicts:
+                    _, repl = verdicts[source_id]
+                    if isinstance(repl, str) and repl in by_id and _matches_preferred(by_id[repl]):
+                        return by_id[repl]
+                src = cited_sources.get(source_id)
+                if src is not None and src.get("is_current") and src.get("kind") in _FILE_KINDS:
+                    meta = _metadata(src)
+                    src_rel = posix_path(meta.get("relative_path") or "")
+                    cmp_rel = unicodedata.normalize("NFC", src_rel) if use_nfc else src_rel
+                    if cmp_rel == key and _matches_preferred(src):
+                        return src
+            if preferred_roots or unmapped_foreign:
+                return None
+            if len(rel_roots_map.get(key, ())) <= 1:
+                return rel_map.get(key)
             return None
-        if len(roots_for_rel.get(target_path, ())) <= 1:
-            return by_rel.get(target_path)
+
+        if sys.platform == "darwin":
+            return _find_with_map(unicodedata.normalize("NFC", target_path), use_nfc=True)
+        exact = _find_with_map(target_path, use_nfc=False)
+        if exact is not None:
+            return exact
+        if record_is_imported(record, imported):
+            return _find_with_map(unicodedata.normalize("NFC", target_path), use_nfc=True)
         return None
 
     def cited_commit_for(record) -> str | None:
