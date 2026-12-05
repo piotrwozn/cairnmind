@@ -197,12 +197,14 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Compares the status and the set of cited source addresses, not the wording. Needs the service and its model; exits 1 when an answer regressed or lost sources, 3 when nothing was logged.
         """
+        if _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot run evaluations; a person runs this command.")
         from cairnmind.agents.answer_log import replay
         _io._not_run_without_models(ctx.obj, "cairnmind eval replay")
         pid = _io.resolve_project(_io.store_for_read(ctx.obj), project)["id"]
         try:
-            # Asked for the logged scope, not the session's, and a refusal is kept as its reason in the report.
-            result = replay(ctx.obj, pid, lambda payload: _io.request(ctx.obj, "POST", "/ask", json=payload, session=False,
+            # Asked for the logged scope, and a refusal is kept as its reason in the report.
+            result = replay(ctx.obj, pid, lambda payload: _io.request(ctx.obj, "POST", "/ask", json=payload,
                                                                   raise_refusal=True),
                             limit=limit, report_dir=report_dir)
         except ValueError as exc:

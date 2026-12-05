@@ -420,7 +420,7 @@ def read_worktree_file(root: Path, relative_path: str, *, ignore_matcher: Any = 
             return None
         raw = path.read_bytes()
         return None if b"\0" in raw else raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, RuntimeError, UnicodeDecodeError):
         return None
 
 

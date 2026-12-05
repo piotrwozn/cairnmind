@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import random
 import sqlite3
 import threading
@@ -24,7 +25,12 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext, supp
 from pathlib import Path
 from typing import Any, cast
 
-from cairnmind.pal.private_files import make_private, make_private_best_effort
+from cairnmind.pal.private_files import (
+    ensure_private_dir,
+    make_private,
+    make_private_best_effort,
+)
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.storage import sqlite_vectors as _vec
 from cairnmind.storage.domain_types import (
     BackendKind,
@@ -90,6 +96,18 @@ from cairnmind.storage.storage_query import eq, is_null
 log = logging.getLogger(__name__)
 
 
+def _ensure_db_parent(parent: Path) -> None:
+    try:
+        if passes_planted_link(parent):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not parent.exists():
+            ensure_private_dir(parent)
+        elif not parent.is_dir():
+            raise ValueError("Directory must belong to the user and be private.")
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+
+
 class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
     """Embedded SQLite implementation of ``StorageBackend`` (WAL + FTS5 + CTE + float32 vectors)."""
 
@@ -109,7 +127,16 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 self._store_fallback = store
         self._read_only = bool(read_only)
         self._is_memory = str(db_path) == ":memory:"
-        self.db_path = Path(":memory:") if self._is_memory else Path(db_path).expanduser().resolve()
+        if self._is_memory:
+            self.db_path = Path(":memory:")
+        else:
+            raw_abs = Path(os.path.abspath(Path(db_path).expanduser()))
+            try:
+                if passes_planted_link(raw_abs):
+                    raise ValueError("Directory must belong to the user and be private.")
+                self.db_path = raw_abs.resolve()
+            except (OSError, RuntimeError):
+                raise ValueError("Directory must belong to the user and be private.") from None
         self._local = threading.local()
         self._all_conns_lock = threading.RLock()
         self._all_conns: list[sqlite3.Connection] = []
@@ -282,7 +309,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
                 opened_ro_uri = True
             else:
-                self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                _ensure_db_parent(self.db_path.parent)
                 conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
             try:
                 conn.row_factory = sqlite3.Row
@@ -380,7 +407,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
     def ensure_database(self) -> None:
         self._require_writable(create_db=True)
         if not self._is_memory:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _ensure_db_parent(self.db_path.parent)
         self._conn()
 
     def database_exists(self) -> bool:

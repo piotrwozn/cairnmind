@@ -184,7 +184,12 @@ def _manifest(root, patterns, nested=()):
             if _names_git(match) or reserved(match):
                 continue
             path = root / match
-            if not path.resolve().is_relative_to(root):
+            try:
+                is_rel = path.resolve().is_relative_to(root)
+            except (OSError, ValueError, RuntimeError) as exc:
+                unknowns.append(f"unstable or unreadable extra input: {match} ({exc})")
+                continue
+            if not is_rel:
                 unknowns.append(f"external extra input: {match}")
             elif path.is_dir() and not is_link(path):
                 for child in path.rglob("*"):
@@ -198,7 +203,8 @@ def _manifest(root, patterns, nested=()):
     ordered = sorted(paths)
     if len(ordered) >= PARALLEL_HASH_THRESHOLD:
         for relative in ordered:
-            inside((root / relative).parent)
+            with contextlib.suppress(OSError, ValueError, RuntimeError):
+                inside((root / relative).parent)
 
         def hash_one(relative):
             local_unknowns = []

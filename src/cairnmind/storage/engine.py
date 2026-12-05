@@ -41,6 +41,7 @@ from cairnmind.pal.private_files import (
     make_private_best_effort,
     make_private_fd,
     open_no_follow,
+    write_durable_private,
 )
 from cairnmind.pal.process_control import detached_popen_kwargs, terminate_pid
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
@@ -451,9 +452,13 @@ def start_engine(settings: Settings) -> dict:
             process = subprocess.Popen(command, cwd=state, stdin=subprocess.DEVNULL,
                                        stdout=log, stderr=log, **detached_popen_kwargs())
         pid_file = state / "process.json"
-        pid_file.write_text(json.dumps({"pid": process.pid, "url": settings.arcade_url,
-                                       "root": str(state), "java_executable": java,
-                                       "started_at": time.time()}), encoding="utf-8")
+        write_durable_private(
+            pid_file,
+            json.dumps({"pid": process.pid, "url": settings.arcade_url,
+                        "root": str(state), "java_executable": java,
+                        "started_at": time.time()}),
+            prefix=".process-",
+        )
         for _ in range(120):
             if process.poll() is not None:
                 pid_file.unlink(missing_ok=True)
@@ -623,8 +628,23 @@ def stop_engine(settings: Settings) -> dict:
         if connect_only(settings):
             raise ConnectOnly(refusal(settings, "stop an engine"))
         return {"stopping": False, "reason": "No managed process for this data directory"}
-    info = json.loads(file.read_text(encoding="utf-8"))
-    pid = int(info["pid"])
+    from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
+    try:
+        info = json.loads(file.read_text(encoding="utf-8"))
+        if not isinstance(info, dict):
+            raise TypeError("process metadata must be an object")
+        raw_pid = info["pid"]
+        if isinstance(raw_pid, (bool, float)):
+            raise TypeError("pid must be an integer")
+        pid = int(raw_pid)
+        if pid <= 0:
+            raise ValueError("pid must be positive")
+    except FileNotFoundError:
+        if connect_only(settings):
+            raise ConnectOnly(refusal(settings, "stop an engine")) from None
+        return {"stopping": False, "reason": "No managed process for this data directory"}
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid="unknown")) from None
     # The command line proves the process is this directory's engine: an unrelated reused PID is never killed,
     # and one whose command line cannot be read is not either (#226). A process that is gone is already stopped.
     try:
@@ -632,7 +652,6 @@ def stop_engine(settings: Settings) -> dict:
         if argv is None:
             if not process_identity.alive(pid) or _is_posix_zombie(pid):
                 raise ProcessLookupError
-            from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
             raise ArcadeError(NATIVE_STOP_UNKNOWN.format(pid=pid))  # alive, unreadable: named, never "foreign"
         if not _matches_engine_state(argv, state):
             raise ArcadeError("Managed ArcadeDB PID no longer belongs to this environment")

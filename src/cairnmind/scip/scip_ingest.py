@@ -117,10 +117,10 @@ def scip_to_file_analyses(
                 sym_info[info.symbol] = info
         if not doc.relative_path:
             continue
-        candidate = (real_root / PurePosixPath(doc.relative_path)).resolve()
         try:
+            candidate = (real_root / PurePosixPath(doc.relative_path)).resolve()
             candidate.relative_to(real_root)
-        except ValueError:
+        except (OSError, ValueError, RuntimeError):
             continue  # Never allow a SCIP document to escape the registered project root.
         doc_paths.append((canonical_disk_path(candidate), doc))
 
@@ -428,7 +428,7 @@ def _inside(root: Path, relative: str) -> Path:
         real_root = Path(root).resolve()
         path = (real_root / PurePosixPath(relative)).resolve()
         path.relative_to(real_root)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         raise ValueError(f"The path {relative!r} lies outside the repository.") from None
     return canonical_disk_path(path)
 
@@ -487,7 +487,7 @@ def _screen_documents(decoded: ScipIndex, root: Path, by_path: dict[Path, dict[s
     for doc in decoded.documents:
         try:
             path = canonical_disk_path((root / PurePosixPath(doc.relative_path)).resolve())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             kept.append(doc)  # scip_to_file_analyses refuses it
             continue
         row = _lookup_path_key(by_path, path)

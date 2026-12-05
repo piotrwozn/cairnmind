@@ -599,6 +599,8 @@ def register_project_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) 
     async def import_sources(body: ImportBody) -> dict[str, Any]:
         from cairnmind.scip.ingest import import_history
 
+        if not Path(body.path).is_absolute():
+            raise ValueError("The import path must be given as a full path.")
         pid = resolve_project(ctx, body.project)["id"] if body.project else None
         result = await asyncio.to_thread(import_history, ctx.store, Path(body.path), pid, body.client)
         ctx.cache.clear()
@@ -641,6 +643,8 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
     async def memory_inspect(body: MemoryInspectBody) -> dict[str, Any]:
         from cairnmind.memory.memory import inspect_snapshot
 
+        if not Path(body.path).is_absolute():
+            raise ValueError("The memory snapshot path must be given as a full path.")
         result = await asyncio.to_thread(inspect_snapshot, body.path)
         if body.session_id:
             await asyncio.to_thread(read_scope, ctx, result["project"]["id"], None, body.session_id)
@@ -654,6 +658,10 @@ def register_memory_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -
             # A request that names a session is refused below with its own sentence; it never carries the proof.
             await person_proof.require(request, ctx.settings, person_proof.IMPORT_REPLACE)
             needs_shown_list(body)
+        if not Path(body.path).is_absolute():
+            raise ValueError("The memory snapshot path must be given as a full path. Nothing was imported.")
+        if not Path(body.root).is_absolute():
+            raise ValueError("The destination folder must be given as a full path. Nothing was imported.")
         # Bind authorization to the exact fully validated package. The importer
         # rechecks this identity, so swapping a manifest cannot change scope.
         inspected = await asyncio.to_thread(inspect_snapshot, body.path)

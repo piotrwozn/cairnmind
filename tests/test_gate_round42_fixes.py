@@ -260,6 +260,7 @@ def test_privileged_lifecycle_eval_manifest_and_merge_cli_refused_in_session(
         ["eval", "extraction"],
         ["eval", "repository", str(proj_dir)],
         ["eval", "injection"],
+        ["eval", "replay", "demo"],
         ["scip", "manifest", str(idx)],
         ["memory", "merge", str(ours), str(theirs), "--output", str(out_dir)],
     ]

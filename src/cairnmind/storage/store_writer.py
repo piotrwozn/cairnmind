@@ -59,6 +59,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -74,7 +75,14 @@ from uuid import UUID, uuid4
 
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.path_spelling import canonical_disk_path, path_identity, same_path
-from cairnmind.pal.private_files import atomic_replace, make_private, read_text_shared
+from cairnmind.pal.private_files import (
+    atomic_replace,
+    ensure_private_dir,
+    make_private,
+    owner_uid_mismatch,
+    read_text_shared,
+)
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.storage import schema_messages
 from cairnmind.storage.said import Said
 from cairnmind.storage.sql import clean_row, utc_now
@@ -252,10 +260,25 @@ def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
 
 def installation(data_dir: Path | str, *, original_dir: Path | str | None = None) -> Installation:
     """This data directory's installation, created on first use and renewed when the directory was copied."""
-    given_dir = Path(data_dir).expanduser().resolve()
-    canon_dir = canonical_disk_path(given_dir)
-    canon_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    canon_dir = canonical_disk_path(canon_dir)
+    raw_abs = Path(os.path.abspath(Path(data_dir).expanduser()))
+    try:
+        if passes_planted_link(raw_abs):
+            raise ValueError("Directory must belong to the user and be private.")
+        given_dir = raw_abs.resolve()
+        canon_dir = canonical_disk_path(given_dir)
+        if passes_planted_link(canon_dir):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not canon_dir.exists():
+            ensure_private_dir(canon_dir)
+        else:
+            st = canon_dir.lstat()
+            if not stat.S_ISDIR(st.st_mode) or owner_uid_mismatch(canon_dir) is not None:
+                raise ValueError("Directory must belong to the user and be private.")
+            if os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002):
+                raise ValueError("Directory must belong to the user and be private.")
+        canon_dir = canonical_disk_path(canon_dir)
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
     raw_dir = Path(original_dir).expanduser().resolve() if original_dir is not None else given_dir
     if not same_path(raw_dir, canon_dir):
         raw_dir = given_dir

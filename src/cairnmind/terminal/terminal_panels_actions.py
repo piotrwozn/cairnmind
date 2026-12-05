@@ -182,18 +182,20 @@ class _SidebarActionsMixin:
         self.notice(f"{base} {extra_notice}" if extra_notice else base)
 
     async def import_memory_form(self, path="", root="", name=""):
+        from cairnmind.terminal.terminal_published_import import folder_error, full_path
+
         checked = {}
 
         async def validate(values):
-            payload = {"path": values["path"], "root": values["root"]}
+            payload = {"path": full_path(values["path"]), "root": full_path(values["root"])}
             if values["name"]:
                 payload["name"] = values["name"]
             checked["preview"] = await self.request("POST", "/api/memory/import", json={**payload, "dry_run": True})
             checked["payload"] = payload
 
         value = await self.push_screen_wait(FormModal(self.t("Check memory import"), [
-            Field("path", self.t("Snapshot or manifest.json"), path, True),
-            Field("root", self.t("Destination folder"), root, True, folder=True),
+            Field("path", self.t("Snapshot or manifest.json"), path, True, validator=folder_error),
+            Field("root", self.t("Destination folder"), root, True, validator=folder_error, folder=True),
             Field("name", self.t("Local name (optional)"), name)],
             note=self.t("Import preserves project identity. Checks from another computer remain historical."),
             submit=self.t("Check import"), on_submit=validate))

@@ -774,18 +774,21 @@ class InspectorApp(ProposedView, ImpactView, BasePanel):
                 if value:
                     await self.load_memory()
             elif action == "import":
+                from cairnmind.terminal.terminal_published_import import folder_error, full_path
+
                 checked = {}
                 async def check_import(values):
                     if scope != self._scope_version:
                         raise FieldError("root", self.t("The project changed. Close this form and open it again."))
-                    payload = {"path": values["path"], "root": values["root"]}
+                    payload = {"path": full_path(values["path"]), "root": full_path(values["root"])}
                     if values["name"]:
                         payload["name"] = values["name"]
                     checked["result"] = await self.request("POST", "/api/memory/import", json={**payload, "dry_run": True})
                     checked["payload"] = payload
                 value = await self.push_screen_wait(FormModal(self.t("Check memory import"), [
-                    Field("path", self.t("Snapshot folder or manifest.json"), required=True),
-                    Field("root", self.t("Destination folder"), self.workspace_data.get("worktree") or "", True, folder=True),
+                    Field("path", self.t("Snapshot folder or manifest.json"), required=True, validator=folder_error),
+                    Field("root", self.t("Destination folder"), self.workspace_data.get("worktree") or "", True,
+                          validator=folder_error, folder=True),
                     Field("name", self.t("Local name (optional)"))],
                     note=self.t("Import does not start models or clients. It preserves history; checks from another computer remain historical."),
                     submit=self.t("Check import"), on_submit=check_import))

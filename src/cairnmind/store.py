@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -17,6 +18,8 @@ from cairnmind.config import Settings
 from cairnmind.memory.sensitivity import record_sensitivity, source_sensitivity  # noqa: F401
 from cairnmind.pal.file_locks import lock_exclusive, unlock
 from cairnmind.pal.path_spelling import canonical_disk_path, lies_in, path_within, same_path
+from cairnmind.pal.private_files import ensure_private_dir, make_private, owner_uid_mismatch
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import store_graph, store_jobs
 from cairnmind.storage.arcade import REQUEST_TIMEOUT
@@ -122,6 +125,28 @@ def _configured_storage(data_dir: Path) -> tuple[Any, Any]:
     return values.get("storage_backend", ""), values.get("db_path", "")
 
 
+def _prepare_private_data_dir(data_dir: Path | str) -> Path:
+    """Validate and initialize a private non-symlink storage directory."""
+    raw = Path(os.path.abspath(Path(data_dir).expanduser()))
+    try:
+        if passes_planted_link(raw):
+            raise ValueError("Directory must belong to the user and be private.")
+        target = canonical_disk_path(raw)
+        if passes_planted_link(target):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not target.exists():
+            ensure_private_dir(target)
+        else:
+            st = target.lstat()
+            if not stat.S_ISDIR(st.st_mode) or owner_uid_mismatch(target) is not None:
+                raise ValueError("Directory must belong to the user and be private.")
+            if os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002):
+                raise ValueError("Directory must belong to the user and be private.")
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+    return canonical_disk_path(target)
+
+
 class Store(_StoreRecordsMixin, _StoreBackupMixin):
     # True for a store from open_readonly, which starts, creates and writes nothing, and for a store whose
     # installation is not the writer of its database (#70, store_writer).
@@ -194,12 +219,12 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
     def open_memory(cls, data_dir: Path | None = None) -> Store:
         """Open a fast ephemeral in-memory SQLite store (zero Java/Docker; used by ``cairnmind try``)."""
         import tempfile
-        root = (
-            Path(data_dir).expanduser().resolve()
-            if data_dir is not None
-            else Path(tempfile.gettempdir()) / "cairnmind-memory"
-        )
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if data_dir is not None:
+            root = _prepare_private_data_dir(data_dir)
+        else:
+            temp_root = Path(tempfile.mkdtemp(prefix="cairnmind-memory-"))
+            make_private(temp_root, directory=True)
+            root = canonical_disk_path(temp_root)
         settings = Settings(data_dir=root, storage_backend="sqlite", db_path=":memory:")
         return cls(root, settings=settings, backend="sqlite", db_path=":memory:")
 
@@ -225,9 +250,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         from cairnmind.config import resolved_backend, sqlite_db_path
         self._for_takeover = bool(for_takeover)
         self._for_restore = bool(for_restore)
-        self.data_dir = canonical_disk_path(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.data_dir = canonical_disk_path(self.data_dir)
+        self.data_dir = _prepare_private_data_dir(data_dir)
         if settings is not None and not same_path(settings.data_dir, self.data_dir):
             raise ValueError("Provided settings must belong to this data directory")
         self.settings = (
