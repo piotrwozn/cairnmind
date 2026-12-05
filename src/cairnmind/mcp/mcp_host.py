@@ -375,10 +375,11 @@ class McpServer:
             if reaped:
                 self.process = None  # the handle is kept until the process is reaped
         if self._job is not None:
-            if IS_WINDOWS:
+            running = getattr(self._job, "running", None)
+            if IS_WINDOWS and callable(running):
                 deadline = asyncio.get_running_loop().time() + 5.0
                 for _ in range(250):
-                    if self._job.running() is not True or asyncio.get_running_loop().time() >= deadline:
+                    if running() is not True or asyncio.get_running_loop().time() >= deadline:
                         break
                     await asyncio.sleep(0.02)
             self._job.close()
