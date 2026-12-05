@@ -356,16 +356,21 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
 
     for current, dirs, names in os.walk(root, followlinks=False):
         folder = Path(current)
-        if folder != root and (is_link(folder) or is_reparse_point(folder)):
-            dirs[:] = []
-            continue
+        if folder != root:
+            try:
+                if is_link(folder) or is_reparse_point(folder):
+                    dirs[:] = []
+                    continue
+            except OSError:
+                dirs[:] = []
+                continue
         gi = find_ignore_entry(folder, names, GITIGNORE, ignore_case=icase)
-        if gi is not None and not is_reparse_point(gi):
+        if gi is not None:
             loaded_gi = load_spec_file(gi, ignore_case=git_icase, normalize_nfc=norm_nfc)
             if loaded_gi is not None:
                 git_specs[folder] = loaded_gi
         ci = find_ignore_entry(folder, names, CAIRNMINDIGNORE, ignore_case=icase)
-        if ci is not None and not is_reparse_point(ci):
+        if ci is not None:
             loaded_ci = load_spec_file(ci, ignore_case=icase, normalize_nfc=norm_nfc)
             if loaded_ci is not None:
                 cm_specs[folder] = loaded_ci
@@ -377,7 +382,10 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             if folder.name.casefold() == ".memory" and dname.casefold() in ("cairnmind", "devbrain"):
                 continue
             child = folder / dname
-            if is_link(child) or is_reparse_point(child):
+            try:
+                if is_link(child) or is_reparse_point(child):
+                    continue
+            except OSError:
                 continue
             child_rel = child.relative_to(root).as_posix()
             if (
@@ -392,7 +400,10 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
             if fname.casefold() == ".git":
                 continue
             child = folder / fname
-            if is_link(child) or is_reparse_point(child):
+            try:
+                if is_link(child) or is_reparse_point(child):
+                    continue
+            except OSError:
                 continue
             rel = child.relative_to(root).as_posix()
             if match_specs(root, cm_specs, rel, is_dir=False, ignore_case=icase, normalize_nfc=norm_nfc):

@@ -168,17 +168,20 @@ def inside_worktree(definition: dict[str, Any], worktree: Path | str) -> bool:
     A sibling that merely shares a name prefix is not inside. A value that only becomes a path inside the
     server (a name it looks up, a configuration file it reads, ``$HOME`` expanded by a shell) cannot be seen.
     """
-    given = Path(os.path.abspath(worktree))
-    root = given.resolve()
-    roots = {_normal(str(given)), _normal(str(root))}
-    # On a file system that ignores case (a Windows drive under /mnt/c, macOS) `/mnt/c/Work/App` is the
-    # worktree `/mnt/c/work/app`: the text check then ignores case, and a resolved path is also compared by
-    # identity, which no spelling (nor a short 8.3 alias) changes (#230).
-    fold = ignores_case(root)
-    if fold:
-        roots = {spelling.casefold() for spelling in roots}
-    root_identity = path_identity(root)
-    base = server_directory()
+    try:
+        given = Path(os.path.abspath(worktree))
+        root = given.resolve()
+        roots = {_normal(str(given)), _normal(str(root))}
+        # On a file system that ignores case (a Windows drive under /mnt/c, macOS) `/mnt/c/Work/App` is the
+        # worktree `/mnt/c/work/app`: the text check then ignores case, and a resolved path is also compared by
+        # identity, which no spelling (nor a short 8.3 alias) changes (#230).
+        fold = ignores_case(root)
+        if fold:
+            roots = {spelling.casefold() for spelling in roots}
+        root_identity = path_identity(root)
+        base = server_directory()
+    except (OSError, RuntimeError, ValueError):
+        return True
     values = (definition["command"], *definition.get("args", []), *(definition.get("env") or {}).values())
     for text in values:
         if _names_root(text, roots, fold):

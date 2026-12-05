@@ -243,16 +243,18 @@ def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
     if raw_dir != canon_dir and path_identity(raw_dir) == canon_id and same_path(raw_dir, canon_dir):
         candidates.add(raw_dir)
     cfg_path = canon_dir / "config.json"
-    if cfg_path.is_file():
+    try:
+        cfg = json.loads(read_text_shared(cfg_path)) if cfg_path.is_file() else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        cfg = None
+    if isinstance(cfg, dict) and isinstance(cfg.get("data_dir"), str) and cfg["data_dir"]:
         try:
-            cfg = json.loads(read_text_shared(cfg_path))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            cfg = None
-        if isinstance(cfg, dict) and isinstance(cfg.get("data_dir"), str) and cfg["data_dir"]:
             cfg_dir = Path(cfg["data_dir"]).expanduser().resolve()
-            # Accept config.json data_dir only when it names THIS exact directory inode (never a copied source).
-            if path_identity(cfg_dir) == canon_id and same_path(cfg_dir, canon_dir):
-                candidates.add(cfg_dir)
+        except (OSError, RuntimeError, ValueError):
+            cfg_dir = None
+        # Accept config.json data_dir only when it names THIS exact directory inode (never a copied source).
+        if cfg_dir is not None and path_identity(cfg_dir) == canon_id and same_path(cfg_dir, canon_dir):
+            candidates.add(cfg_dir)
     if sys.platform == "darwin":
         candidates.add(Path(unicodedata.normalize("NFD", str(canon_dir))))
     return {_fingerprint(candidate) for candidate in candidates}
@@ -260,8 +262,8 @@ def _legacy_fingerprints(canon_dir: Path, raw_dir: Path) -> set[str]:
 
 def installation(data_dir: Path | str, *, original_dir: Path | str | None = None) -> Installation:
     """This data directory's installation, created on first use and renewed when the directory was copied."""
-    raw_abs = Path(os.path.abspath(Path(data_dir).expanduser()))
     try:
+        raw_abs = Path(os.path.abspath(Path(data_dir).expanduser()))
         if passes_planted_link(raw_abs):
             raise ValueError("Directory must belong to the user and be private.")
         given_dir = raw_abs.resolve()
@@ -279,7 +281,13 @@ def installation(data_dir: Path | str, *, original_dir: Path | str | None = None
         canon_dir = canonical_disk_path(canon_dir)
     except (OSError, RuntimeError):
         raise ValueError("Directory must belong to the user and be private.") from None
-    raw_dir = Path(original_dir).expanduser().resolve() if original_dir is not None else given_dir
+    if original_dir is not None:
+        try:
+            raw_dir = Path(original_dir).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            raw_dir = given_dir
+    else:
+        raw_dir = given_dir
     if not same_path(raw_dir, canon_dir):
         raw_dir = given_dir
     path = canon_dir / INSTALLATION_FILE

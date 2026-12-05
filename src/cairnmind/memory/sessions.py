@@ -289,7 +289,7 @@ def _empty_scope(
                 inventory.append([relative, hashlib.sha256(raw).hexdigest()])
                 paths.add(str(path))
         return eligible, _hash(inventory), paths
-    except OSError:
+    except (OSError, RuntimeError):
         return False, _hash("unreadable-scope"), paths
 
 
@@ -383,7 +383,7 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             result["code"] = code
             if code.get("status") != "fresh":
                 result["empty_scope"] = _empty_scope(canon_root, self.settings, project)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             result["error"] = exc
         return result
 
@@ -580,7 +580,7 @@ class SessionManager(_SessionArchiveMixin, _SessionPacketMixin):
             raise ValueError("resume_required: " + continuity[0])
         try:
             current = self._state(session, code)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             raise ValueError(f"resume_required: current project scope cannot be restored ({exc})") from None
         if current["state_hash"] != packet["state_hash"]:
             raise ValueError("resume_required: plan, task, decision, scope or code changed since the acknowledged "

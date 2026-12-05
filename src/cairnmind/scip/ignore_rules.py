@@ -332,9 +332,9 @@ def load_spec_file(
     normalize_nfc: bool = False,
 ) -> pathspec.GitIgnoreSpec | None:
     """Load one ignore file without following symlinks or reparse points."""
-    if is_link(path) or is_reparse_point(path) or not path.is_file():
-        return None
     try:
+        if is_link(path) or is_reparse_point(path) or not path.is_file():
+            return None
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
@@ -499,28 +499,38 @@ class IgnoreMatcher:
         spec_icase = self._git_ignores_case if filename == GITIGNORE else self._ignores_case
         for dirpath, dirs, names in os.walk(self.root, followlinks=False):
             folder = Path(dirpath)
-            if folder != self.root and (is_link(folder) or is_reparse_point(folder)):
-                dirs[:] = []
-                continue
+            if folder != self.root:
+                try:
+                    if is_link(folder) or is_reparse_point(folder):
+                        dirs[:] = []
+                        continue
+                except OSError:
+                    dirs[:] = []
+                    continue
             entry = find_ignore_entry(folder, names, filename, ignore_case=self._ignores_case)
             if entry is not None:
                 spec = load_spec_file(entry, ignore_case=spec_icase, normalize_nfc=self._normalize_nfc)
                 if spec is not None:
                     specs[folder] = spec
-            dirs[:] = [
-                d
-                for d in sorted(dirs)
-                if d.casefold() != ".git"
-                and not is_link(folder / d)
-                and not is_reparse_point(folder / d)
-                and not self._matches_specs(
+            kept_dirs: list[str] = []
+            for d in sorted(dirs):
+                if d.casefold() == ".git":
+                    continue
+                child = folder / d
+                try:
+                    if is_link(child) or is_reparse_point(child):
+                        continue
+                except OSError:
+                    continue
+                if not self._matches_specs(
                     self.root,
                     specs,
-                    (folder / d).relative_to(self.root).as_posix(),
+                    child.relative_to(self.root).as_posix(),
                     is_dir=True,
                     ignore_case=spec_icase,
-                )
-            ]
+                ):
+                    kept_dirs.append(d)
+            dirs[:] = kept_dirs
         return specs
 
     def _matches_specs(self, root: Path, specs: dict[Path, pathspec.GitIgnoreSpec], rel_posix: str,
@@ -550,9 +560,13 @@ class IgnoreMatcher:
             ):
                 return True
         target = self.root / disk_rel
-        leaf_is_dir = explicit_dir or (
-            not is_link(target) and not is_reparse_point(target) and target.is_dir()
-        )
+        if explicit_dir:
+            leaf_is_dir = True
+        else:
+            try:
+                leaf_is_dir = not is_link(target) and not is_reparse_point(target) and target.is_dir()
+            except OSError:
+                leaf_is_dir = False
         return self._matches_specs(self.root, specs, disk_rel, is_dir=leaf_is_dir, ignore_case=ignore_case)
 
     def ignored_set(self, rel_paths: Sequence[str]) -> set[str]:

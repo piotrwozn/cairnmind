@@ -683,11 +683,11 @@ def register_default_histories(store, project_id: str, root: Path, *, import_his
         except OSError:
             continue
         for path in candidates:
-            if is_link(path):
-                continue
-            result["discovered"] += 1
-            declared = None
             try:
+                if is_link(path):
+                    continue
+                result["discovered"] += 1
+                declared = None
                 with path.open("rb") as handle:
                     for _ in range(30):
                         line = handle.readline(MAX_FILE_BYTES)

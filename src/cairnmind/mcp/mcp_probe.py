@@ -178,13 +178,20 @@ def probe_mcp_stdio(
                 backend = "sqlite"
                 backend_mode = "embedded"
 
+    project_str: str | None = None
+    if project_root:
+        try:
+            project_str = str(project_root.expanduser().resolve())
+        except (OSError, RuntimeError, ValueError):
+            project_str = str(project_root)
+
     result: dict[str, Any] = {
         "ok": False,
         "latency_ms": 0,
         "stdout_clean": True,
         "command": command,
         "args": list(args),
-        "project": str(project_root.expanduser().resolve()) if project_root else None,
+        "project": project_str,
         "backend": backend,
         "backend_mode": backend_mode,
         "protocol_version": None,

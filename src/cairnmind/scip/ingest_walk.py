@@ -232,8 +232,15 @@ def _files(root: Path, excluded: tuple[Path, ...] = (), errors: list[OSError] | 
                 or (bool(excluded_ids) and path_identity(path) in excluded_ids))
 
     def link(item: Path) -> bool:
-        if not is_link(item):
-            return False
+        try:
+            if not is_link(item):
+                return False
+        except OSError as exc:
+            if errors is not None:
+                if not exc.filename:
+                    exc.filename = str(item)
+                errors.append(exc)
+            return True
         if links is not None:
             # What the link says, one call: a chain, a loop and a broken link need no more, as every link inside the
             # root is noted too. (A link outside the root that leads back in is not: it is treated as today.)

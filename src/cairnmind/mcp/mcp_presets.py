@@ -355,7 +355,7 @@ def config_path_for_client(
 def _is_temp_path(path: Path) -> bool:
     """Whether an executable path resides in a temporary directory."""
     resolved = str(path).replace("\\", "/")
-    temp_roots = [str(Path(tempfile.gettempdir()).resolve()).replace("\\", "/"), "/tmp", "/var/tmp", "/private/var/folders"]  # noqa: S108 - checking whether executable sits in temp dir
+    temp_roots = [_safe_resolve_str(Path(tempfile.gettempdir())).replace("\\", "/"), "/tmp", "/var/tmp", "/private/var/folders"]  # noqa: S108 - checking whether executable sits in temp dir
     lower = resolved.lower()
     for base in temp_roots:
         norm_base = base.rstrip("/").lower()
@@ -379,12 +379,18 @@ def resolve_executable(executable: str | None = None) -> tuple[str, list[str]]:
                 "GUI clients may fail after cleanup or reboot. Install Cairnmind into a permanent location."
             )
         return chosen, warnings
-    path = Path(chosen).expanduser()
+    try:
+        path = Path(chosen).expanduser()
+    except (OSError, RuntimeError, ValueError):
+        path = Path(chosen)
     if not path.is_absolute():
         found = shutil.which(chosen)
         if found:
             path = Path(found)
-    resolved = Path(os.path.abspath(path))
+    try:
+        resolved = Path(os.path.abspath(path))
+    except (OSError, ValueError):
+        resolved = path
     if not resolved.is_absolute():
         warnings.append(f"Executable path {resolved} is not absolute; GUI MCP clients may fail to start it.")
     if _is_temp_path(resolved):
