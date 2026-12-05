@@ -6,6 +6,7 @@ requested; live production servers never import mock state.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import sys
@@ -592,9 +593,21 @@ def create_ui_app(
         async def spa_fallback(full_path: str):
             if full_path.startswith("api/") or full_path == "api":
                 return JSONResponse({"detail": "Not found"}, status_code=404)
-            candidate = (dist / full_path).resolve()
-            if full_path and candidate.is_relative_to(dist) and candidate.is_file():
-                return FileResponse(candidate)
+            if "\0" in full_path:
+                return JSONResponse({"detail": "Invalid path"}, status_code=400)
+            if full_path:
+                try:
+                    candidate = (dist / full_path).resolve()
+                    if candidate.is_relative_to(dist) and candidate.is_file():
+                        return FileResponse(candidate)
+                except ValueError:
+                    return JSONResponse({"detail": "Invalid path"}, status_code=400)
+                except OSError as exc:
+                    if exc.errno in (errno.ENAMETOOLONG, errno.EINVAL) or getattr(exc, "winerror", None) in (123, 206):
+                        return JSONResponse({"detail": "Invalid path"}, status_code=400)
+                    return JSONResponse({"detail": "Not found"}, status_code=404)
+                except RuntimeError:
+                    return JSONResponse({"detail": "Not found"}, status_code=404)
             return FileResponse(dist / "index.html")
     else:
         parents = Path(__file__).resolve().parents

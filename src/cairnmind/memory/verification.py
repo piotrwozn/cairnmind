@@ -337,16 +337,24 @@ def task_definition_hash(task: dict) -> str:
 
 def _config_document(root) -> dict | None:
     """The parsed ``.cairnmind/checks.toml`` of a worktree (or the older name), None when there is none."""
-    present = [root / path for path in _PROFILE_PATHS if (root / path).exists()]
+    try:
+        present = [root / path for path in _PROFILE_PATHS if (root / path).exists()]
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError("Cannot read check profiles") from exc
     if not present:
         return None
     # One file reached through two names (a directory linked to the other) is one declaration.
-    if len({path.resolve() for path in present}) > 1:
+    try:
+        resolved_present = {path.resolve() for path in present}
+        config_path = present[0]
+        resolved_config = config_path.resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError("Cannot read check profiles") from exc
+    if len(resolved_present) > 1:
         # Two declarations of the same checks would let a run pass under one and be required under the other.
         raise ValueError(f"Check profiles are declared in both {_PROFILE_PATHS[0].as_posix()} and "
                          f"{_PROFILE_PATHS[1].as_posix()}; keep one of them")
-    config_path = present[0]
-    if not config_path.resolve().is_relative_to(root):
+    if not resolved_config.is_relative_to(root):
         raise ValueError("Check profile configuration must stay inside its worktree")
     try:
         return tomllib.loads(config_path.read_text(encoding="utf-8"))
@@ -382,7 +390,13 @@ def load_profiles(store, project_id, worktree=None) -> dict:
         if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and x and "\0" not in x for x in argv):
             raise ValueError(f"Check profile {name} requires an argument array")
         cwd = raw.get("cwd", ".")
-        if not isinstance(cwd, str) or Path(cwd).is_absolute() or not (root / cwd).resolve().is_relative_to(root):
+        if not isinstance(cwd, str) or "\0" in cwd or Path(cwd).is_absolute():
+            raise ValueError("Check cwd must stay inside its worktree")
+        try:
+            resolved_cwd = (root / cwd).resolve()
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ValueError("Check cwd must stay inside its worktree") from exc
+        if not resolved_cwd.is_relative_to(root):
             raise ValueError("Check cwd must stay inside its worktree")
         timeout = raw.get("timeout_seconds", 600)
         limit = raw.get("output_limit_bytes", MAX_OUTPUT_BYTES)
@@ -404,7 +418,7 @@ def declared_check_names(root) -> list[str] | None:
     """
     try:
         document = _config_document(Path(root).expanduser().resolve())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return None
     checks = (document or {}).get("checks", {})
     return [name for name in checks if isinstance(name, str)] if isinstance(checks, dict) else None
@@ -451,7 +465,10 @@ def _execute(profile, root, output_dir, on_start=None):
             log_path = output_dir / name
             logs[name] = log_path.open("wb", buffering=0)
             make_private(log_path)
-        cwd = (root / profile["cwd"]).resolve()
+        try:
+            cwd = (root / profile["cwd"]).resolve()
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ValueError("Check cwd escaped its worktree") from exc
         if not cwd.is_relative_to(root):
             raise ValueError("Check cwd escaped its worktree")
         job = ProcessJob()
@@ -570,11 +587,14 @@ def _cleanup_run_artifacts(settings, active):
     run_id = active.get("id")
     if not isinstance(run_id, str) or str(UUID(run_id)) != run_id:
         return
-    output_root = (Path(settings.data_dir) / "checks").resolve()
-    directory = output_root / run_id
-    if is_link(directory) or directory.resolve().parent != output_root:
+    try:
+        output_root = (Path(settings.data_dir) / "checks").resolve()
+        directory = output_root / run_id
+        if is_link(directory) or directory.resolve().parent != output_root:
+            return
+        worktree = Path(active["worktree"]).resolve()
+    except (OSError, ValueError, RuntimeError):
         return
-    worktree = Path(active["worktree"]).resolve()
     if lies_in(directory, worktree) or lies_in(worktree, directory):
         return
     descriptor = directory / "active.json"

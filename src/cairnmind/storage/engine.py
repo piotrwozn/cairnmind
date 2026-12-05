@@ -164,19 +164,30 @@ def _matches_engine_state(command: list[str], state: Path, *, exact_flag: bool =
     return str(state) in "\0".join(command)
 
 
+def _read_process_record(path: Path) -> tuple[dict, int]:
+    """Read and validate an ``arcade/process.json`` record."""
+    info = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(info, dict):
+        raise TypeError("process metadata must be an object")
+    raw_pid = info["pid"]
+    if isinstance(raw_pid, (bool, float)):
+        raise TypeError("pid must be an integer")
+    pid = int(raw_pid)
+    if pid <= 0:
+        raise ValueError("pid must be positive")
+    return info, pid
+
+
 def managed_java_executable(settings: Settings) -> str | None:
     """Observe the managed process, rather than infer its binary from today's PATH."""
     state = settings.data_dir / "arcade"
     try:
-        record = json.loads((state / "process.json").read_text(encoding="utf-8"))
-        pid = int(record["pid"])
-        if pid <= 0:
-            return None
+        _, pid = _read_process_record(state / "process.json")
         command = process_identity.command_line(pid) or []
         if not _matches_engine_state(command, state, exact_flag=True):
             return None
         return process_identity.executable(pid)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
 
 
@@ -361,10 +372,10 @@ def native_engine_pid(settings: Settings) -> int | None:
     from cairnmind.storage.engine_docker import NATIVE_UNKNOWN
     state = settings.data_dir / "arcade"
     try:
-        pid = int(json.loads((state / "process.json").read_text(encoding="utf-8"))["pid"])
+        _, pid = _read_process_record(state / "process.json")
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         raise ArcadeError(NATIVE_UNKNOWN.format(pid="unknown")) from None
     command = process_identity.command_line(pid)
     if command is None:
@@ -547,9 +558,9 @@ def own_engine_recorded(settings: Settings) -> bool:
         # ours can ever publish another port than the one this data directory names.
         return info is not None and is_ours(info, settings) and _running(info)
     try:
-        recorded = json.loads((settings.data_dir / "arcade" / "process.json").read_text(encoding="utf-8"))
+        recorded, _ = _read_process_record(settings.data_dir / "arcade" / "process.json")
         return recorded.get("url") == settings.arcade_url and native_engine_pid(settings) is not None
-    except (OSError, ValueError, AttributeError, ArcadeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, AttributeError, ArcadeError):
         return False
 
 
@@ -630,15 +641,7 @@ def stop_engine(settings: Settings) -> dict:
         return {"stopping": False, "reason": "No managed process for this data directory"}
     from cairnmind.storage.engine_docker import NATIVE_STOP_UNKNOWN
     try:
-        info = json.loads(file.read_text(encoding="utf-8"))
-        if not isinstance(info, dict):
-            raise TypeError("process metadata must be an object")
-        raw_pid = info["pid"]
-        if isinstance(raw_pid, (bool, float)):
-            raise TypeError("pid must be an integer")
-        pid = int(raw_pid)
-        if pid <= 0:
-            raise ValueError("pid must be positive")
+        _, pid = _read_process_record(file)
     except FileNotFoundError:
         if connect_only(settings):
             raise ConnectOnly(refusal(settings, "stop an engine")) from None

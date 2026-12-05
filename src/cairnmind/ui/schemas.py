@@ -1,6 +1,7 @@
 """Engineer Cockpit request schemas, provenance origin helpers, diffs, and redaction."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import re
 import unicodedata
@@ -298,6 +299,20 @@ def scan_and_redact_payload(
 MAX_UI_FILE_BYTES = 1_048_576
 
 
+def _classify_ui_path_error(exc: BaseException) -> str:
+    if isinstance(exc, ValueError):
+        return "bad_request"
+    if isinstance(exc, RuntimeError):
+        return "forbidden"
+    if isinstance(exc, OSError):
+        if exc.errno in (errno.ENAMETOOLONG, errno.EINVAL) or getattr(exc, "winerror", None) in (123, 206):
+            return "bad_request"
+        if exc.errno in (errno.ELOOP, errno.EACCES, errno.EPERM):
+            return "forbidden"
+        return "not_found"
+    return "bad_request"
+
+
 def _resolve_ui_candidate(
     repo_root: str | Path,
     candidate_path: str | Path,
@@ -325,20 +340,27 @@ def _resolve_ui_candidate(
     if not raw_str.strip() or "\0" in raw_str:
         return "bad_request", None, None
 
-    root = canonical_disk_path(repo_root)
+    try:
+        root = canonical_disk_path(repo_root)
+        root_is_dir = root.is_dir()
+    except (OSError, ValueError, RuntimeError) as exc:
+        return _classify_ui_path_error(exc), None, None
     native_cand = Path(raw_str)
     if native_cand.is_absolute():
         if not allow_in_root_absolute:
             return "forbidden", None, None
-        if not root.is_dir():
+        if not root_is_dir:
             return "missing_root", None, None
-        raw_parts = origin_relative_parts(raw_str, root)
-        if raw_parts:
-            cur_raw = root
-            for part in raw_parts:
-                cur_raw = cur_raw / part
-                if is_link(cur_raw):
-                    return "forbidden", None, None
+        try:
+            raw_parts = origin_relative_parts(raw_str, root)
+            if raw_parts:
+                cur_raw = root
+                for part in raw_parts:
+                    cur_raw = cur_raw / part
+                    if is_link(cur_raw):
+                        return "forbidden", None, None
+        except (OSError, ValueError, RuntimeError) as exc:
+            return _classify_ui_path_error(exc), None, None
         rel_str = relative_path_within(native_cand, root)
         if not rel_str or rel_str == ".":
             return "forbidden", None, None
@@ -352,44 +374,53 @@ def _resolve_ui_candidate(
             return "forbidden", None, None
         rel_str = p_rel.as_posix()
 
-    if not root.is_dir():
+    if not root_is_dir:
         return "missing_root", None, None
 
     rel = Path(rel_str)
     if any(part.casefold() == ".git" for part in rel.parts):
         return "forbidden", None, None
-    cur = root
-    for part in rel.parts:
-        cur = cur / part
-        if is_link(cur):
-            return "forbidden", None, None
-    if has_alias(root / rel, root):
-        return "forbidden", None, None
-
-    nfc_rel_str = unicodedata.normalize("NFC", rel_str)
-    if nfc_rel_str != rel_str and not (root / rel).exists():
-        nfc_rel = Path(nfc_rel_str)
-        if any(part.casefold() == ".git" for part in nfc_rel.parts):
-            return "forbidden", None, None
-        cur_nfc = root
-        for part in nfc_rel.parts:
-            cur_nfc = cur_nfc / part
-            if is_link(cur_nfc):
-                return "forbidden", None, None
-        if has_alias(root / nfc_rel, root):
-            return "forbidden", None, None
-        if (root / nfc_rel).exists():
-            rel = nfc_rel
-
-    raw_resolved = (root / rel).resolve()
-    resolved = canonical_disk_path(raw_resolved)
     try:
-        inside_raw = raw_resolved.is_relative_to(root.resolve())
+        cur = root
+        for part in rel.parts:
+            cur = cur / part
+            if is_link(cur):
+                return "forbidden", None, None
+        if has_alias(root / rel, root):
+            return "forbidden", None, None
+
+        nfc_rel_str = unicodedata.normalize("NFC", rel_str)
+        if nfc_rel_str != rel_str and not (root / rel).exists():
+            nfc_rel = Path(nfc_rel_str)
+            if any(part.casefold() == ".git" for part in nfc_rel.parts):
+                return "forbidden", None, None
+            cur_nfc = root
+            for part in nfc_rel.parts:
+                cur_nfc = cur_nfc / part
+                if is_link(cur_nfc):
+                    return "forbidden", None, None
+            if has_alias(root / nfc_rel, root):
+                return "forbidden", None, None
+            if (root / nfc_rel).exists():
+                rel = nfc_rel
+
+        raw_resolved = (root / rel).resolve()
+        resolved = canonical_disk_path(raw_resolved)
+        root_resolved = root.resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        err_status = _classify_ui_path_error(exc)
+        return err_status, None, (rel.as_posix() if err_status == "not_found" else None)
+    try:
+        inside_raw = raw_resolved.is_relative_to(root_resolved)
         inside_canon = resolved.is_relative_to(root)
     except ValueError:
         return "forbidden", None, None
-    if not inside_raw or not inside_canon or has_alias(resolved, root):
-        return "forbidden", None, None
+    try:
+        if not inside_raw or not inside_canon or has_alias(resolved, root):
+            return "forbidden", None, None
+    except (OSError, ValueError, RuntimeError) as exc:
+        err_status = _classify_ui_path_error(exc)
+        return err_status, None, (rel.as_posix() if err_status == "not_found" else None)
     try:
         resolved_rel = resolved.relative_to(root)
     except ValueError:
@@ -401,7 +432,11 @@ def _resolve_ui_candidate(
     ):
         return "forbidden", None, None
 
-    on_disk = relative_on_disk(resolved, root)
+    try:
+        on_disk = relative_on_disk(resolved, root)
+    except (OSError, ValueError, RuntimeError) as exc:
+        err_status = _classify_ui_path_error(exc)
+        return err_status, None, (rel.as_posix() if err_status == "not_found" else None)
     candidates = [rel, resolved_rel]
     if on_disk is not None:
         candidates.append(on_disk)
@@ -415,11 +450,20 @@ def _resolve_ui_candidate(
         ):
             return "forbidden", None, None
     if any(matcher.is_ignored(r.as_posix()) for r in candidates):
-        if distinct_ignored_missing and not resolved.exists():
+        try:
+            resolved_exists = resolved.exists()
+        except (OSError, ValueError, RuntimeError):
+            resolved_exists = False
+        if distinct_ignored_missing and not resolved_exists:
             return "ignored_missing", None, None
         return "forbidden", None, None
 
-    if not resolved.is_file():
+    try:
+        is_file = resolved.is_file()
+    except (OSError, ValueError, RuntimeError) as exc:
+        err_status = _classify_ui_path_error(exc)
+        return err_status, None, (rel.as_posix() if err_status == "not_found" else None)
+    if not is_file:
         return "not_found", None, rel.as_posix()
     rel_posix = (on_disk or resolved_rel).as_posix()
     try:
