@@ -93,16 +93,26 @@ class MigrationParityError(MigrationError):
     """Canonical count or SHA-256 parity check failed; cutover aborted."""
 
 
+def _safe_data_dir(data_dir: Path) -> Path:
+    try:
+        return Path(data_dir).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return Path(data_dir)
+
+
 def migration_marker_path(data_dir: Path) -> Path:
-    return Path(data_dir).expanduser().resolve() / MIGRATION_MARKER_FILE
+    return _safe_data_dir(data_dir) / MIGRATION_MARKER_FILE
 
 
 def migration_state_path(data_dir: Path) -> Path:
-    return Path(data_dir).expanduser().resolve() / MIGRATION_STATE_REL
+    return _safe_data_dir(data_dir) / MIGRATION_STATE_REL
 
 
 def is_migration_in_progress(data_dir: Path) -> bool:
-    return migration_marker_path(data_dir).exists()
+    try:
+        return migration_marker_path(data_dir).exists()
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -411,8 +421,8 @@ def _writers_excluded(source_store: Any, target_store: Any) -> Iterator[None]:
 
 def _configured_backend(settings: Settings) -> str | None:
     cfg_path = Path(settings.data_dir) / "config.json"
-    if cfg_path.is_file():
-        with suppress(OSError, ValueError):
+    with suppress(OSError, ValueError):
+        if cfg_path.is_file():
             raw = json.loads(cfg_path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 chosen = str(raw.get("storage_backend") or "").strip().lower()
@@ -438,7 +448,10 @@ def _configured_matches_target(settings: Settings, state: Mapping[str, Any], tar
     elif target_backend == "sqlite":
         recorded_db = state.get("target_db_path")
         if isinstance(recorded_db, str) and recorded_db.strip() and recorded_db.strip() != ":memory:":
-            return str(sqlite_db_path(settings)) == str(Path(recorded_db.strip()).expanduser().resolve())
+            try:
+                return str(sqlite_db_path(settings)) == str(Path(recorded_db.strip()).expanduser().resolve())
+            except (OSError, RuntimeError, ValueError):
+                return False
     return True
 
 
@@ -458,8 +471,11 @@ def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bo
     data_dir = Path(settings.data_dir)
     if _configured_backend(settings) is not None or _persisted_sqlite_configured(data_dir):
         return False
-    persisted = Settings.load(data_dir, create=False)
-    is_connect_only = connect_only_configured(persisted) or connect_only_configured(settings)
+    try:
+        persisted = Settings.load(data_dir, create=False)
+        is_connect_only = connect_only_configured(persisted) or connect_only_configured(settings)
+    except (OSError, ValueError, RuntimeError):
+        is_connect_only = connect_only_configured(settings)
     if direction == "sqlite_to_arcade":
         arcade_dbs = data_dir / "arcade" / "databases"
         with suppress(OSError):
@@ -467,9 +483,9 @@ def _unpinned_backend_flip_risk(settings: Settings, direction: str | None) -> bo
             if has_arcade_db and (data_dir / "state.db").is_file():
                 return True
     elif direction == "arcade_to_sqlite":
-        if (data_dir / "state.db").is_file():
-            arcade_dbs = data_dir / "arcade" / "databases"
-            with suppress(OSError):
+        with suppress(OSError):
+            if (data_dir / "state.db").is_file():
+                arcade_dbs = data_dir / "arcade" / "databases"
                 has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
                 if not has_arcade_db and not is_connect_only:
                     return True
@@ -625,9 +641,9 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
 def _persisted_sqlite_configured(data_dir: Path) -> bool:
     """Return True if stored config.json explicitly pins SQLite or sets db_path."""
     cfg_path = data_dir / "config.json"
-    if not cfg_path.is_file():
-        return False
     with suppress(OSError, ValueError):
+        if not cfg_path.is_file():
+            return False
         raw = json.loads(cfg_path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             return (

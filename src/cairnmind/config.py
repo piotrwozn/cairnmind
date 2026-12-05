@@ -549,8 +549,8 @@ def resolved_backend(settings: Settings) -> str:
         return "arcade"
     data_dir = Path(raw_dir)
     mig_path = data_dir / "runtime" / "migration-state.json"
-    if mig_path.is_file():
-        with suppress(OSError, ValueError):
+    with suppress(OSError, ValueError):
+        if mig_path.is_file():
             mig = json.loads(mig_path.read_text(encoding="utf-8"))
             if isinstance(mig, dict) and mig.get("cutover_done") is not True:
                 direction = mig.get("direction")
@@ -564,7 +564,10 @@ def resolved_backend(settings: Settings) -> str:
     has_arcade_db = False
     with suppress(OSError):
         has_arcade_db = arcade_dbs.is_dir() and any(arcade_dbs.iterdir())
-    if (data_dir / "state.db").is_file() and not has_arcade_db:
+    has_state_db = False
+    with suppress(OSError):
+        has_state_db = (data_dir / "state.db").is_file()
+    if has_state_db and not has_arcade_db:
         return "sqlite"
     return "arcade"
 

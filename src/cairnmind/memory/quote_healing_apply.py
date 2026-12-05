@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
+import unicodedata
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import replace
@@ -40,7 +42,7 @@ from cairnmind.memory.quote_healing_locate import (
     _validated_line_bounds,
     locate_and_validate_quote,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path, same_path
+from cairnmind.pal.path_spelling import canonical_disk_path, relative_on_disk, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import json_text, utc_now
@@ -167,14 +169,25 @@ def _relative_source_path(source: dict[str, Any], origin_roots: list[str]) -> st
     rel_uri = _resolve_origin_rel(raw_uri, origin_roots) if isinstance(raw_uri, str) and raw_uri.strip() else None
     if isinstance(raw_uri, str) and raw_uri.strip() and rel_uri is None:
         return None
+    if rel_meta is not None and sys.platform == "darwin":
+        rel_meta = unicodedata.normalize("NFC", rel_meta)
+    if rel_uri is not None and sys.platform == "darwin":
+        rel_uri = unicodedata.normalize("NFC", rel_uri)
     if rel_meta is not None and rel_uri is not None and rel_meta != rel_uri:
         return None
 
     resolved = rel_meta if rel_meta is not None else rel_uri
     if resolved is not None:
-        if cleaned_rel is not None and cleaned_rel != resolved:
+        norm_clean = (
+            unicodedata.normalize("NFC", cleaned_rel)
+            if (cleaned_rel is not None and sys.platform == "darwin")
+            else cleaned_rel
+        )
+        if norm_clean is not None and norm_clean != resolved:
             return None
-        return resolved
+        return unicodedata.normalize("NFC", resolved) if sys.platform == "darwin" else resolved
+    if cleaned_rel is not None and sys.platform == "darwin":
+        return unicodedata.normalize("NFC", cleaned_rel)
     return cleaned_rel
 
 
@@ -647,6 +660,16 @@ def _file_source(db, project_id: str, root: Path, action: PlannedHealAction, wal
         raise ValueError("Healed file source requires new_file_content and new_path")
     path = canonical_disk_path(root / action.outcome.new_path)
     existing = db_find_one(db, "sources", {"current_key": json_text([project_id, str(path)]), "is_current": True})
+    if existing is None and sys.platform == "darwin":
+        on_disk = relative_on_disk(path, root)
+        if on_disk is not None:
+            disk_candidate = root / on_disk
+            if str(disk_candidate) != str(path):
+                existing = db_find_one(
+                    db,
+                    "sources",
+                    {"current_key": json_text([project_id, str(disk_candidate)]), "is_current": True},
+                )
     if existing:
         raw_emeta = existing.get("metadata")
         emeta = raw_emeta if isinstance(raw_emeta, dict) else {}

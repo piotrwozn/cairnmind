@@ -312,7 +312,11 @@ def open_readonly(store_class, settings: Settings):
         store._stamp_lock = threading.Lock()
         store._stamp_cursor, store._stamp_base, store._stamp_global, store._stamp_seq = None, 0, 0, {}
         return store
-    if not (data_dir / "config.json").is_file():
+    try:
+        has_config = (data_dir / "config.json").is_file()
+    except OSError:
+        has_config = False
+    if not has_config:
         raise StoreNotReady(f"There is no Cairnmind configuration in {data_dir}; run `cairnmind init` first.")
     client = ArcadeClient(settings)
     try:

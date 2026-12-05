@@ -127,8 +127,8 @@ def _configured_storage(data_dir: Path) -> tuple[Any, Any]:
 
 def _prepare_private_data_dir(data_dir: Path | str) -> Path:
     """Validate and initialize a private non-symlink storage directory."""
-    raw = Path(os.path.abspath(Path(data_dir).expanduser()))
     try:
+        raw = Path(os.path.abspath(Path(data_dir).expanduser()))
         if passes_planted_link(raw):
             raise ValueError("Directory must belong to the user and be private.")
         target = canonical_disk_path(raw)

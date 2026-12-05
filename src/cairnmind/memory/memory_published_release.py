@@ -65,35 +65,41 @@ def registered_secrets(settings, environ=None):
 
 def _read_config(path, *, root: Path | None = None):
     path = Path(path)
-    if root is not None:
-        base = Path(root)
-        rel = path.relative_to(base)
-        cur = base
-        for part in rel.parts[:-1]:
-            cur = cur / part
-            if is_link(cur):
-                raise SecretRulesError(f"{CONFIG} must not traverse a symbolic link")
-        if is_link(path):
+    try:
+        if root is not None:
+            base = Path(root)
+            rel = path.relative_to(base)
+            cur = base
+            for part in rel.parts[:-1]:
+                cur = cur / part
+                if is_link(cur):
+                    raise SecretRulesError(f"{CONFIG} must not traverse a symbolic link")
+            if is_link(path):
+                raise SecretRulesError(f"{path.name} must not be a symbolic link")
+            if path.parent.exists() and not path.parent.resolve().is_relative_to(base.resolve()):
+                raise SecretRulesError(f"{CONFIG} must stay inside the project root")
+        elif is_link(path):
             raise SecretRulesError(f"{path.name} must not be a symbolic link")
-        if path.parent.exists() and not path.parent.resolve().is_relative_to(base.resolve()):
-            raise SecretRulesError(f"{CONFIG} must stay inside the project root")
-    elif is_link(path):
-        raise SecretRulesError(f"{path.name} must not be a symbolic link")
-    if not os.path.lexists(path) or not path.is_file():
-        return None
+        if not os.path.lexists(path) or not path.is_file():
+            return None
+    except (OSError, RuntimeError, ValueError):
+        raise SecretRulesError(f"{path.name} cannot be read safely") from None
     try:
         fd = open_no_follow(path, os.O_RDONLY, private_on_create=False)
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
         return None
     except OSError:
         raise SecretRulesError(f"{path.name} cannot be read safely") from None
-    with os.fdopen(fd, "rb") as handle:
-        st = os.fstat(handle.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        if st.st_size > 64 * 1024:
-            raise SecretRulesError(f"{path.name} is larger than 64 KiB")
-        raw = handle.read(64 * 1024 + 1)
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            if st.st_size > 64 * 1024:
+                raise SecretRulesError(f"{path.name} is larger than 64 KiB")
+            raw = handle.read(64 * 1024 + 1)
+    except OSError:
+        raise SecretRulesError(f"{path.name} cannot be read safely") from None
     if len(raw) > 64 * 1024:
         raise SecretRulesError(f"{path.name} is larger than 64 KiB")
     try:

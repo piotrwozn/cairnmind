@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess  # noqa: F401 - kept on module for tests patching ingest.subprocess.run
+import sys
 import time
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -496,6 +497,14 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     # and jobs can be written together with those of its neighbours. So does a path whose current
     # source has other content: it is replaced in a group, which checks that this source is still current.
     present = {row["uri"]: (row["id"], row.get("sha256")) for row in every}
+    nfd_present: dict[str, tuple[str, str | None]] = {}
+    if sys.platform == "darwin":
+        for row in rows:
+            raw_uri = row.get("uri")
+            if isinstance(raw_uri, str) and raw_uri and Path(raw_uri).is_absolute():
+                nfc_uri = unicodedata.normalize("NFC", raw_uri)
+                if nfc_uri != raw_uri and nfc_uri not in present:
+                    nfd_present.setdefault(nfc_uri, (row["id"], row.get("sha256")))
     indexed_canon: dict[Path, tuple[str, str | None]] = {}
     canon_registered_roots = [canonical_disk_path(r) for r in registered_roots]
     canon_project_root = canonical_disk_path(project["root"])
@@ -583,8 +592,18 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             walked.append(folder["row_id"])
         walked_here = (listing or {}).get("files", {}).get(folder["root"])
         for path in walked_here if walked_here is not None else _files(root, *_walk_args(store, root, walk_errors, links)):
-            name = str(path)
-            canon_path = fallback_root / path.relative_to(root) if path.is_relative_to(root) else canonical_disk_path(path)
+            disk_path = path
+            if sys.platform == "darwin" and disk_path.is_relative_to(root):
+                rel_nfc = Path(*(unicodedata.normalize("NFC", part) for part in disk_path.relative_to(root).parts))
+                canon_path = fallback_root / rel_nfc
+            else:
+                canon_path = (
+                    fallback_root / disk_path.relative_to(root)
+                    if disk_path.is_relative_to(root)
+                    else canonical_disk_path(disk_path)
+                )
+            stored_path = canon_path if sys.platform == "darwin" else disk_path
+            name = str(stored_path)
             owners = [candidate for candidate in available_roots if path_within(canon_path, candidate)]
             owner_root = max(owners, key=lambda candidate: len(candidate.parts)) if owners else fallback_root
             if canon_path.is_relative_to(owner_root):
@@ -599,12 +618,12 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
             owner_commit = commits_by_root.get(owner_root, commit)
             try:
                 # Before the file is opened: an edit made while it is read then shows as a new identity.
-                status = path.stat()
+                status = disk_path.stat()
             except OSError as exc:
-                counts["errors"].append(f"{path}: {exc}")
+                counts["errors"].append(f"{stored_path}: {exc}")
                 continue
             from cairnmind.pal.private_files import change_time_ns
-            ctime_ns = change_time_ns(path, status)
+            ctime_ns = change_time_ns(disk_path, status)
             identity = _file_identity(status, ctime_ns)
             # A file touched this recently can change again without its times moving (see RACY_WINDOW_NS).
             settled = max(status.st_mtime_ns, ctime_ns) < started - RACY_WINDOW_NS
@@ -629,16 +648,16 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     )
                     continue
             try:
-                if status.st_size > MAX_FILE_BYTES or not path.is_file():
+                if status.st_size > MAX_FILE_BYTES or not disk_path.is_file():
                     raw = None
                 else:
                     counts["read"] += 1
-                    raw = path.read_bytes()
+                    raw = disk_path.read_bytes()
                 content = None if raw is None or b"\x00" in raw else raw.decode("utf-8")
             except UnicodeDecodeError:
                 content = None
             except OSError as exc:
-                counts["errors"].append(f"{path}: {exc}")
+                counts["errors"].append(f"{stored_path}: {exc}")
                 continue
             if content is None:
                 if settled:
@@ -666,7 +685,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 ) else None
                 updates: dict[str, Any] = {}
                 if not analysis:
-                    analysis = analyze_code(path, content)
+                    analysis = analyze_code(stored_path, content)
                     updates["metadata.analysis"] = analysis
                     updates["metadata.analysis_version"] = parser_identity()
                 raw_mroot = metadata.get("root")
@@ -683,21 +702,21 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                     db_update_where(store, "sources", set_fields=updates, where={"id": source["id"]})
                 counts["unchanged"] += 1
             else:
-                analysis = analyze_code(path, content)
+                analysis = analyze_code(stored_path, content)
                 metadata = {
-                    "path": str(path), "root": str(owner_root), "relative_path": owner_rel,
+                    "path": str(stored_path), "root": str(owner_root), "relative_path": owner_rel,
                     "git_commit": owner_commit, "content_hash": digest, "analysis": analysis,
                     "analysis_version": parser_identity(), "language": analysis["language"], "snapshot": "working_tree",
                 }
-                if replaces in scip_sources:
+                if replaces in scip_sources or (sys.platform == "darwin" and nfd_present.get(name, (None,))[0] in scip_sources):
                     metadata["scip_stale"] = True  # said below and by doctor; cleared when an indexer describes it again
                     stale.append(name)
                 counts["changed"] += 1
-                item = {"uri": str(path), "content": content, "metadata": metadata, "analysis": analysis,
+                item = {"uri": str(stored_path), "content": content, "metadata": metadata, "analysis": analysis,
                         "kind": "code" if analysis["language"] != "text" else "document",
                         "chunk_metadata": {"language": analysis["language"]},
-                        "extract": path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"},
-                        "place": (path, owner_root, name, identity, settled)}
+                        "extract": stored_path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"},
+                        "place": (stored_path, owner_root, name, identity, settled)}
                 if name in present and replaces is None:
                     write_waiting()
                     one_by_one(item)  # its source vanished since the walk began: the ordinary path decides
@@ -858,11 +877,17 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 deleted.append(row["id"])
         elif cand_fs in seen_canon:
             canon_sid, canon_sha = indexed_canon[cand_fs]
+            is_darwin_nfd_twin = (
+                sys.platform == "darwin"
+                and isinstance(row.get("uri"), str)
+                and unicodedata.normalize("NFC", row["uri"]) == str(cand_fs)
+                and row["uri"] != str(cand_fs)
+            )
             if (
                 row["id"] != canon_sid
                 and row["id"] not in replaced_ids
                 and canon_sha is not None
-                and row.get("sha256") != canon_sha
+                and (row.get("sha256") != canon_sha or is_darwin_nfd_twin)
             ):
                 superseded_aliases.append(row["id"])
         elif not walk_errors and str(owner_canon) not in away_canon and owner_canon.is_dir():

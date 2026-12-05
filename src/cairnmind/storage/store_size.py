@@ -249,27 +249,28 @@ def _tree(path: Path) -> dict:
 
 def _backups(directory: Path) -> dict:
     groups = {name: {"count": 0, "bytes": 0} for name in ("scheduled", "before_schema", "before_restore", "other")}
-    if directory.is_dir() and not is_link(directory):
+    try:
+        entries = list(directory.iterdir()) if (directory.is_dir() and not is_link(directory)) else []
+    except OSError:
+        entries = []
+    for path in entries:
+        if path.name.startswith(".") and not path.name.startswith(TEMPORARY_PREFIX):
+            continue
         try:
-            entries = list(directory.iterdir())
+            if is_link(path):
+                continue
+            info = os.lstat(path)
         except OSError:
-            entries = []
-        for path in entries:
-            if path.name.startswith(".") and not path.name.startswith(TEMPORARY_PREFIX):
-                continue
-            try:
-                info = os.lstat(path)
-            except OSError:
-                continue  # completed, pruned, or removed while listing
-            # A backup still being written, or left by a killed one, takes space too: it counts as other.
-            if is_link(path) or stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-                continue
-            stem = next((path.name[:-len(suffix)] for suffix in BACKUP_SUFFIXES if path.name.endswith(suffix)), None)
-            group = ("scheduled" if stem is not None and stem.isdigit() else
-                     "before_schema" if path.name.startswith("before-schema-") else
-                     "before_restore" if path.name.startswith("before-restore-") else "other")
-            groups[group]["count"] += 1
-            groups[group]["bytes"] += info.st_size
+            continue  # completed, pruned, or removed while listing
+        # A backup still being written, or left by a killed one, takes space too: it counts as other.
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            continue
+        stem = next((path.name[:-len(suffix)] for suffix in BACKUP_SUFFIXES if path.name.endswith(suffix)), None)
+        group = ("scheduled" if stem is not None and stem.isdigit() else
+                 "before_schema" if path.name.startswith("before-schema-") else
+                 "before_restore" if path.name.startswith("before-restore-") else "other")
+        groups[group]["count"] += 1
+        groups[group]["bytes"] += info.st_size
     # Each safety backup by name (#190): nothing deletes them but `cairnmind store prune-backups`.
     from cairnmind.storage.store_prune import safety_backups
     safety = [{key: entry[key] for key in ("name", "kind", "bytes", "modified")} for entry in safety_backups(directory)]
@@ -279,22 +280,21 @@ def _backups(directory: Path) -> dict:
 def _old_engine_logs(log: Path) -> dict:
     """The engine.log.<n> copies that engine.rotate_log keeps beside engine.log (#190); links are not counted."""
     files = total = 0
-    if log.parent.is_dir() and not is_link(log.parent):
+    try:
+        entries = list(log.parent.iterdir()) if (log.parent.is_dir() and not is_link(log.parent)) else []
+    except OSError:
+        entries = []
+    for path in entries:
+        suffix = path.name[len(log.name) + 1:]
+        if not path.name.startswith(log.name + ".") or not suffix.isdigit():
+            continue
         try:
-            entries = list(log.parent.iterdir())
+            info = os.lstat(path)
         except OSError:
-            entries = []
-        for path in entries:
-            suffix = path.name[len(log.name) + 1:]
-            if not path.name.startswith(log.name + ".") or not suffix.isdigit():
-                continue
-            try:
-                info = os.lstat(path)
-            except OSError:
-                continue  # removed while listing
-            if stat.S_ISREG(info.st_mode):
-                files += 1
-                total += info.st_size
+            continue  # removed while listing
+        if stat.S_ISREG(info.st_mode):
+            files += 1
+            total += info.st_size
     return {"path": str(log.parent), "exists": files > 0, "files": files, "bytes": total}
 
 
@@ -303,17 +303,19 @@ def _disk(settings) -> dict:
     agents = data / "runtime" / "agents"
     journals = _tree(agents)
     sessions = 0
-    if journals["exists"] and agents.is_dir() and not is_link(agents):
+    if journals["exists"]:
         try:
-            agent_entries = list(agents.iterdir())
+            agent_entries = list(agents.iterdir()) if (agents.is_dir() and not is_link(agents)) else []
         except OSError:
             agent_entries = []
         for path in agent_entries:
             try:
+                if is_link(path):
+                    continue
                 info = os.lstat(path)
             except OSError:
                 continue
-            if not is_link(path) and not stat.S_ISLNK(info.st_mode) and stat.S_ISDIR(info.st_mode):
+            if not stat.S_ISLNK(info.st_mode) and stat.S_ISDIR(info.st_mode):
                 sessions += 1
     journals = {"path": journals["path"], "exists": journals["exists"], "sessions": sessions,
                 "files": journals["files"], "bytes": journals["bytes"]}

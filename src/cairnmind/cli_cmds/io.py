@@ -701,11 +701,14 @@ def caller_path(project: str, registered=lambda: frozenset()) -> str:
     Store.resolve_project and the MCP server; when the service cannot tell, the value is sent as given and
     the service decides (it refuses a relative path rather than guessing)."""
     if project.startswith((".", "~")) or "/" in project or os.sep in project:
-        local = Path(project).expanduser()
-        if local.exists():
-            known = registered()
-            if known is not None and project not in known:
-                return str(local.resolve())
+        try:
+            local = Path(project).expanduser()
+            if local.exists():
+                known = registered()
+                if known is not None and project not in known:
+                    return str(local.resolve())
+        except (OSError, RuntimeError, ValueError):
+            pass
     return project
 
 

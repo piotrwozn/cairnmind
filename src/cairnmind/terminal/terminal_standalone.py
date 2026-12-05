@@ -34,7 +34,7 @@ from cairnmind.pal.terminal_safe import plain, safe_text
 from cairnmind.pal.url_paths import safe_path_segment
 from cairnmind.terminal import person_proof, terminal_setup_change, terminal_theme
 from cairnmind.terminal.terminal_client import BrokerClient, BrokerError
-from cairnmind.terminal.terminal_i18n import tr
+from cairnmind.terminal.terminal_i18n import language_for, localize_bindings, tr
 from cairnmind.terminal.terminal_i18n_messages import broker_error_text
 from cairnmind.terminal.terminal_impact import DEFAULT_SINCE, IMPACT_TIMEOUT, VERDICTS
 from cairnmind.terminal.terminal_person_act import agreed, resolve_text, review_text
@@ -44,7 +44,14 @@ from cairnmind.terminal.terminal_release import TOO_LONG as RELEASE_TOO_LONG
 from cairnmind.terminal.terminal_replace import NOTE as REPLACE_NOTE
 from cairnmind.terminal.terminal_replace import TOO_LONG as REPLACE_TOO_LONG
 from cairnmind.terminal.terminal_replace import replace_text
-from cairnmind.terminal.terminal_ui import ChoiceModal, Field, FormModal, MessageModal
+from cairnmind.terminal.terminal_ui import (
+    ChoiceModal,
+    Field,
+    FormModal,
+    MessageModal,
+    relabel_select,
+    remeasure_buttons,
+)
 from cairnmind.terminal.workspace_state import WorkspaceState
 
 _INSPECTOR_VIEWS = [
@@ -96,7 +103,7 @@ class StandaloneWorkspaceApp(App[int]):
         self.workspace_id = workspace_id
         self.broker = broker if broker is not None else BrokerClient(settings)
         self.workspace = workspace if workspace is not None else WorkspaceState(settings, workspace_id)
-        self.language = language or (self.workspace.read().get("language") or "en")
+        self.language = language if language in {"en", "pl"} else language_for(settings)
         self.projects: list[dict] = []
         self.selected_project: dict | None = None
         self.inspector_view: str = "records"
@@ -155,9 +162,56 @@ class StandaloneWorkspaceApp(App[int]):
         pt.add_columns(self.t("Project"), self.t("Folder"), self.t("ID"))
         it = self.query_one("#inspector-table", DataTable)
         it.add_columns(self.t("ID"), self.t("Kind"), self.t("Status"), self.t("Summary"))
+        self._apply_language()
         self._render_settings()
         self.load_all()
         terminal_setup_change.show_last_outcome(self)
+
+    def _apply_language(self) -> None:
+        localize_bindings(self, self.language)
+        suppress_ui = (QueryError, ScreenStackError, NoScreen, AttributeError, RuntimeError, ValueError, KeyError)
+        with suppress(*suppress_ui):
+            tabs = self.query_one("#workspace-tabs", TabbedContent)
+            for tab_id, en_label in (
+                ("tab-projects", "Projects"),
+                ("tab-inspector", "Memory"),
+                ("tab-activity", "Activity"),
+                ("tab-graph", "Graph"),
+                ("tab-settings", "Settings"),
+            ):
+                tabs.get_tab(tab_id).label = self.t(en_label)
+        for btn_id, en_label in (
+            ("#btn-add-project", "Add project"),
+            ("#btn-finding", "Quick finding"),
+            ("#btn-refresh", "Refresh"),
+            ("#btn-forget-project", "Delete project memory"),
+            ("#btn-confirm", "Confirm"),
+            ("#btn-dispute", "Dispute"),
+            ("#btn-replace", "Replace"),
+            ("#btn-release", "Release"),
+            ("#btn-resolve", "Resolve"),
+            ("#btn-change-setup", "Change where storage and models run"),
+        ):
+            with suppress(*suppress_ui):
+                self.query_one(btn_id, Button).label = self.t(en_label)
+        with suppress(*suppress_ui):
+            self.query_one("#inspector-filter", Input).placeholder = self.t("Filter loaded page\u2026")
+        with suppress(*suppress_ui):
+            sel = self.query_one("#inspector-view", Select)
+            relabel_select(sel, [(self.t(lbl), val) for lbl, val in _INSPECTOR_VIEWS], sel.value)
+        for table_id, headers in (
+            ("#projects-table", ("Project", "Folder", "ID")),
+            ("#inspector-table", ("ID", "Kind", "Status", "Summary")),
+        ):
+            with suppress(*suppress_ui):
+                table = self.query_one(table_id, DataTable)
+                for col, title in zip(table.columns.values(), headers, strict=False):
+                    text_label = plain(self.t(title))
+                    col.label = text_label
+                    col.content_width = len(text_label.plain)
+                table.refresh(layout=True)
+        with suppress(*suppress_ui):
+            remeasure_buttons(self)
 
     def _render_settings(self) -> None:
         lines = [
@@ -818,6 +872,10 @@ class StandaloneWorkspaceApp(App[int]):
             self.run_setup_change()
         elif bid == "btn-toggle-lang":
             self.language = "pl" if self.language == "en" else "en"
+            with suppress(OSError, ValueError):
+                from cairnmind.terminal.cockpit_state import CockpitState
+                CockpitState(self.settings).update({"language": self.language})
+            self._apply_language()
             self._render_settings()
             self.notice(f"Language: {self.language}")
 

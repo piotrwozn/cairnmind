@@ -61,10 +61,16 @@ def has_alias(path: Path, root: Path) -> bool:
                 try:
                     if is_alias(part, fd):
                         return True
+                except OSError:
+                    return False
                 finally:
                     os.close(fd)
-            elif is_alias(part, folder):
-                return True
+            else:
+                try:
+                    if is_alias(part, folder):
+                        return True
+                except OSError:
+                    return False
         folder = folder / part
     return False
 

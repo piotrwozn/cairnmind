@@ -55,34 +55,57 @@ def read_tree(directory):
     A refused entry is named by its path, unless that name itself holds a secret (#171)."""
     from cairnmind.memory.memory import _read
     directory, files, errors, total = Path(directory), {}, [], 0
-    if is_link(directory) or not directory.is_dir():
-        return files, [(str(directory), "not a directory (or a symbolic link)")]
-    for entry in sorted(directory.iterdir()):
+    try:
+        if is_link(directory) or not directory.is_dir():
+            return files, [(str(directory), "not a directory (or a symbolic link)")]
+        entries = sorted(directory.iterdir())
+    except OSError:
+        return files, [(str(directory), "cannot read directory")]
+    for entry in entries:
         name = entry.name
-        if is_link(entry):
+        try:
+            entry_is_link = is_link(entry)
+            entry_is_file = entry.is_file()
+            entry_is_dir = entry.is_dir()
+        except OSError:
+            errors.append((_shown(name), "cannot read entry"))
+            continue
+        if entry_is_link:
             errors.append((_shown(name), "symbolic links are not allowed"))
-        elif entry.is_file() and name in STATIC_FILES:
-            if entry.stat().st_size > MAX_FILE_BYTES:
-                errors.append((name, "the file is larger than 1 MiB"))
-            else:
-                try:
-                    files[name] = _read(entry, MAX_FILE_BYTES)
-                except ValueError as exc:
-                    errors.append((name, "the file is larger than 1 MiB" if "byte budget" in str(exc) else str(exc)))
-        elif entry.is_dir() and name in DIRECTORIES:
-            for child in sorted(entry.iterdir()):
-                relative = f"{name}/{child.name}"
-                if is_link(child) or child.is_dir():
-                    errors.append((_shown(relative), "only files are allowed here, no links or directories"))
-                elif not (child.name.endswith(".md") and canonical_uuid(child.name[:-3])):
-                    errors.append((_shown(relative), "unknown entry"))
-                elif child.stat().st_size > MAX_FILE_BYTES:
-                    errors.append((relative, "the file is larger than 1 MiB"))
+        elif entry_is_file and name in STATIC_FILES:
+            try:
+                if entry.stat().st_size > MAX_FILE_BYTES:
+                    errors.append((name, "the file is larger than 1 MiB"))
                 else:
-                    try:
-                        files[relative] = _read(child, MAX_FILE_BYTES)
-                    except ValueError as exc:
-                        errors.append((relative, "the file is larger than 1 MiB" if "byte budget" in str(exc) else str(exc)))
+                    files[name] = _read(entry, MAX_FILE_BYTES)
+            except OSError:
+                errors.append((name, "cannot read entry"))
+            except ValueError as exc:
+                errors.append((name, "the file is larger than 1 MiB" if "byte budget" in str(exc) else str(exc)))
+        elif entry_is_dir and name in DIRECTORIES:
+            try:
+                child_entries = sorted(entry.iterdir())
+            except OSError:
+                errors.append((_shown(name), "cannot read directory"))
+                continue
+            for child in child_entries:
+                relative = f"{name}/{child.name}"
+                try:
+                    child_bad = is_link(child) or child.is_dir()
+                    if child_bad:
+                        errors.append((_shown(relative), "only files are allowed here, no links or directories"))
+                        continue
+                    if not (child.name.endswith(".md") and canonical_uuid(child.name[:-3])):
+                        errors.append((_shown(relative), "unknown entry"))
+                        continue
+                    if child.stat().st_size > MAX_FILE_BYTES:
+                        errors.append((relative, "the file is larger than 1 MiB"))
+                        continue
+                    files[relative] = _read(child, MAX_FILE_BYTES)
+                except OSError:
+                    errors.append((_shown(relative), "cannot read entry"))
+                except ValueError as exc:
+                    errors.append((relative, "the file is larger than 1 MiB" if "byte budget" in str(exc) else str(exc)))
         else:
             errors.append((_shown(name), "unknown entry"))
         total = sum(len(data) for data in files.values())

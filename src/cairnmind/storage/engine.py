@@ -234,8 +234,12 @@ def install_engine(settings: Settings, distribution: Path | None = None) -> Path
         if (destination / "lib").is_dir():
             return destination
         if distribution is not None:
-            distribution = distribution.resolve(strict=True)
-            if not (distribution / "lib").is_dir():
+            try:
+                distribution = distribution.resolve(strict=True)
+                has_lib = (distribution / "lib").is_dir()
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise ValueError(f"ArcadeDB distribution is invalid or unreadable: {exc}") from exc
+            if not has_lib:
                 raise ValueError("ArcadeDB distribution must contain lib/")
             with tempfile.TemporaryDirectory(prefix="arcade-install-", dir=destination.parent) as temp:
                 staged = Path(temp) / destination.name
@@ -566,7 +570,10 @@ def own_engine_recorded(settings: Settings) -> bool:
 
 def local_process_recorded(settings: Settings) -> bool:
     """Whether this data directory holds the record of an engine process it started (arcade/process.json)."""
-    return (settings.data_dir / "arcade" / "process.json").exists()
+    try:
+        return (settings.data_dir / "arcade" / "process.json").exists()
+    except OSError:
+        return False
 
 
 WINDOWS_STOP_SECONDS = 30  # how long a server asked to shut down may take to close its databases

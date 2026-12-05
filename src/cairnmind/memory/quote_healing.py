@@ -22,6 +22,8 @@ Phases:
 from __future__ import annotations
 
 import json
+import sys
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
@@ -476,10 +478,12 @@ def heal_project_quotes(
                 resolved_rels.append(rel_s)
 
         if resolved_rels:
-            if len(set(resolved_rels)) != 1:
+            norm_rels = [unicodedata.normalize("NFC", rel) for rel in resolved_rels] if (sys.platform == "darwin" or src_is_imp) else resolved_rels
+            if len(set(norm_rels)) != 1:
                 return None
-            chosen = resolved_rels[0]
-            if rel_clean is not None and rel_clean != chosen:
+            chosen = unicodedata.normalize("NFC", resolved_rels[0]) if (sys.platform == "darwin" or src_is_imp) else resolved_rels[0]
+            norm_clean = unicodedata.normalize("NFC", rel_clean) if (rel_clean is not None and (sys.platform == "darwin" or src_is_imp)) else rel_clean
+            if norm_clean is not None and norm_clean != chosen:
                 return None
             if not has_abs and not (isinstance(raw_root_meta, str) and raw_root_meta.strip()):
                 if src_is_imp and bindings:
@@ -498,7 +502,11 @@ def heal_project_quotes(
             elif len(registered_roots) != 1:
                 return None
         rel = _relative_source_path(source, roots_for_src)
-        return rel if rel is not None and _rel_in_scope(rel) else None
+        if rel is None:
+            return None
+        if sys.platform == "darwin" or src_is_imp:
+            rel = unicodedata.normalize("NFC", rel)
+        return rel if _rel_in_scope(rel) else None
 
     tip = db_find_one(
         store,

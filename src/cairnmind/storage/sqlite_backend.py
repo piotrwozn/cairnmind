@@ -138,8 +138,8 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         if self._is_memory:
             self.db_path = Path(":memory:")
         else:
-            raw_abs = Path(os.path.abspath(Path(db_path).expanduser()))
             try:
+                raw_abs = Path(os.path.abspath(Path(db_path).expanduser()))
                 if passes_planted_link(raw_abs):
                     raise ValueError("Directory must belong to the user and be private.")
                 self.db_path = raw_abs.resolve()

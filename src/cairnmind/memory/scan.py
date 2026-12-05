@@ -12,6 +12,7 @@ Exit codes (enforced by the CLI command):
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -45,6 +46,7 @@ from cairnmind.memory.symbol_anchor import (
     validate_symbol_anchor,
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
+from cairnmind.scip.ignore_rules import is_unicode_insensitive
 from cairnmind.scip.parsing import analyze_code
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -114,6 +116,12 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         changed = _changes(root, base_commit, nested)
     else:
         changed = _diff_commits(root, base_commit, target_commit, nested)
+    norm_nfc = is_unicode_insensitive(root)
+    changed_by_key: dict[str, str] = (
+        {unicodedata.normalize("NFC", k): k for k in changed}
+        if norm_nfc
+        else {k: k for k in changed}
+    )
 
     roots = {
         canonical_disk_path(row["path"])
@@ -222,6 +230,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
             continue
         handled_record_ids.add(record_id)
         path = posix_path(anchor["path"])
+        norm_path = unicodedata.normalize("NFC", path) if norm_nfc else path
         cited_ids = list(dict.fromkeys([
             *(sid for sid in (record.get("source_ids") or []) if isinstance(sid, str) and sid),
             *(
@@ -242,7 +251,10 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         )
         if file_cited:
             resolved_rels = [(s, _cited_source_local_rel(record, s)) for s in file_cited]
-            has_exact_match = any(rel == path for _, rel in resolved_rels)
+            has_exact_match = any(
+                (unicodedata.normalize("NFC", rel) if (norm_nfc and rel is not None) else rel) == norm_path
+                for _, rel in resolved_rels
+            )
             has_code_cited = any(s.get("kind") in ("code", "file") for s in file_cited)
             has_doc_in_root = (not has_code_cited) and any(rel is not None for _, rel in resolved_rels)
             if not (has_exact_match or has_doc_in_root):
@@ -251,14 +263,15 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
             local_targets = {canonical_disk_path(loc) for _, loc in all_b}
             if not any(same_path(loc, root) for loc in local_targets):
                 continue
-        if path not in changed:
+        changed_key = changed_by_key.get(norm_path)
+        if changed_key is None:
             continue
-        entry = changed[path]
-        target_path = entry.get("renamed_to", path)
+        entry = changed[changed_key]
+        target_path = entry.get("renamed_to", changed_key)
         if entry.get("change") == "deleted":
             state = "symbol_gone"
         else:
-            analysis = new_analysis(path)
+            analysis = new_analysis(changed_key)
             if analysis is None:
                 # Could not parse target file (binary/unsupported/missing) -> treat as gone if missing on disk.
                 raw_text = _new_text(root, target_path) if target_commit is None else _old_text(root, target_commit, target_path)
@@ -401,14 +414,18 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         else:
             raw_npath = node.get("label")
         name = local_name(raw_npath, imported=is_imp, meta_root=node_meta.get("root"))
-        if not isinstance(name, str) or name not in changed:
+        if not isinstance(name, str):
+            continue
+        norm_name = unicodedata.normalize("NFC", name) if norm_nfc else name
+        changed_key = changed_by_key.get(norm_name)
+        if changed_key is None:
             continue
         sym_label = str(node.get("label") or "")
         if not written_as_code(sym_label, _metadata(record).get("evidence")):
             continue
-        entry = changed[name]
-        old_a = old_analysis(name)
-        new_a = new_analysis(name)
+        entry = changed[changed_key]
+        old_a = old_analysis(changed_key)
+        new_a = new_analysis(changed_key)
         old_sym = find_symbol_in_analysis(old_a, sym_label, sym_kind)
         new_sym = find_symbol_in_analysis(new_a, sym_label, sym_kind)
         if old_sym is None and new_sym is None:
