@@ -65,6 +65,8 @@ def test_settings_url_brackets_ipv6_without_double_bracketing(tmp_path: Path) ->
 def test_install_engine_stages_distribution_and_recovers_partial_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("CAIRNMIND_ARCADE_CONNECT_URL", raising=False)
+    monkeypatch.delenv("DEVBRAIN_ARCADE_CONNECT_URL", raising=False)
     dist = tmp_path / "dist"
     (dist / "lib").mkdir(parents=True)
     (dist / "lib" / "arcade.jar").write_bytes(b"jar-bytes")

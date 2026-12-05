@@ -1,7 +1,9 @@
 """Release-gate Round 61 regression tests (#847)."""
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -140,7 +142,11 @@ def test_index_project_away_folder_ignores_non_absolute_kept_metadata_path(tmp_p
             if row["id"] != s_rel_meta["id"] and row["uri"] == str(c_wt2 / "app.py"):
                 store.update_where("sources", set_fields={"is_current": False, "current_key": None}, where={"id": row["id"]})
 
-        shutil.rmtree(wt2)
+        def _onexc(func: object, path: str, _exc: BaseException) -> None:
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            func(path)  # type: ignore[operator]
+
+        shutil.rmtree(wt2, onexc=_onexc)
         index_project(store, pid)
 
         file_nodes = db_find(store, "nodes", [eq("project_id", pid), eq("kind", "file"), eq("is_current", True)])

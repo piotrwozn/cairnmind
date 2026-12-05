@@ -54,6 +54,8 @@ def _profile(provider: str) -> dict:
 def test_start_engine_closes_log_fd_when_make_private_fd_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("CAIRNMIND_ARCADE_CONNECT_URL", raising=False)
+    monkeypatch.delenv("DEVBRAIN_ARCADE_CONNECT_URL", raising=False)
     s = Settings.load(tmp_path / "eng55", create=True)
     home = tmp_path / "arc_home"
     (home / "lib").mkdir(parents=True)

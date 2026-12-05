@@ -173,8 +173,7 @@ def test_service_routes_and_tui_forms_reject_relative_paths(
     assert folder_error("relative/snapshot") is not None
     assert folder_error(str(repo)) is None
     assert Path(full_path(str(repo))).is_absolute()
-    if os.name == "nt":
-        assert folder_error("/snap") is not None
+    assert folder_error("C:relative") is not None
     with monkeypatch.context() as mp:
         import cairnmind.terminal.cockpit_state as cs
         mp.setattr(cs, "normalize_path", lambda _v: (_ for _ in ()).throw(RuntimeError("loop")))

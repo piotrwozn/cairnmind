@@ -1,6 +1,7 @@
 """Release-gate Round 62 regression tests (#848)."""
 from __future__ import annotations
 
+import errno
 import subprocess
 import sys
 from pathlib import Path
@@ -207,11 +208,29 @@ def test_pulse_source_relative_path_and_drift_enforce_root_uri_and_ownership(
          "metadata": {"path": "app.py"}},
         {"id": "s4", "kind": "code", "uri": (c_parent / "app.py").as_uri(),
          "metadata": {"root": str(c_sibling), "path": "app.py"}},
-        {"id": "s4b", "kind": "code", "uri": ("a" * 5000) + "/x.py",
-         "metadata": {"path": ("a" * 5000) + "/x.py"}},
     ]
+    if sys.platform != "win32":
+        bad_sources.append(
+            {"id": "s4b", "kind": "code", "uri": ("a" * 5000) + "/x.py",
+             "metadata": {"path": ("a" * 5000) + "/x.py"}}
+        )
     for src in bad_sources:
         assert _source_relative_path(src, c_parent) is None, src
+
+    orig_resolve = Path.resolve
+
+    def sim_enametoolong(self: Path, *args: object, **kwargs: object) -> Path:
+        if self.name == "overlong_pulse_sim.py":
+            raise OSError(errno.ENAMETOOLONG, "Name too long")
+        return orig_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "resolve", sim_enametoolong)
+        assert _source_relative_path(
+            {"id": "s4b-sim", "kind": "code", "uri": "overlong_pulse_sim.py",
+             "metadata": {"path": "overlong_pulse_sim.py"}},
+            c_parent,
+        ) is None
 
     # Case-sensitive disagreement between uri and metadata.path fails closed when icase is False.
     with monkeypatch.context() as mp:

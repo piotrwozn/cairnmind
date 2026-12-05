@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,21 @@ from cairnmind.store import Store
 
 
 def test_store_writer_handles_path_resolution_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
-        store_writer.installation("~nonexistent_user_r75_missing/data")
+    if sys.platform != "win32":
+        with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
+            store_writer.installation("~nonexistent_user_r75_missing/data")
+
+    orig_expanduser = Path.expanduser
+
+    def fail_expanduser(self: Path) -> Path:
+        if str(self).startswith("~nonexistent_user_r75_missing"):
+            raise RuntimeError("Could not determine home directory.")
+        return orig_expanduser(self)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "expanduser", fail_expanduser)
+        with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
+            store_writer.installation("~nonexistent_user_r75_missing/data")
 
     data_dir = tmp_path / "data"
     ensure_private_dir(data_dir)
@@ -57,7 +71,7 @@ def test_store_writer_handles_path_resolution_errors(tmp_path: Path, monkeypatch
 
 
 def test_mcp_helpers_fail_closed_or_tolerate_path_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    definition = {"id": "srv1", "command": "/usr/bin/npx", "args": ["-y", "example"], "env": {}}
+    definition = {"id": "srv1", "command": sys.executable, "args": ["-m", "http.server"], "env": {}}
     orig_resolve = Path.resolve
 
     def loop_worktree(self: Path, *args: object, **kwargs: object) -> Path:

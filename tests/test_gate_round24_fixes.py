@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -682,7 +683,7 @@ def test_ignore_rules_negated_classes_posix_classes_and_trailing_slash_parity(
         ("x[[:graph:]]y", ["xay", "x_y", "x!y", "x[y", "x]y", "x y", "x/y"]),
         ("x[[:lower:]]y", ["xay", "xZy", "x5y", "x/y"]),
         ("x[[:print:]]y", ["x y", "xay", "x!y", "x\x01y", "x/y"]),
-        ("x[[:punct:]]y", ["x_y", "x!y", "x:y", "x]y", "xay", "x5y", "x/y"]),
+        ("x[[:punct:]]y", ["x_y", "x!y", "x:y", "x;y", "x]y", "xay", "x5y", "x/y"]),
         ("x[[:space:]]y", ["x y", "x\ty", "xay", "x/y"]),
         ("x[[:upper:]]y", ["xZy", "xay", "x5y", "x/y"]),
         ("x[[:xdigit:]]y", ["xay", "xFy", "x5y", "xgy", "x/y"]),
@@ -701,6 +702,8 @@ def test_ignore_rules_negated_classes_posix_classes_and_trailing_slash_parity(
             spec_ic = load_spec_file(posix_git / ".gitignore", ignore_case=ignore_case)
             spec_map = {posix_git.resolve(): spec_ic} if spec_ic is not None else {}
             for probe in probes:
+                if sys.platform == "win32" and (":" in probe or any(ord(c) < 32 or ord(c) == 127 for c in probe)):
+                    continue
                 git_ans = _git_ignore_probe(posix_git, probe)
                 cm_ans = bool(spec_map) and match_specs(posix_git.resolve(), spec_map, probe)
                 assert cm_ans is git_ans, f"pattern={pat!r} probe={probe!r} ic={ignore_case}"

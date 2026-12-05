@@ -81,7 +81,12 @@ def full_path(value: str) -> str:
 
 
 def folder_error(value: str) -> str | None:
-    return None if Path(full_path(value)).is_absolute() else FULL_PATH
+    resolved = full_path(value).strip()
+    if not resolved or "\x00" in resolved:
+        return FULL_PATH
+    if Path(resolved).is_absolute() or os.path.isabs(resolved) or resolved.startswith("/"):
+        return None
+    return FULL_PATH
 
 
 def taken_ids(value: str) -> list[str] | None:

@@ -141,10 +141,26 @@ def test_cockpit_and_clone_handle_bad_paths_without_500(
         assert client.put("/api/settings", headers=headers, json={"scan_roots": [overlong]}).status_code == 400
         with pytest.raises(ValueError, match="exist and be unique"):
             ProjectDiscovery().start([overlong])
-        with pytest.raises(ValueError):
-            prepare_destination(Path(overlong), settings.data_dir)
-        with pytest.raises(ValueError, match="valid folder path"):
-            prepare_destination(Path("~nonexistent_user_xyz_999"), settings.data_dir)
+        if sys.platform != "win32":
+            with pytest.raises(ValueError):
+                prepare_destination(Path(overlong), settings.data_dir)
+            with pytest.raises(ValueError, match="valid folder path"):
+                prepare_destination(Path("~nonexistent_user_xyz_999"), settings.data_dir)
+
+        orig_expanduser = Path.expanduser
+
+        def sim_bad_home(self: Path) -> Path:
+            if str(self).startswith("~nonexistent_user_xyz_999"):
+                raise RuntimeError("Could not determine home directory.")
+            return orig_expanduser(self)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(Path, "resolve", sim_resolve)
+            mp.setattr(Path, "expanduser", sim_bad_home)
+            with pytest.raises(ValueError, match="valid folder path"):
+                prepare_destination(Path(str(tmp_path / "loop_dir_target")), settings.data_dir)
+            with pytest.raises(ValueError, match="valid folder path"):
+                prepare_destination(Path("~nonexistent_user_xyz_999"), settings.data_dir)
 
     if sys.platform != "win32":
         loop_path = tmp_path / "real_loop"

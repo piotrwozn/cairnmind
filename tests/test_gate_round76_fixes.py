@@ -53,6 +53,8 @@ def test_resolved_backend_open_readonly_and_store_init_path_guards(
 ) -> None:
     monkeypatch.delenv("CAIRNMIND_STORAGE_BACKEND", raising=False)
     monkeypatch.delenv("DEVBRAIN_STORAGE_BACKEND", raising=False)
+    monkeypatch.delenv("CAIRNMIND_ARCADE_CONNECT_URL", raising=False)
+    monkeypatch.delenv("DEVBRAIN_ARCADE_CONNECT_URL", raising=False)
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     runtime = data_dir / "runtime"
@@ -75,15 +77,32 @@ def test_resolved_backend_open_readonly_and_store_init_path_guards(
         finally:
             os.chmod(data_dir, 0o700)
 
-    with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
-        Store(cast(Any, "~nonexistent_user_r76/data"))
-    with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
-        SQLiteBackend(cast(Any, "~nonexistent_user_r76/state.db"))
+    if sys.platform != "win32":
+        with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
+            Store(cast(Any, "~nonexistent_user_r76/data"))
+        with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
+            SQLiteBackend(cast(Any, "~nonexistent_user_r76/state.db"))
+
+    orig_expanduser = Path.expanduser
+
+    def fail_expanduser(self: Path) -> Path:
+        if str(self).startswith("~nonexistent_user_r76"):
+            raise RuntimeError("Could not determine home directory.")
+        return orig_expanduser(self)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "expanduser", fail_expanduser)
+        with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
+            Store(cast(Any, "~nonexistent_user_r76/data"))
+        with pytest.raises(ValueError, match="Directory must belong to the user and be private"):
+            SQLiteBackend(cast(Any, "~nonexistent_user_r76/state.db"))
 
 
 def test_sqlite_telemetry_backup_prune_size_migration_and_engine_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("CAIRNMIND_ARCADE_CONNECT_URL", raising=False)
+    monkeypatch.delenv("DEVBRAIN_ARCADE_CONNECT_URL", raising=False)
     assert sqlite_telemetry.metrics_path(Path("~nonexistent_user_r76/data")).name == "sqlite-metrics.json"
     risk = sqlite_telemetry.detect_filesystem_risk("~nonexistent_user_r76/state.db", platform_name="linux", is_wsl=False)
     assert risk["risk"] is False

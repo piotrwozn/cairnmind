@@ -148,7 +148,13 @@ def test_register_default_histories_matches_case_and_unicode_variants_and_refuse
         store.close()
 
 
-def test_current_source_readonly_handles_ignored_deleted_and_modified_files(tmp_path: Path) -> None:
+def test_current_source_readonly_handles_ignored_deleted_and_modified_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CAIRNMIND_ARCADE_CONNECT_URL", raising=False)
+    monkeypatch.delenv("DEVBRAIN_ARCADE_CONNECT_URL", raising=False)
+    monkeypatch.delenv("CAIRNMIND_STORAGE_BACKEND", raising=False)
+    monkeypatch.delenv("DEVBRAIN_STORAGE_BACKEND", raising=False)
     data_dir = tmp_path / "data"
     ensure_private_dir(data_dir)
     settings = Settings.load(data_dir, create=True)

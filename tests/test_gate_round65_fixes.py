@@ -1,6 +1,7 @@
 """Release-gate Round 65 regression tests (#851)."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -92,14 +93,28 @@ def test_ui_file_context_and_spa_fallback_handle_bad_paths_without_500(
             "Authorization": f"Bearer {app.state.ui_auth.session_token}",
         }
         overlong = "a" * 300
-        status, _, _ = inspect_ui_file(repo, overlong, allow_in_root_absolute=False)
-        assert status == "bad_request"
+        if sys.platform != "win32":
+            status, _, _ = inspect_ui_file(repo, overlong, allow_in_root_absolute=False)
+            assert status == "bad_request"
         status_abs, _, _ = inspect_ui_file(repo, str(repo / overlong), allow_in_root_absolute=True)
         assert status_abs in ("bad_request", "forbidden")
 
         with TestClient(app, base_url="http://127.0.0.1:4310") as client:
-            resp = client.get("/api/ui/file-context", params={"path": overlong}, headers=headers)
-            assert resp.status_code == 400
+            if sys.platform != "win32":
+                resp = client.get("/api/ui/file-context", params={"path": overlong}, headers=headers)
+                assert resp.status_code == 400
+            orig_res = Path.resolve
+
+            def enmetoolong_resolve(self: Path, *args: object, **kwargs: object) -> Path:
+                if self.name == "overlong_sim.py":
+                    raise OSError(errno.ENAMETOOLONG, "Name too long")
+                return orig_res(self, *args, **kwargs)  # type: ignore[arg-type]
+
+            with monkeypatch.context() as mp:
+                mp.setattr(Path, "resolve", enmetoolong_resolve)
+                assert inspect_ui_file(repo, "overlong_sim.py", allow_in_root_absolute=False)[0] == "bad_request"
+                resp_sim = client.get("/api/ui/file-context", params={"path": "overlong_sim.py"}, headers=headers)
+                assert resp_sim.status_code == 400
     finally:
         store.close()
 

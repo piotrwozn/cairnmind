@@ -1,8 +1,10 @@
 """Release-gate Round 23 regression tests (#754, #755, #756)."""
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 from pathlib import Path
 
@@ -519,7 +521,12 @@ def test_ignore_rules_directory_priority_slash_classes_and_whitespace(tmp_path: 
     }
     _init_git_repo(cls_git, files)
     shutil.copytree(cls_git, cls_nongit)
-    shutil.rmtree(cls_nongit / ".git")
+
+    def _onexc(func: object, path: str, _exc: BaseException) -> None:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        func(path)  # type: ignore[operator]
+
+    shutil.rmtree(cls_nongit / ".git", onexc=_onexc)
 
     m_git = IgnoreMatcher(cls_git)
     m_ng = IgnoreMatcher(cls_nongit)

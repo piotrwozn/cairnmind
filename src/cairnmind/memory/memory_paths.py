@@ -17,8 +17,7 @@ import unicodedata
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
-from urllib.parse import urlparse
-from urllib.request import url2pathname
+from urllib.parse import unquote, urlparse
 
 from cairnmind.pal.path_spelling import (
     canonical_disk_path,
@@ -362,12 +361,11 @@ def normalize_file_uri_path(raw_uri: str) -> str | None:
     parsed = urlparse(raw_uri)
     if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
         return None
-    path = url2pathname(parsed.path)
+    path = unquote(parsed.path)
     if not path or has_control_chars(path):
         return None
     if (
-        os.name != "nt"
-        and len(path) >= 3
+        len(path) >= 3
         and path[0] == "/"
         and path[1].isascii()
         and path[1].isalpha()

@@ -42,9 +42,11 @@ def _init_repo(root: Path, files: dict[str, str], *, name: str = "repo") -> tupl
         "-c",
         "commit.gpgsign=false",
     ]
-    subprocess.run(["git", "-C", str(repo), "init", "--quiet"], check=True)
-    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(repo), *env_git, "commit", "--quiet", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "init", "--quiet"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.longpaths=true", *env_git, "commit", "--quiet", "-m", "init"], check=True
+    )
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
     return repo, head.stdout.strip()
 

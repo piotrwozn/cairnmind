@@ -204,6 +204,9 @@ def test_cli_stderr_importer_probe_and_commands_sanitize_terminal_escapes(
             return _StreamResp([json.dumps({"status": EVIL}), json.dumps({"error": EVIL})])
 
     with monkeypatch.context() as mp:
+        mp.setenv("NO_COLOR", "1")
+        mp.setenv("TERM", "dumb")
+        mp.delenv("FORCE_COLOR", raising=False)
         mp.setattr("cairnmind.memory.memory_models.local_server", lambda _s: None)
         mp.setattr(httpx, "Client", _FakePullClient)
         pull_res = runner.invoke(

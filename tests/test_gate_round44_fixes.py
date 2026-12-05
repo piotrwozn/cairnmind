@@ -15,6 +15,7 @@ from cairnmind.memory.memory_paths import (
     strip_relative_prefix,
 )
 from cairnmind.pal.path_spelling import ignores_case
+from cairnmind.scip.ignore_rules import is_unicode_insensitive
 from cairnmind.scip.ingest import index_project
 from cairnmind.store import Store
 
@@ -99,7 +100,7 @@ def test_cross_worktree_case_and_nfc_nested_reserved_exclusions(tmp_path: Path) 
     # On case-sensitive Linux, create exact case-matching path under wt2 if Services wasn't case-folded.
     child_alpha = (wt2 / "services" / "Alpha") if icase else (wt2 / "Services" / "Alpha")
     child_cafe = wt2 / "caf\u00e9" / "subproj"
-    if not icase:
+    if not is_unicode_insensitive(wt1):
         child_cafe = wt2 / "cafe\u0301" / "subproj"
 
     store = _sqlite_store(tmp_path)
