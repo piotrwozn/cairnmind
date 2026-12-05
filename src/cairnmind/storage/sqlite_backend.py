@@ -16,6 +16,7 @@ import math
 import os
 import random
 import sqlite3
+import stat
 import threading
 import time
 import weakref
@@ -29,6 +30,7 @@ from cairnmind.pal.private_files import (
     ensure_private_dir,
     make_private,
     make_private_best_effort,
+    owner_uid_mismatch,
 )
 from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.storage import sqlite_vectors as _vec
@@ -102,8 +104,14 @@ def _ensure_db_parent(parent: Path) -> None:
             raise ValueError("Directory must belong to the user and be private.")
         if not parent.exists():
             ensure_private_dir(parent)
-        elif not parent.is_dir():
-            raise ValueError("Directory must belong to the user and be private.")
+        else:
+            st = parent.lstat()
+            if (
+                not stat.S_ISDIR(st.st_mode)
+                or owner_uid_mismatch(parent) is not None
+                or (os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002))
+            ):
+                raise ValueError("Directory must belong to the user and be private.")
     except (OSError, RuntimeError):
         raise ValueError("Directory must belong to the user and be private.") from None
 

@@ -465,8 +465,8 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         )
         for item in findings:
             lines.append(
-                f"  [{item['state']}] [{item['kind']}] {item['status']}: {item['title']} "
-                f"({item['symbol']} in {item['path']}, {item['file_change']}) [{item['id']}]"
+                f"  [{_line(item['state'])}] [{_line(item['kind'])}] {_line(item['status'])}: {item['title']} "
+                f"({_line(item['symbol'])} in {_line(item['path'])}, {_line(item['file_change'])}) [{_line(item['id'])}]"
             )
 
     return {

@@ -232,6 +232,13 @@ def _validate_reparse_options(client: str, limit: int, deadline: float | None) -
         raise ValueError("Transcript reparse deadline must be a finite monotonic timestamp")
 
 
+def _resolve_history_path(path: Path | str) -> Path:
+    try:
+        return Path(path).expanduser().resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"Invalid history path: {path} ({exc})") from None
+
+
 def reparse_history_sources(
     store,
     path: Path,
@@ -252,7 +259,7 @@ def reparse_history_sources(
     """
     lock_fn = _ingestion_lock if ingestion_lock_fn is None else ingestion_lock_fn
     reparse_locked = _reparse_history_sources_locked if reparse_locked_fn is None else reparse_locked_fn
-    path = Path(path).expanduser().resolve()
+    path = _resolve_history_path(path)
     project_id = store.resolve_project(project_id)["id"]
     _validate_reparse_options(client, limit, deadline)
     with lock_fn(store, "history", str(path), deadline=deadline):
@@ -395,8 +402,12 @@ def import_history(
     """Durably import complete JSONL records; unfinished tails are retried later."""
     lock_fn = _ingestion_lock if ingestion_lock_fn is None else ingestion_lock_fn
     import_locked = _import_history_locked if import_locked_fn is None else import_locked_fn
-    path = Path(path).expanduser().resolve()
-    if path.is_dir():
+    path = _resolve_history_path(path)
+    try:
+        is_dir = path.is_dir()
+    except OSError as exc:
+        raise ValueError(f"History cannot be read: {path} ({exc})") from None
+    if is_dir:
         # Directories delegate to per-file locks below, allowing unrelated
         # transcripts to be imported concurrently without nested lock cycles.
         return import_locked(store, path, project_id, client)
@@ -426,25 +437,41 @@ def _import_history_locked(
     write_chunks = _write_chunks if write_chunks_fn is None else write_chunks_fn
     save_cursor = _save_cursor if save_cursor_fn is None else save_cursor_fn
 
-    path = Path(path).expanduser().resolve()
+    path = _resolve_history_path(path)
     if project_id:
         project_id = store.resolve_project(project_id)["id"]
     if client not in {"auto", "codex", "claude"}:
         raise ValueError("client must be auto, codex, or claude")
     counts: dict[str, Any] = {"files": 0, "archived": 0, "chunks": 0, "inbox": 0, "unknown": 0, "repaired": 0,
                               "errors": []}
-    if path.is_dir():
-        for candidate in sorted(path.rglob("*.jsonl")):
-            if is_link(candidate):
+    try:
+        is_dir = path.is_dir()
+    except OSError as exc:
+        raise ValueError(f"History cannot be read: {path} ({exc})") from None
+    if is_dir:
+        try:
+            candidates = sorted(path.rglob("*.jsonl"))
+        except OSError as exc:
+            raise ValueError(f"History cannot be read: {path} ({exc})") from None
+        for candidate in candidates:
+            try:
+                if is_link(candidate):
+                    continue
+                result = import_hist(store, candidate, project_id, client)
+            except (OSError, ValueError, RuntimeError) as exc:
+                counts["errors"].append(f"{candidate}: {exc}")
                 continue
-            result = import_hist(store, candidate, project_id, client)
             for key in counts:
                 if key == "errors":
                     counts[key].extend(result[key])
                 else:
                     counts[key] += result[key]
         return counts
-    if not path.is_file():
+    try:
+        is_file = path.is_file()
+    except OSError as exc:
+        raise ValueError(f"History cannot be read: {path} ({exc})") from None
+    if not is_file:
         raise ValueError(f"History does not exist: {path}")
     # Secrets that cannot be read cannot be kept out: nothing is imported then, and the cursor stays.
     try:
@@ -628,7 +655,7 @@ def poll_imports(
                 polled_set.add(key)
             else:
                 polled_set.discard(key)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             result["errors"].append(f"{row['path']}: {exc}")
             polled_set.discard(key)
     return result
@@ -687,6 +714,6 @@ def register_default_histories(store, project_id: str, root: Path, *, import_his
                     result["registered"] += 1
                     result["archived"] += counts["archived"]
                     result["errors"].extend(counts["errors"])
-            except OSError as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 result["errors"].append(f"{path}: {exc}")
     return result

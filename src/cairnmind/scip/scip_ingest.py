@@ -100,7 +100,10 @@ def scip_to_file_analyses(
     version: str = "",
 ) -> dict[Path, dict[str, Any]]:
     """Convert a decoded ``ScipIndex`` into Cairnmind per-file analysis dicts keyed by resolved Path."""
-    real_root = Path(root).resolve()
+    try:
+        real_root = Path(root).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return {}
     tool_name = indexer or index.metadata.tool_info.name or "scip"
     tool_version = version or index.metadata.tool_info.version or "unknown"
 
@@ -318,7 +321,7 @@ def _validate_registered_root(store, project_id: str, root: Path) -> Path:
     )
     matched = match_registered_root(root, [r["path"] for r in rows if isinstance(r.get("path"), str)])
     if matched is None:
-        resolved = Path(root).expanduser().resolve()
+        resolved = canonical_disk_path(root)
         raise ValueError(f"Root {resolved} is not registered for project {project_id}")
     return canonical_disk_path(matched)
 

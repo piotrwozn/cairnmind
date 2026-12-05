@@ -353,8 +353,12 @@ def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
 
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{4,64}", commit):
         return None
+    try:
+        resolved_root = root.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
     norm_rel = normalize_safe_rel_path(relative_path)
-    if norm_rel is None or is_excluded_rel_path(root.resolve(), norm_rel, check_ignore=False):
+    if norm_rel is None or is_excluded_rel_path(resolved_root, norm_rel, check_ignore=False):
         return None
     tree_raw = _git_run(root, "ls-tree", "-z", commit, "--", f"./{norm_rel}")
     if tree_raw is None:
@@ -387,7 +391,10 @@ def read_worktree_file(root: Path, relative_path: str, *, ignore_matcher: Any = 
     from cairnmind.pal.private_files import is_link
     from cairnmind.scip.ingest_walk import _is_secret, is_excluded_rel_path, normalize_safe_rel_path
 
-    resolved_root = root.resolve()
+    try:
+        resolved_root = root.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
     norm_rel = normalize_safe_rel_path(relative_path)
     if norm_rel is None or is_excluded_rel_path(resolved_root, norm_rel, ignore_matcher=ignore_matcher, check_ignore=True):
         return None

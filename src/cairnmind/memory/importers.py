@@ -477,9 +477,13 @@ def run_converter_import(
     require_writer(store)
     entry = get_importer(settings.data_dir, importer_name)
 
-    given = Path(path).expanduser()
-    resolved = given.resolve()
-    if not resolved.is_file():
+    try:
+        given = Path(path).expanduser()
+        resolved = given.resolve()
+        is_file = resolved.is_file()
+    except (OSError, ValueError, RuntimeError):
+        raise ValueError(f"History does not exist: {path}") from None
+    if not is_file:
         raise ValueError(f"History does not exist: {given}")
     if lies_in(resolved, settings.data_dir):
         raise ImporterRefused("Cannot import files located inside Cairnmind's data directory.")

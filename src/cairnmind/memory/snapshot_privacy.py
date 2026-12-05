@@ -782,10 +782,17 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
     from cairnmind.scip.ignore_rules import IgnoreMatcher
     from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
 
-    root = Path(root).expanduser().resolve()
-    in_git = root.is_dir() and is_git_worktree(root)
+    try:
+        root = Path(root).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        root = Path(root)
+    try:
+        is_dir = root.is_dir()
+    except OSError:
+        is_dir = False
+    in_git = is_dir and is_git_worktree(root)
     head_commit, head_tree = _head_tree_blobs(root) if in_git else (None, {})
-    ignore_matcher = IgnoreMatcher(root) if root.is_dir() else None
+    ignore_matcher = IgnoreMatcher(root) if is_dir else None
     stale_refs: list[dict[str, Any]] = []
 
     for source in payload.get("sources", []):
@@ -824,7 +831,7 @@ def resolve_snapshot_refs(payload: dict[str, list[dict[str, Any]]], root: Path) 
             head_blob: bytes | None = None
             if in_git and head_commit and norm_rel in head_tree and head_tree[norm_rel][0] != "120000":
                 head_blob = _blob_at_commit(root, head_commit, norm_rel)
-            elif not in_git:
+            elif is_dir and not in_git:
                 text_on_disk = read_worktree_file(root, norm_rel, ignore_matcher=ignore_matcher)
                 head_blob = text_on_disk.encode("utf-8") if text_on_disk is not None else None
             matched_head = _blob_matches_sha(head_blob, expected_sha)

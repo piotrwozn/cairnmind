@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import sys
 import unicodedata
 from contextlib import suppress
@@ -13,7 +14,13 @@ from pathlib import Path
 
 from cairnmind.pal.file_locks import lock_exclusive
 from cairnmind.pal.path_spelling import canonical_disk_path
-from cairnmind.pal.private_files import ensure_private_dir, is_link, read_text_shared, write_durable_private
+from cairnmind.pal.private_files import (
+    ensure_private_dir,
+    is_link,
+    owner_uid_mismatch,
+    read_text_shared,
+    write_durable_private,
+)
 
 # Environment variables are spelled CAIRNMIND_<NAME>. The earlier spelling DEVBRAIN_<NAME> is
 # still read, and still set for child processes, so that sessions, project files and shell
@@ -180,6 +187,42 @@ def _default_data_base(environ=None) -> Path:
     return Path("~/.local/share").expanduser()
 
 
+def _resolve_non_planted(raw: Path | str) -> Path:
+    from cairnmind.pal.system_links import passes_planted_link
+    try:
+        expanded = Path(raw).expanduser()
+        abs_path = Path(os.path.abspath(expanded))
+        if passes_planted_link(abs_path):
+            raise ValueError("Directory must belong to the user and be private.")
+        return abs_path.resolve(strict=False)
+    except ValueError:
+        raise
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+
+
+def _prepare_config_dir(root: Path) -> None:
+    from cairnmind.pal.system_links import passes_planted_link
+    try:
+        expanded = Path(root).expanduser()
+        if passes_planted_link(Path(os.path.abspath(expanded))):
+            raise ValueError("Directory must belong to the user and be private.")
+        if not expanded.exists():
+            ensure_private_dir(expanded)
+            return
+        st = expanded.lstat()
+        if (
+            not stat.S_ISDIR(st.st_mode)
+            or owner_uid_mismatch(expanded) is not None
+            or (os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002))
+        ):
+            raise ValueError("Directory must belong to the user and be private.")
+    except ValueError:
+        raise
+    except (OSError, RuntimeError):
+        raise ValueError("Directory must belong to the user and be private.") from None
+
+
 def default_data_dir(environ=None) -> Path:
     """Where this installation keeps its data when no --data-dir is given.
 
@@ -190,12 +233,12 @@ def default_data_dir(environ=None) -> Path:
     """
     chosen = _home_override(environ)
     if chosen:
-        return Path(chosen).expanduser().resolve()
+        return _resolve_non_planted(chosen)
     base = _default_data_base(environ)
     current, earlier = (base / name for name in DATA_DIR_NAMES)
     if _holds_a_store(earlier):
-        return earlier.resolve()
-    return current.resolve()
+        return _resolve_non_planted(earlier)
+    return _resolve_non_planted(current)
 
 
 def data_dir_note() -> str | None:
@@ -319,12 +362,11 @@ class Settings:
         db_path: str | None = None,
     ) -> Settings:
         """Read settings without filesystem writes unless initialization is explicit."""
-        raw_root = (data_dir or default_data_dir()).expanduser().resolve(strict=False)
+        raw_root = _resolve_non_planted(data_dir if data_dir is not None else default_data_dir())
         root = canonical_disk_path(raw_root)
         path = root / "config.json"
         if create:
-            if not root.exists():
-                ensure_private_dir(root)
+            _prepare_config_dir(root)
             root = canonical_disk_path(root)
             with (root / "config.lock").open("a", encoding="utf-8") as lock:
                 lock_exclusive(lock)
@@ -474,8 +516,7 @@ class Settings:
         return obj
 
     def save(self) -> None:
-        if not self.data_dir.exists():
-            ensure_private_dir(self.data_dir)
+        _prepare_config_dir(self.data_dir)
         values = asdict(self)
         values.pop("_origin", None)
         values["data_dir"] = str(self.data_dir)
@@ -534,6 +575,6 @@ def sqlite_db_path(settings: Settings) -> Path | str:
     if override == ":memory:":
         return ":memory:"
     if override:
-        return Path(override).expanduser().resolve()
-    return Path(settings.data_dir).expanduser().resolve() / "state.db"
+        return _resolve_non_planted(override)
+    return _resolve_non_planted(settings.data_dir) / "state.db"
 

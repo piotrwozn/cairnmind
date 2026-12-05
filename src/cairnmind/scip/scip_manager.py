@@ -179,7 +179,7 @@ def _path_indexer(name: str) -> str | None:
     def inside_cwd(candidate: Path) -> bool:
         try:
             return Path.cwd().resolve() in (candidate.resolve(), *candidate.resolve().parents)
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             return True
 
     entries = [e for e in os.environ.get("PATH", "").split(os.pathsep) if e and Path(e).is_absolute()]
@@ -632,8 +632,12 @@ def run_indexer(
     Caller is responsible for deleting the returned file's parent temp directory after
     ingestion (``cleanup_temp_index(path)``).
     """
-    root = Path(root).resolve()
-    if not root.is_dir():
+    try:
+        root = Path(root).resolve()
+        is_dir = root.is_dir()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ScipRunError(f"Project directory cannot be resolved: {exc}") from None
+    if not is_dir:
         raise ScipRunError(f"Project directory does not exist: {root}")
     resolved = installed or ensure_indexer(settings, indexer_id, allow_download=False)
     if resolved.status not in {"ready", "docker"}:

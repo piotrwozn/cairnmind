@@ -182,7 +182,7 @@ def resolve_doctor_project_root(store, project: str | None = None) -> tuple[dict
 
         selected, root = _resolve_project_and_root(store, project, None)
         return selected, root
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, OSError, RuntimeError):
         return None, None
 
 

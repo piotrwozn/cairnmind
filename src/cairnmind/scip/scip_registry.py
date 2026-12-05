@@ -284,19 +284,25 @@ def host_platform() -> tuple[str, str]:
 
 def find_compile_commands(root: Path) -> Path | None:
     """Locate ``compile_commands.json`` in standard build locations inside ``root``."""
-    resolved_root = Path(root).resolve()
+    try:
+        resolved_root = Path(root).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
     for rel in ("compile_commands.json", "build/compile_commands.json",
                 "out/compile_commands.json", "cmake-build-debug/compile_commands.json"):
         candidate = resolved_root / rel
-        if candidate.parent != resolved_root and (is_link(candidate.parent) or is_reparse_point(candidate.parent)):
+        try:
+            if candidate.parent != resolved_root and (is_link(candidate.parent) or is_reparse_point(candidate.parent)):
+                continue
+            if (
+                candidate.is_file()
+                and not is_link(candidate)
+                and not is_reparse_point(candidate)
+                and not escapes_root(candidate, resolved_root)
+            ):
+                return candidate
+        except (OSError, ValueError, RuntimeError):
             continue
-        if (
-            candidate.is_file()
-            and not is_link(candidate)
-            and not is_reparse_point(candidate)
-            and not escapes_root(candidate, resolved_root)
-        ):
-            return candidate
     return None
 
 
@@ -306,8 +312,12 @@ def detect_project_languages(root: Path, *, max_files: int = 5000) -> list[dict[
     Respects nested ``.gitignore`` / ``.cairnmindignore`` (and Git exclude rules), skips symlinks/reparse
     points and common build directories, and returns deduplicated detected languages ordered deterministically.
     """
-    root = Path(root).resolve()
-    if max_files <= 0 or not root.is_dir():
+    try:
+        root = Path(root).resolve()
+        is_dir = root.is_dir()
+    except (OSError, ValueError, RuntimeError):
+        return []
+    if max_files <= 0 or not is_dir:
         return []
     icase = ignores_case(root)
     norm_nfc = is_unicode_insensitive(root)

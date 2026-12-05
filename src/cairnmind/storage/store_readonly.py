@@ -267,11 +267,15 @@ def read_consistently(store, read, kinds, attempts: int = READ_ATTEMPTS):
 
 def open_readonly(store_class, settings: Settings):
     """A ``store_class`` instance that reads the existing store, or ``StoreNotReady`` saying what to run."""
-    from cairnmind.config import resolved_backend, sqlite_db_path
-    data_dir = Path(settings.data_dir).expanduser().resolve()
+    from cairnmind.config import _resolve_non_planted, resolved_backend, sqlite_db_path
+    data_dir = _resolve_non_planted(settings.data_dir)
     if resolved_backend(settings) == "sqlite":
         db_target = sqlite_db_path(settings)
-        if str(db_target) != ":memory:" and not Path(db_target).is_file():
+        try:
+            is_db_file = str(db_target) == ":memory:" or Path(db_target).is_file()
+        except OSError:
+            is_db_file = False
+        if not is_db_file:
             raise StoreNotReady(f"The Cairnmind SQLite database does not exist yet at {db_target}; create it with `cairnmind init --backend sqlite`.")
         from cairnmind.storage.sqlite_backend import SQLiteBackend
         from cairnmind.storage.sqlite_schema import SQLITE_SCHEMA_VERSION, SchemaTooNew

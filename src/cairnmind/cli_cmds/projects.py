@@ -34,6 +34,17 @@ def _path_segment(value: str, label: str) -> str:
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from None
 
+
+def _resolve_cli_path(path: Path, *, strict: bool = False) -> Path:
+    try:
+        return path.expanduser().resolve(strict=strict)
+    except FileNotFoundError:
+        if strict:
+            raise
+        raise ValueError(f"Invalid path: {path}") from None
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Invalid path: {path} ({exc})") from None
+
 _CLONE_OPT = Annotated[str | None, typer.Option(
     "--clone", help="Clone a Git repository (owner/repo, HTTPS or SSH URL) before registering.")]
 
@@ -103,7 +114,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 raise typer.BadParameter("Missing argument 'ROOT'.", param_hint="ROOT")
             root_path = Path(dest_arg)
             try:
-                resolved_root = root_path.expanduser().resolve(strict=True)  # the folder is checked before the store is opened
+                resolved_root = _resolve_cli_path(root_path, strict=True)  # the folder is checked before the store is opened
             except FileNotFoundError as exc:
                 if getattr(exc, "winerror", None) == 206:
                     raise
@@ -300,7 +311,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         row = _io.resolve_project(store, project)
         try:
             removal.require_idle(ctx.obj, store, row)
-            result = removal.plan(ctx.obj, store, row, root.expanduser().resolve() if root else None)
+            result = removal.plan(ctx.obj, store, row, _resolve_cli_path(root) if root else None)
             if yes:
                 result = removal.apply(store, result)
         except removal.Refused as exc:
@@ -317,7 +328,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             raise typer.BadParameter("A model session cannot register project folders; a person runs this command.")
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
-        root = path.expanduser().resolve(strict=True)
+        root = _resolve_cli_path(path, strict=True)
         if not root.is_dir():
             raise typer.BadParameter("The path must be a folder, not a file")
         moved = store.add_project_root(pid, root)  # a folder another machine had is now this machine's (#371)
@@ -368,7 +379,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             return
         if _io.session_value("SESSION_ID"):
             raise typer.BadParameter("A model session cannot import transcripts directly; a person runs this command.")
-        _io.output(_io.request(ctx.obj, "POST", "/import", json={"path": str(path.expanduser().resolve()),
+        _io.output(_io.request(ctx.obj, "POST", "/import", json={"path": str(_resolve_cli_path(path)),
                                                         "project": project, "client": client}))
 
     @app.command()
@@ -380,7 +391,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             as_json: JSON_FLAG = False):
         """Answer a question from the project's memory, with the sources it cites. Starts the service when needed."""
         payload: dict[str, object] = {"project": project, "question": question,
-                                      "worktree": str(worktree.resolve()) if worktree else None}
+                                      "worktree": str(_resolve_cli_path(worktree)) if worktree else None}
         if log:
             payload["log"] = True
         if answer_schema is not None:
@@ -408,7 +419,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
     def context(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None):
         """Show the context a coding session starts with: checkpoint, tasks and records. Starts the service when needed."""
         _io.output(_io.request(ctx.obj, "GET", "/context", params={"project": project,
-                       **({"worktree": str(worktree.resolve())} if worktree else {})}))
+                       **({"worktree": str(_resolve_cli_path(worktree))} if worktree else {})}))
 
     @app.command()
     @initialized
@@ -472,8 +483,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """
         from cairnmind.memory.scan import scan_diff
 
-        target = project if project is not None else str((worktree or Path.cwd()).expanduser().resolve())
         try:
+            target = project if project is not None else str(_resolve_cli_path(worktree or Path.cwd()))
             store = _io.store_for_read(ctx.obj)
 
             def read():

@@ -218,9 +218,13 @@ def plan_snapshot_healing(
     sources_list = [row for row in payload.get("sources", []) if isinstance(row, dict) and "id" in row]
     sources_by_id = {row["id"]: row for row in sources_list}
     canon_root = canonical_disk_path(root)
+    try:
+        resolved_root_str = str(Path(root).expanduser().resolve())
+    except (OSError, RuntimeError, ValueError):
+        resolved_root_str = str(canon_root)
     origin_roots: list[str] = list(dict.fromkeys(
         r
-        for r in [origin_root, *root_aliases, str(canon_root), str(Path(root).expanduser().resolve())]
+        for r in [origin_root, *root_aliases, str(canon_root), resolved_root_str]
         if isinstance(r, str)
     ))
     fold_case = ignores_case(canon_root) or any(

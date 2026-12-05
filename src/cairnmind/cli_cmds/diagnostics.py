@@ -366,7 +366,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 except Exception as exc:  # noqa: BLE001 - best-effort close of diagnostic client
                     _log.debug("Failed to close doctor read-only store client: %s", exc)
         result["pulse"] = pulse_report
-        result["mcp_presets"] = doctor_mcp_presets(project_root=project_root or Path.cwd())
+        preset_root = project_root
+        if preset_root is None:
+            try:
+                preset_root = Path.cwd()
+            except OSError:
+                preset_root = None
+        result["mcp_presets"] = doctor_mcp_presets(project_root=preset_root)
         result["storage_preflight"] = storage_preflight(ctx.obj, project_root=project_root)
         result["security_guards"] = security_guards_status(ctx.obj, project_root=project_root)
         if check_mcp:
