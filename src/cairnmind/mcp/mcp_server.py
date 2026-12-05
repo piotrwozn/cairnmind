@@ -185,13 +185,20 @@ def _written_as_path(value: str) -> bool:
 
 
 def _resolve_local_project(project: str) -> str:
-    local = Path(project).expanduser()
-    # Otherwise sent as given, and the service answers "Unknown project".
-    return str(canonical_disk_path(local)) if _written_as_path(project) and local.exists() else project
+    try:
+        local = Path(project).expanduser()
+        # Otherwise sent as given, and the service answers "Unknown project".
+        return str(canonical_disk_path(local)) if _written_as_path(project) and local.exists() else project
+    except (OSError, RuntimeError, ValueError):
+        return project
 
 
-def _resolve_base_dir(project: str) -> Path:
-    return canonical_disk_path(Path(project) if os.path.isabs(project) and Path(project).is_dir() else Path.cwd())
+def _resolve_base_dir(project: str) -> Path | None:
+    try:
+        candidate = Path(project) if os.path.isabs(project) and Path(project).is_dir() else Path.cwd()
+        return canonical_disk_path(candidate)
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _match_containing_root(base: Path, roots: list[Any]) -> str | None:
@@ -392,6 +399,8 @@ class ServiceClient:
         """The most specific registered root containing the project path (or the working directory)."""
         # A path was made absolute at start; a name or id is never read as a local folder.
         base = await asyncio.to_thread(_resolve_base_dir, project)
+        if base is None:
+            return None
         roots = (await self._send("GET", "/project-roots", None, {"project": project})).get("roots") or []
         return await asyncio.to_thread(_match_containing_root, base, roots)
 
