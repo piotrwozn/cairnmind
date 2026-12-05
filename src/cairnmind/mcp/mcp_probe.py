@@ -241,7 +241,9 @@ def probe_mcp_stdio(
         if job is not None:
             with suppress(OSError):
                 job.close()
-        result["error"] = f"Failed to start MCP server process: {exc}"
+        from cairnmind.pal.terminal_safe import safe_text
+
+        result["error"] = f"Failed to start MCP server process: {safe_text(exc)}"
         result["latency_ms"] = max(1, int(round((time.perf_counter() - started) * 1000)))
         return result
 
@@ -273,7 +275,9 @@ def probe_mcp_stdio(
             result["error"] = err
             return result
         if "error" in init_resp:
-            result["error"] = f"MCP initialize failed: {init_resp['error']}"
+            from cairnmind.pal.terminal_safe import safe_text
+
+            result["error"] = f"MCP initialize failed: {safe_text(init_resp['error'])}"
             return result
 
         init_result = init_resp.get("result") or {}
@@ -293,7 +297,9 @@ def probe_mcp_stdio(
             result["error"] = err
             return result
         if "error" in tools_resp:
-            result["error"] = f"MCP tools/list failed: {tools_resp['error']}"
+            from cairnmind.pal.terminal_safe import safe_text
+
+            result["error"] = f"MCP tools/list failed: {safe_text(tools_resp['error'])}"
             return result
 
         tools_raw = (tools_resp.get("result") or {}).get("tools") or []
@@ -319,7 +325,9 @@ def probe_mcp_stdio(
         if proc.stderr:
             with suppress(OSError):
                 proc.stderr.close()
-        result["stderr_preview"] = b"".join(stderr_lines).decode("utf-8", errors="replace").strip()[:500]
+        from cairnmind.pal.terminal_safe import safe_text
+
+        result["stderr_preview"] = safe_text(b"".join(stderr_lines).decode("utf-8", errors="replace").strip()[:500])
         if not result["ok"] and result["stderr_preview"] and result["error"] and "Dirty stdout" not in result["error"]:
             result["error"] = f"{result['error']} (stderr: {result['stderr_preview'][:200]})"
         result["latency_ms"] = max(1, int(round((time.perf_counter() - started) * 1000)))

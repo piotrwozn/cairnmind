@@ -350,6 +350,9 @@ def execute_converter(entry: dict[str, Any], input_path: Path) -> bytes:
     job: ProcessJob | None = None
     readers: list[threading.Thread] = []
     outcome = "completed"
+    from cairnmind.pal.terminal_safe import safe_text
+
+    safe_name = safe_text(entry["name"])
 
     with tempfile.TemporaryDirectory(prefix="cairnmind-importer-") as workdir:
         try:
@@ -381,7 +384,7 @@ def execute_converter(entry: dict[str, Any], input_path: Path) -> bytes:
                 with suppress(OSError):
                     job.close()
                 job = None
-            raise ImporterExecutionError(f"Failed to start importer '{entry['name']}': {exc}") from None
+            raise ImporterExecutionError(f"Failed to start importer '{safe_name}': {safe_text(exc)}") from None
 
         chunks: queue.Queue[tuple[str, bytes | None]] = queue.Queue()
         open_streams = {"stdout", "stderr"}
@@ -448,19 +451,19 @@ def execute_converter(entry: dict[str, Any], input_path: Path) -> bytes:
 
     if outcome == "timeout":
         raise ImporterExecutionError(
-            f"Importer '{entry['name']}' exceeded its timeout of {timeout_seconds}s."
+            f"Importer '{safe_name}' exceeded its timeout of {timeout_seconds}s."
         )
     if outcome == "output_limit":
         raise ImporterExecutionError(
-            f"Importer '{entry['name']}' exceeded its output limit of {output_limit_bytes} bytes."
+            f"Importer '{safe_name}' exceeded its output limit of {output_limit_bytes} bytes."
         )
     if process is None:
-        raise ImporterExecutionError(f"Importer '{entry['name']}' did not start.")
+        raise ImporterExecutionError(f"Importer '{safe_name}' did not start.")
     if process.returncode != 0:
-        err_preview = " ".join(bytes(stderr_buf[:300]).decode("utf-8", errors="replace").split())
+        err_preview = safe_text(" ".join(bytes(stderr_buf[:300]).decode("utf-8", errors="replace").split()))
         suffix = f": {err_preview}" if err_preview else ""
         raise ImporterExecutionError(
-            f"Importer '{entry['name']}' exited with code {process.returncode}{suffix}"
+            f"Importer '{safe_name}' exited with code {process.returncode}{suffix}"
         )
     return bytes(stdout_buf)
 

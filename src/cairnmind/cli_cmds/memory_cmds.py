@@ -147,8 +147,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
         if as_json:
             _io.output(result)
         else:
+            from cairnmind.pal.terminal_safe import safe_text
+
             typer.echo(
-                f"Decision source for {result['project']}: {result['decision_source']} "
+                f"Decision source for {safe_text(result['project'])}: {safe_text(result['decision_source'])} "
                 f"(allowed: {', '.join(DECISION_SOURCES)})"
             )
 

@@ -509,7 +509,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     f"{result['tools_count']} tools, backend={result['backend']}:{result['backend_mode']})"
                 )
             else:
-                typer.echo(f"MCP Handshake: FAILED ({result['latency_ms']} ms): {result['error']}")
+                from cairnmind.pal.terminal_safe import safe_text
+
+                typer.echo(f"MCP Handshake: FAILED ({result['latency_ms']} ms): {safe_text(result['error'])}")
         if not result["ok"]:
             raise typer.Exit(1)
 
@@ -525,4 +527,6 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 typer.echo(json.dumps(result, ensure_ascii=False))
         except Exception as exc:
             # Never corrupt the coding client's protocol or block a turn on memory failures.
-            typer.echo(f"Cairnmind hook: {exc}", err=True)
+            from cairnmind.pal.terminal_safe import safe_text
+
+            typer.echo(f"Cairnmind hook: {safe_text(exc)}", err=True)

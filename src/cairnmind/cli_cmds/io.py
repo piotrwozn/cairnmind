@@ -54,6 +54,7 @@ def _stderr_is_terminal() -> bool:
 def _format_cli_stderr(prefix: str, message: str) -> str:
     """Format a stderr line, applying human remediation in interactive terminals and NO_COLOR hygiene."""
     from cairnmind.cli_cmds.cli_human import format_human_error, strip_ansi
+    from cairnmind.pal.terminal_safe import safe_text
     shown = message
     if not _INVOCATION.get("as_json") and _stderr_is_terminal():
         human = format_human_error(message)
@@ -62,7 +63,7 @@ def _format_cli_stderr(prefix: str, message: str) -> str:
     line = _pasteable(f"{prefix}{shown}")
     if os.environ.get("NO_COLOR"):
         line = strip_ansi(line)
-    return line
+    return safe_text(line)
 
 
 JSON_FLAG = Annotated[bool, typer.Option(

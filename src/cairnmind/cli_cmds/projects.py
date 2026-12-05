@@ -493,7 +493,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
             result = store.read_consistently(read, _io.READ_KINDS["scan"])
         except (ValueError, RuntimeError, OSError, ArcadeError) as exc:
-            typer.echo(_io._pasteable(f"Cairnmind: {_io._os_error_text(exc) if isinstance(exc, OSError) else exc}"), err=True)
+            typer.echo(
+                _io._format_cli_stderr(
+                    "Cairnmind: ", _io._os_error_text(exc) if isinstance(exc, OSError) else str(exc)
+                ),
+                err=True,
+            )
             raise typer.Exit(2) from None
         if as_json:
             _io.output(result)

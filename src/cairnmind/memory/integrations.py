@@ -832,7 +832,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
             if _merge_instructions(instructions, project, settings):
                 results["changed"].append(str(instructions))
             info["instructions_configured"] = True
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RuntimeError) as exc:
             results["warnings"].append(str(exc))
         operations = []
         if info["mcp"]:
@@ -850,7 +850,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
                 if operation(path, settings):
                     results["changed"].append(str(path))
                 info["mcp_configured"] = True
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 results["warnings"].append(str(exc))
         if info["hooks"]:
             path = root / ".codex" / "hooks.json" if client == "codex" else root / ".claude" / "settings.local.json"
@@ -859,7 +859,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
                 if _merge_hooks(path, settings, client):
                     results["changed"].append(str(path))
                 info["hooks_configured"] = True
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 results["warnings"].append(str(exc))
         else:
             results["warnings"].append(f"{client}: hooks unavailable/unverified; verified native launch is not supported.")
@@ -876,7 +876,7 @@ def install_integrations(settings: Settings, project: dict[str, Any],
                 elif recorder is True:
                     results["warnings"].append(RECORDER_ON.format(path=RECORDER_PATH))
                 info["recorder_configured"] = note is None
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 results["warnings"].append(str(exc))
     if recorder is not None and "claude" in clients and not told:  # Claude Code absent or its MCP unverified: the choice is still saved
         results["warnings"].append(RECORDER_ON.format(path=RECORDER_PATH) if recorder else RECORDER_OFF)
@@ -1091,7 +1091,11 @@ def hook(settings: Settings, payload: dict[str, Any], client: str) -> dict[str, 
     temporary = event_path.with_suffix(".tmp")
     data = {key: payload.get(key) for key in ("hook_event_name", "cwd", "transcript_path", "session_id")}
     data["client"] = client
-    data["cwd"] = data["cwd"] or str(Path.cwd())
+    if not data["cwd"]:
+        try:
+            data["cwd"] = str(Path.cwd())
+        except OSError:
+            data["cwd"] = ""
     data["event_id"] = event_id
     # Under both keys for one release: a service of an earlier version that is still running
     # reads the earlier key, and without it the event would lose its session.
@@ -1101,7 +1105,7 @@ def hook(settings: Settings, payload: dict[str, Any], client: str) -> dict[str, 
     if isinstance(data.get("transcript_path"), str) and data["transcript_path"]:
         try:
             data["transcript_watermark"] = _transcript_watermark(Path(data["transcript_path"]))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             data["transcript_watermark_error"] = type(exc).__name__
     fd = open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
@@ -1197,7 +1201,13 @@ def _hook_startup_context(settings: Settings, payload: dict[str, Any]) -> dict[s
             if (prepared.get("status") != "ready" or prepared.get("session_id") != session_id
                     or packet.get("id") != packet_id or packet.get("session_id") != session_id):
                 return pending("the captured packet is no longer the exact ready launcher packet")
-            cwd = canonical_disk_path(payload.get("cwd") or Path.cwd())
+            raw_cwd = payload.get("cwd")
+            if not raw_cwd:
+                try:
+                    raw_cwd = Path.cwd()
+                except OSError:
+                    return pending("the current working directory could not be determined")
+            cwd = canonical_disk_path(raw_cwd)
             root = packet.get("worktree")
             if not isinstance(root, str) or not root or not path_within(cwd, root):
                 return pending("the prepared packet does not match this registered worktree")
@@ -1212,7 +1222,7 @@ def _hook_startup_context(settings: Settings, payload: dict[str, Any]) -> dict[s
             if len(context.encode("utf-8")) > HOOK_PACKET_LIMIT_BYTES:
                 return pending("the exact packet exceeds the bounded hook output budget; read it through MCP")
             return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except (httpx.HTTPError, ValueError, AttributeError, OSError, RuntimeError, TypeError):
         return pending("the exact prepared packet could not be obtained from the local service")
 
 
