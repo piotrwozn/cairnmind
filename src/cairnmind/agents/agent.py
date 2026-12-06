@@ -51,15 +51,14 @@ from cairnmind.agents.agent_tools_query import (
     NAMES_PENDING,
     NAMES_TIMEOUT,
     SECOND_LOOK_CODES,
-    SYSTEM,
     TOOLS,
-    TYPED_ANSWER_INSTRUCTION,
     WHOLE_CATALOG_CHARS,
     WHOLE_PASSAGE_CHARS,
     WHOLE_RESERVE_CHARS,
     _KnowledgeQueryMixin,
     _model_diagnostics,
     _show,
+    system_prompt,
 )
 from cairnmind.agents.agent_tools_query import (
     LATER_RANKS as LATER_RANKS,
@@ -69,6 +68,12 @@ from cairnmind.agents.agent_tools_query import (
 )
 from cairnmind.agents.agent_tools_query import (
     REPAIR_CATALOG_CHARS as REPAIR_CATALOG_CHARS,
+)
+from cairnmind.agents.agent_tools_query import (
+    SYSTEM as SYSTEM,
+)
+from cairnmind.agents.agent_tools_query import (
+    TYPED_ANSWER_INSTRUCTION as TYPED_ANSWER_INSTRUCTION,
 )
 from cairnmind.agents.agent_tools_query import (
     _json_leaves as _json_leaves,
@@ -343,7 +348,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                     in_part.append(hit)
                 diagnostics["_hits_in_part"] = len(in_part)
                 context = await asyncio.to_thread(self.retriever.context, project_id, worktree)
-                system = {"role": "system", "content": SYSTEM + (TYPED_ANSWER_INSTRUCTION if answer_schema else "")}
+                system = {"role": "system", "content": system_prompt(answer_schema)}
                 # We retain complete tool exchanges, but stop before the local context is flooded.
                 context_chars = max(12000, context_tokens(self.settings) * 2)
                 if whole:

@@ -284,6 +284,10 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
 
     from cairnmind.agents.evaluation import close_fixture_store, drop_fixture_database
     from cairnmind.agents.vcr import CassetteMissError, VcrOllama, deterministic_uuid4
+    from cairnmind.pal.private_files import ensure_private_dir, open_no_follow
+
+    output = Path(report_dir or settings.data_dir / "evaluations").expanduser().resolve()
+    ensure_private_dir(output)
 
     try:
         asyncio.run(preflight())
@@ -332,8 +336,6 @@ def run_memory_evaluation(settings: Settings, *, report_dir: Path | None = None,
         if cleanup_errors:
             report.update(status="failed", cleanup_errors=cleanup_errors)
     report["elapsed_seconds"] = round(time.monotonic() - started, 4)
-    from cairnmind.pal.private_files import ensure_private_dir, open_no_follow
-    output = Path(report_dir or settings.data_dir / "evaluations").expanduser().resolve()
     ensure_private_dir(output)
     path = output / ("memory-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid4().hex[:8] + ".json")
     with os.fdopen(open_no_follow(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:

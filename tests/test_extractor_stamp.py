@@ -35,6 +35,7 @@ from cairnmind.store import EXTRACTOR_MODEL_CHARS, Store, validate_extractor_sta
 PINNED_FINGERPRINTS = {
     1: "47babfb3205ae8de11ee144c3acab4797d532ff03bd60b2087a1242996fcbfea",
     2: "07e52e9bcab68c5b351cc10cf6a25abcab893f48ac5e0f30b5186316403e63da",
+    3: "8929ca5e5cce3e460da988bfb15446402a856af9002ba7e1dd13a3522dfe6168",
 }
 
 QUOTE = "Use auth.py for explicit authentication."
