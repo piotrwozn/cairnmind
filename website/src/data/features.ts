@@ -39,7 +39,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Quote self-healing & symbol-anchored evidence',
         detail:
-          'Tracks source lines across refactors using Git diffs, AST symbol context, SHA-256 validation, and CAS audit logs, plus opt-in @decision code-comment ADRs.',
+          'Tracks source lines across refactors using Git diffs, AST symbol context, SHA-256 validation, and CAS audit logs. Records anchored to a function, class or method survive ruff/prettier formatting and moved lines (94.7% fewer stale flags than file-level tracking), plus opt-in repository decisions from DECISION: / INVARIANT: / WHY: code comments, docs/adr/*.md, or Git trailers, always saved as proposed.',
         command: 'cairnmind memory heal-audit my-app --json',
       },
     ],
@@ -195,7 +195,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
     eyebrow: '06 · Workspaces, Git Team Memory & 1.0 Contract',
     title: 'Built for terminal engineers, with a frozen 1.0 contract',
     summary:
-      'Operate from a multi-pane terminal cockpit, an optional loopback Obsidian web inspector, or pure --json scripts backed by CI-frozen contract fixtures.',
+      'Operate from a multi-pane terminal workspace, an optional local web cockpit (it saves proposals only, a person confirms in the terminal workspace), or pure --json scripts backed by CI-frozen contract fixtures.',
     stability: 'Stable 1.0 + Preview',
     capabilities: [
       {
@@ -207,7 +207,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Local web Engineer Cockpit (Preview)',
         detail:
-          'Optional loopback-only (127.0.0.1:4310) Obsidian Glass browser inspector streaming SSE updates for OCC session alignment, task test gates, SHA-256 verbatim diffs, and 4-column blast-radius graphs.',
+          'Optional loopback-only (127.0.0.1:4310) browser cockpit streaming SSE updates for OCC session alignment, task test gates, SHA-256 verbatim diffs, and 4-column blast-radius graphs. It saves tasks and facts only as proposals (origin_evidence: degraded). Confirming, disputing, and plan approval happen in the terminal workspace.',
         command: 'cairnmind ui --port 4310 --project my-app',
       },
       {
@@ -217,8 +217,8 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         command: 'cairnmind memory publish my-app',
       },
       {
-        name: 'Frozen 1.0 CLI, MCP & storage contract (v0.12 → 1.0)',
-        detail: `Contract frozen ahead of 1.0 (no breaking changes planned from v0.12): ${REPO_META.cliContractFixtures} CLI --json shapes, ${REPO_META.mcpContractFixtures} captures across all 8 MCP tools, and cross-release store/backup upgrade fixtures guarded on every PR.`,
+        name: 'Frozen 1.0 CLI, MCP & storage contract (v0.13 → 1.0)',
+        detail: `Contract frozen ahead of 1.0 (no breaking changes planned from v0.13): ${REPO_META.cliContractFixtures} CLI --json shapes, ${REPO_META.mcpContractFixtures} captures across all 8 MCP tools, and cross-release store/backup upgrade fixtures guarded on every PR.`,
         command: 'cairnmind doctor --contract --format text',
       },
     ],

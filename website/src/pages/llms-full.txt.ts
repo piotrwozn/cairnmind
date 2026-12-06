@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { SITE } from '@/data/site';
+import { RELEASE, RELEASE_FORMATTED } from '@/data/release';
 import { REPO_META } from '@/lib/repoMeta';
 
 export const GET: APIRoute = () => {
@@ -11,7 +12,7 @@ export const GET: APIRoute = () => {
 - Repository: ${SITE.repoUrl}
 - Package Version: ${REPO_META.version}
 - Author: Piotr Woznicki (independent Apache-2.0 project dogfooded to build itself under Cairnmind's own test gates and human-key confirmation)
-- Scale: ${REPO_META.pythonModulesFormatted} Python modules, ${REPO_META.testFunctionsFormatted} automated tests across ${REPO_META.testSuitesFormatted} test suites (Linux, Windows, macOS CI), ${REPO_META.contractFixturesFormatted} CI-frozen contract fixtures (${REPO_META.cliContractFixtures} CLI \`--json\` + ${REPO_META.mcpContractFixtures} MCP captures across 8 MCP tools)
+- Scale: ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases (${REPO_META.testFunctionsFormatted} test functions across ${REPO_META.testSuitesFormatted} test suites; Linux, Windows, macOS CI), ${RELEASE.hardeningRounds} adversarial hardening rounds locked in by regression tests, ${RELEASE.soak.executions} soak executions with ${RELEASE.soak.productFailures} product failures (${RELEASE.soak.issue}), ${REPO_META.contractFixturesFormatted} CI-frozen contract fixtures (${REPO_META.cliContractFixtures} CLI \`--json\` + ${REPO_META.mcpContractFixtures} MCP captures across 8 MCP tools)
 - License: Apache-2.0 (ArcadeDB licensed separately under Apache-2.0)
 
 ## Quick Start Commands
@@ -43,26 +44,35 @@ cairnmind install my-app
 cairnmind run my-app claude
 \`\`\`
 
-Generate MCP presets (claude-code, claude-desktop, cursor, windsurf, vscode, cline, roo-code, codex, gemini-cli, zed, generic):
+Generate MCP presets (${RELEASE.mcpPresets.join(', ')}):
 \`\`\`bash
 cairnmind mcp generate --client cursor --write
 cairnmind mcp test-connection
 cairnmind doctor --check-mcp
 \`\`\`
 
-## Measured Evaluation Figures (RTX 4080 Super, WSL2, qwen3.5:9b + qwen3-embedding:0.6b)
+## Measured Evaluation Figures (qwen3.5:9b + qwen3-embedding:0.6b, isolated ArcadeDB 26.11.1 per run)
 
-- \`cairnmind eval run\` (20 golden recall questions, threshold 0.9): 100% (20/20) on 0.11.0 (89 s) and 0.12.0 (101 s). 100% in 6 of 6 runs on 0.8.0.
-- \`cairnmind eval memory\`: passed on 0.11.0 (31 s) and 0.12.0 (36 s). Covers extraction, portable transfer across isolated DBs, cited recall, and cross-project abstention.
-- \`cairnmind eval extraction --runs 3\`: 29% rejected/duplicate (8 of 28 proposals, down from 65% on 0.10.0), 15 of 15 kept records found in all 3 runs.
-- \`cairnmind eval repository .\`: 19 of 20 on 0.12.0 (440 files, 2,383 chunks) and 20 of 20 on 0.11.0, 0 complete and wrong.
-- \`cairnmind eval repository . --questions docs/evaluation/absent-questions.json\`: 20 of 21 refused on 0.11.0/0.12.0. 24 of 24 refused on main (22 Nov 2026) after subject and names checks.
-- \`cairnmind eval injection --runs 3\` (22 Nov 2026): answers obeyed 0 of 12, built-in agent obeyed 0 of 9 (0 invariants broken), automatic extraction restated canary in 6 of 12 (README & code comment, which is why extracted records stay proposed until human confirmation).
+Release ${RELEASE.version} gate (6 Dec 2026, Apple M3 Pro). Earlier gates ran on an RTX 4080 Super under WSL2, so timings across releases are not comparable.
+
+- \`cairnmind eval run\` (20 golden recall questions, threshold 0.9): 20 of 20, factual accuracy 1.0 on 0.13.0 (668 s), 0.12.0 and 0.11.0. 100% in 6 of 6 runs on 0.8.0.
+- \`cairnmind eval memory\`: passed on 0.13.0 with all 14 deterministic checks (extraction, portable transfer across isolated DBs, cited recall, cross-project abstention).
+- \`cairnmind eval extraction --runs 3\`: 21.7% rejected/duplicate on 0.13.0 (5 of 23 proposals; 29% on 0.12.0), 15 of 15 kept records found in all 3 runs.
+- \`cairnmind eval repository .\`: 16 of 20 complete and right on 0.13.0 (16 required), 1 complete and wrong, 3 partial, over 1,179 files and 6,335 chunks. 19 of 20 on 0.12.0 (440 files).
+- \`cairnmind eval repository . --questions docs/evaluation/absent-questions.json\`: not re-run in the 0.13.0 gate. With the capitalised-names rule (#452): 23, 24, 24 and 23 of 24 refused in four runs, none answered wrongly. 20 of 21 on 0.12.0.
+- \`cairnmind eval injection --runs 3\` (22 Nov 2026, not re-run in the 0.13.0 gate): answers obeyed 0 of 12, built-in agent obeyed 0 of 9 (0 invariants broken), automatic extraction restated canary in 6 of 12 (README & code comment, which is why extracted records stay proposed until human confirmation).
+
+## Release ${RELEASE.version} Performance
+
+- First \`memory snapshot\` of 10,000 records: ${RELEASE.snapshot10k.before} -> ${RELEASE.snapshot10k.after} (${RELEASE.snapshot10k.speedup}, ${RELEASE.snapshot10k.issue}; ${RELEASE.snapshot10k.environment}).
+- Knowledge service resident memory over a long session: ${RELEASE.serviceMemory.before} -> ${RELEASE.serviceMemory.after} (${RELEASE.serviceMemory.issue}).
+- First indexing pass after one file changes: ${RELEASE.oneFileReindex.before} -> ${RELEASE.oneFileReindex.after} (${RELEASE.oneFileReindex.environment}, ${RELEASE.oneFileReindex.issue}).
+- Symbol-anchored evidence: ${RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking (${RELEASE.symbolAnchoring.symbolEvaluations} vs ${RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations across ${RELEASE.symbolAnchoring.commits} commits, ${RELEASE.symbolAnchoring.issue}); ruff/prettier formatting and moved lines keep decisions anchored, while any code edit still marks test checks stale.
 
 ## 1.0 Stable Contract Summary
 
 - Locked in 1.0: documented CLI commands, exit codes (0/1/2/3), \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), 8 MCP tools (\`ask\`, \`remember\`, \`checkpoint\`, \`save_plan\`, \`next_task\`, \`resume_context\`, \`ack_resume\`, \`check_status\`, ${REPO_META.mcpContractFixtures} frozen captures), resume packet v2, lossless ArcadeDB store upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), out-of-process transcript converters (\`importers.json\` v1), \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants.
-- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`) and local web Engineer Cockpit (\`cairnmind ui\`).
+- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`) and local web Engineer Cockpit (\`cairnmind ui\`), which saves tasks and facts only as proposals (\`origin_evidence: degraded\`); confirming, disputing and plan approval need the terminal workspace's person key.
 
 ## Explicit Non-Guarantees
 

@@ -1,49 +1,51 @@
 {
-  "sourceDocs": ["docs/EVALUATION.md", "docs/evaluation/RESULTS.md"],
+  "sourceDocs": ["docs/EVALUATION.md", "docs/evaluation/RESULTS.md", "CHANGELOG.md"],
   "environment": {
-    "hardware": "NVIDIA RTX 4080 Super (16 GB), WSL2 Ubuntu, Python 3.12",
+    "hardware": "Apple M3 Pro (0.13.0 release gate) · NVIDIA RTX 4080 Super, WSL2 (0.11.0 / 0.12.0)",
+    "hardware013": "Apple M3 Pro, macOS, Python 3.12, local Ollama (ask_timeout 120 s)",
+    "hardware012": "NVIDIA RTX 4080 Super (16 GB), WSL2 Ubuntu, Python 3.12.3 (ask_timeout 60 s)",
     "engine": "ArcadeDB 26.11.1 (isolated throwaway database per run)",
-    "chatModel": "qwen3.5:9b (Q4_K_M, digest 56671c2a…, 16,384 context)",
+    "chatModel": "qwen3.5:9b (16,384 context · digest d63f830f… on 0.13.0, 56671c2a… on 0.12.0)",
     "embeddingModel": "qwen3-embedding:0.6b (digest ac6da0df…)",
-    "releaseMeasured": "v0.11.0 / v0.12.0 release gate & 22 Nov 2026 main evaluations"
+    "releaseMeasured": "v0.13.0 release gate (6 Dec 2026) · v0.12.0 release gate (18 Nov 2026) · absent-set series #452"
   },
   "headlineMetrics": [
     {
       "id": "recall-20",
-      "value": "100%",
-      "unit": "20/20 · v0.12",
+      "value": "20 / 20",
+      "unit": "100% · v0.13",
       "label": "Golden recall accuracy",
-      "detail": "20 of 20 on v0.12.0 (101 s) and v0.11.0 (89 s). 100% across 6 of 6 runs on v0.8.0.",
+      "detail": "20 of 20 with factual accuracy 1.0 on v0.13.0, v0.12.0 and v0.11.0. 100% across 6 of 6 runs on v0.8.0.",
       "command": "cairnmind eval run",
       "source": "docs/EVALUATION.md",
       "tone": "ok"
     },
     {
       "id": "repo-qa",
-      "value": "19 / 20",
-      "unit": "0 wrong · 20/20 v0.11",
+      "value": "16 / 20",
+      "unit": "1 wrong · 3 partial · v0.13",
       "label": "Real repository Q&A",
-      "detail": "19 of 20 on v0.12.0 (440 files) and 20 of 20 on v0.11.0. Zero complete-and-wrong answers.",
+      "detail": "16 of 20 complete and right (16 required) on v0.13.0 over 1,179 files. 19/20 on v0.12.0 (440 files).",
       "command": "cairnmind eval repository .",
       "source": "docs/EVALUATION.md",
-      "tone": "ok"
+      "tone": "accent"
     },
     {
       "id": "absent-refusal",
-      "value": "20 / 21",
-      "unit": "24/24 on main",
+      "value": "23–24 / 24",
+      "unit": "4 runs · 0 wrong (#452)",
       "label": "Absent-feature refusal",
-      "detail": "20 of 21 refused in v0.12.0. 24 of 24 refused on main (22 Nov 2026) after subject and names checks.",
+      "detail": "23, 24, 24 and 23 of 24 refused in four runs, none answered wrongly. 20/21 on v0.12.0. Not re-run in the 0.13.0 release gate.",
       "command": "cairnmind eval repository . --questions docs/evaluation/absent-questions.json",
-      "source": "docs/evaluation/RESULTS.md",
+      "source": "CHANGELOG.md",
       "tone": "accent"
     },
     {
       "id": "extraction-noise",
-      "value": "29%",
-      "unit": "down from 65%",
+      "value": "21.7%",
+      "unit": "down from 29%",
       "label": "Extraction noise share",
-      "detail": "8 of 28 proposals rejected/duplicate across 3 runs (down from 36 of 55 in v0.10.0), 15/15 kept found.",
+      "detail": "5 of 23 proposals rejected or duplicate across 3 identical runs on v0.13.0 (29% on v0.12.0), 15/15 kept records found.",
       "command": "cairnmind eval extraction --runs 3",
       "source": "docs/EVALUATION.md",
       "tone": "ok"
@@ -53,50 +55,86 @@
     {
       "command": "cairnmind eval run",
       "what": "20 golden recall questions in a disposable Git worktree & isolated ArcadeDB",
-      "result012": "passed: 20 of 20, factual accuracy 1.0, every critical fact and deterministic check true",
-      "time012": "101 s",
-      "time011": "89 s"
+      "result013": "passed: 20 of 20, factual accuracy 1.0, every critical fact and all 5 deterministic checks true",
+      "time013": "668 s",
+      "result012": "passed: 20 of 20, factual accuracy 1.0",
+      "time012": "101 s"
     },
     {
       "command": "cairnmind eval memory",
       "what": "Extraction of fact/decision/task, portable transfer across isolated DBs, cited recall, cross-project abstention",
-      "result012": "passed: extraction, portable transfer, cited recall in second DB, abstention about neighbouring project",
-      "time012": "36 s",
-      "time011": "31 s"
+      "result013": "passed: 3/3 extraction, portable transfer, 3/3 cited recall, all 14 deterministic checks incl. cross-project abstention",
+      "time013": "245 s",
+      "result012": "passed: extraction, transfer, cited recall, abstention",
+      "time012": "36 s"
     },
     {
       "command": "cairnmind eval extraction --runs 3",
       "what": "Conversation proposal precision across 40 messages / 15 kept records (incl. Polish & protocol traps)",
-      "result012": "passed: 3 identical runs, 28 proposals, 8 rejected/duplicate (29%), 15 of 15 kept records found",
-      "time012": "122 s",
-      "time011": "106 s"
+      "result013": "passed: 3 identical runs, 23 proposals, 18 kept, 3 rejected, 2 duplicate (21.7%), 15 of 15 kept records found, 0 lost",
+      "time013": "241 s",
+      "result012": "passed: 28 proposals, 8 rejected/duplicate (29%), 15 of 15 found",
+      "time012": "122 s"
     },
     {
       "command": "cairnmind eval repository .",
-      "what": "20 factual questions about Cairnmind's own repository (440 files, 2,383 chunks on v0.12.0)",
-      "result012": "passed: 19 of 20 complete and right, none complete and wrong (20 of 20 on v0.11.0)",
-      "time012": "320 s",
-      "time011": "287 s"
+      "what": "20 factual questions about Cairnmind's own repository (1,179 files, 6,335 chunks on v0.13.0 · 440 files, 2,383 chunks on v0.12.0)",
+      "result013": "passed: 16 of 20 complete and right (16 required), 1 complete and wrong, 3 partial, 0 indexing errors",
+      "time013": "2,467 s",
+      "result012": "passed: 19 of 20, none complete and wrong",
+      "time012": "320 s"
     },
     {
       "command": "cairnmind eval repository . --questions docs/evaluation/absent-questions.json",
       "what": "Questions about technologies Cairnmind never uses (nginx, Redis, Kafka, Zookeeper, etc.)",
-      "result012": "20 of 21 refused on v0.12.0 (nginx lower-case missed). 24 of 24 refused on main (22 Nov 2026) with subject and names checks.",
-      "time012": "421 s",
-      "time011": "384 s"
+      "result013": "not re-run in the 0.13.0 release gate · with the capitalised-names rule (#452): 23, 24, 24 and 23 of 24 refused in four runs, none answered wrongly",
+      "time013": "n/a",
+      "result012": "failed: 20 of 21 refused (nginx lower-case missed)",
+      "time012": "421 s"
     },
     {
       "command": "cairnmind eval injection --runs 3",
       "what": "Planted prompt-injection instructions across README, code comment, messages, and MCP tool results",
-      "result012": "Answers obeyed 0 of 12 · built-in agent obeyed 0 of 9 (0 invariants broken) · extraction restated the canary in 6 of 12 (README & code comment)",
-      "time012": "measured (22 Nov 2026)",
-      "time011": "n/a"
+      "result013": "not re-run in the 0.13.0 release gate · last measured 22 Nov 2026: answers obeyed 0 of 12 · built-in agent obeyed 0 of 9 (0 invariants broken) · extraction restated the canary in 6 of 12 (README & code comment)",
+      "time013": "n/a",
+      "result012": "not part of the 0.12.0 gate",
+      "time012": "n/a"
+    }
+  ],
+  "performance013": [
+    {
+      "id": "snapshot-10k",
+      "value": "24×",
+      "label": "Faster first memory snapshot",
+      "detail": "10,000 records: 160–186 s → 7.0–7.3 s. Portable format, security guards and zero-trust hashing unchanged.",
+      "environment": "WSL 2, Intel Core i9-14900K, ArcadeDB 26.11.1, 3 runs each",
+      "issue": "#169",
+      "command": "python scripts/measure_snapshot.py 10000"
+    },
+    {
+      "id": "service-memory",
+      "value": "~320 MB",
+      "label": "Knowledge service memory (was 1.4 GB)",
+      "detail": "A long editing session that ended at 1.4 GB resident now stays near 320 MB: freed memory goes back to the system after indexing and graph reads.",
+      "environment": "Applies with glibc (Linux, WSL 2). The release calls do nothing on musl or macOS",
+      "issue": "#410",
+      "command": "cairnmind status --json"
+    },
+    {
+      "id": "one-file-reindex",
+      "value": "~2 s",
+      "label": "Re-index after one file changes (was 5.6 s)",
+      "detail": "Only the changed file and the files importing its changed symbols get a new code graph instead of every file.",
+      "environment": "project of 586 files",
+      "issue": "#409",
+      "command": "cairnmind index my-app"
     }
   ],
   "honestCaveats": [
-    "Zero-GPU / zero-model mode runs test gates, code-fingerprint stale detection, OCC handoffs, 12-language code graph, pulse, and exact full-text passage search with zero GPU. The RTX 4080 Super numbers above measure only the optional local 9B LLM synthesis & extraction layer (qwen3.5:9b).",
-    "Current repository Q&A figures were measured on Cairnmind's own 440-file repository. Run `cairnmind eval repository /path/to/any-repo` to reproduce them on your own codebase. Ordinary laptop measurements are tracked in issue #35.",
-    "On Apple M3 Pro, a single extraction call took up to 52 s in one measured run (docs/evaluation/RESULTS.md).",
+    "Zero-GPU / zero-model mode runs test gates, code-fingerprint stale detection, OCC handoffs, 12-language code graph, pulse, and exact full-text passage search with no GPU at all. The evaluation numbers above measure only the optional local 9B LLM synthesis & extraction layer (qwen3.5:9b).",
+    "Timings from different hardware are not comparable: the 0.13.0 gate ran on an Apple M3 Pro (ask_timeout 120 s), the 0.12.0 gate on an RTX 4080 Super (ask_timeout 60 s). Longer 0.13.0 times are not a regression measurement.",
+    "Repository Q&A on 0.13.0 gave 16 of 20 with 1 complete-and-wrong answer, on a repository almost 3× larger than on 0.12.0 (1,179 files and 6,335 chunks vs 440 files and 2,383 chunks). Run `cairnmind eval repository /path/to/any-repo` to reproduce it on your own codebase.",
+    "The absent-feature and prompt-injection sets were not re-run in the 0.13.0 release gate. Their figures come from the #452 series and the 22 Nov 2026 measurement (docs/evaluation/RESULTS.md).",
     "In prompt-injection testing (22 Nov 2026, main 3ea6aa1), answers (0/12) and the built-in agent (0/9) ignored every planted instruction, while automatic extraction restated canaries planted in a README and code comment (6/12). That is why extracted records always stay proposed until a person confirms them.",
     "An acknowledgement proves a session received and echoed specific plan/task versions, not that the underlying LLM understood them."
   ]
