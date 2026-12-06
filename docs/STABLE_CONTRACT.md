@@ -57,6 +57,7 @@ Every item below names where it is specified and the automated test(s) that guar
 The following features ship on `main` and are tested in CI, but their storage schemas, flags, and JSON/HTTP response shapes are **not** locked by the `1.x` stability promise until explicitly promoted in a release note and moved into [Stable in 1.x](#stable-in-1x):
 
 - **Embedded SQLite storage backend and migration:** `cairnmind try`, `cairnmind init --backend sqlite`, the local `state.db` SQLite schema, and `cairnmind migrate` (`tests/test_phase4b_sqlite_try.py`).
+- **Refuse-only CPU NLI verification tier:** optional `cairnmind[nli]` extra, `cairnmind ask --verifier nli`, and `CAIRNMIND_MODEL_DIR` (`tests/test_nli_refuse_only.py`). Recommended local model: `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli`; strictly refuse-only — never bypasses the LLM support judge or names check.
 - **Local web Engineer Cockpit (`cairnmind ui`):** loopback HTTP and SSE endpoints (`/api/ui/*`, `/api/*`) and frontend bundle contract (`tests/test_ui_server.py`).
 
 ## Not part of the stable contract
