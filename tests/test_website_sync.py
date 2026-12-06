@@ -113,6 +113,8 @@ def test_website_try_output_matches_live_cli():
     from cairnmind.cli_cmds.try_demo import run_try_sandbox
 
     website_data = json.loads((WEBSITE / "src" / "data" / "try-output.json").read_text(encoding="utf-8"))
+    assert website_data["sourceModule"] == "src/cairnmind/cli_cmds/try_demo.py"
+    assert "v0.13.0/cairnmind-0.13.0-py3-none-any.whl" in website_data["command"]
     live_lines: list[str] = []
     result = run_try_sandbox(interactive=False, echo=live_lines.append)
     assert result["completed"] is True

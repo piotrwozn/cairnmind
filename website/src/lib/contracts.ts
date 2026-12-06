@@ -96,7 +96,7 @@ export function loadContractSamples(): ContractSample[] {
       summary:
         'Opt-in background SCIP indexer registry extending Tree-sitter (Python/JS/TS) across Rust, Go, Java, Kotlin, C, C++, C#, PHP, and Ruby inside the same ArcadeDB code graph.',
       highlights: [
-        { field: 'indexers (7 runtimes)', meaning: 'Covers 9 additional languages with pinned versions', tone: 'accent' },
+        { field: 'indexers (7 runtimes)', meaning: 'Covers 9 additional languages (pinned downloads where available, PATH-only for scip-php and scip-dotnet)', tone: 'accent' },
         { field: 'mode: "auto" (fixture)', meaning: 'Test fixture normalizes auto while runtime defaults to scip_mode = "manual" (opt-in)', tone: 'ok' },
         { field: 'docker_fallback: true', meaning: 'Optional container fallback for native toolchain gaps', tone: 'warn' },
       ],

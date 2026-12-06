@@ -12,7 +12,7 @@ const step3Copy = 'cairnmind migrate --to server\ncairnmind models pull';
 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
   <div class="glass-elevated p-5 flex flex-col justify-between gap-3">
     <div>
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="glass-pill glass-pill-ok text-xs whitespace-nowrap">Step 1 · 15 seconds</span>
         <span class="font-mono text-xs text-[var(--text-dim)] whitespace-nowrap">Python 3.12+</span>
       </div>
@@ -23,7 +23,7 @@ const step3Copy = 'cairnmind migrate --to server\ncairnmind models pull';
     </div>
     <div class="space-y-2">
       <div class="relative">
-        <pre tabindex="0" class="code-block text-xs py-2.5 pl-3 pr-16 whitespace-pre-wrap break-all sm:min-h-[8.5rem]"><code>$ uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code></pre>
+        <pre class="code-block text-xs py-2.5 pl-3 pr-16 whitespace-pre-wrap break-all sm:min-h-[8.5rem]"><code>$ uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code></pre>
         <button
           type="button"
           data-cm-copy={step1Copy}
@@ -41,7 +41,7 @@ const step3Copy = 'cairnmind migrate --to server\ncairnmind models pull';
 
   <div class="glass-surface p-5 flex flex-col justify-between gap-3">
     <div>
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="glass-pill glass-pill-accent text-xs whitespace-nowrap">Step 2 · 2 minutes</span>
         <span class="font-mono text-xs text-[var(--text-dim)] whitespace-nowrap">SQLite + MCP</span>
       </div>
@@ -68,7 +68,7 @@ $ cairnmind mcp generate --auto --write</code></pre>
 
   <div class="glass-surface p-5 flex flex-col justify-between gap-3">
     <div>
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="glass-pill text-xs whitespace-nowrap">Step 3 · Optional</span>
         <span class="font-mono text-xs text-[var(--text-dim)] whitespace-nowrap">Lossless scale</span>
       </div>
@@ -102,7 +102,7 @@ $ cairnmind models pull</code></pre>
       Full Linux / macOS / Windows / Docker install →
     </a>
   </div>
-  <pre tabindex="0" data-try-output-pre class="code-block text-xs max-h-[210px] sm:max-h-none overflow-hidden whitespace-pre-wrap break-words"><code>{previewLines}</code></pre>
+  <pre data-try-output-pre class="code-block text-xs max-h-[210px] sm:max-h-none overflow-hidden whitespace-pre-wrap break-words"><code>{previewLines}</code></pre>
   <button
     type="button"
     data-try-output-toggle

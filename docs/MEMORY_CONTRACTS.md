@@ -83,7 +83,7 @@ provenance, with local scope bindings kept separately.
 
 When a portable snapshot is imported into a Git checkout (`MemoryManager.import_snapshot` with
 `heal_quotes=True`, or via `POST /memory/heal` / `cairnmind memory heal`), Cairnmind runs a
-three-phase deterministic self-healing pass (`cairnmind.quote_healing`) without calling any model:
+three-phase deterministic self-healing pass (`cairnmind.memory.quote_healing`) without calling any model:
 
 1. **Detection and change mapping (Phase 1):** outside the database writer lock, Cairnmind scans
    Git diffs (`git diff --name-status -M`, `git diff -U0`) between each cited file source's
@@ -664,9 +664,9 @@ machine is not part of a snapshot, its state hash, published memory or a record.
 
 ## Sensitivity classes
 
-Every source and record has a sensitivity class, computed on each read by one
-function (`cairnmind.sensitivity`, also `store.source_sensitivity` and
-`store.record_sensitivity`) from what the store already holds: the source kind
+Every source and record has a sensitivity class, computed on each read in
+`cairnmind.memory.sensitivity` (`source_sensitivity` and `record_sensitivity`,
+also exposed as `store.source_sensitivity` and `store.record_sensitivity`) from what the store already holds: the source kind
 and the origin mark the service writes. The class is stored nowhere, not in the
 database and not in a package, so a client cannot set it, it cannot go stale,
 and a row written before classes existed gets one without being rewritten or
