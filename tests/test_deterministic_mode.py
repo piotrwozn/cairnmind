@@ -220,7 +220,14 @@ def test_a_configured_installation_with_its_server_down_is_still_a_fault(workspa
     settings, store, project, root = workspace
     settings = replace(settings, knowledge_agent=stored)
     with TestClient(create_app(settings, ollama=Down())) as client:
-        report = wait_for(lambda: (r := status_of(client, settings))["background"]["model_error"] and r, "the fault")
+        report = wait_for(
+            lambda: (
+                (r := status_of(client, settings))["background"]["model_error"]
+                and r["background"].get("last_scan_at")
+                and r
+            ),
+            "the fault and first scan",
+        )
     assert "the model server is down" in report["background"]["model_error"]
     assert "models" not in report and "jobs_held" not in report
     assert report["background"]["inference"]["worker_running"] is True
