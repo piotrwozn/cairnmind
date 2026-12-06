@@ -248,7 +248,7 @@
     );
     io.observe(wrap);
 
-    if ('ResizeObserver' in window) {
+    if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => {
         resize();
         drawFrame(performance.now(), 0);
