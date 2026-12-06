@@ -3,7 +3,7 @@
 
 <!--
   Full-width 4-Tab Interactive Product Showcase (zero React!)
-  Tab 1: Real 20-second animated terminal GIF recorded from live `uvx cairnmind try` output.
+  Tab 1: Real 20-second animated terminal GIF recorded from live `cairnmind try` output.
          Shows crisp static climax poster immediately, starts animation when scrolled into viewport
          (respecting prefers-reduced-motion: reduce), with Pause/Play toggle & Before/After lightbox.
   Tab 2: Real 63-second cold hand-off & 1-line edit stale invalidation recording (mounted on demand).
@@ -20,18 +20,22 @@
     </div>
     <div role="tablist" aria-label="Product interface captures" class="flex flex-wrap gap-1.5">
       <button
+        id="sc-tab-live-demo"
         type="button"
         role="tab"
+        tabindex="0"
         data-sc-tab="live-demo"
         aria-selected="true"
         aria-controls="sc-panel-live-demo"
-        class="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent-border)] font-semibold"
+        class="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border border-b-2 bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] font-semibold"
       >
         Live Demo (20s)
       </button>
       <button
+        id="sc-tab-handoff"
         type="button"
         role="tab"
+        tabindex="-1"
         data-sc-tab="handoff"
         aria-selected="false"
         aria-controls="sc-panel-handoff"
@@ -40,8 +44,10 @@
         Agent Handoff
       </button>
       <button
+        id="sc-tab-tui"
         type="button"
         role="tab"
+        tabindex="-1"
         data-sc-tab="tui"
         aria-selected="false"
         aria-controls="sc-panel-tui"
@@ -50,8 +56,10 @@
         Terminal UI
       </button>
       <button
+        id="sc-tab-web-ui"
         type="button"
         role="tab"
+        tabindex="-1"
         data-sc-tab="web-ui"
         aria-selected="false"
         aria-controls="sc-panel-web-ui"
@@ -62,229 +70,247 @@
     </div>
   </div>
 
-  <!-- TAB 1: Real 20-second animated terminal GIF recorded from live `uvx cairnmind try` -->
-  <figure id="sc-panel-live-demo" role="tabpanel" data-sc-panel="live-demo" class="mt-5 m-0" data-live-gif-player>
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div class="flex items-center gap-2">
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
-        <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">$ uvx cairnmind try · Real 20-second terminal recording</span>
+  <!-- TAB 1: Real 20-second animated terminal GIF recorded from live `cairnmind try` -->
+  <div id="sc-panel-live-demo" role="tabpanel" aria-labelledby="sc-tab-live-demo" data-sc-panel="live-demo" class="mt-5" data-live-gif-player>
+    <figure class="m-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
+          <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">$ cairnmind try · Real 20-second terminal recording</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-live-gif-toggle
+            data-gif-src="/media/try-demo.gif"
+            data-poster-src="/media/try-demo-poster.webp"
+            class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--glass-border-hi)] bg-[var(--glass-bg-subtle)] text-[var(--text-strong)] hover:border-[var(--accent)] cursor-pointer transition-colors"
+          >
+            ▶ Play 20s Demo
+          </button>
+          <button
+            type="button"
+            data-zoom-open
+            class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] hover:border-[var(--accent)] cursor-pointer transition-colors"
+          >
+            ⤢ Before/After diagram
+          </button>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          data-live-gif-toggle
-          data-gif-src="/media/try-demo.gif"
-          data-poster-src="/media/try-demo-poster.webp"
-          aria-pressed="false"
-          class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--glass-border-hi)] bg-[var(--glass-bg-subtle)] text-[var(--text-strong)] hover:border-[var(--accent)] cursor-pointer transition-colors"
-        >
-          ▶ Play 20s Demo
-        </button>
-        <button
-          type="button"
-          data-zoom-open
-          class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] hover:border-[var(--accent)] cursor-pointer transition-colors"
-        >
-          ⤢ Before/After diagram
-        </button>
-      </div>
-    </div>
-    <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#0b0e14]">
-      <img
-        data-live-gif-img
-        src="/media/try-demo-poster.webp"
-        alt="Animated 20-second real terminal recording of uvx cairnmind try: refusing a nonexistent flag with unknown, blocking done after editing trail_notes/store.py with fingerprint_mismatch, and unlocking verified done after a fresh check run."
-        width="960"
-        height="540"
-        style="aspect-ratio: 16 / 9;"
-        decoding="async"
-        class="w-full h-auto block"
-      />
-    </div>
-    <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-      <strong class="text-[var(--text-strong)]">0:00–0:06</strong> nonexistent <code class="code-inline">--turbo-cache-flag</code> → <code class="code-inline">unknown</code> + verbatim quote ·
-      <strong class="text-[var(--text-strong)]">0:06–0:13</strong> edit <code class="code-inline">store.py</code> → <code class="code-inline">BLOCKED (fingerprint_mismatch)</code> ·
-      <strong class="text-[var(--text-strong)]">0:13–0:20</strong> fresh check run unlocks verified <code class="code-inline">done</code>
-    </figcaption>
-  </figure>
-
-  <!-- TAB 2: Native HTML5 video (WebM + MP4, preload=none, crisp frame-153 WebP poster, zero hidden img tags) -->
-  <figure id="sc-panel-handoff" role="tabpanel" data-sc-panel="handoff" hidden class="mt-5 m-0" data-video-player>
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div class="flex items-center gap-2">
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
-        <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">Real cold hand-off &amp; 1-line edit stale invalidation (63s video)</span>
-      </div>
-      <button
-        type="button"
-        data-video-toggle
-        aria-pressed="false"
-        class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] cursor-pointer hover:border-[var(--accent)]"
-      >
-        ▶ Play Full Recording
-      </button>
-    </div>
-    <div class="relative rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#0b0d11]" style="aspect-ratio: 936 / 612;">
-      <video
-        data-handoff-video
-        controls
-        muted
-        loop
-        playsinline
-        preload="none"
-        poster="/media/handoff-poster.webp"
-        width="936"
-        height="612"
-        aria-label="Real Cairnmind terminal recording showing a cold hand-off between sessions and immediate stale-check invalidation after editing checkout.py"
-        class="w-full h-full object-contain block bg-[#0b0d11]"
-      >
-        <source src="/media/handoff-demo.mp4" type="video/mp4" />
-      </video>
-    </div>
-    <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-      <strong class="text-[var(--text-strong)]">A decision survives a cold hand-off. A passing test does not survive a one-line edit.</strong> Frame above shows live <code class="code-inline">cairnmind brief shop</code> flagging <code class="code-inline">[machine] Checks stale</code> right after editing <code class="code-inline">checkout.py</code>.
-    </figcaption>
-  </figure>
-
-  <!-- TAB 3: 100% REAL Textual TUI Workspace Capture (mounted lazily from <template> when tab opens) -->
-  <figure id="sc-panel-tui" role="tabpanel" data-sc-panel="tui" hidden class="mt-5 m-0">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div class="flex items-center gap-2">
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
-        <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">$ cairnmind · Real terminal workspace capture</span>
-      </div>
-      <span class="glass-pill glass-pill-ok text-[11px]">Linux · macOS · Native Windows</span>
-    </div>
-    <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#121418]" style="aspect-ratio: 1400 / 760;">
-      <div data-media-slot class="w-full h-full"></div>
-      <template data-lazy-media>
+      <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#0b0e14]">
         <img
-          src="/media/tui-workspace.svg"
-          alt="Real Textual terminal workspace capture of Cairnmind showing the Memory Inspector tab with confirmed decisions, proposed rules waiting for human review, and keyboard navigation."
-          width="1400"
-          height="760"
+          data-live-gif-img
+          src="/media/try-demo-poster.webp"
+          alt="Animated 20-second real terminal recording of cairnmind try: refusing a nonexistent flag with unknown, blocking done after editing trail_notes/store.py with fingerprint_mismatch, and unlocking verified done after a fresh check run."
+          width="960"
+          height="540"
+          style="aspect-ratio: 16 / 9;"
           decoding="async"
           class="w-full h-auto block"
         />
-      </template>
-    </div>
-    <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-      <strong class="text-[var(--text-strong)]">Exported directly from Cairnmind’s real Textual engine</strong> using <code class="code-inline">terminal_theme.py</code>. On Linux/WSL2/macOS, <code class="code-inline">tmux</code> runs Codex CLI &amp; Claude Code beside this inspector. On native Windows, it launches standalone with zero tmux.
-    </figcaption>
-  </figure>
+      </div>
+      <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+        <strong class="text-[var(--text-strong)]">0:00–0:06</strong> nonexistent <code class="code-inline">--turbo-cache-flag</code> → <code class="code-inline">unknown</code> + verbatim quote ·
+        <strong class="text-[var(--text-strong)]">0:06–0:13</strong> edit <code class="code-inline">store.py</code> → <code class="code-inline">BLOCKED (fingerprint_mismatch)</code> ·
+        <strong class="text-[var(--text-strong)]">0:13–0:20</strong> fresh check run unlocks verified <code class="code-inline">done</code>
+      </figcaption>
+    </figure>
+  </div>
+
+  <!-- TAB 2: Native HTML5 video (MP4, preload=none, crisp frame-153 WebP poster) -->
+  <div id="sc-panel-handoff" role="tabpanel" aria-labelledby="sc-tab-handoff" data-sc-panel="handoff" hidden class="mt-5" data-video-player>
+    <figure class="m-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
+          <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">Real cold handoff &amp; 1-line edit stale invalidation (63s video)</span>
+        </div>
+        <button
+          type="button"
+          data-video-toggle
+          class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] cursor-pointer hover:border-[var(--accent)]"
+        >
+          ▶ Play Full Recording
+        </button>
+      </div>
+      <div class="relative rounded-xl border border-[var(--glass-border)] bg-[#0b0d11]" style="aspect-ratio: 936 / 612;">
+        <video
+          data-handoff-video
+          controls
+          muted
+          loop
+          playsinline
+          preload="none"
+          poster="/media/handoff-poster.webp"
+          width="936"
+          height="612"
+          aria-label="Real Cairnmind terminal recording showing a cold handoff between sessions and immediate stale-check invalidation after editing checkout.py"
+          class="w-full h-full object-contain block bg-[#0b0d11] rounded-[11px]"
+        >
+          <source src="/media/handoff-demo.mp4" type="video/mp4" />
+        </video>
+      </div>
+      <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+        <strong class="text-[var(--text-strong)]">A decision survives a cold handoff. A passing test does not survive a one-line edit.</strong> Frame above shows live <code class="code-inline">cairnmind brief shop</code> flagging <code class="code-inline">[machine] Checks stale</code> right after editing <code class="code-inline">checkout.py</code>.
+      </figcaption>
+    </figure>
+  </div>
+
+  <!-- TAB 3: 100% REAL Textual TUI Workspace Capture (mounted lazily from <template> when tab opens) -->
+  <div id="sc-panel-tui" role="tabpanel" aria-labelledby="sc-tab-tui" data-sc-panel="tui" tabindex="0" hidden class="mt-5">
+    <figure class="m-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
+          <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">$ cairnmind · Real terminal workspace capture</span>
+        </div>
+        <span class="glass-pill glass-pill-ok text-xs">Linux · macOS · Native Windows</span>
+      </div>
+      <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#121418]" style="aspect-ratio: 1385 / 708.8;">
+        <div data-media-slot class="w-full"></div>
+        <noscript>
+          <img
+            src="/media/tui-workspace.svg"
+            alt="Real Textual terminal workspace capture of Cairnmind showing the Memory Inspector tab with confirmed decisions, proposed rules waiting for human review, and keyboard navigation."
+            width="1385"
+            height="709"
+            class="w-full h-auto block"
+          />
+        </noscript>
+        <template data-lazy-media>
+          <img
+            src="/media/tui-workspace.svg"
+            alt="Real Textual terminal workspace capture of Cairnmind showing the Memory Inspector tab with confirmed decisions, proposed rules waiting for human review, and keyboard navigation."
+            width="1385"
+            height="709"
+            decoding="async"
+            class="w-full h-auto block"
+          />
+        </template>
+      </div>
+      <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+        <strong class="text-[var(--text-strong)]">Exported directly from Cairnmind’s real Textual engine</strong> using <code class="code-inline">src/cairnmind/terminal/terminal_theme.py</code>. On Linux/WSL2/macOS, <code class="code-inline">tmux</code> runs Codex CLI &amp; Claude Code beside this inspector. On native Windows, it launches standalone with zero tmux.
+      </figcaption>
+    </figure>
+  </div>
 
   <!-- TAB 4: Local Web Engineer Cockpit (cairnmind ui --port 4310) rendered from real ui/src/mocks/fixtures.ts data -->
-  <figure id="sc-panel-web-ui" role="tabpanel" data-sc-panel="web-ui" hidden class="mt-5 m-0">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div class="flex items-center gap-2">
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
-        <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
-        <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">http://127.0.0.1:4310 · cairnmind ui --mock (Loopback only)</span>
-      </div>
-      <span class="glass-pill glass-pill-accent text-[11px]">Live Updates · Ctrl+K · Local Only</span>
-    </div>
-
-    <!-- Authentic Engineer Cockpit layout powered by real ui/src/mocks/fixtures.ts contracts -->
-    <div class="rounded-xl border border-[var(--glass-border-hi)] bg-[#060709] text-[#dadee3] overflow-hidden font-mono text-xs">
-      <!-- Top Status Bar -->
-      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 bg-[#0d1016]">
-        <div class="flex items-center gap-3">
-          <span class="font-semibold text-[#f1f5f9]">Cairnmind Engineer Cockpit</span>
-          <span class="px-2 py-0.5 rounded bg-[#1e4a78]/40 border border-[#87afd7]/40 text-[#a9cbe9] text-[10.5px]">project: cairnmind</span>
-          <span class="px-2 py-0.5 rounded bg-[#8fd08a]/15 border border-[#8fd08a]/35 text-[#8fd08a] text-[10.5px]">Live · rev 42</span>
+  <div id="sc-panel-web-ui" role="tabpanel" aria-labelledby="sc-tab-web-ui" data-sc-panel="web-ui" tabindex="0" hidden class="mt-5">
+    <figure class="m-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-80" aria-hidden="true"></span>
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-80" aria-hidden="true"></span>
+          <span class="ml-1 font-mono text-xs text-[var(--text-muted)]">http://127.0.0.1:4310 · cairnmind ui --port 4310 --mock (Loopback only)</span>
         </div>
-        <span class="text-[10.5px] text-[#8b97a6]">127.0.0.1:4310 · j/k navigate · Ctrl+K search</span>
+        <span class="glass-pill glass-pill-accent text-xs">Preview · Mock / Live · Local Only</span>
       </div>
 
-      <!-- 2-Panel Cockpit Grid -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/10">
-        <!-- Col 1: Session Strip & Task Gates -->
-        <div class="lg:col-span-5 p-4 space-y-3 bg-[#0b0e14]">
-          <p class="text-[10.5px] uppercase tracking-wider text-[#87afd7] font-semibold">Sessions &amp; test gates</p>
-          <div class="rounded-lg border border-white/10 bg-[#12161f] p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-[#f1f5f9] font-semibold">claude-code · sess_8a2f</span>
-              <span class="text-[#8fd08a] text-[10.5px]">SYNCED (rev 42)</span>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="text-[#f1f5f9] font-semibold">codex-cli · sess_4d91</span>
-              <span class="text-[#f0cf87] text-[10.5px]">NEEDS SYNC (rev 41)</span>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="text-[#f1f5f9] font-semibold">cursor-mcp · direct</span>
-              <span class="text-[#87afd7] text-[10.5px]">origin: direct-mcp</span>
-            </div>
+      <!-- Authentic Engineer Cockpit layout powered by real ui/src/mocks/fixtures.ts contracts -->
+      <div class="cm-dark-surface rounded-xl border border-[var(--glass-border-hi)] bg-[#060709] text-[#dadee3] overflow-hidden font-mono text-xs">
+        <!-- Top Status Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 bg-[#0d1016]">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="font-semibold text-[#f1f5f9]">Cairnmind Engineer Cockpit</span>
+            <span class="px-2 py-0.5 rounded bg-[#1e4a78]/40 border border-[#87afd7]/40 text-[#a9cbe9] text-xs">project: cairnmind</span>
+            <span class="px-2 py-0.5 rounded bg-[#8fd08a]/15 border border-[#8fd08a]/35 text-[#8fd08a] text-xs">Mock rev 42</span>
           </div>
-
-          <div class="rounded-lg border border-white/10 bg-[#12161f] p-3 space-y-2">
-            <p class="text-[10px] uppercase text-[#8b97a6]">Active Plan v4 · Test Gates</p>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[#dadee3] truncate">require_ack handoff gate</span>
-              <span class="px-1.5 py-0.5 rounded bg-[#8fd08a]/15 text-[#8fd08a] text-[10px] shrink-0">PASS · 7c16bf5</span>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[#dadee3] truncate">evaluate_test_gate fingerprint</span>
-              <span class="px-1.5 py-0.5 rounded bg-[#f47067]/15 text-[#f47067] text-[10px] shrink-0">STALE_CODE</span>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[#dadee3] truncate">verify_verbatim_quote diff</span>
-              <span class="px-1.5 py-0.5 rounded bg-[#f0cf87]/15 text-[#f0cf87] text-[10px] shrink-0">NEEDS_REVIEW</span>
-            </div>
-          </div>
+          <span class="text-xs text-[#9aa5b4]">127.0.0.1:4310 · j/k navigate · Ctrl+K search</span>
         </div>
 
-        <!-- Col 2: Verbatim Quote Provenance & SHA-256 Diff -->
-        <div class="lg:col-span-7 p-4 space-y-3 bg-[#090b10]">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-[10.5px] uppercase tracking-wider text-[#8fd08a] font-semibold">Verbatim Quote Provenance · SHA-256</p>
-            <span class="text-[10.5px] text-[#8fd08a]">MATCH · src/cairnmind/verification.py</span>
-          </div>
-
-          <div class="rounded-lg border border-white/10 bg-[#0d1118] p-3 text-[11px] leading-relaxed overflow-x-auto">
-            <div class="text-[#8b97a6]">def evaluate_test_gate(profile_name, expected_fingerprint, current_fingerprint):</div>
-            <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">    if expected_fingerprint != current_fingerprint:</div>
-            <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">        return &#123;"status": "STALE_CODE", "reason": "FILE_FINGERPRINT_MISMATCH"&#125;</div>
-            <div class="text-[#dadee3]">    return &#123;"status": "PASS", "sha256_short": current_fingerprint[:7]&#125;</div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[10.5px]">
-            <div class="rounded-lg border border-[#8fd08a]/30 bg-[#8fd08a]/10 p-2.5">
-              <span class="text-[#8b97a6] block">Recorded SHA-256</span>
-              <span class="text-[#8fd08a] font-semibold">e4c49d5b1f08…91a2</span>
+        <!-- 2-Panel Cockpit Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/10">
+          <!-- Col 1: Session Strip & Task Gates -->
+          <div class="lg:col-span-5 p-4 space-y-3 bg-[#0b0e14]">
+            <p class="text-xs uppercase tracking-wider text-[#87afd7] font-semibold">Sessions &amp; test gates</p>
+            <div class="rounded-lg border border-white/10 bg-[#12161f] p-3 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#f1f5f9] font-semibold">claude-code · sess-claude-9f2a</span>
+                <span class="text-[#8fd08a] text-xs shrink-0">SYNCED (rev 42)</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#f1f5f9] font-semibold">codex-cli · sess-codex-3c81</span>
+                <span class="text-[#f0cf87] text-xs shrink-0">OUTDATED_ACK (rev 39)</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#f1f5f9] font-semibold">external · sess-cursor-7d04</span>
+                <span class="text-[#87afd7] text-xs shrink-0">degraded · proposals only</span>
+              </div>
             </div>
-            <div class="rounded-lg border border-[#f47067]/30 bg-[#f47067]/10 p-2.5">
-              <span class="text-[#8b97a6] block">Guardrail Audit Log</span>
-              <span class="text-[#f47067] font-semibold">BLOCKED: TEST_GATE_UNVERIFIED</span>
+
+            <div class="rounded-lg border border-white/10 bg-[#12161f] p-3 space-y-2">
+              <p class="text-xs uppercase text-[#9aa5b4]">Active Plan v3 · Test Gates</p>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#dadee3]">occ-session-gate (require_ack)</span>
+                <span class="px-1.5 py-0.5 rounded bg-[#f47067]/15 text-[#f47067] text-xs shrink-0">STALE_CODE · 915d108</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#dadee3]">fingerprint-reverify</span>
+                <span class="px-1.5 py-0.5 rounded bg-[#f47067]/15 text-[#f47067] text-xs shrink-0">STALE_CODE · e9c76b7</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#dadee3]">quote-provenance-viewer</span>
+                <span class="px-1.5 py-0.5 rounded bg-[#8fd08a]/15 text-[#8fd08a] text-xs shrink-0">PASS · cf37974</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Col 2: Verbatim Quote Provenance & SHA-256 Diff -->
+          <div class="lg:col-span-7 p-4 space-y-3 bg-[#090b10]">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-xs uppercase tracking-wider text-[#8fd08a] font-semibold">Verbatim Quote Provenance · SHA-256</p>
+              <span class="text-xs text-[#8fd08a]">VERIFIED (MATCH) · mock clm-quote-verify</span>
+            </div>
+
+            <div tabindex="0" role="region" aria-label="Verbatim quote provenance verification code" class="rounded-lg border border-white/10 bg-[#0d1118] p-3 text-xs leading-relaxed overflow-x-auto">
+              <div class="text-[#9aa5b4]">def verify_verbatim_quote(file_path: Path, recorded_sha256: str, verbatim_quote: str) -&gt; dict:</div>
+              <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">    if disk_sha256 == recorded_sha256 and quote_intact:</div>
+              <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">        return &#123;"status": "VERIFIED", "drift_kind": "MATCH", "disk_sha256": disk_sha256&#125;</div>
+              <div class="text-[#f0cf87]">    if quote_intact:</div>
+              <div class="text-[#f0cf87]">        return &#123;"status": "STALE", "drift_kind": "FILE_DRIFT_QUOTE_INTACT", "disk_sha256": disk_sha256&#125;</div>
+              <div class="text-[#f47067]">    return &#123;"status": "STALE", "drift_kind": "QUOTE_MUTATED", "disk_sha256": disk_sha256&#125;</div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div class="rounded-lg border border-[#8fd08a]/30 bg-[#8fd08a]/10 p-2.5">
+                <span class="text-[#9aa5b4] block">Recorded SHA-256</span>
+                <span class="text-[#8fd08a] font-semibold">cf3797474dfd…0b1c</span>
+              </div>
+              <div class="rounded-lg border border-[#f47067]/30 bg-[#f47067]/10 p-2.5">
+                <span class="text-[#9aa5b4] block">Guardrail Audit Log</span>
+                <span class="text-[#f47067] font-semibold">BLOCKED: TEST_GATE_UNVERIFIED</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
-      <strong class="text-[var(--text-strong)]">Built from the real deterministic mock fixtures in <code class="code-inline">ui/src/mocks/fixtures.ts</code>.</strong> Preview the live interactive browser cockpit locally with <code class="code-inline">cairnmind ui --port 4310 --mock</code> (loopback-only, never phones home).
-    </figcaption>
-  </figure>
+      <figcaption class="mt-3.5 text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+        <strong class="text-[var(--text-strong)]">Built from the real deterministic mock fixtures in <code class="code-inline">ui/src/mocks/fixtures.ts</code>.</strong> Preview the interactive browser cockpit locally with <code class="code-inline">cairnmind ui --port 4310 --mock</code> (loopback-only, never phones home).
+      </figcaption>
+    </figure>
+  </div>
 
   <!-- Fullscreen Lightbox for Before/After comparison SVG (mounted lazily when opened) -->
   <dialog
     data-zoom-dialog
-    class="m-auto p-3 sm:p-5 max-w-[96vw] w-[1240px] rounded-2xl border border-[var(--glass-border-hi)] bg-[#0b0d11] text-[var(--text-strong)] backdrop:bg-black/80"
+    closedby="any"
+    class="m-auto p-3 sm:p-5 max-w-[96vw] w-[1240px] rounded-2xl border border-[var(--glass-border-hi)] bg-[var(--glass-solid)] text-[var(--text-strong)] backdrop:bg-black/80"
     aria-label="Expanded before and after diagram"
   >
-    <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
+    <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--glass-border)]">
       <span class="font-mono text-xs text-[var(--text-muted)]">Cairnmind 60-second before &amp; after comparison</span>
       <button
         type="button"
         data-zoom-close
-        class="min-h-[44px] px-3.5 py-1 rounded-lg font-mono text-xs border border-white/15 bg-white/5 text-white cursor-pointer hover:border-[var(--accent)]"
+        class="min-h-[44px] px-3.5 py-1 rounded-lg font-mono text-xs border border-[var(--glass-border-hi)] bg-[var(--glass-bg-subtle)] text-[var(--text-strong)] cursor-pointer hover:border-[var(--accent)]"
       >
         Close (Esc)
       </button>
@@ -294,15 +320,15 @@
       <img
         src="/media/demo-60s.svg"
         alt="Expanded 60-second Cairnmind demo comparing hallucination versus unknown and stale test blocking"
-        width="960"
-        height="540"
+        width="980"
+        height="460"
         class="w-full h-auto block rounded-lg"
       />
     </template>
   </dialog>
 
   <noscript>
-    <style>{`[data-sc-panel] { display: block !important; margin-top: 1.5rem; }`}</style>
+    <style>{`@layer base { [data-sc-panel][hidden] { display: block !important; margin-top: 1.5rem; } }`}</style>
   </noscript>
 </div>
 
@@ -319,13 +345,15 @@
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-sc-tab]'));
     const panels = Array.from(root.querySelectorAll<HTMLElement>('[data-sc-panel]'));
 
-    const selectTab = (id: string) => {
+    const selectTab = (id: string, focusTab = false) => {
       for (const tab of tabs) {
         const active = tab.dataset.scTab === id;
         tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.tabIndex = active ? 0 : -1;
         tab.className = active
-          ? 'min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent-border)] font-semibold'
+          ? 'min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border border-b-2 bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] font-semibold'
           : 'min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border bg-[var(--glass-bg-subtle)] text-[var(--text-muted)] border-[var(--glass-border)] hover:text-[var(--text-strong)]';
+        if (active && focusTab) tab.focus();
       }
       for (const panel of panels) {
         const active = panel.dataset.scPanel === id;
@@ -334,9 +362,20 @@
       }
     };
 
-    tabs.forEach((t) => {
+    tabs.forEach((t, idx) => {
       t.addEventListener('click', () => {
         if (t.dataset.scTab) selectTab(t.dataset.scTab);
+      });
+      t.addEventListener('keydown', (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        let nextIdx = idx;
+        if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        const targetId = tabs[nextIdx]?.dataset.scTab;
+        if (targetId) selectTab(targetId, true);
       });
     });
 
@@ -354,7 +393,6 @@
         playing = next;
         const target = playing ? btn.dataset.gifSrc : btn.dataset.posterSrc;
         if (target && img.getAttribute('src') !== target) img.src = target;
-        btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
         btn.textContent = playing ? '❚❚ Pause' : '▶ Play 20s Demo';
       };
 
@@ -387,7 +425,6 @@
       const syncBtn = () => {
         if (!btn || !video) return;
         const playing = !video.paused && !video.ended;
-        btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
         btn.textContent = playing ? '❚❚ Pause Recording' : '▶ Play Full Recording';
       };
 
@@ -414,8 +451,19 @@
       });
     });
     closeBtn?.addEventListener('click', () => dialog?.close());
-    dialog?.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
+    if (dialog && !('closedBy' in HTMLDialogElement.prototype)) {
+      let pointerDownOutside = false;
+      const isOutsideDialog = (e: PointerEvent) => {
+        const rect = dialog.getBoundingClientRect();
+        return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+      };
+      dialog.addEventListener('pointerdown', (e) => {
+        pointerDownOutside = e.target === dialog && isOutsideDialog(e);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pointerDownOutside && e.target === dialog && isOutsideDialog(e)) dialog.close();
+        pointerDownOutside = false;
+      });
+    }
   });
 </script>

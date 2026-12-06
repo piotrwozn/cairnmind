@@ -295,7 +295,7 @@ def run_try_sandbox(
         say("Next steps for your own repository:")
         say("  cairnmind init --backend sqlite")
         say("  cairnmind project add my-app /path/to/repo")
-        say("  cairnmind check run my-app <task-id> unit")
+        say("  cairnmind check run my-app unit --task <task-id>")
         say("")
         return {
             "completed": True,

@@ -4,10 +4,10 @@ Backend contracts below remain in force. DevBrain 0.3 adds the workflow contract
 [V03_CONTRACTS.md](V03_CONTRACTS.md): schema 2, portable payload 3 and unchanged
 checksummed backup envelope 1.
 
-Runtime SQLite is removed. ArcadeDB 26.11.1 (Apache2.0), native Java21 server.
-Settings fields now exist: arcade_url (loopback http default2480), arcade_user,
-arcade_password (secret in0600 config), arcade_database (derived per-data-dir hash),
-arcade_version26.11.1. Test fixture root sets CAIRNMIND_ARCADE_URL/PASSWORD with an
+ArcadeDB 26.11.1 (Apache 2.0), native Java 21 server, is the 1.x engine (SQLite remains available as the Preview lightweight/try backend).
+Settings fields exist: `arcade_url` (loopback http default 2480), `arcade_user`,
+`arcade_password` (secret in 0600 config), `arcade_database` (derived per-data-dir hash),
+`arcade_version` 26.11.1. Test fixture root sets `CAIRNMIND_ARCADE_URL`/`PASSWORD` with an
 actual shared test engine; each temporary data-dir derives its own isolated DB.
 
 Access rules (#72, `database_credentials.py`, checked by `ArcadeClient.__init__`): http only on
@@ -26,21 +26,21 @@ load took from the environment or a file. `cairnmind db create-user --admin-pass
 once as root, creates the database and the user `arcade_user` in the group admin of that database only.
 The managed local engine keeps root and its config.json password.
 
-## HTTP DAL (root owns arcade.py and engine.py)
+## HTTP DAL (`arcade.py` and `engine.py`)
 
 `ArcadeError(RuntimeError)` for API/server failures, no secret-bearing URLs/logs.
 `ArcadeClient(settings)` is side-effect free. `ensure_database()` creates configured
 database if absent. `query(sql, params:dict|None=None)->list[dict]` uses READONLY GET
 query endpoint (or command readonly if API requires), returns clean result rows;
-`command(sql,params=None)->list[dict]` uses POSTcommand. No positional ? syntax.
+`command(sql,params=None)->list[dict]` uses POST command. No positional `?` syntax.
 `transaction()` context manager yields session client with same query/command and
-native /begin -> arcadedb-session-id -> /commit or /rollback; retries not implicit.
-Result properties @rid/@type preserved in raw query output, publicStore methods strip
+native `/begin` -> `arcadedb-session-id` -> `/commit` or `/rollback`; retries not implicit.
+Result properties `@rid`/`@type` preserved in raw query output, public `Store` methods strip
 internal properties if desired. API parameter values are JSON native dict/list/bool,
-not JSON strings. Clients open short HTTP calls, local trust_env=False; HTTPBasic auth.
-`server_info()` authenticated server status. `ensure_engine(settings)` root autostarts
-already-installed local managed engine; no automatic downloads. Store constructor calls
-ensure_engine then client.ensure_database. Diagnostics never autostart/download.
+not JSON strings. Clients open short HTTP calls, local `trust_env=False`; HTTPBasic auth.
+`server_info()` authenticated server status. `ensure_engine(settings)` autostarts
+already-installed local managed engine; no automatic downloads. `Store` constructor calls
+`ensure_engine` then `client.ensure_database`. Diagnostics never autostart/download.
 `Store.open_readonly(settings)` (read-only CLI commands) starts no engine, creates no
 database and runs no DDL: it requires config.json, a reachable engine of the pinned
 release, the database, schema_version 4 and the journal_state row, else StoreNotReady
@@ -52,16 +52,19 @@ the events in between (at most 500 looked at) repeat the read only if one concer
 project or no project and a kind it reads (`cli.READ_KINDS`). Up to 3 attempts, then
 StoreBusy instead of a mixed result. Jobs, sessions and other projects never repeat it.
 
-## Store (storage agent owns)
+## Store
 
-Keep public methods from CONTRACTS.md, plus `query`, `command`, `transaction`
-delegation. `connect()` REMOVED; no SQLite compatibility layer.
+Keep public methods from [CONTRACTS.md](CONTRACTS.md), plus `query`, `command`, `transaction`
+delegation. The legacy `connect()` SQLite helper is removed from the ArcadeDB path (embedded SQLite uses `SQLiteBackend` in Preview mode).
 
 Native document types exact names:
 projects,project_roots,sources,chunks,records,record_revisions,jobs,embeddings,
-import_cursors,ingestion_inbox. Native graph VERTEX type `nodes`, EDGE type `edges`.
-Schema 2 also includes plans,plan_revisions,plan_requests,worktree_states,sessions,
-resume_packets,resume_acks,session_events,check_runs. Legacy task groups do not
+import_cursors,ingestion_inbox,vector_indexes. Native graph VERTEX type `nodes`, EDGE type `edges`.
+Schema 2 adds plans,plan_revisions,plan_requests,worktree_states,sessions,
+resume_packets,resume_acks,session_events,check_runs; Schema 3 adds memory_settings,
+memory_snapshots,memory_imports,memory_bindings; Schema 4 adds journal_state,
+journal_events (plus internal `devbrain_meta` for schema migrations and dynamic
+`vector_<hash>` document types for HNSW indexes). Legacy task groups do not
 implicitly become managed plans, and historical reports do not become machine runs.
 Public field names same as old schema but JSON properties are real maps/lists;
 is_current is BOOLEAN. Chunk IDs deterministic string UUID/hash (not integers).
@@ -171,7 +174,7 @@ database names the one installation that writes it; no database leases are kept.
   its result (bounded by its lease and model timeout); files that process writes outside the
   database; installations of a release before #70, which do not check the writer.
 
-Additional root-facing methods needed:
+Additional Store methods:
 - `cache_stamp(project_id)->str` changes on current sources, records version/status and deletions
 - `recent_job_errors(project_id=None,limit=10)->list`
 - `retry_jobs()->None`
@@ -244,29 +247,28 @@ Additional root-facing methods needed:
   `RESTORE_COMMIT_TIMEOUT` (120 s, `arcade.py`) to `Store.transaction(commit_timeout=...)`. `store prune-backups`
   keeps the copy the mark names (`store_prune.named_by_a_restore`, read with `restore_staged.unfinished`).
 
-## Ingestion (ingestion agent owns)
+## Ingestion
 
-Use native named-parameter ArcadeSQL (noSQLitecompat). May implement convenience
-helpers locally over store.query/command/transaction. Ensure chunks atomic in native
-transaction; deterministic public IDs and per-source line metadata; queues aftercommit.
+Use native named-parameter ArcadeSQL inside the ArcadeDB backend layer (no SQLite compatibility queries on this path). Callers above `Store` use typed DAL helpers rather than raw `query`/`command`/`transaction` (`tests/test_storage_dal_guard.py`). Ensure chunks atomic in native
+transaction; deterministic public IDs and per-source line metadata; queues after commit.
 Native graph replace only managed code relation kinds, preserve record provenance.
-Inbox/cursors native doc properties. No SQL `json_extract`, no INSERT OR REPLACE,
-no rowid/sqlite PRAGMA/blobvectors.
+Inbox/cursors use native document properties. No `json_extract`, no `INSERT OR REPLACE`,
+no `rowid`/`PRAGMA`/blob vectors on the ArcadeDB path.
 
-## Retrieval (knowledge agent owns)
+## Retrieval
 
-FTS native index on chunks.text (name chosen/docs via storageagent). Native vector
-LSM_VECTOR/HNSW index: retrieval owns lazy DDL & native query with names isolated by
-project+embeddingmodeldigest+dimension. Store `embeddings` can retain canonical vectors
-as floatarrays and metadata and separate native index document types as rebuildable
-derived data; no scan/cosine in Python or sqlitevector. Exact syntax researcher verifies.
-Graph traversal must execute via native graph `both()`/TRAVERSE/MATCH bounded params,
-hydrate evidence with sources current/status filters; no loadentiregraph+BFS inPython.
-Public tools and output budgets unchanged. Agent record_history scope via Store.query.
+FTS native index on `chunks.text` (name chosen/documented via Store). Native vector
+LSM_VECTOR/HNSW index: retrieval owns lazy DDL and native query with names isolated by
+project + embedding model digest + dimension. Store `embeddings` can retain canonical vectors
+as float arrays and metadata and separate native index document types as rebuildable
+derived data; no Python linear cosine scan or sqlite-vec on ArcadeDB.
+Graph traversal must execute via native graph `both()`/`TRAVERSE`/`MATCH` with bounded params,
+and hydrate evidence with sources current/status filters; no whole-graph load + BFS in Python.
+Public tools and output budgets unchanged. Agent `record_history` scopes and reads via `db_find` and `Store.record_history` (`src/cairnmind/agents/agent_tools_query.py`).
 
 ## Tests
 
-Root tests/conftest.py starts actual pinned Java server once with isolateddata and a
-shared testpassword environment; tmp_path Store data-dir maps isolatedDB. Test mutations
-use store.command/query, tests assert actual FTS/vector/nativeedge traversal. CLI clients
-and Ollama remain mocked (no vendor model sessions). Root port freeallocated.
+`tests/conftest.py` starts the pinned Java server once with isolated data and a
+shared test password environment; `tmp_path` Store data-dir maps to an isolated DB. Test mutations
+use `store.command`/`query`, and tests assert actual FTS/vector/native-edge traversal. CLI clients
+and Ollama remain mocked (no vendor model sessions). Ephemeral ports are allocated dynamically.

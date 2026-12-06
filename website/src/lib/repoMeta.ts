@@ -105,12 +105,12 @@ function countRepoEngineeringScale() {
   const totalFixtures = cliFixtures + mcpFixtures;
 
   return {
-    pythonModules: pyModules || 221,
-    testSuites: testFiles.length || 383,
-    testFunctions: testFunctions || 4419,
+    pythonModules: pyModules || 307,
+    testSuites: testFiles.length || 511,
+    testFunctions: testFunctions || 5296,
     cliContractFixtures: cliFixtures || 35,
-    mcpContractFixtures: mcpFixtures || 9,
-    contractFixtures: totalFixtures || 44,
+    mcpContractFixtures: mcpFixtures || 10,
+    contractFixtures: totalFixtures || 45,
   };
 }
 

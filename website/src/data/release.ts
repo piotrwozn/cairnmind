@@ -15,13 +15,14 @@ export const RELEASE = {
   dateIso: '2026-12-06T08:32:53Z',
 
   /**
-   * Test cases collected by `pytest --collect-only` (parametrized cases included) on the release tree.
-   * Measured 6 Dec 2026 on 4af85c4: 8,093 collected, 8,091 in the default selection (2 deselected).
+   * Test cases collected by `pytest --collect-only` (parametrized cases included) on the current HEAD tree.
+   * Measured 6 Dec 2026: 8,139 collected, 8,137 in the default selection (2 deselected).
    */
-  testCasesCollected: 8091,
+  testCasesCollected: 8137,
 
   /** Regression-test-locked hardening rounds: tests/**\/test_gate_round1…77 (#863 is round 77). */
   hardeningRounds: 77,
+  hardeningModules: 76,
 
   /** CHANGELOG 0.13.0: 21 consecutive load-suite runs (#221). */
   soak: { runs: 21, executions: '~168,350', productFailures: 0, issue: '#221' },
@@ -48,7 +49,7 @@ export const RELEASE = {
   serviceMemory: {
     before: '1.4 GB',
     after: '~320 MB',
-    environment: 'one long editing session before and after; malloc arenas trimmed (glibc)',
+    environment: 'one long editing session before and after, with malloc arenas trimmed (glibc)',
     issue: '#410',
   },
 

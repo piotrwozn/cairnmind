@@ -34,11 +34,11 @@ export function loadContractSamples(): ContractSample[] {
       command: 'mcp.resume_context(full_packet=true)',
       fixtureRelPath: 'tests/fixtures/contracts/mcp_tools/resume_context_full.json',
       summary:
-        'What an assistant receives on cold start: active plan version, active task, live worktree code fingerprint, recomputed state_hash, and server-enforced degraded evidence warnings for external clients.',
+        'What an assistant receives on cold start: active plan version, active task, live worktree code fingerprint, recomputed state_hash, and server-enforced unarchived history and evidence provenance for external clients.',
       highlights: [
         { field: 'packet.schema_version: 2', meaning: 'Versioned resume contract locked for 1.0', tone: 'accent' },
         { field: 'packet.state_hash', meaning: 'Must be acknowledged before any session write succeeds', tone: 'ok' },
-        { field: 'packet.evidence: "degraded"', meaning: 'Server-stamped provenance for external MCP clients', tone: 'warn' },
+        { field: 'packet.evidence: "degraded"', meaning: 'Server-stamped on unarchived external MCP packets in v0.13.0 (writes anchor on main post-v0.13.0 via #624)', tone: 'warn' },
       ],
       payloadPretty: readFixture('mcp_tools/resume_context_full.json'),
     },
@@ -76,7 +76,7 @@ export function loadContractSamples(): ContractSample[] {
       id: 'publish-gate',
       label: 'Team Publish Gate',
       category: 'CLI --json · Human Sovereignty',
-      command: 'cairnmind memory publish contract-app --preview --json',
+      command: 'cairnmind memory publish contract-app --preview',
       fixtureRelPath: 'tests/fixtures/contracts/cli_json/memory_publish_preview.json',
       summary:
         'Dry-run preview of Git-tracked team memory (.memory/cairnmind-published): automatically holds back unconfirmed proposals and unconfirmed plans, and guarantees zero Git mutations.',
@@ -91,13 +91,13 @@ export function loadContractSamples(): ContractSample[] {
       id: 'scip-graph',
       label: 'Multi-Language SCIP',
       category: 'CLI --json · Code Graph',
-      command: 'cairnmind scip status --json',
+      command: 'cairnmind scip status contract-app',
       fixtureRelPath: 'tests/fixtures/contracts/cli_json/scip_status.json',
       summary:
-        'Automatic background SCIP indexer registry extending Tree-sitter (Python/JS/TS) across Rust, Go, Java, Kotlin, C, C++, C#, PHP, and Ruby inside the same ArcadeDB code graph.',
+        'Opt-in background SCIP indexer registry extending Tree-sitter (Python/JS/TS) across Rust, Go, Java, Kotlin, C, C++, C#, PHP, and Ruby inside the same ArcadeDB code graph.',
       highlights: [
-        { field: 'indexers (7 runtimes)', meaning: 'Covers 9 additional languages with pinned versions', tone: 'accent' },
-        { field: 'mode: "auto"', meaning: 'Configurable auto, manual, or off background indexing', tone: 'ok' },
+        { field: 'indexers (7 runtimes)', meaning: 'Covers 9 additional languages (pinned downloads where available, PATH-only for scip-php and scip-dotnet)', tone: 'accent' },
+        { field: 'mode: "auto" (fixture)', meaning: 'Test fixture normalizes auto while runtime defaults to scip_mode = "manual" (opt-in)', tone: 'ok' },
         { field: 'docker_fallback: true', meaning: 'Optional container fallback for native toolchain gaps', tone: 'warn' },
       ],
       payloadPretty: readFixture('cli_json/scip_status.json'),

@@ -1,3 +1,4 @@
+import { RELEASE } from '@/data/release';
 import { SITE, getSiteUrl } from '@/data/site';
 import type { FaqItem } from '@/data/faq';
 
@@ -32,7 +33,12 @@ export function organizationJsonLd(): Record<string, unknown> {
     '@type': 'Organization',
     name: SITE.name,
     url: `${siteUrl}/`,
-    logo: `${siteUrl}/favicon.svg`,
+    logo: {
+      '@type': 'ImageObject',
+      url: `${siteUrl}/icon-512.png`,
+      width: 512,
+      height: 512,
+    },
     sameAs: [SITE.repoUrl],
   };
 }
@@ -41,7 +47,7 @@ export function softwareApplicationJsonLd(): Record<string, unknown> {
   const siteUrl = getSiteUrl();
   return {
     '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
+    '@type': ['SoftwareApplication', 'SoftwareSourceCode'],
     name: SITE.name,
     applicationCategory: 'DeveloperApplication',
     operatingSystem: 'Linux, Windows 10, Windows 11, WSL2, macOS (Apple silicon)',
@@ -73,10 +79,10 @@ export function faqPageJsonLd(items: FaqItem[]): Record<string, unknown> {
     '@type': 'FAQPage',
     mainEntity: items.map((item) => ({
       '@type': 'Question',
-      name: item.question,
+      name: item.question.replace(/`/g, ''),
       acceptedAnswer: {
         '@type': 'Answer',
-        text: item.answer,
+        text: item.answer.replace(/`/g, ''),
       },
     })),
   };
@@ -108,6 +114,7 @@ export function techArticleJsonLd(opts: {
     description: opts.description,
     url: buildCanonical(opts.pathname),
     inLanguage: 'en',
+    dateModified: RELEASE.dateIso,
     image: `${siteUrl}${SITE.ogImagePath}`,
     author: {
       '@type': 'Person',
@@ -118,6 +125,12 @@ export function techArticleJsonLd(opts: {
       '@type': 'Organization',
       name: SITE.name,
       url: `${siteUrl}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: `${siteUrl}/icon-512.png`,
+        width: 512,
+        height: 512,
+      },
     },
   };
 }

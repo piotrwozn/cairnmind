@@ -64,7 +64,7 @@ const svg = `
 
   <rect x="776" y="388" width="308" height="128" rx="14" fill="#0c0f14" stroke="#87afd7" stroke-opacity="0.38"/>
   <text x="800" y="424" fill="#87afd7" font-family="Consolas, monospace" font-size="14" font-weight="700">15-SECOND SANDBOX</text>
-  <text x="800" y="458" fill="#f1f5f9" font-family="Consolas, monospace" font-size="21" font-weight="700">uvx cairnmind try</text>
+  <text x="800" y="458" fill="#f1f5f9" font-family="Consolas, monospace" font-size="15.5" font-weight="700">uvx --from ... cairnmind try</text>
   <text x="800" y="488" fill="#98a4b4" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15">No account · No GPU · Zero files</text>
 </svg>
 `;

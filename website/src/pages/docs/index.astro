@@ -30,7 +30,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
     <header class="mt-5 max-w-3xl">
       <div class="flex flex-wrap items-center gap-2 mb-3">
         <span class="glass-pill glass-pill-accent">{allDocs.length} Canonical Guides</span>
-        <span class="glass-pill">Rendered directly from docs/*.md</span>
+        <span class="glass-pill">Rendered from repo Markdown</span>
       </div>
       <h1 class="text-3xl sm:text-5xl font-semibold">Cairnmind Documentation</h1>
       <p class="mt-4 text-lg text-[var(--text-muted)] leading-relaxed">
@@ -54,7 +54,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
                 class="glass-surface glass-interactive p-5 no-underline flex flex-col justify-between gap-3"
               >
                 <div>
-                  <span class="font-mono text-[11px] text-[var(--text-dim)]">{doc.sourceRelPath}</span>
+                  <span class="font-mono text-xs text-[var(--text-dim)]">{doc.sourceRelPath}</span>
                   <h3 class="mt-1.5 text-base font-semibold text-[var(--text-strong)]">{doc.title}</h3>
                   <p class="mt-2 text-xs text-[var(--text-muted)] leading-relaxed">{doc.description}</p>
                 </div>

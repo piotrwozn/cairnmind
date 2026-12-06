@@ -6,15 +6,15 @@ The accepted scope: atomic first-class plans, strict launcher resume preflight+a
 model ACK, CLI-only named check runner in current Git worktree, memory evaluation.
 No task leases or hierarchical architecture summaries in this increment.
 
-## Ownership
+## Historical module map (0.3)
 
-- storage agent: store.py, tests/test_store.py + tests/test_migrations.py
-- plans agent: plans.py, tests/test_plans.py
-- verification agent: verification.py, tests/test_verification.py
-- sessions agent: sessions.py, tests/test_sessions.py
-- integrations agent: integrations.py,mcp_server.py, tests/test_integrations.py
-- evaluation/UI/docs agent: evaluation.py,tui.py, tests/test_evaluation.py,test_tui.py, README/docs/installer
-- root: service.py,cli.py,config.py,projectmetadata,root API/client tests and integration.
+- `store.py`, `tests/test_store.py`, `tests/test_migrations.py`: storage and migration
+- `plans.py`, `tests/test_plans.py`: managed plans and CAS mutations
+- `verification.py`, `tests/test_verification.py`: code fingerprinting and named check runs
+- `sessions.py`, `tests/test_sessions.py`: resume packets, ACKs, and session state
+- `integrations.py`, `mcp_server.py`, `tests/test_integrations.py`: launcher hooks and MCP bridge
+- `evaluation.py`, `tui.py`, `tests/test_evaluation.py`, `test_tui.py`: evaluation and terminal UI
+- `service.py`, `cli.py`, `config.py`: HTTP service, CLI entrypoints, and settings
 
 ## Storage and migration
 
@@ -82,9 +82,7 @@ steps/history, not destructive deletion. Scope worktree must be registered.
 timeout_seconds default600, output_limit_bytes default10485760, extra_inputs=[]
 (registeredroot-relative filepaths/globs). Commands use subprocess argv shell=False,
 process group timeout/cancel/overflow, bounded persisted stdout/stderr sources.
-CLI-only execution via native client/user permissions: `devbrain check run PROJECT
-PROFILE --task ID [--worktree ROOT]`. No MCP/raw-command runner. CodeState captured
-before+after, mismatches/unsupported/unstable => stale/ineligible even exit0.
+CLI-only execution via native client/user permissions (`devbrain check run` in 0.3, now `cairnmind check run PROJECT PROFILE --task ID [--worktree ROOT]`). No MCP/raw-command runner. CodeState captured before+after, mismatches/unsupported/unstable => stale/ineligible even exit 0.
 Immutable run binds profilehash,taskdefinitionhash,codebefore/after,exitstatus+sources.
 Review/acceptance separate. metadata.check_run_ids links results; validation also can
 find matching scoped runs by task_id, never trusts user booleans.
@@ -104,7 +102,7 @@ find matching scoped runs by task_id, never trusts user booleans.
 Packet immutable id/hash, project/worktree/client/session/epoch, current scoped
 activeplan/task versions, goal/constraints/nextaction/blockers, code state, bounded
 records+source refs, archivewatermarks. schema_version 2: each record has a store-derived
-origin (automatic_extraction|external|unattributed, CONTRACTS.md), the preview is checkpoint,
+origin (`automatic_extraction`|`external`|`unattributed`, [CONTRACTS.md](CONTRACTS.md)), the preview is checkpoint,
 confirmed, then the rest, each group by origin with extractions last, and omitted_by_origin
 counts what is left out (over budget, preview records yield from the end before the essential
 fallback); a packet of an earlier schema is never current, so its ACK goes stale. Goal is committed DB state at explicit
@@ -153,7 +151,7 @@ sources:[], stale/historical files, unverified notes and checkpoints stay 'degra
 and status:'confirmed' stays strictly gated on a person's act. Check evidence still
 comes only from local_runner runs.
 
-## Integrations and HTTP (root owns server/CLI)
+## Integrations and HTTP (`server` and `cli`)
 
 run_client creates/prepares verified session BEFORE subprocess; sets inherited
 CAIRNMIND_SESSION_ID, CAIRNMIND_PACKET_ID and, with the same values, the earlier DEVBRAIN_SESSION_ID, DEVBRAIN_PACKET_ID; native MCP bridges bind to that session.
@@ -230,11 +228,11 @@ CLI exposes --include-omissions; absent flag preserves the previous request body
 
 ## Evaluation
 
-`devbrain eval run` isolated temporaryfixtureGitworktree+separateArcadeDB namespace.
+`devbrain eval run` (now `cairnmind eval run`): isolated temporary fixture Git worktree + separate ArcadeDB namespace.
 20 golden scenarios score deterministic facts/IDs/versions/scopes/current decisions,
-unknown abstention, provenance, status/readback. Local Ollama actual optionalavailability
-unavailable=>not_run neverpass. `--clients` explicit end-to-end native CLI current
-savedlogins/readOnly fixturecontext; no paidAPI configured/fallback. Raw clienttools
-cannot mutate userprojects. Report factsaccuracy>=90%, zero criticalstate/isolation
-errors, latency/contextsize and tokenusage when provider reports it (missing !=zero).
-Store evalreports outsideprojects, don't promote synthetic answers as memoryevidence.
+unknown abstention, provenance, status/readback. Local Ollama actual optional availability
+unavailable=>`not_run`, never `pass`. `--clients` explicit end-to-end native CLI current
+saved logins/read-only fixture context; no paid API configured/fallback. Raw client tools
+cannot mutate user projects. Report facts accuracy>=90%, zero critical state/isolation
+errors, latency/context size and token usage when provider reports it (missing != zero).
+Store eval reports outside projects, don't promote synthetic answers as memory evidence.
