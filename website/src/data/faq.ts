@@ -42,7 +42,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'How can I try Cairnmind without installing Java, Docker, or Ollama?',
     answer:
-      'Run `uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also install the wheel locally, start with `cairnmind init --backend sqlite` (Preview), and migrate losslessly to ArcadeDB later via `cairnmind migrate --to server`.',
+      'Run `uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also install the wheel locally, start with `cairnmind init --backend sqlite` (Preview), then install ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`) and migrate losslessly later via `cairnmind migrate --to server`.',
     docHref: '/install/',
     docLabel: 'View all install paths',
   },

@@ -32,7 +32,7 @@ export const GET: APIRoute = async () => {
       title: 'Measured Evaluations & Benchmarks',
       href: '/benchmarks/',
       section: 'Product',
-      excerpt: '0.13.0 release gate: 20/20 golden recall, 14/14 portable-memory checks, 15/15 kept extraction records, 16/20 real-repo Q&A (1 wrong), 23–24/24 absent-feature refusal, plus 24× faster snapshots and ~320 MB service memory.',
+      excerpt: '0.13.0 release gate (M3 Pro): 20/20 golden recall, 14/14 portable-memory checks, 15/15 kept extraction records, 16/20 real-repo Q&A (1 wrong), 21.7% noise, and ~320 MB service memory. Prior baseline checks: 23–24/24 absent refusal (#452) and 24× faster snapshots (#169).',
     },
     {
       title: 'Compare Cairnmind vs Alternatives',

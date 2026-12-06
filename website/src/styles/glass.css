@@ -297,9 +297,9 @@
   opacity: 1;
 }
 
-.glass-surface > *,
-.glass-elevated > *,
-.glass-floating > * {
+.glass-surface > :not(dialog),
+.glass-elevated > :not(dialog),
+.glass-floating > :not(dialog) {
   position: relative;
   z-index: 2;
 }

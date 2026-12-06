@@ -27,6 +27,7 @@ Lightweight local SQLite preview:
 uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
 cairnmind init --backend sqlite
 cairnmind project add my-app .
+cairnmind engine install         # install ArcadeDB before migrating (or: cairnmind engine start --docker)
 cairnmind migrate --to server   # lossless upgrade to ArcadeDB at any time
 \`\`\`
 

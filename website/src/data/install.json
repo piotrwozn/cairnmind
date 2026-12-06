@@ -14,7 +14,7 @@
       "cairnmind init --backend sqlite",
       "cairnmind project add my-app ."
     ],
-    "note": "Scale losslessly to the full ArcadeDB engine at any time with cairnmind migrate --to server.",
+    "note": "Scale losslessly to the full ArcadeDB engine at any time with cairnmind engine install (or cairnmind engine start --docker), then cairnmind migrate --to server.",
     "sourceDoc": "README.md"
   },
   "platforms": [

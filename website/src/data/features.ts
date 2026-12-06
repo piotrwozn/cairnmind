@@ -141,8 +141,8 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Pinned ArcadeDB 26.11.1 + lossless SQLite preview',
         detail:
-          'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency SQLite WAL+FTS5 (Preview) with lossless cairnmind migrate --to server.',
-        command: 'cairnmind migrate --to server',
+          'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency SQLite WAL+FTS5 (Preview) with lossless upgrade (cairnmind engine install, then cairnmind migrate --to server).',
+        command: 'cairnmind engine install && cairnmind migrate --to server',
       },
       {
         name: 'Checksummed backups & single-writer protection',

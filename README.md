@@ -52,7 +52,7 @@ cairnmind init --backend sqlite                   # initializes local SQLite WAL
 cairnmind project add my-app .                    # registers the current repository before generating MCP config
 ```
 
-Scale losslessly to ArcadeDB at any time with `cairnmind migrate --to server`, or install the full ArcadeDB stack directly below.
+Scale losslessly to ArcadeDB at any time (`cairnmind engine install` or `cairnmind engine start --docker`, then `cairnmind migrate --to server`), or install the full ArcadeDB stack directly below.
 
 **What you need** (full ArcadeDB stack): `uv` (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and one way to run the database. **Java 21** is the simplest (`sudo apt install -y openjdk-21-jre-headless` on Ubuntu/WSL2), or Docker. Nothing else is required upfront: no Ollama, no models, no GPU, no tmux and no coding assistant are needed.
 
