@@ -382,10 +382,10 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
             {HOME_COMPARISON_MATRIX.map((row) => (
               <tr>
                 <th scope="row" class="font-semibold text-[var(--text-strong)]">{row.criterion}</th>
-                <td class="cm-col-highlight"><strong class="text-[var(--text-strong)]">{row.cairnmind}</strong></td>
-                <td>{row.files}</td>
-                <td>{row.builtin}</td>
-                <td>{row.plugin}</td>
+                <td class="cm-col-highlight font-semibold text-[var(--text-strong)]" set:html={renderInlineCode(row.cairnmind)} />
+                <td set:html={renderInlineCode(row.files)} />
+                <td set:html={renderInlineCode(row.builtin)} />
+                <td set:html={renderInlineCode(row.plugin)} />
               </tr>
             ))}
           </tbody>
@@ -398,7 +398,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
           <div class="glass-surface p-4 space-y-1.5">
             <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)]">{row.criterion}</p>
             <p class="text-sm font-semibold text-[var(--text-strong)]">
-              <span class="text-[var(--ok)]">Cairnmind:</span> {row.cairnmind}
+              <span class="text-[var(--ok)]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
             </p>
             <p class="text-xs text-[var(--text-muted)] leading-snug">
               <strong class="text-[var(--text-primary)]">Files:</strong> {row.files} ·

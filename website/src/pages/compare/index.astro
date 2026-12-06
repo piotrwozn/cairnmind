@@ -2,6 +2,7 @@
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import Breadcrumbs from '@/components/astro/Breadcrumbs.astro';
 import { COMPARISON_PAGES, HOME_COMPARISON_MATRIX } from '@/data/comparisons';
+import { renderInlineCode } from '@/data/faq';
 import { breadcrumbListJsonLd } from '@/lib/seo';
 
 const pathname = '/compare/';
@@ -48,10 +49,10 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
             {HOME_COMPARISON_MATRIX.map((row) => (
               <tr>
                 <th scope="row" class="font-semibold text-[var(--text-strong)]">{row.criterion}</th>
-                <td class="cm-col-highlight"><strong class="text-[var(--text-strong)]">{row.cairnmind}</strong></td>
-                <td>{row.files}</td>
-                <td>{row.builtin}</td>
-                <td>{row.plugin}</td>
+                <td class="cm-col-highlight font-semibold text-[var(--text-strong)]" set:html={renderInlineCode(row.cairnmind)} />
+                <td set:html={renderInlineCode(row.files)} />
+                <td set:html={renderInlineCode(row.builtin)} />
+                <td set:html={renderInlineCode(row.plugin)} />
               </tr>
             ))}
           </tbody>
