@@ -156,7 +156,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       'You specifically want a hosted SaaS memory API rather than a local-first developer workbench.',
     ],
     whenCairnmindWins: [
-      'You are engineering real software repositories and need exact verbatim citations, abstention on absent technologies (24/24 refused), and zero fabricated config values.',
+      'You are engineering real software repositories and need exact verbatim citations, abstention on absent technologies (23–24 of 24 refused across four runs), and zero fabricated config values.',
       'You want unified code intelligence (Tree-sitter + SCIP graph across 12 languages + BM25 + HNSW vectors) rather than flat text chunks alone.',
       'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `<500 ms` CI `pulse`, and serverless `scan`.',
       'You need hard provenance boundaries where external MCP writes are server-stamped `origin_evidence: degraded` and never silently upgraded to verified truth.',
@@ -230,7 +230,15 @@ export const HOME_COMPARISON_MATRIX = [
     files: 'No',
     builtin: 'No',
     plugin: 'Usually no',
-    cairnmind: 'Fresh local check run bound to current code fingerprint (1-line edit = stale)',
+    cairnmind: 'Fresh local check run bound to current code fingerprint (any code edit = stale, by design)',
+  },
+  {
+    criterion: 'Decisions survive formatting & moved lines',
+    files: 'No (text goes stale silently)',
+    builtin: 'No',
+    plugin: 'Usually no',
+    cairnmind:
+      'Anchored to AST symbols: ruff/prettier and line shifts keep them valid, only a real body edit or removal flags them (94.7% fewer stale flags than file-level tracking)',
   },
   {
     criterion: 'Code graph & CI health checks',

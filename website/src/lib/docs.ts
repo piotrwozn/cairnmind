@@ -207,6 +207,35 @@ const REL_PATH_TO_SLUG = new Map<string, string>(
 );
 
 /**
+ * Website-only annotations appended to a canonical doc when it is rendered on cairnmind.dev.
+ * The repository file itself is left untouched; each annotation is matched against an exact
+ * source sentence, and the build warns when that sentence disappears so a stale note never
+ * survives silently.
+ */
+const DOC_ANNOTATIONS: Record<string, { find: string; append: string }[]> = {
+  changelog: [
+    {
+      // CHANGELOG 0.13.0, #431/#434: an earlier decision that native Windows would wait for 1.0.1.
+      find: 'for the service, the commands and the MCP bridge, without the workspace (#431, #434).',
+      append:
+        ' **Update (website note):** superseded within this same release. Native Windows 10/11 support, including the standalone workspace and the owner-only Named Pipe for a person’s acts, shipped in 0.13.0 (#461). See “Local Web UI, multi-language SCIP, native Windows and CI coverage” above.',
+    },
+  ],
+};
+
+function applyDocAnnotations(slug: string, raw: string): string {
+  let out = raw;
+  for (const note of DOC_ANNOTATIONS[slug] ?? []) {
+    if (!out.includes(note.find)) {
+      console.warn(`[docs] annotation for /docs/${slug}/ not applied: source sentence not found: "${note.find}"`);
+      continue;
+    }
+    out = out.replace(note.find, `${note.find}${note.append}`);
+  }
+  return out;
+}
+
+/**
  * Exact GitHub heading anchor algorithm matching tests/test_doc_links.py.
  */
 export function githubAnchor(heading: string): string {
@@ -332,7 +361,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       const absPath = path.join(REPO_ROOT, meta.sourceRelPath);
       if (!fs.existsSync(absPath)) continue;
 
-      const raw = fs.readFileSync(absPath, 'utf-8');
+      const raw = applyDocAnnotations(meta.slug, fs.readFileSync(absPath, 'utf-8'));
       const { body, extractedH1 } = stripMarkdownTitle(raw);
 
       const seenAnchors = new Map<string, number>();

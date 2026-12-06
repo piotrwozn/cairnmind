@@ -1,0 +1,126 @@
+---
+import { RELEASE } from '@/data/release';
+
+/**
+ * 32-second 0.13.0 product video right under the Hero.
+ * - preload="none" + WebP poster: zero video bytes until the section is in view.
+ * - Muted autoplay loop only while ≥ 35% visible; pauses again when scrolled away.
+ * - prefers-reduced-motion: never autoplays; poster + explicit Play button only.
+ * - A person's Pause wins: once paused by hand, scrolling never restarts it.
+ */
+const CHAPTERS = [
+  { at: '0:00', label: '`cairnmind pulse` healthy in 28 ms' },
+  { at: '0:05', label: '`cairnmind try`: unknown → done blocked → verified done' },
+  { at: '0:08', label: 'Web cockpit: task gates, blast-radius graph, guardrail audit' },
+  { at: '0:22', label: 'Every claim cited to a file, line range & SHA-256 quote' },
+];
+
+function renderCode(text: string): string {
+  return text.replace(/`([^`]+)`/g, '<code class="code-inline">$1</code>');
+}
+---
+
+<section
+  id="product-video"
+  class="section-band pt-2 pb-10 sm:pb-12"
+  aria-labelledby="product-video-heading"
+>
+  <div class="container-shell">
+    <figure class="glass-elevated p-3 sm:p-4 m-0" data-product-video>
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1 pb-3">
+        <h2 id="product-video-heading" class="m-0 font-mono text-xs sm:text-sm font-semibold text-[var(--text-strong)]">
+          <span class="text-[var(--ok)]" aria-hidden="true">●</span>
+          Cairnmind {RELEASE.version} in 32 seconds
+          <span class="font-normal text-[var(--text-muted)]">· pulse → try → web cockpit</span>
+        </h2>
+        <button
+          type="button"
+          data-pv-toggle
+          aria-pressed="false"
+          aria-controls="product-video-el"
+          class="inline-flex items-center min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] hover:border-[var(--accent)] cursor-pointer transition-colors"
+        >
+          ▶ Play
+        </button>
+      </div>
+      <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#0b0d11]" style="aspect-ratio: 16 / 9;">
+        <video
+          id="product-video-el"
+          data-pv-video
+          muted
+          loop
+          playsinline
+          preload="none"
+          poster="/media/product-demo-0130-poster.webp"
+          width="1920"
+          height="1080"
+          aria-label={`Silent 32-second Cairnmind ${RELEASE.version} product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the local web cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations.`}
+          class="w-full h-full object-contain block cursor-pointer"
+        >
+          <source src="/media/product-demo-0130.mp4" type="video/mp4" />
+        </video>
+      </div>
+      <figcaption class="mt-3 px-1 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs text-[var(--text-muted)] leading-relaxed">
+        <ol class="flex flex-wrap gap-x-4 gap-y-1 list-none p-0 m-0">
+          {CHAPTERS.map((c) => (
+            <li>
+              <strong class="font-mono text-[var(--text-strong)]">{c.at}</strong>{' '}
+              <span set:html={renderCode(c.label)} />
+            </li>
+          ))}
+        </ol>
+        <span class="shrink-0 font-mono text-[11px] text-[var(--text-dim)]">
+          Cockpit shown with its demo data · it saves proposals only
+        </span>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-product-video]').forEach((root) => {
+    const video = root.querySelector<HTMLVideoElement>('[data-pv-video]');
+    const btn = root.querySelector<HTMLButtonElement>('[data-pv-toggle]');
+    if (!video || !btn) return;
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let pausedByPerson = false;
+
+    const sync = () => {
+      const playing = !video.paused && !video.ended;
+      btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+      btn.textContent = playing ? '❚❚ Pause' : '▶ Play';
+    };
+
+    const toggle = () => {
+      if (video.paused || video.ended) {
+        pausedByPerson = false;
+        void video.play().catch(() => {});
+      } else {
+        pausedByPerson = true;
+        video.pause();
+      }
+    };
+
+    btn.addEventListener('click', toggle);
+    video.addEventListener('click', toggle);
+    video.addEventListener('play', sync);
+    video.addEventListener('pause', sync);
+    video.addEventListener('ended', sync);
+
+    if (reduced || !('IntersectionObserver' in window)) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.some((entry) => entry.isIntersecting);
+        if (visible && !pausedByPerson && video.paused) {
+          void video.play().catch(() => {});
+        } else if (!visible && !video.paused) {
+          video.pause();
+        }
+      },
+      { threshold: 0.35 }
+    );
+    observer.observe(video);
+  });
+</script>

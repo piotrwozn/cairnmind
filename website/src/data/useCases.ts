@@ -84,7 +84,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
     howCairnmindSolvesIt: [
       'Named check profiles declared in .cairnmind/checks.toml run locally without a shell and bind their passing exit code to the exact task definition and worktree code fingerprint.',
       'Any single-line edit in the worktree immediately marks earlier check runs stale. Marking a requires_test task done is refused until a fresh passing run matches the current code.',
-      'For factual questions, ask requires verbatim quotes verified against live files plus deterministic subject checks, support checks, and product-names checks. On main, it refused 24 of 24 absent-feature questions.',
+      'For factual questions, ask requires verbatim quotes verified against live files plus deterministic subject checks, support checks, and product-names checks. In four measured runs it refused 23 to 24 of 24 absent-feature questions, none answered wrongly.',
       'In CI and pre-push hooks, cairnmind pulse --strict (< 500 ms) catches drift and stale test gates, while cairnmind scan runs serverless checks without starting the local service.',
     ],
     workflowSteps: [
