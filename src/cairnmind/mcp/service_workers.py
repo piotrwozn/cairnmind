@@ -176,6 +176,7 @@ class ServiceContext:
     start_worker: bool
     background_inference: bool
     fingerprint_client: Any = None
+    observability: Any = None
     background_status: dict[str, Any] = field(
         default_factory=lambda: {
             "scanner_error": None,
@@ -407,6 +408,16 @@ async def run_scanner(ctx: ServiceContext) -> None:
         await asyncio.sleep(ctx.settings.poll_seconds)
 
 
+def _record_job_obs(ctx: ServiceContext, job: dict[str, Any], outcome: str) -> None:
+    obs = ctx.observability
+    if obs is None or not obs.enabled:
+        return
+    kind = str(job.get("kind") or "unknown")
+    obs.inc("jobs", "cairnmind_jobs_total", kind=kind, outcome=outcome)
+    obs.log("jobs", "job_finished", level="WARNING" if outcome == "failed" else "INFO",
+            job_id=job.get("id"), project_id=job.get("project_id"), kind=kind, outcome=outcome)
+
+
 async def run_scip_worker(ctx: ServiceContext) -> None:
     """Dedicated background worker for multi-language SCIP indexing jobs (never blocks scanner or GPU)."""
     if ctx.settings.scip_mode == "off":
@@ -446,6 +457,7 @@ async def run_scip_worker(ctx: ServiceContext) -> None:
                     worker=job["worker"],
                     expected_attempts=job["attempts"],
                 )
+                _record_job_obs(ctx, job, "failed" if errors else "completed")
             except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
                 raise
             except Exception as exc:
@@ -459,6 +471,7 @@ async def run_scip_worker(ctx: ServiceContext) -> None:
                     worker=job["worker"],
                     expected_attempts=job["attempts"],
                 )
+                _record_job_obs(ctx, job, "failed")
         except asyncio.CancelledError:
             raise
         except StoreMoved:
@@ -588,6 +601,7 @@ async def run_model_worker(ctx: ServiceContext) -> None:
                         worker=job["worker"],
                         expected_attempts=job["attempts"],
                     )
+                    _record_job_obs(ctx, job, "completed")
                 except (asyncio.CancelledError, StoreNotWriter, StoreMoved):
                     raise
                 except Exception as exc:
@@ -600,6 +614,7 @@ async def run_model_worker(ctx: ServiceContext) -> None:
                         worker=job["worker"],
                         expected_attempts=job["attempts"],
                     )
+                    _record_job_obs(ctx, job, "failed")
             else:
                 await asyncio.sleep(2)
         except asyncio.CancelledError:

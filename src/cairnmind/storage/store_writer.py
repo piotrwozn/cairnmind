@@ -646,6 +646,17 @@ def take_over(store, note: str | None = None) -> dict:
               "writer": describe({**values, "history": history})}
     if repair:
         result["repaired"] = "The writer row already named this installation; the journal head now does too."
+    from cairnmind.observability import hub_for
+    obs = hub_for(getattr(store, "settings", None), data_dir=getattr(store, "data_dir", None))
+    if obs.enabled:
+        action = "repair" if repair else "takeover"
+        obs.inc("security", "cairnmind_security_events_total", kind="writer_takeover", outcome="ok")
+        obs.audit_event("writer_takeover", action, "ok", actor="person_cli",
+                        installation_id=short(me), previous_installation=short(previous) if previous else None,
+                        released_jobs=released)
+        obs.log("acts", f"writer_{action}", actor="person_cli",
+                installation_id=short(me), previous_installation=short(previous) if previous else None,
+                released_jobs=released)
     return result
 
 

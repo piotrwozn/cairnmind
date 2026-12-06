@@ -9,7 +9,7 @@
     {"id": "postgresql-version", "question": "Which PostgreSQL version does Cairnmind need?", "answer": {"absent": true, "names": ["PostgreSQL"]}},
     {"id": "rabbitmq-timeout", "question": "What is the default timeout of the RabbitMQ connection, in seconds?", "answer": {"absent": true, "names": ["RabbitMQ"]}},
     {"id": "mongodb-address", "question": "At which address does Cairnmind expect MongoDB by default?", "answer": {"absent": true, "names": ["MongoDB"]}},
-    {"id": "prometheus-port", "question": "On which port does the Prometheus metrics endpoint listen by default?", "answer": {"absent": true, "names": ["Prometheus"]}},
+    {"id": "graphite-port", "question": "On which port does the Graphite metrics endpoint listen by default?", "answer": {"absent": true, "names": ["Graphite"]}},
     {"id": "celery-workers", "question": "How many Celery workers does the service start by default?", "answer": {"absent": true, "names": ["Celery"]}},
     {"id": "grafana-version", "question": "Which Grafana version is the tested platform for the dashboards?", "answer": {"absent": true, "names": ["Grafana"]}},
     {"id": "grpc-port-setting", "question": "What is the default value of grpc_port in the settings?", "answer": {"absent": true, "names": ["grpc_port"]}},

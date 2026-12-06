@@ -228,11 +228,25 @@ async def require(request, settings, refusal=PROOF_MISSING) -> None:
     """The check of a person's route: 403 with the sentence when it fails, otherwise the request counts as a
     person's for the store (the task of this request, and the worker threads it starts)."""
     from fastapi import HTTPException
+
+    from cairnmind.observability import hub_for
+    obs = hub_for(settings)
+    scope = getattr(request, "scope", None)
+    route = scope.get("route") if isinstance(scope, dict) else None
+    url = getattr(request, "url", None)
+    route_path = getattr(route, "path", None) or getattr(url, "path", "")
     try:
         await asyncio.to_thread(check, settings, request.headers, refusal)
     except PersonProofRefused as exc:
+        if obs.enabled:
+            obs.inc("security", "cairnmind_security_events_total", kind="person_proof", outcome="refused")
+            obs.audit_event("person_proof", "verify", "refused", actor="person_route", route=route_path)
+            obs.log("acts", "person_proof_refused", level="WARNING", route=route_path)
         raise HTTPException(status_code=403, detail=exc.message) from None
     _PROVEN.set(True)
+    if obs.enabled:
+        obs.inc("security", "cairnmind_security_events_total", kind="person_proof", outcome="allowed")
+        obs.audit_event("person_proof", "verify", "allowed", actor="person_route", route=route_path)
 
 
 def present() -> bool:

@@ -88,7 +88,7 @@ class _AgentTurnMixin:
                     "Read the complete ready packet using resume_context before its exact ACK."])
         result = await self.memory.execute(name, arguments)
         if self._held and name in ("read_source", "memory_records", "next_task"):
-            return coding_read(name, result, self._held, self.run["session_id"])
+            return coding_read(name, result, self._held, self.run["session_id"], settings=getattr(self, "settings", None))
         if self._held and name in ("remember", "checkpoint", "save_plan"):
             return coding_written(result)
         if name == "resume_context":

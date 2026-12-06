@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Team Observability
+
+- Added opt-in modular observability (`config.json` `observability`) under `cairnmind.observability` with zero-overhead disabled defaults (`#810`): structured `text`/`json` operational logging (`stderr` and `0600` symlink-safe rotating JSONL across 10 categories), bounded-cardinality Prometheus `GET /metrics` and OpenTelemetry OTLP/HTTP JSON metrics export (8 selectable groups, HTTPS + `allow_remote` + `env:` credential references), and a dedicated private `audit` JSONL stream covering `person_proof`, confirmations/project lifecycle, backup/restore, writer takeover, and `egress` refusals, all filtered through a strict metadata-only `sanitize_fields` + `Masker` privacy barrier. Documented in `docs/OBSERVABILITY.md` and `docs/STABLE_CONTRACT.md`; replaced Prometheus/OpenTelemetry placeholders in absent-product evaluation suites.
+
 ### Localization
 
 - Localized `cairnmind doctor` human-readable summaries (headings, prerequisites, storage/writer/model diagnostics, optional checks, pre-flight summary, and stdin pipe mode) according to the workspace language setting while keeping `cairnmind doctor --json` unchanged, and attached optional `said` wire metadata on `topology.storage`, `topology.storage.writer`, and `topology.models` so the setup screen renders structured storage, engine, and writer messages in the person's language across the service `/status` HTTP/JSON boundary (`#596`).
