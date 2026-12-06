@@ -36,6 +36,17 @@ cairnmind eval memory
 
 This is an explicit test against a real Ollama: extraction of a fact, a decision and a task, transfer between two isolated databases, and reconstruction of a sourced answer. It requires all expected findings; an empty extraction result fails the scenario. It does not start Codex or Claude. Exit codes: `0` success, `1` failure, `3` required models missing.
 
+## Results for 0.13.0
+
+The evaluations of the release gate ran once each on 6 December 2026 on `fix/eval-hardening-0130` (merged into `main` as `e43d007`, with an additional live `KnowledgeAgent.ask` probe on final commit `941bf03` confirming `recall18_isolation` and `cross_project_abstention` after prompt tightening), with `qwen3.5:9b` (digest `d63f830f…`, context `16,384`) and `qwen3-embedding:0.6b` (digest `ac6da0df…`) via local Ollama on macOS (Apple M3 Pro), Python 3.12, and the pinned ArcadeDB 26.11.1 engine with default settings (`ask_timeout` 120 s on macOS). Each command used an isolated temporary data directory and database, never a user installation. The client hand-off (`eval run --clients` and `pilot/README.md`) was not run. `eval repository` indexed a copy of the tracked repository.
+
+| Command | Result | Time |
+| --- | --- | --- |
+| `cairnmind eval run` | passed: 20 of 20, factual accuracy 1.0, every critical fact and all 5 deterministic checks true | 668 s |
+| `cairnmind eval memory` | passed: 3/3 extraction, portable transfer, 3/3 cited recall, all 14 deterministic checks including cross-project abstention | 245 s |
+| `cairnmind eval extraction --runs 3` | passed: three identical runs, 23 proposals, 18 kept, 3 rejected, 2 duplicate (21.7% rejected share), 15 of 15 kept records found, 0 lost | 241 s |
+| `cairnmind eval repository .` | passed: 16 of 20 complete and right (16 required), 1 complete and wrong, 3 partial (1,179 files, 6,335 chunks, 0 indexing errors) | 2,467 s |
+
 ## Results for 0.12.0
 
 The evaluations of the release gate, run once each on 18 November 2026 on the code of the release (b20a79f, with the version set to 0.12.0), with `qwen3.5:9b` (digest 56671c2a…) and `qwen3-embedding:0.6b` (digest ac6da0df…), the same models as 0.11.0, on an NVIDIA RTX 4080 Super under WSL2 with Python 3.12.3 and the ArcadeDB 26.11.1 engine of the distribution, default settings (`ask_timeout` 60). Each command had its own temporary data directory and engine, never an installation. The hand-off with real clients (`eval run --clients`) was not run. `eval repository` indexed a clone of b20a79f. Unlike the 0.11.0 runs, the GPU was shared with a running Cairnmind service.

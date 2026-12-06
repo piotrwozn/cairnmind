@@ -2,7 +2,13 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
-## Unreleased
+## 0.13.0
+
+### Hardening, stability soak, and release-gate evaluations
+
+- Completed release-gate hardening Rounds 12–14 across storage, agent contracts, MCP scoping, backup/restore, UI file gating, and SCIP indexing (`#718`–`#736`), followed by final consolidation through two consecutive dry core attack rounds (`#454`, `#845`).
+- Verified sustained concurrency and platform stability across 21 consecutive load-suite runs (~168,350 executions, 0 product failures; `#221`), guarded `CommandPaletteApp` teardown lookups (`#864`), and fixed deterministic-mode first-scan fault waits (`#871`).
+- Replaced conflicting legacy string envelope instructions in `KnowledgeAgent` when `answer_schema` is provided and added structural `_schema_placeholder` guidance in compact repair (`#873`); clarified reported-bug extraction rules in `CONVERSATION_RULE` with `EXTRACTOR_VERSION = 3` and refreshed `tests/cassettes/eval_extraction.json` (`#874`); and validated private `--report-dir` permissions before model preflight in `eval memory` (`#875`).
 
 ### Release-gate hardening (Round 11)
 
