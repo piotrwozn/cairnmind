@@ -244,7 +244,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         return _extraction_response(response)
 
     async def ask(self, project_id: str, question: str, worktree=None,
-                  answer_schema: dict | None = None, also_held=frozenset()) -> dict:
+                  answer_schema: dict | None = None, also_held=frozenset(),
+                  verifier: str = "llm", nli_scorer: Any | None = None) -> dict:
         diagnostics = {"stage": "ask", "repair_attempted": False, "repair_outcome": "not_needed",
                        "validation_codes": [], "model_calls": [],
                        "budget": {"timeout_seconds": self.settings.ask_timeout, "max_steps": self.settings.max_steps,
@@ -256,7 +257,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         gate = ask_gate(self.settings, self.store, also_held)
         token = ASK.set(gate)
         try:
-            result = await self._ask_impl(project_id, question, worktree, answer_schema, diagnostics)
+            result = await self._ask_impl(project_id, question, worktree, answer_schema, diagnostics,
+                                          verifier=verifier, nli_scorer=nli_scorer)
             in_part = diagnostics.pop("_hits_in_part", 0)
             now = self._monotonic()
             left = self.settings.ask_timeout - (now - started)
@@ -276,7 +278,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 again = {**diagnostics, "model_calls": [], "validation_codes": [], "repair_attempted": False,
                          "repair_outcome": "not_needed"}
                 second = await self._ask_impl(project_id, question, worktree, answer_schema, again,
-                                              whole=True, timeout=None if under_vcr else left)
+                                              whole=True, timeout=None if under_vcr else left,
+                                              verifier=verifier, nli_scorer=nli_scorer)
                 again.pop("_hits_in_part", None)
                 again.pop("_last_call_at", None)
                 if second.get("status") == "complete":
@@ -306,7 +309,8 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
         return {**result, "diagnostics": diagnostics}
 
     async def _ask_impl(self, project_id: str, question: str, worktree, answer_schema: dict | None,
-                        diagnostics: dict, *, whole: bool = False, timeout: float | None = None) -> dict:  # noqa: ASYNC109
+                        diagnostics: dict, *, whole: bool = False, timeout: float | None = None,  # noqa: ASYNC109
+                        verifier: str = "llm", nli_scorer: Any | None = None) -> dict:
         """One pass over the question. ``whole`` is the second look (see ``ask``): the evidence is
         then the whole chunks of the first hits that the first pass showed in part, no definitions."""
         answer_schema = prepare_answer_schema(answer_schema)
@@ -412,7 +416,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                         if not repairable:
                             judged = validated
                             return await self._support_gate(project_id, question, validated, evidence, started, diagnostics,
-                                                            plain=answer_schema is None)
+                                                            plain=answer_schema is None, verifier=verifier, nli_scorer=nli_scorer)
                         repair_fallback = validated
                         codes = [validated["diagnostics"]["code"]]
                         if truncated:
@@ -461,7 +465,7 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                             result["diagnostics"]["code"] == "source_stale" else "succeeded")
                         judged = result
                         return await self._support_gate(project_id, question, result, evidence, started, diagnostics,
-                                                        plain=answer_schema is None)
+                                                        plain=answer_schema is None, verifier=verifier, nli_scorer=nli_scorer)
                     if not isinstance(calls, list) or len(calls) > 6:
                         return self._result("partial", "The model returned an invalid list of tool calls.", evidence,
                                             ["The model broke the tool protocol."], started,

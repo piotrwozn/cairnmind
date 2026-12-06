@@ -157,9 +157,9 @@ def test_cli_eval_answers_sessions_and_memory_edges(tmp_path, monkeypatch):
         ["--data-dir", str(data), "memory", "import", str(snap), "--root", str(repo_dir), "--name", "N", "--replace-confirmed"],
     ).exit_code == 0
 
-def test_the_removed_nli_flags_are_refused(tmp_path, monkeypatch):
+def test_removed_and_invalid_ask_verifier_flags_are_refused(tmp_path, monkeypatch):
     data = _init_data_dir(tmp_path)
-    # A flag that came back must fail here, not start a service of this data dir.
+    # Legacy flags and invalid --verifier values must fail here, not start a service of this data dir.
     monkeypatch.setattr("cairnmind.cli_cmds.io.service_alive", lambda *a, **k: False)
     monkeypatch.setattr("cairnmind.cli_cmds.io._refuse_unknown_project", lambda *a, **k: None)
 
@@ -167,6 +167,6 @@ def test_the_removed_nli_flags_are_refused(tmp_path, monkeypatch):
         raise AssertionError("ask went on to the service")
 
     monkeypatch.setattr("cairnmind.cli_cmds.io.request", _no_request)
-    for flag in (["--fast"], ["--verifier", "nli"], ["--strict-llm"]):
+    for flag in (["--fast"], ["--verifier", "invalid"], ["--strict-llm"]):
         refused = runner.invoke(cli.app, ["--data-dir", str(data), "ask", "demo", "q?", *flag])
         assert refused.exit_code == 2, flag

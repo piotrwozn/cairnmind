@@ -2,6 +2,12 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## Unreleased
+
+### Verification & NLI
+
+- Restored optional `cairnmind[nli]` (`onnxruntime`, `tokenizers`) and opt-in `cairnmind ask --verifier nli` strictly in `refuse-only` mode on local offline ONNX artifacts (`CAIRNMIND_MODEL_DIR` / `<data_dir>/models/nli/`), addressing every `#534` finding: NLI may only reject high-contradiction answers before the Tier-2 LLM judge and never skips the LLM support judge or names check, reads `config.json` `id2label` dynamically, evaluates overflowing premise chunks so tails beyond `max_length` are never silently dropped, vetoes on any contradicting citation, and binds model identity and artifact digest in `VerdictCache` (`#585`).
+
 ## 0.13.0
 
 ### Hardening, stability soak, and release-gate evaluations

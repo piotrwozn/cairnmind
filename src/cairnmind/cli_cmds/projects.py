@@ -384,10 +384,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
             answer_schema: Path | None = None,
             log: Annotated[bool, typer.Option("--log", help="Keep this answer and its citations in the project's "
                                               "answer log, for `cairnmind eval replay`.")] = False,
+            verifier: Annotated[str, typer.Option(
+                "--verifier", help="Verification tier: 'llm' (default) or 'nli' (opt-in refuse-only local CPU NLI before the LLM judge).",
+            )] = "llm",
             as_json: JSON_FLAG = False):
         """Answer a question from the project's memory, with the sources it cites. Starts the service when needed."""
+        if verifier not in ("llm", "nli"):
+            raise typer.BadParameter("Choose 'llm' or 'nli' for --verifier.", param_hint="--verifier")
         payload: dict[str, object] = {"project": project, "question": question,
                                       "worktree": str(_resolve_cli_path(worktree)) if worktree else None}
+        if verifier != "llm":
+            payload["verifier"] = verifier
         if log:
             payload["log"] = True
         if answer_schema is not None:
