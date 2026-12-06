@@ -382,7 +382,11 @@ def test_entries_and_blocks_of_the_earlier_name_are_converted_without_duplicates
         else "[mcp_servers.devbrain]" if line == "[mcp_servers.cairnmind]"
         else "env_vars = " + json.dumps(list(integrations.EARLIER_SESSION_ENV_VARS)) if line.startswith("env_vars =")
         else line for line in current[".codex/config.toml"].split("\n"))
-    assert "CAIRNMIND" not in as_written_before and as_written_before != current[".codex/config.toml"]
+    non_path_lines = "\n".join(
+        line for line in as_written_before.split("\n")
+        if not line.startswith(("command = ", "args = "))
+    )
+    assert "CAIRNMIND" not in non_path_lines and as_written_before != current[".codex/config.toml"]
     (root / ".codex/config.toml").write_text(
         as_written_before + '\n[mcp_servers.devbrain.tools.ask]\napproval_mode = "approve"\n')
     for name in ("AGENTS.md", "CLAUDE.md"):

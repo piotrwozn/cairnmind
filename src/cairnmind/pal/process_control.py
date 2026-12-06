@@ -293,13 +293,16 @@ class ProcessJob:
                 killpg(self._pid, signal.SIGTERM)
             except ProcessLookupError:
                 return
+            except PermissionError:
+                if self.running() is False:
+                    return
             deadline = time.monotonic() + grace_seconds
             while time.monotonic() < deadline:
                 if self.running() is False:
                     return
                 time.sleep(0.02)
             sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-            with suppress(ProcessLookupError):
+            with suppress(ProcessLookupError, PermissionError):
                 killpg(self._pid, sigkill)
             return
         if sys.platform != "win32":

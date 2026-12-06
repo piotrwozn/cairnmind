@@ -197,6 +197,37 @@ async def test_menu_shows_a_description_whole_or_marks_the_cut_at_80_columns(tmp
 
 
 @pytest.mark.asyncio
+async def test_command_palette_ignores_late_events_during_teardown(tmp_path):
+    from types import SimpleNamespace
+
+    from textual.widgets import DataTable
+
+    from cairnmind.config import Settings
+    from cairnmind.terminal.terminal_commands import CommandPaletteApp
+
+    settings = Settings.load(tmp_path / "data", create=True)
+    app = CommandPaletteApp(SimpleNamespace(settings=settings))
+    app.expand_chosen()
+    app.fit_columns()
+    app.populate("")
+    app.search(SimpleNamespace(value=""))
+    app.choose()
+    app.action_next()
+    app.action_previous()
+
+    async with app.run_test(size=(80, 40)) as pilot:
+        await pilot.pause()
+        await app.query_one(DataTable).remove()
+        app.expand_chosen()
+        app.fit_columns()
+        app.populate("x")
+        app.search(SimpleNamespace(value="x"))
+        app.choose()
+        app.action_next()
+        app.action_previous()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("container", ["cm-stack", "narrow"])
 async def test_focus_on_a_stacked_primary_button_is_as_clear_as_on_the_others(container):
     from textual.app import App

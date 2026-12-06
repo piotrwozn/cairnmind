@@ -873,6 +873,27 @@ def process_ids() -> list[int]:
 
 def mcp_fixture_processes() -> list[int]:
     """Live processes of this checkout's fixture MCP server, and the children it marks with its path."""
+    if sys.platform == "darwin":
+        listed = subprocess.run(
+            ["ps", "-A", "-ww", "-o", "pid=,state=,command="],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
+            timeout=30,
+        )
+        found = []
+        self_pid = os.getpid()
+        for line in listed.stdout.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) < 3 or not parts[0].isdigit():
+                continue
+            pid = int(parts[0])
+            if pid == self_pid or parts[1].startswith("Z"):
+                continue  # self or zombie
+            if MCP_FIXTURE in parts[2] and process_identity.start(pid, running=True) is not None:
+                found.append(pid)
+        return found
     found = []
     for pid in process_ids():
         if pid == os.getpid() or process_identity.start(pid, running=True) is None:
