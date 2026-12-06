@@ -129,7 +129,7 @@ cairnmind ui --port 4310 --read-only        # strictly read-only inspection (dis
 cairnmind ui --port 4310 --mock             # preview all states with deterministic sample data (no database needed)
 ```
 
-Pass `--no-open` to skip opening a browser tab automatically. Each launch prints a one-time bootstrap URL (`/auth/bootstrap?ticket=...`, valid for two minutes, never logged) that issues an `HttpOnly; SameSite=Strict` session cookie of another secret that expires after 12 hours and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, never confirms, supersedes or rewrites what a person decided (an agent proposes; the cockpit stores only proposals through the Store, and the review is made in the workspace), streams live updates over SSE (`/api/ui/events`), and provides `Ctrl+K` search and `j`/`k`/`1`–`4`/`Esc` keyboard navigation.
+Pass `--no-open` to skip opening a browser tab automatically. Each launch prints a one-time bootstrap URL (`/auth/bootstrap?ticket=...`, valid for two minutes, never logged) that issues an `HttpOnly; SameSite=Strict` session cookie of another secret that expires after 12 hours and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, never confirms, supersedes or rewrites what a person decided (an agent proposes; the cockpit stores only proposals through the Store, and the review is made in the workspace), streams live updates over SSE (`/api/ui/events`), and provides `Ctrl+K` search and `j`/`k`/`1`–`7`/`Esc` keyboard navigation.
 
 ## How it compares
 
@@ -152,7 +152,7 @@ Measured with `qwen3.5:9b` and `qwen3-embedding:0.6b` in isolated databases (`0.
 | Recall: 20 golden questions (threshold 0.9) | 1.0 (20/20) on 0.13.0, 0.12.0 and 0.11.0 · 1.0 in 6 of 6 runs on 0.8.0 |
 | Portable memory: extraction, transfer, cited recall, project isolation | 14/14 checks passed on 0.13.0 · passed on 0.11.0 and 0.12.0 · 3 of 3 runs on 0.8.0 |
 | Extraction from conversations | 15/15 kept in 3/3 runs on 0.13.0 (21.7% rejected share of 23 proposals) · 29% of 28 proposals on 0.12.0 |
-| Questions about Cairnmind's own repository (complete and right) | 16 of 20 (1,179 files, 6,335 chunks) on 0.13.0 · 19–20 of 20 on 0.11.0 / 0.12.0 · none wrong |
+| Questions about Cairnmind's own repository (complete and right) | 16 of 20 (1 wrong, 3 partial; 1,179 files, 6,335 chunks) on 0.13.0 · 19–20 of 20 (none wrong) on 0.11.0 / 0.12.0 |
 | Questions about absent features, refused | 20 of 21 (24 of 24 after subject/names checks, see [RESULTS.md](docs/evaluation/RESULTS.md)) |
 
 ## Documentation

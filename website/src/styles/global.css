@@ -55,6 +55,12 @@
     outline-offset: 3px;
     border-radius: 4px;
   }
+
+  pre[tabindex="0"]:focus-visible,
+  .code-block:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -3px;
+  }
 }
 
 .skip-link {
@@ -357,10 +363,25 @@ dialog::backdrop {
   color: var(--shiki-light);
 }
 
+:root[data-theme="mineral"] .shiki span[style*="--shiki-light:#6E7781" i] {
+  --shiki-light: #57606a;
+}
+
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="obsidian"]) .shiki,
   :root:not([data-theme="obsidian"]) .shiki span {
     color: var(--shiki-light);
+  }
+  :root:not([data-theme="obsidian"]) .shiki span[style*="--shiki-light:#6E7781" i] {
+    --shiki-light: #57606a;
+  }
+}
+
+@media (forced-colors: active) {
+  [role="tab"][aria-selected="true"] {
+    border-bottom-width: 3px !important;
+    text-decoration: underline;
+    text-underline-offset: 4px;
   }
 }
 

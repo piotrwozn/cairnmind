@@ -27,7 +27,7 @@
         data-sc-tab="live-demo"
         aria-selected="true"
         aria-controls="sc-panel-live-demo"
-        class="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent-border)] font-semibold"
+        class="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border border-b-2 bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] font-semibold"
       >
         Live Demo (20s)
       </button>
@@ -173,7 +173,7 @@
         <span class="glass-pill glass-pill-ok text-xs">Linux · macOS · Native Windows</span>
       </div>
       <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#121418]" style="aspect-ratio: 1385 / 708.8;">
-        <div data-media-slot class="w-full h-full"></div>
+        <div data-media-slot class="w-full"></div>
         <noscript>
           <img
             src="/media/tui-workspace.svg"
@@ -231,32 +231,32 @@
           <div class="lg:col-span-5 p-4 space-y-3 bg-[#0b0e14]">
             <p class="text-xs uppercase tracking-wider text-[#87afd7] font-semibold">Sessions &amp; test gates</p>
             <div class="rounded-lg border border-white/10 bg-[#12161f] p-3 space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#f1f5f9] font-semibold truncate">claude-code · sess-claude-9f2a</span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#f1f5f9] font-semibold">claude-code · sess-claude-9f2a</span>
                 <span class="text-[#8fd08a] text-xs shrink-0">SYNCED (rev 42)</span>
               </div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#f1f5f9] font-semibold truncate">codex-cli · sess-codex-3c81</span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#f1f5f9] font-semibold">codex-cli · sess-codex-3c81</span>
                 <span class="text-[#f0cf87] text-xs shrink-0">OUTDATED_ACK (rev 39)</span>
               </div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#f1f5f9] font-semibold truncate">external · sess-cursor-7d04</span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#f1f5f9] font-semibold">external · sess-cursor-7d04</span>
                 <span class="text-[#87afd7] text-xs shrink-0">degraded · proposals only</span>
               </div>
             </div>
 
             <div class="rounded-lg border border-white/10 bg-[#12161f] p-3 space-y-2">
               <p class="text-xs uppercase text-[#9aa5b4]">Active Plan v3 · Test Gates</p>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#dadee3] truncate">occ-session-gate (require_ack)</span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#dadee3]">occ-session-gate (require_ack)</span>
                 <span class="px-1.5 py-0.5 rounded bg-[#f47067]/15 text-[#f47067] text-xs shrink-0">STALE_CODE · 915d108</span>
               </div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#dadee3] truncate">fingerprint-reverify</span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#dadee3]">fingerprint-reverify</span>
                 <span class="px-1.5 py-0.5 rounded bg-[#f47067]/15 text-[#f47067] text-xs shrink-0">STALE_CODE · e9c76b7</span>
               </div>
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[#dadee3] truncate">quote-provenance-viewer</span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[#dadee3]">quote-provenance-viewer</span>
                 <span class="px-1.5 py-0.5 rounded bg-[#8fd08a]/15 text-[#8fd08a] text-xs shrink-0">PASS · cf37974</span>
               </div>
             </div>
@@ -351,7 +351,7 @@
         tab.setAttribute('aria-selected', active ? 'true' : 'false');
         tab.tabIndex = active ? 0 : -1;
         tab.className = active
-          ? 'min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent-border)] font-semibold'
+          ? 'min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border border-b-2 bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] font-semibold'
           : 'min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors border bg-[var(--glass-bg-subtle)] text-[var(--text-muted)] border-[var(--glass-border)] hover:text-[var(--text-strong)]';
         if (active && focusTab) tab.focus();
       }
