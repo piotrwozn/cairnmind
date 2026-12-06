@@ -89,8 +89,10 @@ CONVERSATION_RULE = (
     "or will do next; tool calls and their arguments; session and memory protocol steps (reading, "
     "acknowledging or resuming a context packet, session permissions, sandbox or environment settings). "
     "DO extract a decision, constraint, task, fact or open question about the project itself, also when it "
-    "is stated next to such a request or names a tool. A problem, bug or missing piece the person reports "
-    "about the project is durable (a task or a fact) even when it comes with a request to investigate or fix it.")
+    "is stated next to such a request or names a tool. Whenever the person reports broken behavior, "
+    "wrong output, a recurring bug, or a missing piece in the project—even in a brief message paired "
+    "with a request to investigate, find out why, or fix it—always extract it as a durable task or "
+    "fact rather than skipping it as a one-off request.")
 ASSISTANT_RULE = (
     " This message was written by the assistant, not the person. From it extract only project "
     "knowledge it reports as established: a finding about the code or the system, or a decision "
@@ -271,7 +273,7 @@ def repair_prompt(source_id: str, text: str, failure: str, draft) -> dict:
 # extraction gives the model changes; tests/test_extractor_stamp.py pins the fingerprint of every version,
 # so such a change fails the suite until it is bumped. A record with that origin and no ``extractor`` stamp
 # was extracted before the stamp existed: version 0.
-EXTRACTOR_VERSION = 2  # 2: Cairnmind's own AGENTS.md / CLAUDE.md block is no longer read (#241)
+EXTRACTOR_VERSION = 3  # 3: clarify durable extraction of reported bugs paired with investigation requests
 UNKNOWN_DIGEST = "unknown"
 
 # Fixed sources the fingerprint renders through the code above, so that a change to how the prompt, the

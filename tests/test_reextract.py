@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind import store as store_module
 from cairnmind.agents.agent import KnowledgeAgent
+from cairnmind.agents.extraction_input import EXTRACTOR_VERSION as VERSION
 from cairnmind.agents.retrieval import json_value
 from cairnmind.memory.memory_egress import release_held_extractions
 from cairnmind.memory.reextract import plan, queue
@@ -23,7 +24,6 @@ from cairnmind.terminal.inspector import Inspector
 TEXT = "We decided that the cache stays off.\nThe build takes a minute."
 NEW = {"kind": "decision", "key": "cache", "content": "We decided that the cache stays off.",
        "evidence": "We decided that the cache stays off", "metadata": {}}
-VERSION = 2
 
 
 def stamp(version):
