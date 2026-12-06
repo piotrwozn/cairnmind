@@ -12,10 +12,12 @@
     <span class="glass-pill">Zero in-process plugins · Local-first</span>
   </div>
 
-  <div class="overflow-x-auto">
+  <div class="overflow-x-auto" tabindex="0">
     <svg
       viewBox="0 0 980 444"
-      class="w-full min-w-[680px] h-auto block"
+      width="980"
+      height="444"
+      class="w-full min-w-[980px] h-auto block"
       role="img"
       aria-labelledby="arch-diagram-title arch-diagram-desc"
     >
@@ -102,6 +104,6 @@
   </div>
 
   <figcaption class="mt-4 text-xs font-mono text-[var(--text-dim)]">
-    Source: <a href="/docs/architecture/">Architecture &amp; Code Graph</a> and <a href="/docs/contracts/">Implementation Contracts</a>. Direct MCP clients always carry <code class="code-inline">origin_history: "unarchived"</code> (<code class="code-inline">origin_evidence: "anchored"</code> when cited against live indexed files or passing checks, and <code class="code-inline">"degraded"</code> otherwise). Only Terminal Workspace holds the person-confirmed key.
+    Source: <a href="/docs/architecture/">Architecture &amp; Code Graph</a> and <a href="/docs/contracts/">Implementation Contracts</a>. Direct MCP clients always carry <code class="code-inline">origin_history: "unarchived"</code> (<code class="code-inline">origin_evidence: "degraded"</code> in v0.13.0, promoting to <code class="code-inline">"anchored"</code> on <code class="code-inline">main</code> post-v0.13.0 when cited against live indexed files or passing checks). Only Terminal Workspace holds the person-confirmed key.
   </figcaption>
 </figure>

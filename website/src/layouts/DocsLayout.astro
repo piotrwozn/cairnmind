@@ -49,7 +49,7 @@ const grouped = DOC_GROUPS.map((group) => ({
       <!-- Sidebar (desktop sticky + mobile disclosure works without JS) -->
       <aside aria-label="Documentation navigation">
         <details class="glass-surface p-4 lg:hidden mb-4">
-          <summary class="cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold">
+          <summary class="flex items-center min-h-[44px] cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold">
             Documentation Menu ({allDocs.length} guides)
           </summary>
           <nav class="mt-4 space-y-5" aria-label="Mobile documentation links">
@@ -181,7 +181,7 @@ const grouped = DOC_GROUPS.map((group) => ({
                 <li class={item.depth === 3 ? 'pl-5' : 'pl-3'}>
                   <a
                     href={`#${item.id}`}
-                    class="block text-xs leading-snug text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline py-0.5"
+                    class="block text-xs leading-snug text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline py-1"
                   >
                     {item.text}
                   </a>
@@ -197,27 +197,43 @@ const grouped = DOC_GROUPS.map((group) => ({
 
 <style is:global>
   .prose-cm .doc-anchor {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
     color: var(--text-dim);
     text-decoration: none;
-    opacity: 0.45;
-    margin-left: 0.2rem;
-    transition: opacity 150ms ease, color 150ms ease;
+    margin-left: 0.15rem;
+    transition: color 150ms ease;
+  }
+  .prose-cm .doc-anchor::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
   }
   .prose-cm h2:hover .doc-anchor,
   .prose-cm h3:hover .doc-anchor,
   .prose-cm h4:hover .doc-anchor,
   .prose-cm .doc-anchor:focus-visible {
-    opacity: 1;
     color: var(--accent);
+  }
+  .doc-code-wrap {
+    position: relative;
+    margin: 1rem 0;
   }
   .prose-cm pre {
     position: relative;
-    padding-top: 2.75rem;
+    padding-top: 3.5rem;
+  }
+  .doc-code-wrap pre {
+    margin: 0;
   }
   .doc-copy-btn {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 0.5rem;
+    right: 0.5rem;
     min-height: 44px;
     min-width: 44px;
     padding: 6px 12px;
@@ -247,9 +263,16 @@ const grouped = DOC_GROUPS.map((group) => ({
     });
   }
 
+  const docCopyTimers = new WeakMap<HTMLButtonElement, number>();
   document.querySelectorAll<HTMLPreElement>('.prose-cm pre').forEach((pre) => {
     const code = pre.querySelector('code');
-    if (!code || pre.querySelector('.doc-copy-btn')) return;
+    if (!code || pre.parentElement?.classList.contains('doc-code-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'doc-code-wrap';
+    pre.parentNode?.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    pre.tabIndex = 0;
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'doc-copy-btn';
@@ -260,11 +283,16 @@ const grouped = DOC_GROUPS.map((group) => ({
         await navigator.clipboard.writeText(code.innerText);
         btn.textContent = 'Copied ✓';
         announceDocCopy('Copied code snippet to clipboard');
-        setTimeout(() => {
-          btn.textContent = 'Copy';
-        }, 1600);
+        const prev = docCopyTimers.get(btn);
+        if (prev) window.clearTimeout(prev);
+        docCopyTimers.set(
+          btn,
+          window.setTimeout(() => {
+            btn.textContent = 'Copy';
+          }, 1600)
+        );
       } catch {}
     });
-    pre.appendChild(btn);
+    wrap.appendChild(btn);
   });
 </script>

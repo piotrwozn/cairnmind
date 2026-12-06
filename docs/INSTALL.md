@@ -67,8 +67,8 @@ ollama --version
 With [Homebrew](https://brew.sh) installed, in Terminal:
 
 ```bash
-brew install openjdk@21 tmux uv
-brew install ollama && brew services start ollama  # optional
+brew install openjdk@21 tmux uv ollama  # ollama is optional
+brew services start ollama  # optional
 ```
 
 Homebrew's programs (tmux, uv) are found only in a shell that has `/opt/homebrew/bin` on its PATH. If `tmux -V` says the command is not found, add Homebrew to your shell profile with the `brew shellenv` line its installer printed ("Next steps"), then open a new Terminal window. For the current window only:
@@ -219,7 +219,7 @@ Each check shows the line of client output that proved it. A client that fails a
 
 `cairnmind doctor --contract --format text` prints the client compatibility checks as one line per client and check, with the output line that confirmed each one or, for a failed check, what was needed and what was found. A check that needs no output shows its requirement in parentheses. Each installed client ends with a `verified_resume` line; the command exits with 1 only when that line is `failed`. A client that is not installed gets a single `installed  missing` line and does not change the exit code. JSON stays the default.
 
-API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall ".[copilot]"`, run in the folder of the unpacked release (or of the source checkout). The other extras are `cairnmind[vec]` (vectors for the SQLite store) and `cairnmind[nli]` (`onnxruntime` and `tokenizers` for the opt-in refuse-only local CPU NLI verifier `cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, such as a DeBERTa-v3 base NLI ONNX export; see `RECOMMENDED_NLI_MODEL` in `nli_verifier.py`); `cairnmind[all]` installs all three. `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
+API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall ".[copilot]"`, run in the folder of the unpacked release (or of the source checkout). The other v0.13.0 extra is `".[vec]"` (vectors for the SQLite store), or `".[all]"` to install both (`cairnmind[copilot]` / `cairnmind[vec]` are not yet published on PyPI as `0.13.0`, so install from the unpacked release or source checkout with `".[...]"`). On `main` ahead of `1.0.0`, `".[nli]"` adds the Preview extras (`onnxruntime` and `tokenizers`) for the opt-in refuse-only local CPU NLI verifier (`cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, such as a DeBERTa-v3 base NLI ONNX export; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
 
 ## 7. Open your first project
 

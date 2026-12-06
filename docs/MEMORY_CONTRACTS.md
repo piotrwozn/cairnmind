@@ -149,7 +149,7 @@ verdict (it has no workspace proof) and is refused as before.
 
 A record with `origin: automatic_extraction` carries `metadata.extractor`
 beside `extracted_by`: `version` (the hand-bumped `EXTRACTOR_VERSION` of
-`src/cairnmind/extraction_input.py`), `prompt_sha256` (the first 16 hex
+`src/cairnmind/agents/extraction_input.py`), `prompt_sha256` (the first 16 hex
 characters of the sha256 over the extraction instructions, the schema and its
 passage windows, the correction and the output budgets, and the requests built
 from a few fixed sample messages, so that a change to how the prompt is put

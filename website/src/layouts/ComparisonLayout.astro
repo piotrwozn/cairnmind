@@ -109,7 +109,7 @@ const others = COMPARISON_PAGES.filter((c) => c.slug !== page.slug);
         <ul class="space-y-2 list-none p-0 m-0">
           {page.relatedDocs.map((d) => (
             <li>
-              <a href={d.href} class="text-sm font-medium">{d.label} →</a>
+              <a href={d.href} class="inline-flex items-center min-h-[44px] text-sm font-medium">{d.label} →</a>
             </li>
           ))}
         </ul>
@@ -119,7 +119,7 @@ const others = COMPARISON_PAGES.filter((c) => c.slug !== page.slug);
         <ul class="space-y-2 list-none p-0 m-0">
           {others.map((o) => (
             <li>
-              <a href={`/compare/${o.slug}/`} class="text-sm font-medium">{o.title} →</a>
+              <a href={`/compare/${o.slug}/`} class="inline-flex items-center min-h-[44px] text-sm font-medium">{o.title} →</a>
             </li>
           ))}
         </ul>

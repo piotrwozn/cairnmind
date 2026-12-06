@@ -59,9 +59,12 @@ delegation. The legacy `connect()` SQLite helper is removed from the ArcadeDB pa
 
 Native document types exact names:
 projects,project_roots,sources,chunks,records,record_revisions,jobs,embeddings,
-import_cursors,ingestion_inbox. Native graph VERTEX type `nodes`, EDGE type `edges`.
-Schema 2 also includes plans,plan_revisions,plan_requests,worktree_states,sessions,
-resume_packets,resume_acks,session_events,check_runs. Legacy task groups do not
+import_cursors,ingestion_inbox,vector_indexes. Native graph VERTEX type `nodes`, EDGE type `edges`.
+Schema 2 adds plans,plan_revisions,plan_requests,worktree_states,sessions,
+resume_packets,resume_acks,session_events,check_runs; Schema 3 adds memory_settings,
+memory_snapshots,memory_imports,memory_bindings; Schema 4 adds journal_state,
+journal_events (plus internal `devbrain_meta` for schema migrations and dynamic
+`vector_<hash>` document types for HNSW indexes). Legacy task groups do not
 implicitly become managed plans, and historical reports do not become machine runs.
 Public field names same as old schema but JSON properties are real maps/lists;
 is_current is BOOLEAN. Chunk IDs deterministic string UUID/hash (not integers).

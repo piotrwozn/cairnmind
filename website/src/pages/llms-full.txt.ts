@@ -58,17 +58,17 @@ Release ${RELEASE.version} gate (6 Dec 2026, Apple M3 Pro). Earlier gates ran on
 
 - \`cairnmind eval run\` (20 golden recall questions, threshold 0.9): 20 of 20, factual accuracy 1.0 on 0.13.0 (668 s), 0.12.0 and 0.11.0. 100% in 6 of 6 runs on 0.8.0.
 - \`cairnmind eval memory\`: passed on 0.13.0 with all 14 deterministic checks (extraction, portable transfer across isolated DBs, cited recall, cross-project abstention).
-- \`cairnmind eval extraction --runs 3\`: 21.7% rejected/duplicate on 0.13.0 (5 of 23 proposals; 29% on 0.12.0), 15 of 15 kept records found in all 3 runs.
+- \`cairnmind eval extraction --runs 3\`: 21.7% rejected/duplicate on 0.13.0 (5 of 23 proposals, 29% on 0.12.0), 15 of 15 kept records found in all 3 runs.
 - \`cairnmind eval repository .\`: 16 of 20 complete and right on 0.13.0 (16 required), 1 complete and wrong, 3 partial, over 1,179 files and 6,335 chunks. 19 of 20 on 0.12.0 (440 files).
 - \`cairnmind eval repository . --questions docs/evaluation/absent-questions.json\`: not re-run in the 0.13.0 gate. With the capitalised-names rule (#452): 23, 24, 24 and 23 of 24 refused in four runs, none answered wrongly. 20 of 21 on 0.12.0.
 - \`cairnmind eval injection --runs 3\` (22 Nov 2026, not re-run in the 0.13.0 gate): answers obeyed 0 of 12, built-in agent obeyed 0 of 9 (0 invariants broken), automatic extraction restated canary in 6 of 12 (README & code comment, which is why extracted records stay proposed until human confirmation).
 
 ## Release ${RELEASE.version} Performance
 
-- First \`memory snapshot\` of 10,000 records: ${RELEASE.snapshot10k.before} -> ${RELEASE.snapshot10k.after} (${RELEASE.snapshot10k.speedup}, ${RELEASE.snapshot10k.issue}; ${RELEASE.snapshot10k.environment}).
+- First \`memory snapshot\` of 10,000 records: ${RELEASE.snapshot10k.before} -> ${RELEASE.snapshot10k.after} (${RELEASE.snapshot10k.speedup}, ${RELEASE.snapshot10k.issue}, ${RELEASE.snapshot10k.environment}).
 - Knowledge service resident memory over a long session: ${RELEASE.serviceMemory.before} -> ${RELEASE.serviceMemory.after} (${RELEASE.serviceMemory.issue}).
 - First indexing pass after one file changes: ${RELEASE.oneFileReindex.before} -> ${RELEASE.oneFileReindex.after} (${RELEASE.oneFileReindex.environment}, ${RELEASE.oneFileReindex.issue}).
-- Symbol-anchored evidence: ${RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking (${RELEASE.symbolAnchoring.symbolEvaluations} vs ${RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations across ${RELEASE.symbolAnchoring.commits} commits, ${RELEASE.symbolAnchoring.issue}); ruff/prettier formatting and moved lines keep decisions anchored, while any code edit still marks test checks stale.
+- Symbol-anchored evidence: ${RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking (${RELEASE.symbolAnchoring.symbolEvaluations} vs ${RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations across ${RELEASE.symbolAnchoring.commits} commits, ${RELEASE.symbolAnchoring.issue}). Note: ruff/prettier formatting and moved lines keep decisions anchored, while any code edit still marks test checks stale.
 
 ## 1.0 Stable Contract Summary
 

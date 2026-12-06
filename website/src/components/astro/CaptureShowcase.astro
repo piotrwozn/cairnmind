@@ -161,7 +161,7 @@
   </div>
 
   <!-- TAB 3: 100% REAL Textual TUI Workspace Capture (mounted lazily from <template> when tab opens) -->
-  <div id="sc-panel-tui" role="tabpanel" aria-labelledby="sc-tab-tui" data-sc-panel="tui" hidden class="mt-5">
+  <div id="sc-panel-tui" role="tabpanel" aria-labelledby="sc-tab-tui" data-sc-panel="tui" tabindex="0" hidden class="mt-5">
     <figure class="m-0">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div class="flex items-center gap-2">
@@ -172,14 +172,14 @@
         </div>
         <span class="glass-pill glass-pill-ok text-xs">Linux · macOS · Native Windows</span>
       </div>
-      <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#121418]" style="aspect-ratio: 1400 / 760;">
+      <div class="rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[#121418]" style="aspect-ratio: 1385 / 708.8;">
         <div data-media-slot class="w-full h-full"></div>
         <template data-lazy-media>
           <img
             src="/media/tui-workspace.svg"
             alt="Real Textual terminal workspace capture of Cairnmind showing the Memory Inspector tab with confirmed decisions, proposed rules waiting for human review, and keyboard navigation."
-            width="1400"
-            height="760"
+            width="1385"
+            height="709"
             decoding="async"
             class="w-full h-auto block"
           />
@@ -192,7 +192,7 @@
   </div>
 
   <!-- TAB 4: Local Web Engineer Cockpit (cairnmind ui --port 4310) rendered from real ui/src/mocks/fixtures.ts data -->
-  <div id="sc-panel-web-ui" role="tabpanel" aria-labelledby="sc-tab-web-ui" data-sc-panel="web-ui" hidden class="mt-5">
+  <div id="sc-panel-web-ui" role="tabpanel" aria-labelledby="sc-tab-web-ui" data-sc-panel="web-ui" tabindex="0" hidden class="mt-5">
     <figure class="m-0">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div class="flex items-center gap-2">
@@ -257,14 +257,14 @@
           <div class="lg:col-span-7 p-4 space-y-3 bg-[#090b10]">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="text-xs uppercase tracking-wider text-[#8fd08a] font-semibold">Verbatim Quote Provenance · SHA-256</p>
-              <span class="text-xs text-[#8fd08a]">MATCH · src/cairnmind/verification.py</span>
+              <span class="text-xs text-[#8fd08a]">VERIFIED (MATCH) · mock clm-quote-verify</span>
             </div>
 
-            <div class="rounded-lg border border-white/10 bg-[#0d1118] p-3 text-xs leading-relaxed overflow-x-auto">
-              <div class="text-[#9aa5b4]">def evaluate_test_gate(profile_name, expected_fingerprint, current_fingerprint):</div>
-              <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">    if expected_fingerprint != current_fingerprint:</div>
-              <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">        return &#123;"status": "STALE_CODE", "reason": "FILE_FINGERPRINT_MISMATCH"&#125;</div>
-              <div class="text-[#dadee3]">    return &#123;"status": "PASS", "sha256_short": current_fingerprint[:7]&#125;</div>
+            <div tabindex="0" class="rounded-lg border border-white/10 bg-[#0d1118] p-3 text-xs leading-relaxed overflow-x-auto">
+              <div class="text-[#9aa5b4]">def verify_verbatim_quote(file_path: Path, recorded_sha256: str, verbatim_quote: str):</div>
+              <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">    if disk_sha256 == recorded_sha256 and quote_intact:</div>
+              <div class="text-[#8fd08a] bg-[#8fd08a]/10 px-1.5 rounded">        return &#123;"status": "VERIFIED", "drift_kind": "MATCH", "disk_sha256": disk_sha256&#125;</div>
+              <div class="text-[#dadee3]">    return &#123;"status": "STALE", "drift_kind": "QUOTE_MUTATED"&#125;</div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
@@ -309,8 +309,8 @@
       <img
         src="/media/demo-60s.svg"
         alt="Expanded 60-second Cairnmind demo comparing hallucination versus unknown and stale test blocking"
-        width="960"
-        height="540"
+        width="980"
+        height="460"
         class="w-full h-auto block rounded-lg"
       />
     </template>
@@ -440,11 +440,19 @@
       });
     });
     closeBtn?.addEventListener('click', () => dialog?.close());
-    dialog?.addEventListener('click', (e) => {
-      if (e.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-      if (!inside) dialog.close();
-    });
+    if (dialog && !('closedBy' in HTMLDialogElement.prototype)) {
+      let pointerDownOutside = false;
+      const isOutsideDialog = (e: PointerEvent) => {
+        const rect = dialog.getBoundingClientRect();
+        return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+      };
+      dialog.addEventListener('pointerdown', (e) => {
+        pointerDownOutside = e.target === dialog && isOutsideDialog(e);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pointerDownOutside && e.target === dialog && isOutsideDialog(e)) dialog.close();
+        pointerDownOutside = false;
+      });
+    }
   });
 </script>

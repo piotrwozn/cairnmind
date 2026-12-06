@@ -18,7 +18,7 @@
       .bad { fill: #ff7b72; }
       .good { fill: #56d364; }
       .warn { fill: #d29922; }
-      .act-label { font-size: 11.5px; font-weight: 600; fill: #8b949e; }
+      .act-label { font-size: 12px; font-weight: 600; fill: #8b949e; }
       .bar-track { fill: #21262d; }
       .bar-fill { fill: #58a6ff; }
 

@@ -52,8 +52,8 @@
       "summary": "Tested on Apple silicon with Homebrew Java 21, tmux, uv, and optional Ollama. Uses the same POSIX installer script.",
       "prereqLabel": "1. Install via Homebrew and link Java 21 (Ollama optional)",
       "prereqCommands": [
-        "brew install openjdk@21 tmux uv",
-        "brew install ollama && brew services start ollama  # optional",
+        "brew install openjdk@21 tmux uv ollama  # ollama is optional",
+        "brew services start ollama  # optional",
         "sudo ln -sfn \"$(brew --prefix openjdk@21)/libexec/openjdk.jdk\" /Library/Java/JavaVirtualMachines/openjdk-21.jdk"
       ],
       "installLabel": "2. Clone Cairnmind and run the installer",

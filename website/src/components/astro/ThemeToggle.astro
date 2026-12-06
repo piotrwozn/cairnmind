@@ -32,6 +32,7 @@
 
   function syncThemeColor(resolved: StoredTheme) {
     const color = resolved === 'mineral' ? '#f2f5f9' : '#0a0c10';
+    document.documentElement.style.colorScheme = resolved === 'mineral' ? 'light' : 'dark';
     document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
       if (!m.media || (resolved === 'mineral' && m.media.includes('light')) || (resolved === 'obsidian' && m.media.includes('dark'))) {
         m.content = color;
@@ -89,9 +90,21 @@
     });
   });
 
+  lightQuery.addEventListener('change', () => {
+    if (readMode() !== 'system') return;
+    const r = osTheme();
+    syncThemeColor(r);
+    syncButtons('system', r);
+  });
+
   window.addEventListener('storage', (e) => {
-    if (e.key === 'cm-theme') {
+    if (e.key === 'cm-theme' || e.key === null) {
       const m = readMode();
+      if (m === 'system') {
+        document.documentElement.removeAttribute('data-theme');
+      } else {
+        document.documentElement.setAttribute('data-theme', m);
+      }
       const r = m === 'system' ? osTheme() : m;
       syncThemeColor(r);
       syncButtons(m, r);

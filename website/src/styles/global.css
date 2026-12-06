@@ -7,7 +7,6 @@
     background-color: var(--bg-void);
     color: var(--text-primary);
     font-family: var(--font-sans);
-    font-size: 16px;
     line-height: 1.65;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -152,7 +151,7 @@
   /* Inline code & code blocks */
   .code-inline,
   .prose-cm :not(pre) > code {
-    font-size: 0.9em;
+    font-size: max(0.75rem, 0.9em);
     padding: 0.14em 0.42em;
     border-radius: 6px;
     background: var(--bg-code);

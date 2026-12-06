@@ -39,6 +39,7 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     {!noindex && <link rel="canonical" href={canonical} />}
@@ -80,6 +81,7 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
           const isLight =
             saved === 'mineral' ||
             (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+          document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
           const themeMeta = document.getElementById('cm-theme-color');
           if (themeMeta) themeMeta.setAttribute('content', isLight ? '#f2f5f9' : '#0a0c10');
         } catch {}
@@ -130,6 +132,7 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
         );
       }
 
+      const copyTimers = new WeakMap<HTMLButtonElement, number>();
       document.addEventListener('click', async (e) => {
         const btn = (e.target as HTMLElement | null)?.closest?.<HTMLButtonElement>('[data-cm-copy]');
         if (!btn) return;
@@ -139,14 +142,26 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
           await navigator.clipboard.writeText(text);
           const lbl = btn.querySelector('[data-cm-copy-label]');
           if (lbl) {
-            const orig = lbl.textContent;
+            if (!btn.dataset.cmOrigLabel && lbl.textContent) {
+              btn.dataset.cmOrigLabel = lbl.textContent;
+            }
             lbl.textContent = 'Copied ✓';
-            setTimeout(() => {
-              lbl.textContent = orig || 'Copy';
-            }, 1600);
+            const prev = copyTimers.get(btn);
+            if (prev) window.clearTimeout(prev);
+            copyTimers.set(
+              btn,
+              window.setTimeout(() => {
+                lbl.textContent = btn.dataset.cmOrigLabel || 'Copy';
+              }, 1600)
+            );
           }
           const liveStatus = document.getElementById('cm-live-status');
-          if (liveStatus) liveStatus.textContent = 'Copied command to clipboard';
+          if (liveStatus) {
+            liveStatus.textContent = '';
+            window.requestAnimationFrame(() => {
+              liveStatus.textContent = 'Copied command to clipboard';
+            });
+          }
         } catch {}
       });
     </script>

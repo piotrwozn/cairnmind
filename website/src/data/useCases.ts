@@ -32,7 +32,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
       'Cairnmind maintains one local project store outside every assistant process, holding versioned plans, task dependencies, source snapshots, and reviewed architectural decisions.',
       'When a fresh assistant connects via MCP, it receives a bounded, checksummed resume packet (schema_version: 2) with a recomputed state_hash covering the active plan, next task, scoped records, and current worktree code fingerprint.',
       'Session writes are refused until the assistant calls ack_resume with the exact packet and plan/task versions. If another session updates the plan concurrently, expected_version CAS rejects stale overwrites.',
-      'External MCP clients (Cursor, Cline, Windsurf, Zed, VS Code) participate safely through cairnmind mcp generate presets, with writes stamped origin_history: unarchived (`origin_evidence: anchored` when cited against live indexed files or passing checks, and `degraded` otherwise).',
+      'External MCP clients (Cursor, Cline, Windsurf, Zed, VS Code) participate safely through cairnmind mcp generate presets, with writes stamped origin_history: unarchived (origin_evidence: degraded in v0.13.0, promoting to anchored on main post-v0.13.0 when cited against live indexed files or passing checks).',
     ],
     workflowSteps: [
       {

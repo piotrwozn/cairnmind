@@ -161,7 +161,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <pre className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
+          <pre tabIndex={0} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
             <code>{active.payloadPretty}</code>
           </pre>
         </div>

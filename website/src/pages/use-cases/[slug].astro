@@ -70,7 +70,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
           <div class="glass-elevated p-5 flex flex-col justify-between gap-3">
             <div>
               <p class="font-mono text-xs text-[var(--accent)] font-semibold">{s.step}</p>
-              <pre class="code-block mt-2.5 text-xs"><code>$ {s.command}</code></pre>
+              <pre tabindex="0" class="code-block mt-2.5 text-xs"><code>$ {s.command}</code></pre>
             </div>
             <p class="text-sm text-[var(--text-muted)] leading-relaxed" set:html={renderInlineCode(s.outcome)} />
           </div>
@@ -105,7 +105,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
         <ul class="space-y-2 list-none p-0 m-0">
           {uc.relatedDocs.map((d) => (
             <li>
-              <a href={d.href} class="text-sm font-medium">{d.label} →</a>
+              <a href={d.href} class="inline-flex items-center min-h-[44px] text-sm font-medium">{d.label} →</a>
             </li>
           ))}
         </ul>
@@ -115,7 +115,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
         <ul class="space-y-2 list-none p-0 m-0">
           {others.map((o) => (
             <li>
-              <a href={`/use-cases/${o.slug}/`} class="text-sm font-medium">{o.title} →</a>
+              <a href={`/use-cases/${o.slug}/`} class="inline-flex items-center min-h-[44px] text-sm font-medium">{o.title} →</a>
             </li>
           ))}
         </ul>

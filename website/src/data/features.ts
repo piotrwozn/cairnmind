@@ -75,7 +75,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Direct MCP Mode for external editors (transparent provenance)',
         detail:
-          'Cursor, Cline, Windsurf, VS Code, Zed, and Gemini CLI connect via cairnmind mcp --client external. Writes stamp origin_history: unarchived, promote origin_evidence to anchored when backed by verified live files or passing check runs, and keep unanchored claims as degraded.',
+          'Cursor, Cline, Windsurf, VS Code, Zed, and Gemini CLI connect via cairnmind mcp --client external. Writes stamp origin_history: unarchived and origin_evidence: degraded in v0.13.0 (promoting to anchored on main post-v0.13.0 when backed by verified live files or passing check runs).',
         command: 'cairnmind mcp test-connection',
       },
     ],

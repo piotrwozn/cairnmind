@@ -73,6 +73,77 @@ function checkRequiredStaticFiles() {
       errors.push(`search-index.json too small (${Array.isArray(parsed) ? parsed.length : 'invalid'})`);
     }
   }
+
+  const sitemapIndexPath = path.join(DIST, 'sitemap-index.xml');
+  if (fs.existsSync(sitemapIndexPath)) {
+    const idxXml = fs.readFileSync(sitemapIndexPath, 'utf-8');
+    const sitemapLocs = [...idxXml.matchAll(/<loc>([^<]+)<\/loc>/gi)].map((m) => m[1].trim());
+    if (sitemapLocs.length === 0) {
+      errors.push('sitemap-index.xml contains no <loc> entries');
+    }
+    for (const loc of sitemapLocs) {
+      const cleanPath = loc.replace(/^https?:\/\/[^/]+/, '').replace(/^\/+/, '');
+      const subPath = path.join(DIST, cleanPath);
+      if (!fs.existsSync(subPath)) {
+        errors.push(`sitemap-index.xml references missing sitemap file: ${cleanPath}`);
+        continue;
+      }
+      const subXml = fs.readFileSync(subPath, 'utf-8');
+      const urls = [...subXml.matchAll(/<url>[\s\S]*?<loc>([^<]+)<\/loc>/gi)].map((m) => m[1].trim());
+      if (urls.length === 0) {
+        errors.push(`${cleanPath} contains 0 URLs`);
+      }
+      for (const u of urls) {
+        if (/\/404(?:\.html|\/)?$/i.test(u)) {
+          errors.push(`${cleanPath} exposes 404 URL in sitemap: ${u}`);
+        }
+      }
+    }
+  }
+}
+
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  mdash: '—',
+  ndash: '–',
+  semi: ';',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  hellip: '…',
+  times: '×',
+  rarr: '→',
+  larr: '←',
+  copy: '©',
+};
+
+function decodeHtmlEntities(s) {
+  return s.replace(/&(#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/gi, (full, body) => {
+    const low = body.toLowerCase();
+    if (NAMED_ENTITIES[low] !== undefined) return NAMED_ENTITIES[low];
+    if (low.startsWith('#x')) {
+      const cp = Number.parseInt(low.slice(2), 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+    }
+    if (low.startsWith('#')) {
+      const cp = Number.parseInt(low.slice(1), 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : full;
+    }
+    return full;
+  });
+}
+
+function stripNonDomBlocks(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
 }
 
 function resolveDistTarget(href) {
@@ -94,7 +165,7 @@ function getHtmlIds(absPath) {
   if (htmlIdsCache.has(absPath)) return htmlIdsCache.get(absPath);
   const ids = new Set();
   if (fs.existsSync(absPath) && absPath.endsWith('.html')) {
-    const content = fs.readFileSync(absPath, 'utf-8');
+    const content = stripNonDomBlocks(fs.readFileSync(absPath, 'utf-8'));
     for (const m of content.matchAll(/\bid=(?:"([^"]+)"|'([^']+)')/gi)) {
       const val = m[1] || m[2];
       if (val) ids.add(val);
@@ -153,17 +224,20 @@ for (const file of htmlFiles) {
     errors.push(`${rel}: missing skip-to-content link`);
   }
 
-  const h1Matches = [...html.matchAll(/<h1\b[^>]*>/gi)];
+  const domHtml = stripNonDomBlocks(html);
+  const headingHtml = domHtml.replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, '');
+
+  const h1Matches = [...headingHtml.matchAll(/<h1\b[^>]*>/gi)];
   if (h1Matches.length !== 1) {
     errors.push(`${rel}: expected exactly 1 <h1>, found ${h1Matches.length}`);
   }
 
-  // Title & description checks (including SERP length discipline on product/SEO pages)
+  // Title & description checks (including SERP length discipline on decoded text)
   const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
   if (!titleMatch || !titleMatch[1].trim()) {
     errors.push(`${rel}: missing <title>`);
   } else {
-    const t = titleMatch[1].trim();
+    const t = decodeHtmlEntities(titleMatch[1].trim());
     if (seenTitles.has(t)) {
       errors.push(`${rel}: duplicate <title> "${t}" (also on ${seenTitles.get(t)})`);
     }
@@ -174,10 +248,10 @@ for (const file of htmlFiles) {
   }
 
   const descMatch = html.match(/<meta\s+name="description"\s+content="([^"]+)"/i);
-  if (!descMatch || descMatch[1].trim().length < 25) {
+  if (!descMatch || decodeHtmlEntities(descMatch[1].trim()).length < 25) {
     errors.push(`${rel}: missing or too short <meta name="description">`);
   } else if (rel !== '404.html') {
-    const d = descMatch[1].trim();
+    const d = decodeHtmlEntities(descMatch[1].trim());
     if (seenDescriptions.has(d)) {
       warnings.push(`${rel}: duplicate meta description with ${seenDescriptions.get(d)}`);
     }
@@ -195,8 +269,13 @@ for (const file of htmlFiles) {
   ];
   if (rel !== '404.html') {
     requiredTags.unshift(/<link\s+rel="canonical"\s+href="https?:\/\/[^"]+"/i);
-  } else if (/<link\s+rel="canonical"/i.test(html)) {
-    errors.push('404.html: must not emit <link rel="canonical"> on noindex 404 page');
+  } else {
+    if (/<link\s+rel="canonical"/i.test(html)) {
+      errors.push('404.html: must not emit <link rel="canonical"> on noindex 404 page');
+    }
+    if (!/<meta\s+name="robots"\s+content="[^"]*noindex/i.test(html)) {
+      errors.push('404.html: missing <meta name="robots" content="noindex...">');
+    }
   }
   for (const requiredTag of requiredTags) {
     if (!requiredTag.test(html)) {
@@ -227,25 +306,31 @@ for (const file of htmlFiles) {
     errors.push('faq/index.html: missing FAQPage JSON-LD');
   }
 
-  // Check images have non-empty alt
-  for (const img of html.matchAll(/<img\b([^>]*)>/gi)) {
+  // Check images have non-empty alt (or explicit empty alt ONLY when decorative aria-hidden/role="presentation")
+  for (const img of domHtml.matchAll(/<img\b([^>]*)>/gi)) {
     const attrs = img[1];
-    const altMatch = attrs.match(/\balt="([^"]*)"/i);
-    if (!altMatch || !altMatch[1].trim()) {
-      errors.push(`${rel}: <img> missing non-empty alt attribute`);
+    const altMatch = attrs.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
+    if (!altMatch) {
+      errors.push(`${rel}: <img> missing alt attribute`);
+      continue;
+    }
+    const altVal = (altMatch[1] ?? altMatch[2] ?? '').trim();
+    const isDecorative = /\baria-hidden="true"/i.test(attrs) || /\brole="presentation"/i.test(attrs);
+    if (!altVal && !isDecorative) {
+      errors.push(`${rel}: <img> has empty alt without aria-hidden="true" or role="presentation"`);
     }
   }
 
   // Check for empty href="" or src=""
-  if (/\b(?:href|src)=""/i.test(html)) {
-    errors.push(`${rel}: contains empty href="" or src="" attribute`);
+  if (/\b(?:href|src|poster)=(?:""|'')/i.test(domHtml)) {
+    errors.push(`${rel}: contains empty href, src, or poster attribute`);
   }
 
-  // Check internal href and src resolve in dist/ (including #fragment target IDs)
-  for (const link of html.matchAll(/\b(href|src)="(\/[^"]*)"/gi)) {
+  // Check internal href, src, and poster resolve in dist/ (including #fragment target IDs)
+  for (const link of domHtml.matchAll(/\b(href|src|poster)=(?:"(\/[^"]*)"|'(\/[^']*)')/gi)) {
     const attrName = link[1].toLowerCase();
-    const target = link[2];
-    if (target.startsWith('//')) continue;
+    const target = link[2] || link[3];
+    if (!target || target.startsWith('//')) continue;
     const resolved = resolveDistTarget(target);
     if (!resolved) {
       errors.push(`${rel}: broken internal target "${target}"`);
@@ -267,8 +352,8 @@ for (const file of htmlFiles) {
   }
 
   const selfIds = getHtmlIds(file);
-  for (const sameLink of html.matchAll(/\bhref="#([^"]+)"/gi)) {
-    let frag = sameLink[1].trim();
+  for (const sameLink of domHtml.matchAll(/\bhref=(?:"#([^"]+)"|'#([^']+)')/gi)) {
+    let frag = (sameLink[1] || sameLink[2] || '').trim();
     if (!frag) continue;
     try {
       frag = decodeURIComponent(frag);
@@ -278,14 +363,10 @@ for (const file of htmlFiles) {
     }
   }
 
-  const stripEntities = (s) => s.replace(/&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/gi, '');
-  const cleanedHtml = html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+  const cleanedHtml = domHtml
     .replace(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi, '')
     .replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, '');
-  const visibleText = stripEntities(cleanedHtml.replace(/<[^>]+>/g, ' '));
+  const visibleText = decodeHtmlEntities(cleanedHtml.replace(/<[^>]+>/g, ' '));
 
   // Enforce zero em-dash across EVERY page (including /docs/*)
   const emIdx = visibleText.indexOf('—');
@@ -296,7 +377,7 @@ for (const file of htmlFiles) {
 
   // Enforce strict heading hierarchy & zero semicolon prose on non-docs authored pages
   if (!rel.startsWith('docs/')) {
-    const depths = [...html.matchAll(/<h([1-6])\b/gi)].map((m) => Number(m[1]));
+    const depths = [...headingHtml.matchAll(/<h([1-6])\b/gi)].map((m) => Number(m[1]));
     for (let i = 1; i < depths.length; i += 1) {
       if (depths[i] > depths[i - 1] + 1) {
         errors.push(`${rel}: heading hierarchy skips from h${depths[i - 1]} to h${depths[i]}`);
@@ -311,16 +392,16 @@ for (const file of htmlFiles) {
     }
 
     // Check alt, title, aria-label, and SEO/OG meta content attributes for em-dash or semicolon
-    const attrRegex = /\b(?:alt|title|aria-label)="([^"]+)"/gi;
+    const attrRegex = /\b(?:alt|title|aria-label)=(?:"([^"]+)"|'([^']+)')/gi;
     for (const m of cleanedHtml.matchAll(attrRegex)) {
-      const val = stripEntities(m[1]);
+      const val = decodeHtmlEntities(m[1] ?? m[2] ?? '');
       if (val.includes('—') || val.includes(';')) {
         errors.push(`${rel}: attribute contains forbidden em-dash or semicolon: ${m[0].slice(0, 90)}`);
       }
     }
     const metaRegex = /<meta\s+(?:name|property)="(?:description|og:title|og:description|og:image:alt|twitter:title|twitter:description|twitter:image:alt)"\s+content="([^"]+)"/gi;
     for (const m of html.matchAll(metaRegex)) {
-      const val = stripEntities(m[1]);
+      const val = decodeHtmlEntities(m[1]);
       if (val.includes('—') || val.includes(';')) {
         errors.push(`${rel}: meta tag contains forbidden em-dash or semicolon: ${m[0].slice(0, 100)}`);
       }

@@ -77,12 +77,12 @@ function isCurrent(href: string): boolean {
         href={SITE.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-lg text-xs font-mono font-semibold no-underline border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] hover:bg-[var(--accent-solid)] hover:text-white transition-colors"
+        class="group hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-lg text-xs font-mono font-semibold no-underline border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] hover:bg-[var(--accent-solid)] hover:text-white transition-colors"
       >
         <span aria-hidden="true">★</span>
         <span>Star</span>
         {repoStats.starsFormatted && (
-          <span class="px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] text-xs tabular">{repoStats.starsFormatted}</span>
+          <span class="px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] group-hover:bg-black/25 group-hover:border-white/25 group-hover:text-white text-xs tabular transition-colors">{repoStats.starsFormatted}</span>
         )}
       </a>
 
@@ -103,10 +103,10 @@ function isCurrent(href: string): boolean {
 </header>
 
 <!-- Mobile Drawer + Dimmer rendered OUTSIDE sticky <header> so backdrop-filter stacking never makes it transparent -->
-<div id="cm-mobile-backdrop" class="mobile-nav-backdrop" hidden></div>
+<div id="cm-mobile-backdrop" class="mobile-nav-backdrop lg:hidden" hidden></div>
 <nav
   id="cm-mobile-nav-panel"
-  class="mobile-nav-panel"
+  class="mobile-nav-panel lg:hidden"
   aria-label="Mobile navigation"
   hidden
 >
@@ -165,6 +165,7 @@ function isCurrent(href: string): boolean {
       data-cm-search-input
       type="search"
       autocomplete="off"
+      autofocus
       role="combobox"
       aria-expanded="false"
       aria-controls="cm-search-listbox"
@@ -175,10 +176,9 @@ function isCurrent(href: string): boolean {
     <button
       type="button"
       data-cm-search-close
-      aria-label="Close search"
       class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-mono text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer bg-transparent border border-[var(--glass-border)]"
     >
-      Esc
+      Esc <span class="sr-only">to close search</span>
     </button>
   </div>
   <p id="cm-search-status" data-cm-search-status role="status" aria-live="polite" class="px-4 py-3 text-xs font-mono text-[var(--text-muted)] hidden"></p>
@@ -189,31 +189,6 @@ function isCurrent(href: string): boolean {
 </dialog>
 
 <script>
-  // Mobile drawer
-  const mobileBtn = document.querySelector<HTMLButtonElement>('[data-cm-mobile-btn]');
-  const mobilePanel = document.getElementById('cm-mobile-nav-panel');
-  const mobileBackdrop = document.getElementById('cm-mobile-backdrop');
-
-  if (mobileBtn && mobilePanel && mobileBackdrop) {
-    const setOpen = (open: boolean) => {
-      mobilePanel.hidden = !open;
-      mobilePanel.setAttribute('aria-hidden', open ? 'false' : 'true');
-      mobileBackdrop.hidden = !open;
-      mobileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      mobileBtn.textContent = open ? 'Close' : 'Menu';
-    };
-
-    mobileBtn.addEventListener('click', () => setOpen(mobilePanel.hidden));
-    mobileBackdrop.addEventListener('click', () => setOpen(false));
-    mobilePanel.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !mobilePanel.hidden) {
-        setOpen(false);
-        mobileBtn.focus();
-      }
-    });
-  }
-
   // Keyboard-navigable search modal (ArrowDown, ArrowUp, Home, End, Enter, Escape)
   interface SearchEntry {
     title: string;
@@ -223,6 +198,45 @@ function isCurrent(href: string): boolean {
   }
 
   const searchModal = document.querySelector<HTMLDialogElement>('[data-cm-search-modal]');
+
+  // Mobile drawer
+  const mobileBtn = document.querySelector<HTMLButtonElement>('[data-cm-mobile-btn]');
+  const mobilePanel = document.getElementById('cm-mobile-nav-panel');
+  const mobileBackdrop = document.getElementById('cm-mobile-backdrop');
+  let closeMobileDrawer: ((restoreFocus?: boolean) => void) | null = null;
+
+  if (mobileBtn && mobilePanel && mobileBackdrop) {
+    const mainEl = document.querySelector('main');
+    const footerEl = document.querySelector('footer');
+    const setOpen = (open: boolean) => {
+      mobilePanel.hidden = !open;
+      mobilePanel.setAttribute('aria-hidden', open ? 'false' : 'true');
+      mobileBackdrop.hidden = !open;
+      mobileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      mobileBtn.textContent = open ? 'Close' : 'Menu';
+      mainEl?.toggleAttribute('inert', open);
+      footerEl?.toggleAttribute('inert', open);
+    };
+
+    closeMobileDrawer = (restoreFocus = false) => {
+      if (mobilePanel.hidden) return;
+      setOpen(false);
+      if (restoreFocus) mobileBtn.focus();
+    };
+
+    mobileBtn.addEventListener('click', () => setOpen(mobilePanel.hidden));
+    mobileBackdrop.addEventListener('click', () => setOpen(false));
+    mobilePanel.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
+    window.matchMedia('(min-width: 1024px)').addEventListener('change', (ev) => {
+      if (ev.matches) setOpen(false);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !mobilePanel.hidden && !searchModal?.open) {
+        setOpen(false);
+        mobileBtn.focus();
+      }
+    });
+  }
   const searchInput = document.querySelector<HTMLInputElement>('[data-cm-search-input]');
   const resultsEl = document.querySelector<HTMLElement>('[data-cm-search-results]');
   const statusEl = document.querySelector<HTMLElement>('[data-cm-search-status]');
@@ -269,6 +283,7 @@ function isCurrent(href: string): boolean {
     resultsEl.textContent = '';
 
     if (loading) {
+      resultsEl.hidden = true;
       if (statusEl) {
         statusEl.textContent = 'Loading index…';
         statusEl.classList.remove('hidden');
@@ -293,6 +308,7 @@ function isCurrent(href: string): boolean {
     ).slice(0, 12);
 
     if (currentMatches.length === 0) {
+      resultsEl.hidden = true;
       if (statusEl) {
         statusEl.textContent = `No results for "${query}". Try pulse, SCIP, Windows, MCP, or stable contract.`;
         statusEl.classList.remove('hidden');
@@ -303,6 +319,7 @@ function isCurrent(href: string): boolean {
       return;
     }
 
+    resultsEl.hidden = false;
     if (statusEl) {
       statusEl.textContent = '';
       statusEl.classList.add('hidden');
@@ -315,6 +332,7 @@ function isCurrent(href: string): boolean {
       const a = document.createElement('a');
       a.id = `cm-search-opt-${idx}`;
       a.href = item.href;
+      a.tabIndex = -1;
       a.setAttribute('role', 'option');
       a.setAttribute('aria-selected', 'false');
       a.className =
@@ -370,10 +388,11 @@ function isCurrent(href: string): boolean {
 
   function openSearch() {
     if (!searchModal) return;
+    closeMobileDrawer?.(false);
     if (!searchModal.open) searchModal.showModal();
     void ensureIndex();
     renderResults(searchInput?.value ?? '');
-    setTimeout(() => searchInput?.focus(), 20);
+    searchInput?.focus();
   }
 
   function closeSearch() {
@@ -385,14 +404,23 @@ function isCurrent(href: string): boolean {
   searchCloseBtn?.addEventListener('click', closeSearch);
   searchModal?.addEventListener('close', () => {
     searchInput?.setAttribute('aria-expanded', 'false');
-    searchOpenBtn?.focus();
+    searchInput?.removeAttribute('aria-activedescendant');
+    activeIndex = -1;
   });
-  searchModal?.addEventListener('click', (e) => {
-    if (e.target !== searchModal) return;
-    const rect = searchModal.getBoundingClientRect();
-    const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-    if (!inside) closeSearch();
-  });
+  if (searchModal && !('closedBy' in HTMLDialogElement.prototype)) {
+    let pointerDownOutside = false;
+    const isOutsideDialog = (e: PointerEvent) => {
+      const rect = searchModal.getBoundingClientRect();
+      return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+    };
+    searchModal.addEventListener('pointerdown', (e) => {
+      pointerDownOutside = e.target === searchModal && isOutsideDialog(e);
+    });
+    searchModal.addEventListener('pointerup', (e) => {
+      if (pointerDownOutside && e.target === searchModal && isOutsideDialog(e)) closeSearch();
+      pointerDownOutside = false;
+    });
+  }
 
   searchInput?.addEventListener('input', () => renderResults(searchInput.value));
   searchInput?.addEventListener('keydown', (e) => {

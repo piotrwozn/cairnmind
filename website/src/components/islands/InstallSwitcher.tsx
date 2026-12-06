@@ -81,7 +81,7 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="m-0 p-3.5 text-xs sm:text-[0.83rem] leading-relaxed overflow-x-auto text-[var(--text-strong)]">
+      <pre tabIndex={0} className="m-0 p-3.5 text-xs sm:text-[0.83rem] leading-relaxed overflow-x-auto text-[var(--text-strong)]">
         <code>{text}</code>
       </pre>
     </div>

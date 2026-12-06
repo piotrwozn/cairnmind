@@ -38,7 +38,7 @@ export function loadContractSamples(): ContractSample[] {
       highlights: [
         { field: 'packet.schema_version: 2', meaning: 'Versioned resume contract locked for 1.0', tone: 'accent' },
         { field: 'packet.state_hash', meaning: 'Must be acknowledged before any session write succeeds', tone: 'ok' },
-        { field: 'packet.evidence: "degraded"', meaning: 'Server-stamped on unarchived external MCP packets (anchored or degraded on writes since #624)', tone: 'warn' },
+        { field: 'packet.evidence: "degraded"', meaning: 'Server-stamped on unarchived external MCP packets in v0.13.0 (writes anchor on main post-v0.13.0 via #624)', tone: 'warn' },
       ],
       payloadPretty: readFixture('mcp_tools/resume_context_full.json'),
     },

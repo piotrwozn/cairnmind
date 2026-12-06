@@ -18,7 +18,7 @@ const { items } = Astro.props;
           {last ? (
             <span aria-current="page" class="text-[var(--text-primary)]">{item.label}</span>
           ) : (
-            <a href={item.href} class="text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline">
+            <a href={item.href} class="inline-flex items-center min-h-[24px] [@media(pointer:coarse)]:min-h-[44px] text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline">
               {item.label}
             </a>
           )}

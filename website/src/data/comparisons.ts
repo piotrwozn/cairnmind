@@ -156,10 +156,10 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       'You specifically want a hosted SaaS memory API rather than a local-first developer workbench.',
     ],
     whenCairnmindWins: [
-      'You are engineering real software repositories and need verbatim citations checked against disk, high abstention on absent technologies (23–24 of 24 refused across four #452 runs), and measured repository Q&A (20 of 21 absent refused on 0.12.0).',
+      'You are engineering real software repositories and need verbatim citations checked against disk, high abstention on absent technologies (23–24 of 24 refused across four #452 runs), and measured repository Q&A (16 of 20 on 0.13.0, 19 of 20 on 0.12.0).',
       'You want unified code intelligence (Tree-sitter + opt-in SCIP graph across 12 languages + BM25 + HNSW vectors) rather than flat text chunks or conversation entity graphs alone.',
       'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `<500 ms` CI `pulse`, and serverless `scan --diff`.',
-      'You need hard provenance boundaries where external MCP writes stamp `origin_history: unarchived` (`anchored` only when backed by live files or passing check runs, and `degraded` otherwise) and never self-confirm.',
+      'You need hard provenance boundaries where external MCP writes stamp `origin_history: unarchived` (`degraded` in v0.13.0, promoting to `anchored` on `main` post-v0.13.0 when backed by live files or passing check runs) and never self-confirm.',
     ],
     rows: [
       {
@@ -185,7 +185,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       {
         criterion: 'External MCP write trust',
         alternative: 'Typically treats any connected tool write identically without local workspace confirmation keys.',
-        cairnmind: 'Server enforces `origin_history: unarchived` (`degraded` unless anchored to live files/checks) while `confirmed` needs the local key.',
+        cairnmind: 'Server enforces `origin_history: unarchived` (`degraded` in v0.13.0, promoting to `anchored` on `main` when backed by live files or checks) while `confirmed` needs the local key.',
       },
       {
         criterion: 'Frozen 1.0 contract & eval suite',
