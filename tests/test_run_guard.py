@@ -510,3 +510,10 @@ def test_the_socket_directories_a_run_left_are_removed_and_nothing_else(short_tm
         removed = run_guard.remove_socket_directories(before)
     assert removed == sorted(map(str, left))
     assert earlier.is_dir() and live.is_dir() and link.is_symlink() and unnamed.is_dir() and young.is_dir()
+
+
+def test_test_roots_handles_node_whose_funcargs_is_none(tmp_path):
+    class Node:
+        funcargs = None
+
+    assert run_guard.test_roots(Node(), [tmp_path]) == [tmp_path]
