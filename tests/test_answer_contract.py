@@ -181,8 +181,8 @@ def test_typed_answer_and_compact_repair_prompts_never_flatten_object_answer_sch
     object_schema = closed({"answer": {"type": "string"}})
     typed_sys = system_prompt(object_schema)
     assert '{"answer":"concise answer"' not in typed_sys
-    assert '{"answer": <JSON value conforming to answer_schema>' in typed_sys
-    assert 'NEVER flatten an object answer_schema into {"answer": "unknown"}' in typed_sys
+    assert '{"answer": <JSON value matching answer_schema>' in typed_sys
+    assert "Return the value directly as JSON, without JSON-string escaping." in typed_sys
 
     rich_schema = {
         "type": "object",
