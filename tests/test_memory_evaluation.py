@@ -199,3 +199,24 @@ def test_missing_models_are_not_run_without_creating_fixture_databases(tmp_path,
     assert report["failure_stage"] == "model_availability"
     assert report["extraction"] == report["recall"] == []
     assert report["isolation"]["databases_cleaned"] is True
+
+
+def test_memory_evaluation_rejects_unprivate_report_dir_before_model_preflight(tmp_path, monkeypatch):
+    from cairnmind.pal import private_files
+
+    calls = 0
+
+    class CountingModels:
+        async def model_identity(self, name):
+            nonlocal calls
+            calls += 1
+            return name + "@unused"
+
+    def reject(_path):
+        raise ValueError("Directory must belong to the user and be private.")
+
+    monkeypatch.setattr(private_files, "ensure_private_dir", reject)
+    settings = Settings(data_dir=tmp_path / "data")
+    with pytest.raises(ValueError, match="Directory must belong to the user and be private."):
+        run_memory_evaluation(settings, report_dir=tmp_path / "public-reports", ollama=CountingModels())
+    assert calls == 0

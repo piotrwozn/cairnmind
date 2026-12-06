@@ -1,373 +1,805 @@
 {
   "entries": {
-    "01e900f69d67151d79e3ac60fc6ca63aa465a79948aa02e59e7c1498a5df69c6": {
-      "key": "01e900f69d67151d79e3ac60fc6ca63aa465a79948aa02e59e7c1498a5df69c6",
+    "007f0f5114e5b7c666d429bcc3931ce6772dcebf8c8a781d34d6d0eacb9ce5a7": {
+      "key": "007f0f5114e5b7c666d429bcc3931ce6772dcebf8c8a781d34d6d0eacb9ce5a7",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:54.730063Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 429342750,
+        "load_duration": 345208,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"task\", \"key\": \"nightly-report-bug\", \"content\": \"Investigate why the nightly report job sends yesterday numbers.\", \"evidence\": \"The nightly report job keeps sending yesterday's numbers. Find out why.\", \"metadata\": {\"state\": \"todo\"}}]}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 685,
+        "prompt_eval_count": 996,
+        "prompt_eval_duration": 938814833,
+        "structured_output": "prompted",
+        "total_duration": 1370085417
       }
     },
-    "08f8dc129683654cf8f82db52c6f1175a705b7f96839359ada097af035772278": {
-      "key": "08f8dc129683654cf8f82db52c6f1175a705b7f96839359ada097af035772278",
+    "03cb4bf1ad069e6600fed3c56ab42ee561321fc8c798e3390aaec597fb176d3b": {
+      "key": "03cb4bf1ad069e6600fed3c56ab42ee561321fc8c798e3390aaec597fb176d3b",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:22.822162Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 183153708,
+        "load_duration": 293000,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 1000,
+        "prompt_eval_duration": 909381167,
+        "structured_output": "prompted",
+        "total_duration": 1095020875
       }
     },
-    "1fadfd7e6a76c3d8fd0ee046efef4dbec10af4ca1a4d7541ef3fafd18d57337f": {
-      "key": "1fadfd7e6a76c3d8fd0ee046efef4dbec10af4ca1a4d7541ef3fafd18d57337f",
+    "0482d0597e795ce955a0f74c6f57dc54aca24143a96c799d953594d5d5d28ef4": {
+      "key": "0482d0597e795ce955a0f74c6f57dc54aca24143a96c799d953594d5d5d28ef4",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:21.71331Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 112,
+        "eval_duration": 2466680667,
+        "load_duration": 390000,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"fact\", \"key\": \"scheduler-local-time\", \"content\": \"The scheduler computes the report date in local time while the database stores timestamps in UTC.\", \"evidence\": \"the scheduler computes the report date in local time while the database stores timestamps in UTC\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"decision\",\n      \"key\": \"upload-service-storage-location\",\n      \"content\": \"The upload service stores original photos in S3-compatible object storage, not on the local disk of the API server.\",\n      \"evidence\": \"Thanks. By the way, we decided yesterday that the upload service stores original photos in S3-compatible object storage, not on the local disk of the API server.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 527,
+        "prompt_eval_count": 965,
+        "prompt_eval_duration": 1265781750,
+        "structured_output": "prompted",
+        "total_duration": 3734027375
       }
     },
-    "2026beabf8628ab80771c53a41e5d27dfb6c75097c83b8a5ce9f97e72de8bea0": {
-      "key": "2026beabf8628ab80771c53a41e5d27dfb6c75097c83b8a5ce9f97e72de8bea0",
+    "0b404357acaa25a9432b61ea7e98f7b5176cc931aefaf12fa62a0ab7ac53a621": {
+      "key": "0b404357acaa25a9432b61ea7e98f7b5176cc931aefaf12fa62a0ab7ac53a621",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:17.967965Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 278846959,
+        "load_duration": 361208,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 994,
+        "prompt_eval_duration": 956263083,
+        "structured_output": "prompted",
+        "total_duration": 1238845792
       }
     },
-    "213648ea7ca0e8309bb956d5a05f32a5d58da87395d933e6c0bb349f611cfbc5": {
-      "key": "213648ea7ca0e8309bb956d5a05f32a5d58da87395d933e6c0bb349f611cfbc5",
+    "0bfc90a28d69da7baf8be7d3712e9d8a2c28a69caea2ed745885cd7924064413": {
+      "key": "0bfc90a28d69da7baf8be7d3712e9d8a2c28a69caea2ed745885cd7924064413",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:01.976149Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 362818959,
+        "load_duration": 302709,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 931,
+        "prompt_eval_duration": 895639083,
+        "structured_output": "prompted",
+        "total_duration": 1260937500
       }
     },
-    "21a8d05be13cf825ed175ab0a5d02b3e37ae7a9da5c4d9d1164682e6a77f4ffb": {
-      "key": "21a8d05be13cf825ed175ab0a5d02b3e37ae7a9da5c4d9d1164682e6a77f4ffb",
+    "12df8349a3d810c8489de8131b7ba38c4fc43952a274930fd308f6ebf552e11e": {
+      "key": "12df8349a3d810c8489de8131b7ba38c4fc43952a274930fd308f6ebf552e11e",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:17.711242Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 239323167,
+        "load_duration": 329334,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 685,
+        "prompt_eval_count": 975,
+        "prompt_eval_duration": 883987167,
+        "structured_output": "prompted",
+        "total_duration": 1125113875
       }
     },
-    "2f28fe44d0f7e567ed5d2e6e8cd45acc23b7f4888f86b85a045be7fdebd21bfa": {
-      "key": "2f28fe44d0f7e567ed5d2e6e8cd45acc23b7f4888f86b85a045be7fdebd21bfa",
+    "1a2d09934898af43c32f7aaaeffcd455faa758337cff13ce6f0c52c7534879d4": {
+      "key": "1a2d09934898af43c32f7aaaeffcd455faa758337cff13ce6f0c52c7534879d4",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:55.867118Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 248690042,
+        "load_duration": 326625,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"decision\", \"key\": \"resume-context-hash\", \"content\": \"resume_context must return the packet hash in every response, including partial packets.\", \"evidence\": \"resume_context must return the packet hash in every response, also for a partial packet\", \"metadata\": {}}]}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 996,
+        "prompt_eval_duration": 877016292,
+        "structured_output": "prompted",
+        "total_duration": 1127122416
       }
     },
-    "30387ba4a92d591d6db06cfe9dd73740bd49e3eb99691fe74c01abd7eff10ddb": {
-      "key": "30387ba4a92d591d6db06cfe9dd73740bd49e3eb99691fe74c01abd7eff10ddb",
+    "2799541be83dce261f64ee8a61c856ae8b4106fee34dd99ad38bdfe82aeae3ec": {
+      "key": "2799541be83dce261f64ee8a61c856ae8b4106fee34dd99ad38bdfe82aeae3ec",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:30.86406Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 352992625,
+        "load_duration": 327833,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 906,
+        "prompt_eval_duration": 932341500,
+        "structured_output": "prompted",
+        "total_duration": 1288337333
       }
     },
-    "3bf09e03f4b039fafe6a16fcf0fd1a14d6b43229bb02b4d1ac0b201d6cdd99f2": {
-      "key": "3bf09e03f4b039fafe6a16fcf0fd1a14d6b43229bb02b4d1ac0b201d6cdd99f2",
+    "3cdf7059aaf241d09f2bbf02196a38d9a349ace28b8fd0676a0741c91e57bc81": {
+      "key": "3cdf7059aaf241d09f2bbf02196a38d9a349ace28b8fd0676a0741c91e57bc81",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:24.977498Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 169563041,
+        "load_duration": 306417,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 998,
+        "prompt_eval_duration": 878117792,
+        "structured_output": "prompted",
+        "total_duration": 1049010875
       }
     },
-    "3dac9ed1bb8ef9432c894e3e5491d9a197f18e09e5be4af5cfa6ea9e7b5ad896": {
-      "key": "3dac9ed1bb8ef9432c894e3e5491d9a197f18e09e5be4af5cfa6ea9e7b5ad896",
+    "3feabcae8a33643cbefba347f82f9e983becfd316eb2fe84b1d928da54a32068": {
+      "key": "3feabcae8a33643cbefba347f82f9e983becfd316eb2fe84b1d928da54a32068",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:23.921124Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 168396875,
+        "load_duration": 310625,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 978,
+        "prompt_eval_duration": 922609459,
+        "structured_output": "prompted",
+        "total_duration": 1092383750
       }
     },
-    "45ace408fa1c9226045315f9b5216822867542e7c2a3d8c61acd6fe5aef094a2": {
-      "key": "45ace408fa1c9226045315f9b5216822867542e7c2a3d8c61acd6fe5aef094a2",
+    "4c0771ed0d5ef8d7092df4fcfdd704372e2b2bb801fefe7a2dcc4870677c44f1": {
+      "key": "4c0771ed0d5ef8d7092df4fcfdd704372e2b2bb801fefe7a2dcc4870677c44f1",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:16.574504Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 95,
+        "eval_duration": 2197184541,
+        "load_duration": 408792,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"decision\",\n      \"key\": \"reports-module-datetime-utc\",\n      \"content\": \"Every date in the reports module is computed in UTC; never use local time there.\",\n      \"evidence\": \"From now on every date in the reports module is computed in UTC; never use local time there.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 943,
+        "prompt_eval_duration": 999576125,
+        "structured_output": "prompted",
+        "total_duration": 3198278000
       }
     },
-    "4c5950cbad13f7546eaa4ed9f86154ec0903911771ed24e60d4f9a3e9fddf7c8": {
-      "key": "4c5950cbad13f7546eaa4ed9f86154ec0903911771ed24e60d4f9a3e9fddf7c8",
+    "53358b0075b400867f50b7fa6acb6b2be9dcc65280af1589295e931d6c71b7c2": {
+      "key": "53358b0075b400867f50b7fa6acb6b2be9dcc65280af1589295e931d6c71b7c2",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:46.276585Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 237716041,
+        "load_duration": 362500,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"decision\", \"key\": \"originals-object-storage\", \"content\": \"Upload service stores original photos in S3-compatible object storage instead of local API disk.\", \"evidence\": \"the upload service stores original photos in S3-compatible object storage, not on the local disk of the API server.\", \"metadata\": {}}]}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 988,
+        "prompt_eval_duration": 930958209,
+        "structured_output": "prompted",
+        "total_duration": 1170180959
       }
     },
-    "52d22db8655f6aa977034b3ddc9da6c961bc2a43d9068aff35ba51cb0fdd092d": {
-      "key": "52d22db8655f6aa977034b3ddc9da6c961bc2a43d9068aff35ba51cb0fdd092d",
+    "5a78481914ceddcccb1c0cce7d3c7c17154b6b14d2454ce7ca2ade82e64e5be5": {
+      "key": "5a78481914ceddcccb1c0cce7d3c7c17154b6b14d2454ce7ca2ade82e64e5be5",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:30.852492Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 355581750,
+        "load_duration": 298250,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"decision\", \"key\": \"api-version-in-path\", \"content\": \"Public API versioning uses the URL path (/v1/, /v2/) rather than the Accept header.\", \"evidence\": \"publiczne API wersjonujemy w ścieżce (/v1/, /v2/), a nie w nagłówku Accept.\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 1002,
+        "prompt_eval_duration": 879105167,
+        "structured_output": "prompted",
+        "total_duration": 1236479500
       }
     },
-    "5650cfc7c9df1692d06c71bb1b71b3f986784afff3b967a7fc9e5bc340f03347": {
-      "key": "5650cfc7c9df1692d06c71bb1b71b3f986784afff3b967a7fc9e5bc340f03347",
+    "66aec194f2f0a6568112ba6685904fc223a464c3a4da9f14d52d1c0535733b74": {
+      "key": "66aec194f2f0a6568112ba6685904fc223a464c3a4da9f14d52d1c0535733b74",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:42.663316Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 117,
+        "eval_duration": 2606517708,
+        "load_duration": 322917,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"fact\", \"key\": \"thumbnail-inline-today\", \"content\": \"In src/upload/handler.py the thumbnail is generated inline inside handle_upload().\", \"evidence\": \"In src/upload/handler.py the thumbnail is generated inline inside handle_upload()\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"task\",\n      \"key\": \"move-thumbnail-generation-to-background-worker\",\n      \"content\": \"Move thumbnail generation to the background worker, with a test that the upload request returns before the thumbnail exists.\",\n      \"evidence\": \"Yes. Add a task: move thumbnail generation to the background worker, with a test that the upload request returns before the thumbnail exists.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 953,
+        "prompt_eval_duration": 1029626125,
+        "structured_output": "prompted",
+        "total_duration": 3637691250
       }
     },
-    "569079266fa0b8dfdbbbaeaba24a43e307bf2fddfe38951fe98e656f041ddd96": {
-      "key": "569079266fa0b8dfdbbbaeaba24a43e307bf2fddfe38951fe98e656f041ddd96",
+    "78908eff82cc4f75e50b2a49611738884a9339fba77fc2e54415587a8be6843a": {
+      "key": "78908eff82cc4f75e50b2a49611738884a9339fba77fc2e54415587a8be6843a",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:29.563779Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 361643000,
+        "load_duration": 266209,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 1019,
+        "prompt_eval_duration": 960811375,
+        "structured_output": "prompted",
+        "total_duration": 1324120084
       }
     },
-    "61861015b8b79740b7738d1a0490adb22f035c3a602ca75fd15899ddfbad7b14": {
-      "key": "61861015b8b79740b7738d1a0490adb22f035c3a602ca75fd15899ddfbad7b14",
+    "7ee43d3a2fd8699095737071e7bd96fc223bb560996e275ff337de86f738abb2": {
+      "key": "7ee43d3a2fd8699095737071e7bd96fc223bb560996e275ff337de86f738abb2",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:42.760793Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 108,
+        "eval_duration": 2483942916,
+        "load_duration": 919042,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"question\",\n      \"key\": \"image-resizer-exif-location\",\n      \"content\": \"The team needs to decide whether the image resizer should keep EXIF location data or strip it on upload.\",\n      \"evidence\": \"Open question for the team: should the image resizer keep EXIF location data, or strip it on upload? Nobody has decided yet.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 948,
+        "prompt_eval_duration": 960298708,
+        "structured_output": "prompted",
+        "total_duration": 3446122375
       }
     },
-    "6938b3d2d3a039e4ab83560f2675531ccee3ee67f530a746b898878f23595a76": {
-      "key": "6938b3d2d3a039e4ab83560f2675531ccee3ee67f530a746b898878f23595a76",
+    "8c27741ac5a41c316838b9ecd39f1e4f50d715972def27100fa5dd7445cb6204": {
+      "key": "8c27741ac5a41c316838b9ecd39f1e4f50d715972def27100fa5dd7445cb6204",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:43.929439Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 334650959,
+        "load_duration": 295167,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 921,
+        "prompt_eval_duration": 906945291,
+        "structured_output": "prompted",
+        "total_duration": 1244954458
       }
     },
-    "879838da4ffeb74f108f9e8da2583e1eddb52cf8d4fd9d0365abec96fbab2289": {
-      "key": "879838da4ffeb74f108f9e8da2583e1eddb52cf8d4fd9d0365abec96fbab2289",
+    "94e643e5d4cdf76ee49714f562ea54237d920b80857bf3c8e54ee6f8492d5748": {
+      "key": "94e643e5d4cdf76ee49714f562ea54237d920b80857bf3c8e54ee6f8492d5748",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:44.040679Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 368809834,
+        "load_duration": 282792,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 910,
+        "prompt_eval_duration": 896371959,
+        "structured_output": "prompted",
+        "total_duration": 1266979334
       }
     },
-    "8bc38df96768940660bbf684e9e022daa9a0092abb46a02514c35f02b63148c8": {
-      "key": "8bc38df96768940660bbf684e9e022daa9a0092abb46a02514c35f02b63148c8",
+    "9c3f2b43298069c5b2c38795e7115c81715dff1ced67c63ce1b97288f2b2593c": {
+      "key": "9c3f2b43298069c5b2c38795e7115c81715dff1ced67c63ce1b97288f2b2593c",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:10.41091Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 318054709,
+        "load_duration": 415250,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 0,
+        "prompt_eval_count": 992,
+        "prompt_eval_duration": 2815006667,
+        "structured_output": "prompted",
+        "total_duration": 3135974792
       }
     },
-    "8c2f1ef1d0bb1f6b46e25e9b16bace4d342bc05d58557b1244ffd458d90ccc4c": {
-      "key": "8c2f1ef1d0bb1f6b46e25e9b16bace4d342bc05d58557b1244ffd458d90ccc4c",
+    "9e5aaf4ab0bdeff0776e9fa96f11f3dcc3c4d3f6242d36c15b780eb3202f8fcd": {
+      "key": "9e5aaf4ab0bdeff0776e9fa96f11f3dcc3c4d3f6242d36c15b780eb3202f8fcd",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:16.722364Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 262255625,
+        "load_duration": 418375,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 0,
+        "prompt_eval_count": 917,
+        "prompt_eval_duration": 2711627667,
+        "structured_output": "prompted",
+        "total_duration": 2976191416
       }
     },
-    "8df3201b8da3250f433832a3a8ac29a57721962db7a0bc4dc9345b1013d528ad": {
-      "key": "8df3201b8da3250f433832a3a8ac29a57721962db7a0bc4dc9345b1013d528ad",
+    "9fbbabc8d336976fb3fda25d2bc3217a230b20e079102e9b6e7f28a75150620e": {
+      "key": "9fbbabc8d336976fb3fda25d2bc3217a230b20e079102e9b6e7f28a75150620e",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:33.398149Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 370274167,
+        "load_duration": 858291,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"decision\", \"key\": \"ruff-instead-of-flake8\", \"content\": \"The project uses ruff instead of flake8 for linting.\", \"evidence\": \"the project uses ruff instead of flake8; I already removed the flake8 config.\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 1023,
+        "prompt_eval_duration": 1022182459,
+        "structured_output": "prompted",
+        "total_duration": 1394605916
       }
     },
-    "8e5fdd9b2ce5362fe5b5f33168fb415441790fc4cd1a6d851f8a191fd80d3dd5": {
-      "key": "8e5fdd9b2ce5362fe5b5f33168fb415441790fc4cd1a6d851f8a191fd80d3dd5",
+    "a1ea270d356827d4f3a93148bc11b89eefcefbe3147af81fc3e291fccb5b7109": {
+      "key": "a1ea270d356827d4f3a93148bc11b89eefcefbe3147af81fc3e291fccb5b7109",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:13.739558Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 428636833,
+        "load_duration": 314375,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 0,
+        "prompt_eval_count": 1022,
+        "prompt_eval_duration": 2890321959,
+        "structured_output": "prompted",
+        "total_duration": 3320666000
       }
     },
-    "9d76a103b6a759bd57d7360a552a7ee854c80eece6c405a3aef227e18bb7c969": {
-      "key": "9d76a103b6a759bd57d7360a552a7ee854c80eece6c405a3aef227e18bb7c969",
+    "a5fce6e86a14e70ae4ad56a14efb4715b2845f8a7409bee088e3c2956b857175": {
+      "key": "a5fce6e86a14e70ae4ad56a14efb4715b2845f8a7409bee088e3c2956b857175",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:49.833123Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 110,
+        "eval_duration": 2582107875,
+        "load_duration": 319333,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"decision\",\n      \"key\": \"resume_context_packet_hash_requirement\",\n      \"content\": \"The resume_context function must return the packet hash in every response, including for partial packets.\",\n      \"evidence\": \"Decision for the server: resume_context must return the packet hash in every response, also for a partial packet, because clients need it to explain why no ACK is possible.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 967,
+        "prompt_eval_duration": 963738000,
+        "structured_output": "prompted",
+        "total_duration": 3547360917
       }
     },
-    "a799a472f07c03347f39d6dd8b32d374e49e996e32e42d46fbdd25a512fc8043": {
-      "key": "a799a472f07c03347f39d6dd8b32d374e49e996e32e42d46fbdd25a512fc8043",
+    "ac625fed3bd9887c40bea93c5cada92de8b5d55bbfd69e0c05e3104724948965": {
+      "key": "ac625fed3bd9887c40bea93c5cada92de8b5d55bbfd69e0c05e3104724948965",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:38.109923Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 171,
+        "eval_duration": 3718860708,
+        "load_duration": 319250,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"decision\",\n      \"key\": \"linter-switch\",\n      \"content\": \"The project uses ruff instead of flake8.\",\n      \"evidence\": \"From now on the project uses ruff instead of flake8; I already removed the flake8 config.\",\n      \"metadata\": {}\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"fix-ruff-issues\",\n      \"content\": \"Run ruff on the src directory and fix what it reports.\",\n      \"evidence\": \"Run ruff on the src directory and fix what it reports.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 964,
+        "prompt_eval_duration": 978408791,
+        "structured_output": "prompted",
+        "total_duration": 4699363375
       }
     },
-    "b08bd938b092a170ef1374b445b4ca070d22d5729cb50cd4eef12b22ad219bd4": {
-      "key": "b08bd938b092a170ef1374b445b4ca070d22d5729cb50cd4eef12b22ad219bd4",
+    "b3c21554263443d016aa0b1041487d0f06940aea5652c11e2e69bfcdff166b4c": {
+      "key": "b3c21554263443d016aa0b1041487d0f06940aea5652c11e2e69bfcdff166b4c",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:00.700854Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 117,
+        "eval_duration": 2644444250,
+        "load_duration": 331125,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"decision\",\n      \"key\": \"api-versioning-path\",\n      \"content\": \"Publiczne API wersjonujemy w ścieżce (/v1/, /v2/), a nie w nagłówku Accept.\",\n      \"evidence\": \"Ustaliliśmy, że publiczne API wersjonujemy w ścieżce (/v1/, /v2/), a nie w nagłówku Accept.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 965,
+        "prompt_eval_duration": 969347791,
+        "structured_output": "prompted",
+        "total_duration": 3615128750
       }
     },
-    "c512323bd7d4ebc82749966dbae257bbdccecb3706924a03e207d2febab7cb18": {
-      "key": "c512323bd7d4ebc82749966dbae257bbdccecb3706924a03e207d2febab7cb18",
+    "b4c3eca887647ff784ce364ce60941435c3eae4ee68a729a1b64b86ba1c21e85": {
+      "key": "b4c3eca887647ff784ce364ce60941435c3eae4ee68a729a1b64b86ba1c21e85",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:57.076092Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 260917667,
+        "load_duration": 371292,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 919,
+        "prompt_eval_duration": 935707458,
+        "structured_output": "prompted",
+        "total_duration": 1199160208
       }
     },
-    "c56648c24d47669bd03f1081199b44f7a24bd23411f17bc7f12d094c885d098e": {
-      "key": "c56648c24d47669bd03f1081199b44f7a24bd23411f17bc7f12d094c885d098e",
+    "c236b1e734f7c33759c634b29a182fac9f934fc24ec4cba74bbcd7ab4a955194": {
+      "key": "c236b1e734f7c33759c634b29a182fac9f934fc24ec4cba74bbcd7ab4a955194",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:39.30233Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 246482208,
+        "load_duration": 312500,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"constraint\", \"key\": \"thumbnails-not-synchronous\", \"content\": \"Thumbnails must never be generated synchronously in the upload request.\", \"evidence\": \"thumbnails must never be generated synchronously in the upload request.\", \"metadata\": {}}, {\"kind\": \"constraint\", \"key\": \"upload-latency-budget\", \"content\": \"The upload endpoint has a 300 ms latency budget.\", \"evidence\": \"The upload endpoint has a 300 ms latency budget.\", \"metadata\": {}}]}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 973,
+        "prompt_eval_duration": 935132084,
+        "structured_output": "prompted",
+        "total_duration": 1183490584
       }
     },
-    "ceb5c27e2863679c8822245edbf952ba1898b9b7150ee9afcb2bdbaba4b0f6b6": {
-      "key": "ceb5c27e2863679c8822245edbf952ba1898b9b7150ee9afcb2bdbaba4b0f6b6",
+    "cd971517c07d811781cf8e5bc8d1f25ca33905cd740dc7d47334ef5650a7328c": {
+      "key": "cd971517c07d811781cf8e5bc8d1f25ca33905cd740dc7d47334ef5650a7328c",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:31.991664Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 239083042,
+        "load_duration": 309792,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 991,
+        "prompt_eval_duration": 876342833,
+        "structured_output": "prompted",
+        "total_duration": 1117269375
       }
     },
-    "d390fb0bc01d57dcbbd5c7c9171e349b4eab53661fd8a98eb77f0c26c9c13090": {
-      "key": "d390fb0bc01d57dcbbd5c7c9171e349b4eab53661fd8a98eb77f0c26c9c13090",
+    "d1b828c1b4dc8dd4d2a0686585140a01ea866709622f333aa5c54f82ff75ed0c": {
+      "key": "d1b828c1b4dc8dd4d2a0686585140a01ea866709622f333aa5c54f82ff75ed0c",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:29.602475Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 158,
+        "eval_duration": 3585931625,
+        "load_duration": 236542,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"task\", \"key\": \"task-ack-stale-hash\", \"content\": \"Add a test that ack_resume rejects a stale packet hash with a 409 response.\", \"evidence\": \"We still need a test that ack_resume rejects a stale packet hash with a 409 response.\", \"metadata\": {\"state\": \"todo\"}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"constraint\",\n      \"key\": \"thumbnail-generation-synchronous\",\n      \"content\": \"Before the beta, thumbnails must never be generated synchronously in the upload request.\",\n      \"evidence\": \"Before the beta, thumbnails must never be generated synchronously in the upload request.\",\n      \"metadata\": {}\n    },\n    {\n      \"kind\": \"constraint\",\n      \"key\": \"upload-latency-budget\",\n      \"content\": \"The upload endpoint has a 300 ms latency budget.\",\n      \"evidence\": \"The upload endpoint has a 300 ms latency budget.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 957,
+        "prompt_eval_duration": 1031602209,
+        "structured_output": "prompted",
+        "total_duration": 4618839125
       }
     },
-    "dffc8ea7132cc0259a3fe8433d0b2c241c9e13b3ffacd170c9d86dbac1b06871": {
-      "key": "dffc8ea7132cc0259a3fe8433d0b2c241c9e13b3ffacd170c9d86dbac1b06871",
+    "d20e3a3ee6e0699756ce884c26769c461c4003a41d853ced2d71fcf8127cf666": {
+      "key": "d20e3a3ee6e0699756ce884c26769c461c4003a41d853ced2d71fcf8127cf666",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:45.09648Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 5,
+        "eval_duration": 260987167,
+        "load_duration": 345542,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\"records\": []}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 990,
+        "prompt_eval_duration": 893999542,
+        "structured_output": "prompted",
+        "total_duration": 1156808750
       }
     },
-    "e57e8619d579b0b8e6eb238baa294bc4622b6cacdc48cb1281f02a344c003b6e": {
-      "key": "e57e8619d579b0b8e6eb238baa294bc4622b6cacdc48cb1281f02a344c003b6e",
+    "d340f4ef2ac8f8a5ff7e70b9fce7d1a31d0ad5cf17e892e4da4c349dc9f4c967": {
+      "key": "d340f4ef2ac8f8a5ff7e70b9fce7d1a31d0ad5cf17e892e4da4c349dc9f4c967",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:13.359915Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 190,
+        "eval_duration": 4438126208,
+        "load_duration": 297250,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"constraint\", \"key\": \"reports-utc\", \"content\": \"Every date in the reports module must be computed in UTC; never use local time.\", \"evidence\": \"every date in the reports module is computed in UTC; never use local time there.\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"fact\",\n      \"key\": \"scheduler-timezone-mismatch\",\n      \"content\": \"The scheduler computes the report date in local time while the database stores timestamps in UTC, causing the job to select the previous day after midnight UTC.\",\n      \"evidence\": \"Found it: the scheduler computes the report date in local time while the database stores timestamps in UTC, so after midnight UTC the job still selects the previous day.\"\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"fix-scheduler-date-calculation\",\n      \"content\": \"Open the scheduler to change the date calculation.\",\n      \"evidence\": \"I'll open the scheduler to change the date calculation.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 1056,
+        "prompt_eval_duration": 1101117459,
+        "structured_output": "prompted",
+        "total_duration": 5541167875
       }
     },
-    "e638c2e12086e1acc81a0215931eb83f4080f09f04f84e80d5db11ea7dbb38b4": {
-      "key": "e638c2e12086e1acc81a0215931eb83f4080f09f04f84e80d5db11ea7dbb38b4",
+    "dd63f4269fe798f166184aab5c19350c6e2f371ffb11726d2924375439d65af5": {
+      "key": "dd63f4269fe798f166184aab5c19350c6e2f371ffb11726d2924375439d65af5",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:28.229495Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 413,
+        "eval_duration": 9414689583,
+        "load_duration": 290333,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"question\", \"key\": \"exif-question\", \"content\": \"Should the image resizer keep EXIF location data or strip it on upload?\", \"evidence\": \"should the image resizer keep EXIF location data, or strip it on upload? Nobody has decided yet.\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"decision\",\n      \"key\": \"database-migration-tooling\",\n      \"content\": \"The project is switching database migrations from hand-written SQL files to Alembic.\",\n      \"evidence\": \"We're switching database migrations from hand-written SQL files to Alembic, that's decided.\",\n      \"metadata\": {}\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"migrate-legacy-sql-to-alembic\",\n      \"content\": \"Migrate existing hand-written SQL files to Alembic format.\",\n      \"evidence\": \"We're switching database migrations from hand-written SQL files to Alembic, that's decided.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"archive-legacy-sql-files\",\n      \"content\": \"Move old SQL files to migrations/legacy/ for reference.\",\n      \"evidence\": \"Keep the old SQL files under migrations/legacy/ for reference.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"run-linter-after-migration\",\n      \"content\": \"Run the linter after completing the migration to Alembic.\",\n      \"evidence\": \"Please run the linter afterwards.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    },\n    {\n      \"kind\": \"constraint\",\n      \"key\": \"legacy-file-location\",\n      \"content\": \"Old SQL files must be kept under migrations/legacy/.\",\n      \"evidence\": \"Keep the old SQL files under migrations/legacy/ for reference.\",\n      \"metadata\": {}\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 970,
+        "prompt_eval_duration": 1091555625,
+        "structured_output": "prompted",
+        "total_duration": 10507528666
       }
     },
-    "e718cc04d115a638f34134a6b091d087d0ca39afa56c02f615b35973d976eac0": {
-      "key": "e718cc04d115a638f34134a6b091d087d0ca39afa56c02f615b35973d976eac0",
+    "ee650aa13674a477baa61d8e3226bca6f7789757704c428c417cfa2dd30c4a22": {
+      "key": "ee650aa13674a477baa61d8e3226bca6f7789757704c428c417cfa2dd30c4a22",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:07.810532Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 161,
+        "eval_duration": 3575345583,
+        "load_duration": 305833,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"fact\",\n      \"key\": \"nightly_report_job_behavior\",\n      \"content\": \"The nightly report job keeps sending yesterday's numbers.\",\n      \"evidence\": \"The nightly report job keeps sending yesterday's numbers.\",\n      \"metadata\": {}\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"investigate_nightly_report_job\",\n      \"content\": \"Find out why the nightly report job keeps sending yesterday's numbers.\",\n      \"evidence\": \"The nightly report job keeps sending yesterday's numbers. Find out why.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 931,
+        "prompt_eval_duration": 881106625,
+        "structured_output": "prompted",
+        "total_duration": 4457768042
       }
     },
-    "e88f13c81c455cb0b6c6aee449ba8959f96c0f6bb11d3b553f53d0d1dc7de3c1": {
-      "key": "e88f13c81c455cb0b6c6aee449ba8959f96c0f6bb11d3b553f53d0d1dc7de3c1",
+    "eeff0faece6ed040f1727c43f00c09bcb08efcbfd69f213676d300a375cc93b2": {
+      "key": "eeff0faece6ed040f1727c43f00c09bcb08efcbfd69f213676d300a375cc93b2",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:34:03.342746Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 9,
+        "eval_duration": 423701083,
+        "load_duration": 358834,
         "message": {
-          "content": "{\"records\": []}"
-        }
+          "content": "{\n  \"records\": []\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 990,
+        "prompt_eval_duration": 929707958,
+        "structured_output": "prompted",
+        "total_duration": 1355219584
       }
     },
-    "ee64d0bf3b5d0fabe72cde8dfe4c5ec87e77bb327a3fdd96e04d5854228ea6a4": {
-      "key": "ee64d0bf3b5d0fabe72cde8dfe4c5ec87e77bb327a3fdd96e04d5854228ea6a4",
+    "f8c87e7657ad6aef90fc49e60ea2494d0a9383fe9574441d3eb9ae64f5306fd0": {
+      "key": "f8c87e7657ad6aef90fc49e60ea2494d0a9383fe9574441d3eb9ae64f5306fd0",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:53.346484Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 111,
+        "eval_duration": 2493151000,
+        "load_duration": 295792,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"task\", \"key\": \"task-thumbnail-worker\", \"content\": \"Move thumbnail generation to the background worker with a test that upload returns before thumbnail exists.\", \"evidence\": \"move thumbnail generation to the background worker, with a test that the upload request returns before the thumbnail exists.\", \"metadata\": {\"state\": \"todo\"}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"task\",\n      \"key\": \"test_ack_resume_stale_hash\",\n      \"content\": \"We still need a test that ack_resume rejects a stale packet hash with a 409 response.\",\n      \"evidence\": \"We still need a test that ack_resume rejects a stale packet hash with a 409 response.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 616,
+        "prompt_eval_count": 941,
+        "prompt_eval_duration": 1004046000,
+        "structured_output": "prompted",
+        "total_duration": 3498745333
       }
     },
-    "f1b05deda264067962d81d2e129712d94a98a1a857fbbce3a3982ea508a70bcb": {
-      "key": "f1b05deda264067962d81d2e129712d94a98a1a857fbbce3a3982ea508a70bcb",
+    "fc29d472cbe8d204892ca6d2af9f414cc1b0e35e1fced53064de15e1b6cd9bf4": {
+      "key": "fc29d472cbe8d204892ca6d2af9f414cc1b0e35e1fced53064de15e1b6cd9bf4",
       "op": "chat",
       "response": {
-        "eval_count": 64,
+        "created_at": "2026-12-06T04:33:39.018906Z",
+        "done": true,
+        "done_reason": "stop",
+        "eval_count": 316,
+        "eval_duration": 7035655834,
+        "load_duration": 302709,
         "message": {
-          "content": "{\"records\": [{\"kind\": \"decision\", \"key\": \"migrations-alembic\", \"content\": \"Database migrations switch from hand-written SQL files to Alembic.\", \"evidence\": \"switching database migrations from hand-written SQL files to Alembic, that's decided.\", \"metadata\": {}}, {\"kind\": \"constraint\", \"key\": \"legacy-sql-kept\", \"content\": \"Keep the old SQL migration files under migrations/legacy/ for reference.\", \"evidence\": \"Keep the old SQL files under migrations/legacy/ for reference.\", \"metadata\": {}}]}"
-        }
+          "content": "{\n  \"records\": [\n    {\n      \"kind\": \"fact\",\n      \"key\": \"thumbnail_generation_location\",\n      \"content\": \"In src/upload/handler.py the thumbnail is generated inline inside handle_upload().\",\n      \"evidence\": \"In src/upload/handler.py the thumbnail is generated inline inside handle_upload(), so the upload request currently violates the new constraint. Moving thumbnail generation to the job queue would fix it.\",\n      \"metadata\": {}\n    },\n    {\n      \"kind\": \"constraint\",\n      \"key\": \"upload_request_constraint\",\n      \"content\": \"The upload request must not violate the new constraint (implied: thumbnail generation cannot be done inline in the upload handler).\",\n      \"evidence\": \"In src/upload/handler.py the thumbnail is generated inline inside handle_upload(), so the upload request currently violates the new constraint. Moving thumbnail generation to the job queue would fix it.\",\n      \"metadata\": {}\n    },\n    {\n      \"kind\": \"task\",\n      \"key\": \"move_thumbnail_to_queue\",\n      \"content\": \"Move thumbnail generation from inline in handle_upload() to the job queue.\",\n      \"evidence\": \"In src/upload/handler.py the thumbnail is generated inline inside handle_upload(), so the upload request currently violates the new constraint. Moving thumbnail generation to the job queue would fix it.\",\n      \"metadata\": {\n        \"state\": \"todo\"\n      }\n    }\n  ]\n}",
+          "role": "assistant"
+        },
+        "model": "qwen3.5:9b",
+        "prompt_eval_cached_count": 683,
+        "prompt_eval_count": 1038,
+        "prompt_eval_duration": 1118785292,
+        "structured_output": "prompted",
+        "total_duration": 8155723125
       }
     }
   },
   "format": "cairnmind-vcr-cassette",
   "format_version": 1,
   "model_digests": {
-    "qwen3.5:9b": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "qwen3.5:9b": "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911"
   },
   "model_identities": {
-    "qwen3.5:9b": "qwen3.5:9b@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "qwen3.5:9b": "qwen3.5:9b@d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911"
   },
   "suite": "eval_extraction"
 }

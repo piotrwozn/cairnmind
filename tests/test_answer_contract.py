@@ -162,3 +162,64 @@ def test_length_item_and_numeric_constraints_produce_safe_errors():
     assert answer_contract_errors([1, 2, 3], schema)
     assert answer_contract_errors(0, {"type": "number", "minimum": 1})
     assert answer_contract_errors(2, {"type": "number", "maximum": 1})
+
+
+def test_typed_answer_and_compact_repair_prompts_never_flatten_object_answer_schema(tmp_path):
+    import json
+
+    from cairnmind.agents.agent_tools_query import SYSTEM, TYPED_ANSWER_INSTRUCTION, system_prompt
+    from cairnmind.agents.agent_validate import _KnowledgeValidationMixin
+    from cairnmind.config import Settings
+
+    assert "Never flatten an object answer_schema into a bare string" in TYPED_ANSWER_INSTRUCTION
+    assert '{"answer": {"answer": "unknown"}' in TYPED_ANSWER_INSTRUCTION
+    assert system_prompt(None) == SYSTEM
+
+    validator = _KnowledgeValidationMixin()
+    validator.settings = Settings(data_dir=tmp_path)
+    catalog = [{"source_id": "src-1", "quote_excerpt": "ALPHA = 1"}]
+    object_schema = closed({"answer": {"type": "string"}})
+    typed_sys = system_prompt(object_schema)
+    assert '{"answer":"concise answer"' not in typed_sys
+    assert '{"answer": <JSON value conforming to answer_schema>' in typed_sys
+    assert 'NEVER flatten an object answer_schema into {"answer": "unknown"}' in typed_sys
+
+    rich_schema = {
+        "type": "object",
+        "properties": {
+            "label": {"type": ["string", "null"]},
+            "count": {"type": "integer"},
+            "ok": {"type": "boolean"},
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "nothing": {"type": "null"},
+            "nested": {"type": "object"},
+            "custom": {},
+        },
+        "required": ["label", "count", "ok", "tags", "nothing", "nested", "custom"],
+    }
+    assert validator._schema_placeholder(rich_schema) == {
+        "label": "unknown",
+        "count": 0,
+        "ok": False,
+        "tags": [],
+        "nothing": None,
+        "nested": {},
+        "custom": {},
+    }
+
+    for truncated in (False, True):
+        typed = validator._compact_repair("q", {}, "draft", ["err"], catalog, object_schema, 60000, truncated=truncated)
+        assert typed is not None
+        messages, _ = typed
+        assert messages[0]["content"] == typed_sys
+        payload = json.loads(messages[1]["content"])
+        instruction = payload["instruction"]
+        assert "without flattening an object schema into a bare string" in instruction
+        assert '{"answer": {"answer": "unknown"}' in instruction
+        assert 'or answer "unknown" with empty citations' not in instruction
+        assert any('Top-level "answer" must conform to answer_schema' in err for err in payload["validation_errors"])
+
+    plain = validator._compact_repair("q", {}, "draft", ["err"], catalog, None, 60000, truncated=False)
+    assert plain is not None
+    assert plain[0][0]["content"] == SYSTEM
+    assert 'or answer "unknown" with empty citations' in json.loads(plain[0][1]["content"])["instruction"]
