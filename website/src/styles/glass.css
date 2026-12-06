@@ -178,6 +178,8 @@
   background-color: #0d1017;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   padding: 0.75rem;
+  max-height: calc(100dvh - var(--header-h) - 1.25rem);
+  overflow-y: auto;
 }
 
 :root[data-theme="mineral"] .mobile-nav-backdrop {
@@ -201,6 +203,12 @@
   box-shadow: 0 28px 72px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   padding: 0;
   overflow: hidden;
+}
+
+.cm-search-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: min(80dvh, calc(100dvh - 2rem));
 }
 
 .cm-search-dialog:not([open]) {

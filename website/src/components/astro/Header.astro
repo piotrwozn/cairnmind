@@ -37,7 +37,7 @@ function isCurrent(href: string): boolean {
         <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="currentColor" fill-opacity="0.72" />
       </svg>
       <span class="text-[1.02rem]">{SITE.name}</span>
-      <span class="hidden 2xl:inline-flex font-mono text-xs px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] text-[var(--text-muted)]">
+      <span class="hidden xl:inline-flex font-mono text-xs px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] text-[var(--text-muted)]">
         {repoStats.releaseTag}
       </span>
     </a>
@@ -51,7 +51,7 @@ function isCurrent(href: string): boolean {
             href={link.href}
             aria-current={active ? 'page' : undefined}
             class:list={[
-              'inline-flex items-center min-h-[44px] px-2.5 xl:px-3 py-2 rounded-lg text-[0.86rem] font-medium no-underline transition-colors whitespace-nowrap',
+              'inline-flex items-center min-h-[44px] px-2 xl:px-2.5 py-2 rounded-lg text-[0.84rem] font-medium no-underline transition-colors whitespace-nowrap',
               active
                 ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] border border-[var(--accent-border)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--glass-bg-subtle)] border border-transparent',
@@ -63,16 +63,10 @@ function isCurrent(href: string): boolean {
       })}
     </nav>
 
-    <!-- Actions: Star on GitHub highlighted, Quick Try subtle ghost, ≥44px touch targets -->
+    <!-- Actions: Star on GitHub highlighted, >=44px touch targets -->
     <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <DocsSearch />
       <ThemeToggle />
-      <a
-        href="/#get-started"
-        class="hidden 2xl:inline-flex items-center min-h-[44px] px-3 rounded-lg text-xs font-mono font-medium no-underline border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-primary)] hover:border-[var(--accent-border)] hover:text-[var(--text-strong)]"
-      >
-        Quick Try
-      </a>
       <a
         href={SITE.repoUrl}
         target="_blank"
@@ -182,7 +176,7 @@ function isCurrent(href: string): boolean {
     </button>
   </div>
   <p id="cm-search-status" data-cm-search-status role="status" aria-live="polite" class="px-4 py-3 text-xs font-mono text-[var(--text-muted)] hidden"></p>
-  <ul id="cm-search-listbox" role="listbox" aria-label="Search results" class="list-none m-0 max-h-[55vh] overflow-y-auto p-2 space-y-1" data-cm-search-results></ul>
+  <ul id="cm-search-listbox" role="listbox" aria-label="Search results" class="list-none m-0 flex-1 min-h-0 overflow-y-auto p-2 space-y-1" data-cm-search-results></ul>
   <div class="px-4 py-2 border-t border-[var(--glass-border)] flex items-center justify-between text-xs font-mono text-[var(--text-dim)]">
     <span>↑ ↓ to navigate · Enter to open · Esc to close</span>
   </div>

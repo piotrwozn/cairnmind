@@ -249,8 +249,7 @@ Additional Store methods:
 
 ## Ingestion
 
-Use native named-parameter ArcadeSQL inside the ArcadeDB engine (no SQLite compatibility queries on this path). Keep convenience
-helpers locally over `store.query`/`command`/`transaction`. Ensure chunks atomic in native
+Use native named-parameter ArcadeSQL inside the ArcadeDB backend layer (no SQLite compatibility queries on this path). Callers above `Store` use typed DAL helpers rather than raw `query`/`command`/`transaction` (`tests/test_storage_dal_guard.py`). Ensure chunks atomic in native
 transaction; deterministic public IDs and per-source line metadata; queues after commit.
 Native graph replace only managed code relation kinds, preserve record provenance.
 Inbox/cursors use native document properties. No `json_extract`, no `INSERT OR REPLACE`,
@@ -265,7 +264,7 @@ as float arrays and metadata and separate native index document types as rebuild
 derived data; no Python linear cosine scan or sqlite-vec on ArcadeDB.
 Graph traversal must execute via native graph `both()`/`TRAVERSE`/`MATCH` with bounded params,
 and hydrate evidence with sources current/status filters; no whole-graph load + BFS in Python.
-Public tools and output budgets unchanged. Agent `record_history` scope via `Store.query`.
+Public tools and output budgets unchanged. Agent `record_history` scopes and reads via `db_find` and `Store.record_history` (`src/cairnmind/agents/agent_tools_query.py`).
 
 ## Tests
 

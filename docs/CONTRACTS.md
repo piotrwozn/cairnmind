@@ -150,8 +150,10 @@ horizon proved complete whose transcript is gone keeps its proof, as before.
 
 `Store` owns native transactions, project isolation, source snapshots, record
 revisions, task validation, durable job leases, native graph identity, export and
-checksummed source-complete `.cairnmind.json.gz` backups (`.devbrain.json.gz` up to 0.9.0; both are restored). Callers use named-parameter
-ArcadeSQL through `query`, `command` and `transaction`, never another storage engine.
+checksummed source-complete `.cairnmind.json.gz` backups (`.devbrain.json.gz` up to 0.9.0; both are restored). Inside the
+ArcadeDB backend layer, database operations use named-parameter ArcadeSQL via
+`StorageBackend` (`query`, `command`, and `transaction`), while callers above `Store`
+use typed DAL helpers enforced by `tests/test_storage_dal_guard.py` (embedded SQLite runs in Preview mode).
 A database has one declared writer, an installation identified by `installation.json` in its data
 directory (#70): another installation that points at the same database reads it only, and only a
 person moves the role, with `cairnmind store takeover --yes` (see [ARCADE_CONTRACTS.md](ARCADE_CONTRACTS.md)).
