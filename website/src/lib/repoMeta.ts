@@ -41,7 +41,7 @@ function readPackageVersion(): string {
     const match = raw.match(/^\s*version\s*=\s*"([^"]+)"/m);
     if (match?.[1]) return match[1].trim();
   } catch {}
-  return '0.12.0';
+  return '0.13.0';
 }
 
 export function sanitizeHeadlineText(text: string): string {

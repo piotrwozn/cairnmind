@@ -142,19 +142,19 @@ For the complete guarantees-vs-non-guarantees table and known limits, see [docs/
 
 ## Measured results
 
-Measured with `qwen3.5:9b` and `qwen3-embedding:0.6b` on an RTX 4080 Super in isolated databases (0.11.0 / 0.12.0 release gate, see [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/evaluation/RESULTS.md](docs/evaluation/RESULTS.md)):
+Measured with `qwen3.5:9b` and `qwen3-embedding:0.6b` in isolated databases (`0.13.0` release gate on Apple M3 Pro, plus `0.11.0` / `0.12.0` release gates on RTX 4080 Super; see [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/evaluation/RESULTS.md](docs/evaluation/RESULTS.md)):
 
 | Evaluation | Result |
 |---|---|
-| Recall: 20 golden questions (threshold 0.9) | 1.0 on 0.11.0 and 0.12.0 · 1.0 in 6 of 6 runs on 0.8.0 |
-| Portable memory: extraction, transfer, cited recall, project isolation | passed on 0.11.0 and 0.12.0 · 3 of 3 runs on 0.8.0 |
-| Extraction from conversations (rejected share) | 29% of 28 proposals (down from 65% on 0.10.0), every kept record found |
-| Questions about Cairnmind's own repository (complete and right) | 19–20 of 20 · none complete and wrong |
+| Recall: 20 golden questions (threshold 0.9) | 1.0 (20/20) on 0.13.0, 0.12.0 and 0.11.0 · 1.0 in 6 of 6 runs on 0.8.0 |
+| Portable memory: extraction, transfer, cited recall, project isolation | 14/14 checks passed on 0.13.0 · passed on 0.11.0 and 0.12.0 · 3 of 3 runs on 0.8.0 |
+| Extraction from conversations | 15/15 kept in 3/3 runs on 0.13.0 (21.7% rejected share of 23 proposals) · 29% of 28 proposals on 0.12.0 |
+| Questions about Cairnmind's own repository (complete and right) | 16 of 20 (1,179 files, 6,335 chunks) on 0.13.0 · 19–20 of 20 on 0.11.0 / 0.12.0 · none wrong |
 | Questions about absent features, refused | 20 of 21 (24 of 24 after subject/names checks, see [RESULTS.md](docs/evaluation/RESULTS.md)) |
 
 ## Documentation
 
-Version 0.12.0 is the current release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md) and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
+Version 0.13.0 is the current release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md) and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is+issue+label+roadmap).
 
 - [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md): what the `1.x` stable contract covers (CLI `--json`, MCP tools, persistent formats, settings, safety rules, deprecation policy, supported matrix and PR enforcement).
 - [docs/CONTRACTS.md](docs/CONTRACTS.md): architecture taxonomy, guarantees, limits, implementation contracts and [extension surfaces](docs/CONTRACTS.md#extension-surfaces).
