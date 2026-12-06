@@ -145,10 +145,11 @@ def test_upgrade_from_published_release_preserves_every_row_and_records_backup(t
         for row in store.query("SELECT FROM devbrain_meta WHERE name IN ['schema_version','lookup_indexes']")
     }
     assert meta["schema_version"] == SCHEMA_VERSION
-    # Set 2 adds nodes.kind (#408); 0.12.0 and older recorded 1. A store another installation writes (the 0.11.0 and
-    # 0.12.0 fixtures name one) is only read here, and a reader builds and records nothing.
+    # Set 2 adds nodes.kind (#408); 0.12.0 and older recorded 1, while 0.13.0+ record 2. A store another installation
+    # writes (0.11.0+) is only read here, and a reader builds and records nothing.
     assert LOOKUP_INDEX_SET == 2
-    assert meta["lookup_indexes"] == (1 if store.read_only else LOOKUP_INDEX_SET)
+    expected_lookup = (manifest.get("lookup_indexes") or 1) if store.read_only else LOOKUP_INDEX_SET
+    assert meta["lookup_indexes"] == expected_lookup
 
     # Schema upgrades from older schema versions must create exactly one safety backup before altering DDL.
     before_backups = list((data_dir / "backups").glob("before-schema-*.cairnmind.json.gz")) if (data_dir / "backups").exists() else []
