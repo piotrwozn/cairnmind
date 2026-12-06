@@ -1,10 +1,11 @@
 import { REPO_META } from '@/lib/repoMeta';
+import { RELEASE } from '@/data/release';
 
 export const SITE = {
   name: 'Cairnmind',
   tagline: 'Your coding agent says “Done”. Cairnmind makes it prove it.',
   shortDefinition:
-    'Free, open-source, and local. Works beside Claude Code, Codex CLI, Cursor, and Copilot. It blocks “done” until tests pass on current code, makes every answer quote your repo or say “unknown”, and carries plans between agents.',
+    'Free, open-source, and local. Works beside Claude Code, Codex CLI, Cursor, Copilot, Gemini CLI, Windsurf, VS Code, Zed, and any MCP client (11 ready-made MCP presets). It blocks “done” until tests pass on current code, makes every answer quote your repo or say “unknown”, and carries plans between agents.',
   repoUrl: 'https://github.com/piotrwozn/cairnmind',
   discussionsUrl: 'https://github.com/piotrwozn/cairnmind/discussions',
   issuesUrl: 'https://github.com/piotrwozn/cairnmind/issues',
@@ -17,7 +18,7 @@ export const SITE = {
   authorHandle: '@piotrwozn',
   authorUrl: 'https://github.com/piotrwozn',
   currentRelease: REPO_META.version,
-  releaseDateIso: '2026-11-19T05:26:54Z',
+  releaseDateIso: RELEASE.dateIso,
   defaultSiteUrl: 'https://cairnmind.dev',
   ogImagePath: '/og-image.png',
 } as const;

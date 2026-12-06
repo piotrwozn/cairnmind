@@ -23,15 +23,18 @@ function formatStars(count: number): string {
   return String(count);
 }
 
+const RELEASE_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
 function formatReleaseDate(isoDate: string): string {
   const ts = Date.parse(isoDate);
-  if (Number.isNaN(ts)) return 'Nov 19, 2026';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(ts));
+  // Fall back to the release date recorded in src/data/release.ts (via SITE.releaseDateIso), never a stale literal.
+  if (Number.isNaN(ts)) return RELEASE_DATE_FORMAT.format(new Date(Date.parse(SITE.releaseDateIso)));
+  return RELEASE_DATE_FORMAT.format(new Date(ts));
 }
 
 function deriveReleaseHighlight(tag: string, releaseName?: string): string {

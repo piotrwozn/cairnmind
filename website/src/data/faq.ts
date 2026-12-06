@@ -1,4 +1,5 @@
 import { REPO_META } from '@/lib/repoMeta';
+import { RELEASE_FORMATTED } from '@/data/release';
 
 export interface FaqItem {
   id: string;
@@ -23,7 +24,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'What does Cairnmind do beyond storing coding agent memory?',
     answer:
-      'Cairnmind is a complete local verification, planning, code-intelligence, and memory layer for coding agents. Beyond verified Q&A with verbatim quotes, it enforces read-before-write resume packets and optimistic concurrency across assistants, blocks "done" on test-gated tasks until fresh local checks match the current code fingerprint, builds a 12-language Tree-sitter + SCIP code graph for blast-radius impact analysis, provides <500 ms CI pulse and serverless scan checks, and ships both a cross-platform terminal workspace and an optional local Obsidian web inspector.',
+      'Cairnmind is a complete local verification, planning, code-intelligence, and memory layer for coding agents. Beyond verified Q&A with verbatim quotes, it enforces read-before-write resume packets and optimistic concurrency across assistants, blocks "done" on test-gated tasks until fresh local checks match the current code fingerprint, builds a 12-language Tree-sitter + SCIP code graph for blast-radius impact analysis, provides <500 ms CI pulse and serverless scan checks, and ships both a cross-platform terminal workspace and an optional local web cockpit that saves proposals only (a person confirms in the terminal workspace).',
     docHref: '/features/',
     docLabel: 'See all 6 capability pillars',
   },
@@ -68,7 +69,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Verification & Safety',
     question: 'How does Cairnmind prevent agents from hallucinating answers or lying about "done"?',
     answer:
-      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pass deterministic subject checking, support verification, and product-names checking (refusing 24 of 24 questions about absent technologies on main) or return `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
+      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pass deterministic subject checking, support verification, and product-names checking (refusing 23 to 24 of 24 questions about absent technologies in four measured runs, none answered wrongly) or return `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
     docHref: '/benchmarks/',
     docLabel: 'See measured evaluation figures',
   },
@@ -94,7 +95,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'stable-contract-1x',
     category: 'Core & Architecture',
     question: 'What does the 1.0 stable contract promise not to break?',
-    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, \`cairnmind ui\`) are clearly separated and explicitly documented.`,
+    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, \`cairnmind ui\`) are clearly separated and explicitly documented.`,
     docHref: '/docs/stable-contract/',
     docLabel: 'Read the full 1.0 Stable Contract',
   },
@@ -111,7 +112,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'who-builds-cairnmind',
     category: 'Project & Licensing',
     question: 'Who builds Cairnmind and what license is it under?',
-    answer: `Cairnmind is an independent open-source project under the Apache License 2.0, created and directed by Piotr Woźnicki. It is dogfooded to build itself: its ${REPO_META.pythonModulesFormatted} Python modules, ${REPO_META.testFunctionsFormatted} automated CI tests, and ${REPO_META.contractFixturesFormatted} frozen CLI/MCP fixtures are developed by coding agents operating under Cairnmind’s own test gates and human-key confirmation. ArcadeDB is licensed separately under Apache 2.0.`,
+    answer: `Cairnmind is an independent open-source project under the Apache License 2.0, created and directed by Piotr Woźnicki. It is dogfooded to build itself: its ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases, and ${REPO_META.contractFixturesFormatted} frozen fixtures (${REPO_META.cliContractFixtures} CLI + ${REPO_META.mcpContractFixtures} MCP) are developed by coding agents operating under Cairnmind’s own test gates and human-key confirmation. ArcadeDB is licensed separately under Apache 2.0.`,
     docHref: '/docs/releasing/',
     docLabel: 'Inspect the release gate process',
   },

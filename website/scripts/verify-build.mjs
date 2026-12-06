@@ -37,6 +37,8 @@ function checkRequiredStaticFiles() {
     'media/handoff-demo.gif',
     'media/tui-workspace.svg',
     'media/author-avatar.webp',
+    'media/product-demo-0130.mp4',
+    'media/product-demo-0130-poster.webp',
   ];
   for (const rel of mustExist) {
     const abs = path.join(DIST, rel);
@@ -91,6 +93,29 @@ if (!fs.existsSync(DIST)) {
 }
 
 checkRequiredStaticFiles();
+
+// Release-freshness guards: copy that went stale once must not come back silently.
+const STALE_COPY_GUARDS = [
+  { page: 'index.html', forbidden: ['v0.12.0 ·', 'local browser cockpit', 'auto-follow code refactors'] },
+  { page: 'benchmarks/index.html', forbidden: ['Time (0.12.0 / 0.11.0)', 'Zero complete-and-wrong'] },
+  { page: 'features/index.html', forbidden: ['@decision', 'Obsidian Glass browser inspector'] },
+  { page: 'faq/index.html', forbidden: ['Obsidian web inspector'] },
+];
+for (const guard of STALE_COPY_GUARDS) {
+  const abs = path.join(DIST, guard.page);
+  if (!fs.existsSync(abs)) {
+    errors.push(`Missing page for stale-copy guard: ${guard.page}`);
+    continue;
+  }
+  const html = fs.readFileSync(abs, 'utf-8');
+  for (const phrase of guard.forbidden) {
+    if (html.includes(phrase)) errors.push(`${guard.page}: contains stale copy "${phrase}"`);
+  }
+}
+const changelogPage = path.join(DIST, 'docs', 'changelog', 'index.html');
+if (fs.existsSync(changelogPage) && !fs.readFileSync(changelogPage, 'utf-8').includes('(#461)')) {
+  errors.push('docs/changelog/index.html: native Windows annotation (#461) missing');
+}
 
 const htmlFiles = walkHtml(DIST);
 const seenTitles = new Map();

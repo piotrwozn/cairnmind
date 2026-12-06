@@ -32,7 +32,7 @@ export const GET: APIRoute = async () => {
       title: 'Measured Evaluations & Benchmarks',
       href: '/benchmarks/',
       section: 'Product',
-      excerpt: '100% golden recall, 19/20 real-repo Q&A, 20/21 (24/24 on main) absent-feature refusal, 29% extraction rejection, prompt injection eval.',
+      excerpt: '0.13.0 release gate: 20/20 golden recall, 14/14 portable-memory checks, 15/15 kept extraction records, 16/20 real-repo Q&A (1 wrong), 23–24/24 absent-feature refusal, plus 24× faster snapshots and ~320 MB service memory.',
     },
     ...COMPARISON_PAGES.map((c) => ({
       title: c.title,
