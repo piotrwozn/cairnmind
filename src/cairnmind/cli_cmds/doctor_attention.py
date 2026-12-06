@@ -9,9 +9,11 @@ anything (#373): the summary says so and who writes.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import shlex
 import sys
+from pathlib import Path
 
 from cairnmind.cli_cmds.first_start import (
     CLIENT_NAMES,
@@ -57,6 +59,118 @@ from cairnmind.storage.graph_duplicates import IN_PROJECT, IN_REMOVED_PROJECT
 # is not a report that found nothing.
 REPORT_KEYS = frozenset({"environment_notes", "data_dir", "store_writer"})
 
+VALUE_NOT_FOUND = "not found"
+VALUE_UNKNOWN = "unknown"
+VALUE_ITS_ADDRESS = "its address"
+VALUE_ITS_DATA_DIR = "its data directory"
+VALUE_NO_ANSWER = "no answer"
+VALUE_RELEASE = "release"
+VALUE_INTEGRITY_FAILED = "integrity check failed"
+VALUE_UNKNOWN_ERROR = "unknown error"
+VALUE_NONE = "none"
+
+JAVA_NO_ANSWER = "Java did not answer: {error}"
+CONTAINER_UNIDENTIFIED = "The engine container cannot be identified"
+DB_SERVER_UNUSABLE = "The database server cannot be used: {error}"
+DB_UNREADABLE = "The memory database cannot be read; see cairnmind doctor --json."
+STORE_WRITER_READER = "Store writer: reader. {detail} {next_step}"
+STORE_WRITER_LOST = "Store writer: lost. {detail} {next_step}"
+STORE_WRITER_UNKNOWN = "Store writer: unknown. {detail} {next_step}"
+STORE_WRITER_OTHER = "Store writer: {role}. {detail} {next_step}"
+PULSE_BROKEN = "Memory Pulse: BROKEN ({reasons})"
+MCP_HANDSHAKE_FAILED = "MCP Handshake failed: {error}"
+OLLAMA_DOWN = "Ollama does not answer; local models need `ollama serve`."
+CHAT_MODEL_NOT_DOWNLOADED = "The chat model is not downloaded; run cairnmind models pull."
+EMBEDDING_MODEL_NOT_DOWNLOADED = "The embedding model is not downloaded; run cairnmind models pull."
+MODEL_NOT_DOWNLOADED = "The {role} model is not downloaded; run cairnmind models pull."
+CHAT_SERVER_DOWN = "The chat model server at {url} does not answer."
+EMBEDDING_SERVER_DOWN = "The embedding model server at {url} does not answer."
+MODEL_SERVER_DOWN = "The {role} model server at {url} does not answer."
+CLIENT_CONTRACT_FAILED = "{client} is installed but its contract checks fail; see cairnmind doctor --contract."
+SQLITE_DATABASE = "Embedded SQLite database ({path})"
+PREFLIGHT_HEADING = "Pre-flight:"
+PULSE_SUMMARY = "Memory Pulse: {status} ({drift} drift, {stale} stale tests, {degraded} degraded)"
+MCP_CLIENTS_SUMMARY = "MCP Clients: {clients}"
+MCP_HANDSHAKE_OK = "MCP Handshake: OK ({latency} ms, {stdio})"
+MCP_HANDSHAKE_FAILED_PREFLIGHT = "MCP Handshake: FAILED ({error})"
+STDIO_CLEAN = "stdio clean"
+STDIO_DIRTY = "stdio dirty"
+SECURITY_GUARDS_SUMMARY = "Security Guards: Read-before-write ACK {ack}, snapshot profile={profile}"
+
+MESSAGES = {
+    VALUE_NOT_FOUND: "nie znaleziono",
+    VALUE_UNKNOWN: "nieznany",
+    VALUE_ITS_ADDRESS: "jego adres",
+    VALUE_ITS_DATA_DIR: "jego katalog danych",
+    VALUE_NO_ANSWER: "brak odpowiedzi",
+    VALUE_RELEASE: "wydanie",
+    VALUE_INTEGRITY_FAILED: "test integralności nie powiódł się",
+    VALUE_UNKNOWN_ERROR: "nieznany błąd",
+    VALUE_NONE: "brak",
+    JAVA_NO_ANSWER: "Java nie odpowiedziała: {error}",
+    CONTAINER_UNIDENTIFIED: "Nie można zidentyfikować kontenera silnika",
+    DB_SERVER_UNUSABLE: "Nie można użyć serwera bazy danych: {error}",
+    DB_UNREADABLE: "Nie można odczytać bazy pamięci; zobacz cairnmind doctor --json.",
+    STORE_WRITER_READER: "Zapis do bazy: tylko odczyt. {detail} {next_step}",
+    STORE_WRITER_LOST: "Zapis do bazy: rola utracona. {detail} {next_step}",
+    STORE_WRITER_UNKNOWN: "Zapis do bazy: rola nieznana. {detail} {next_step}",
+    STORE_WRITER_OTHER: "Zapis do bazy: {role}. {detail} {next_step}",
+    PULSE_BROKEN: "Memory Pulse: USZKODZONY ({reasons})",
+    MCP_HANDSHAKE_FAILED: "Uzgodnienie MCP nie powiodło się: {error}",
+    OLLAMA_DOWN: "Ollama nie odpowiada; lokalne modele wymagają `ollama serve`.",
+    CHAT_MODEL_NOT_DOWNLOADED: "Model czatu nie został pobrany; uruchom cairnmind models pull.",
+    EMBEDDING_MODEL_NOT_DOWNLOADED: "Model embeddingu nie został pobrany; uruchom cairnmind models pull.",
+    MODEL_NOT_DOWNLOADED: "Model ({role}) nie został pobrany; uruchom cairnmind models pull.",
+    CHAT_SERVER_DOWN: "Serwer modelu czatu pod adresem {url} nie odpowiada.",
+    EMBEDDING_SERVER_DOWN: "Serwer modelu embeddingu pod adresem {url} nie odpowiada.",
+    MODEL_SERVER_DOWN: "Serwer modelu ({role}) pod adresem {url} nie odpowiada.",
+    CLIENT_CONTRACT_FAILED: "{client} jest zainstalowany, ale testy jego kontraktu nie przechodzą; zobacz cairnmind doctor --contract.",
+    SQLITE_DATABASE: "Wbudowana baza SQLite ({path})",
+    PREFLIGHT_HEADING: "Kontrole wstępne:",
+    PULSE_SUMMARY: "Memory Pulse: {status} ({drift} rozbieżności, {stale} nieaktualnych testów, {degraded} zdegradowanych)",
+    MCP_CLIENTS_SUMMARY: "Klienci MCP: {clients}",
+    MCP_HANDSHAKE_OK: "Uzgodnienie MCP: OK ({latency} ms, {stdio})",
+    MCP_HANDSHAKE_FAILED_PREFLIGHT: "Uzgodnienie MCP: BŁĄD ({error})",
+    STDIO_CLEAN: "czyste stdio",
+    STDIO_DIRTY: "zanieczyszczone stdio",
+    SECURITY_GUARDS_SUMMARY: "Ochrona bezpieczeństwa: ACK odczytu przed zapisem {ack}, profil migawki={profile}",
+}
+
+_ROLE_DOWNLOAD_TEMPLATES = {
+    "chat": CHAT_MODEL_NOT_DOWNLOADED,
+    "embedding": EMBEDDING_MODEL_NOT_DOWNLOADED,
+}
+_ROLE_SERVER_TEMPLATES = {
+    "chat": CHAT_SERVER_DOWN,
+    "embedding": EMBEDDING_SERVER_DOWN,
+}
+_STORE_WRITER_TEMPLATES = {
+    "reader": STORE_WRITER_READER,
+    "lost": STORE_WRITER_LOST,
+    "unknown": STORE_WRITER_UNKNOWN,
+}
+
+
+def _t(text: str, language: str, **values) -> str:
+    # terminal_i18n merges MESSAGES of this module: import lazily to avoid a circular import.
+    if language == "en":
+        return text.format(**values) if values else text
+    from cairnmind.terminal.terminal_i18n import tr
+    return tr(text, language, **values)
+
+
+def _say_value(value: object, language: str) -> str:
+    if language == "en":
+        return str(value)
+    from cairnmind.storage.said import Said
+    from cairnmind.terminal.terminal_i18n import CATALOG, LEGACY, tr, tr_said
+    if isinstance(value, Said):
+        return tr_said(value, language)
+    text = str(value)
+    if text in CATALOG or text in LEGACY:
+        return tr(text, language)
+    return text
+
 
 def _line(text: object, limit: int = 300) -> str:
     return safe_text(" ".join(str(text).split()), limit=limit)
@@ -66,25 +180,30 @@ def _address(url: object) -> str:
     return str(url or "").strip().rstrip("/").lower()
 
 
-def _prerequisites(report: dict) -> list[str]:
+def _prerequisites(report: dict, language: str = "en") -> list[str]:
     """Java, Docker or the engine's mode that stop an engine from starting; a line for each."""
     lines = []
     java = report.get("java") or {}
     if java and java.get("needed") is not False:
         if java.get("compatible") is False or not (java.get("executable") or java.get("on_path")):
-            found = java.get("error") or java.get("version") or "not found"
-            lines.append(_line(JAVA_NEEDED.format(found=found, hint=platform_hints.hint("java"))))
+            found = java.get("error") or java.get("version") or _t(VALUE_NOT_FOUND, language)
+            hint = _t(platform_hints.hint("java"), language)
+            lines.append(_line(_t(JAVA_NEEDED, language, found=_say_value(found, language), hint=hint)))
         elif java.get("error"):
             # A -version that timed out or failed: Java is there, it did not answer, as after a first install.
-            lines.append(_line(f"Java did not answer: {java['error']}"))
+            lines.append(_line(_t(JAVA_NO_ANSWER, language, error=java["error"])))
     docker = report.get("docker") or {}
     if docker.get("available") is False:
-        lines.append(_line(DOCKER_ATTENTION.format(error=docker.get("error") or "unknown")))
+        raw_error = docker.get("error")
+        error = _say_value(raw_error, language) if raw_error else _t(VALUE_UNKNOWN, language)
+        lines.append(_line(_t(DOCKER_ATTENTION, language, error=error)))
     elif (docker.get("container") or {}).get("state") in ("not ours", "unknown"):
-        lines.append(_line(docker["container"].get("error") or "The engine container cannot be identified"))
+        raw_container_err = docker["container"].get("error")
+        lines.append(_line(_say_value(raw_container_err, language) if raw_container_err
+                           else _t(CONTAINER_UNIDENTIFIED, language)))
     arcade = report.get("arcadedb") or {}
     if arcade.get("engine_problem"):
-        lines.append(_line(arcade["engine_problem"]))
+        lines.append(_line(_say_value(arcade["engine_problem"], language)))
     return lines
 
 
@@ -107,35 +226,39 @@ def _copy_of_the_writer(writer: dict) -> bool:
     return bool(writer.get("copied_from")) and writer.get("copied_from") == (writer.get("writer") or {}).get("installation")
 
 
-def required_missing(report: dict) -> list[str]:
+def required_missing(report: dict, language: str = "en") -> list[str]:
     """One plain line per required part of the report that is missing or unusable; cairnmind doctor exits 1 for these."""
-    lines = _prerequisites(report)
+    lines = _prerequisites(report, language)
     arcade = report.get("arcadedb") or {}
     sqlite_mode = report.get("storage_backend") == "sqlite" or arcade.get("needed") is False
     if sqlite_mode:
         pass
     elif arcade.get("sign_in_refused"):  # another data directory's engine answers here: the text names the way out
-        lines.append(_line(arcade.get("error") or "", limit=900))
+        lines.append(_line(_say_value(arcade.get("error") or "", language), limit=900))
     elif arcade.get("available") is False:
         if arcade.get("mode") == "connect":
-            lines.append(_line(SERVER_DOWN_CONNECT.format(url=arcade.get("url") or "its address",
-                                                          error=arcade.get("error") or arcade.get("reason") or "no answer")))
+            raw_err = arcade.get("error") or arcade.get("reason")
+            error = _say_value(raw_err, language) if raw_err else _t(VALUE_NO_ANSWER, language)
+            lines.append(_line(_t(SERVER_DOWN_CONNECT, language, url=arcade.get("url") or _t(VALUE_ITS_ADDRESS, language),
+                                  error=error)))
         elif arcade.get("installed") is False:
-            lines.append(_line(ENGINE_NOT_INSTALLED))
+            lines.append(_line(_t(ENGINE_NOT_INSTALLED, language)))
         elif not lines and not _on_demand(report):  # Java, Docker or the mode above already names what stops it
-            lines.append(_line(ENGINE_DOWN.format(url=arcade.get("url") or "its address",
-                                                  error=_cause(arcade.get("error") or arcade.get("reason") or "no answer"))))
+            raw_err = arcade.get("error") or arcade.get("reason")
+            cause = _cause(raw_err) if raw_err else _t(VALUE_NO_ANSWER, language)
+            lines.append(_line(_t(ENGINE_DOWN, language, url=arcade.get("url") or _t(VALUE_ITS_ADDRESS, language),
+                                  error=cause)))
     elif arcade.get("error"):
-        lines.append(_line(f"The database server cannot be used: {arcade['error']}"))
+        lines.append(_line(_t(DB_SERVER_UNUSABLE, language, error=_say_value(arcade["error"], language))))
     elif arcade.get("version_matches") is False:
-        lines.append(_line(ENGINE_RELEASE.format(url=arcade.get("url") or "its address",
-                                                 found=arcade.get("version") or "unknown",
-                                                 pinned=arcade.get("configured_version") or "release")))
+        lines.append(_line(_t(ENGINE_RELEASE, language, url=arcade.get("url") or _t(VALUE_ITS_ADDRESS, language),
+                              found=arcade.get("version") or _t(VALUE_UNKNOWN, language),
+                              pinned=arcade.get("configured_version") or _t(VALUE_RELEASE, language))))
     elif arcade.get("database_available") is False:
-        lines.append(_line("The memory database cannot be read; see cairnmind doctor --json."))
+        lines.append(_line(_t(DB_UNREADABLE, language)))
     knowledge = report.get("knowledge_agent")
     if knowledge and knowledge != KNOWLEDGE_DISABLED:
-        lines.append(_line(knowledge))  # a stored value that is neither enabled nor disabled
+        lines.append(_line(_say_value(knowledge, language)))  # a stored value that is neither enabled nor disabled
     writer = report.get("store_writer") or {}
     # "unknown" because the engine did not answer is the engine's state, already said above or present on demand.
     unknown_for_the_engine = writer.get("role") == "unknown" and (
@@ -145,21 +268,28 @@ def required_missing(report: dict) -> list[str]:
     # copy of the writer's own data directory (it cannot write and nobody meant it) are not.
     if ((writer.get("role") in {"lost", "unknown"} or writer.get("problem") or _copy_of_the_writer(writer))
             and not unknown_for_the_engine):
-        lines.append(_line(f"Store writer: {writer.get('role')}. {writer.get('problem') or writer.get('reason') or ''} "
-                           f"{writer.get('next') or ''}"))
+        role = writer.get("role")
+        detail = _say_value(writer.get("problem") or writer.get("reason") or "", language)
+        next_step = writer.get("next") or ""
+        template = _STORE_WRITER_TEMPLATES.get(role) if isinstance(role, str) else None
+        if template:
+            lines.append(_line(_t(template, language, detail=detail, next_step=next_step)))
+        else:
+            lines.append(_line(_t(STORE_WRITER_OTHER, language, role=role, detail=detail, next_step=next_step)))
     # Commands here are refused; whole, so the command that ends a refusal is never cut off (#319).
-    lines += [_line(note, limit=600) for note in report.get("environment_blockers") or []]
+    lines += [_line(_say_value(note, language), limit=600) for note in report.get("environment_blockers") or []]
     pulse = report.get("pulse")
     if isinstance(pulse, dict) and pulse.get("status") == "broken":
-        reasons = pulse.get("integrity_errors") or pulse.get("broken_refs") or ["integrity check failed"]
-        lines.append(_line(f"Memory Pulse: BROKEN ({'; '.join(str(r) for r in reasons[:3])})", limit=600))
+        reasons = pulse.get("integrity_errors") or pulse.get("broken_refs") or [_t(VALUE_INTEGRITY_FAILED, language)]
+        lines.append(_line(_t(PULSE_BROKEN, language, reasons="; ".join(str(r) for r in reasons[:3])), limit=600))
     handshake = report.get("mcp_handshake")
     if isinstance(handshake, dict) and handshake.get("ok") is False:
-        lines.append(_line(f"MCP Handshake failed: {handshake.get('error') or 'unknown error'}", limit=600))
+        err = handshake.get("error") or _t(VALUE_UNKNOWN_ERROR, language)
+        lines.append(_line(_t(MCP_HANDSHAKE_FAILED, language, error=err), limit=600))
     return lines
 
 
-def not_working(report: dict) -> list[str]:
+def not_working(report: dict, language: str = "en") -> list[str]:
     """Optional parts that are set up and do not work: configured models and their servers, an installed client whose
     contract fails. They never change the exit code (#313)."""
     lines = []
@@ -169,48 +299,57 @@ def not_working(report: dict) -> list[str]:
     if knowledge == KNOWLEDGE_DISABLED:
         pass  # no models are configured, which init said and how to get them: not a fault (#274)
     elif ollama_down:
-        lines.append("Ollama does not answer; local models need `ollama serve`.")
+        lines.append(_t(OLLAMA_DOWN, language))
     else:
         for role in ("chat", "embedding"):
             if ollama.get(f"{role}_model_installed") is False:
-                lines.append(_line(f"The {role} model is not downloaded; run cairnmind models pull."))
+                template = _ROLE_DOWNLOAD_TEMPLATES.get(role)
+                if template:
+                    lines.append(_line(_t(template, language)))
+                else:
+                    lines.append(_line(_t(MODEL_NOT_DOWNLOADED, language, role=role)))
     for role, model in sorted((report.get("memory_models") or {}).items()):
         if knowledge == KNOWLEDGE_DISABLED:
             break
         if not isinstance(model, dict) or model.get("reachable") is not False:
             continue
         if model.get("refused"):  # the address was refused, not asked: the refusal says why, once for both roles
-            refusal = _line(model.get("error"), limit=600)
+            refusal = _line(_say_value(model.get("error"), language), limit=600)
             if refusal not in lines:
                 lines.append(refusal)
             continue
         if ollama_down and ollama.get("url") and _address(model.get("base_url")) == _address(ollama["url"]):
             continue  # the same server as the Ollama line above: one cause, one line
-        lines.append(_line(f"The {role} model server at {model.get('base_url') or 'its address'} does not answer."))
+        url = model.get("base_url") or _t(VALUE_ITS_ADDRESS, language)
+        template = _ROLE_SERVER_TEMPLATES.get(role)
+        if template:
+            lines.append(_line(_t(template, language, url=url)))
+        else:
+            lines.append(_line(_t(MODEL_SERVER_DOWN, language, role=role, url=url)))
     for name, client in sorted((report.get("clients") or {}).items()):
         if isinstance(client, dict) and client.get("installed") and not client.get("verified_resume"):
-            lines.append(_line(f"{name} is installed but its contract checks fail; see cairnmind doctor --contract."))
+            lines.append(_line(_t(CLIENT_CONTRACT_FAILED, language, client=name)))
     return lines
 
 
-def attention(report: dict) -> list[str]:
+def attention(report: dict, language: str = "en") -> list[str]:
     """Everything the report lists as missing or not working: required_missing, then not_working."""
-    return required_missing(report) + not_working(report)
+    return required_missing(report, language) + not_working(report, language)
 
 
-def _engine_present(report: dict) -> list[str]:
+def _engine_present(report: dict, language: str = "en") -> list[str]:
     if report.get("storage_backend") == "sqlite":
         sqlite_info = report.get("sqlite") or {}
         path = sqlite_info.get("db_path") or "state.db"
-        return [f"Embedded SQLite database ({path})"]
+        return [_t(SQLITE_DATABASE, language, path=path)]
     arcade = report.get("arcadedb") or {}
     if _on_demand(report):
-        return [ENGINE_ON_DEMAND.format(url=arcade.get("url") or "its address")]
+        return [_t(ENGINE_ON_DEMAND, language, url=arcade.get("url") or _t(VALUE_ITS_ADDRESS, language))]
     if not (arcade.get("available") and arcade.get("database_available")) or arcade.get("error") or arcade.get(
             "engine_problem") or arcade.get("version_matches") is False:
         return []
     # Where it runs is said once, by the topology lines at the top (#300).
-    return [ENGINE_READY.format(url=arcade.get("url") or "its address")]
+    return [_t(ENGINE_READY, language, url=arcade.get("url") or _t(VALUE_ITS_ADDRESS, language))]
 
 
 def _models_on(report: dict) -> bool:
@@ -224,72 +363,83 @@ def _models_on(report: dict) -> bool:
                    for model in (report.get("memory_models") or {}).values())
 
 
-def summary(report: dict) -> list[str]:
+def summary(report: dict, language: str = "en") -> list[str]:
     """The lines of the first check: where memory is kept, the topology's three lines, required and present, required and missing, optional
     (off, then on), notes, the full report and the next step. Raises ValueError for a report of another shape."""
     notes = report.get("environment_notes") or []
     if not isinstance(notes, list):  # a string would be read one character at a time
         raise ValueError("environment_notes is not a list")
-    missing, broken = required_missing(report), not_working(report)
-    present = _engine_present(report)
+    missing, broken = required_missing(report, language), not_working(report, language)
+    present = _engine_present(report, language)
     writer = report.get("store_writer") or {}
     if writer.get("role") == "reader" and not writer.get("problem") and not _copy_of_the_writer(writer):
-        present.append(READER_ROLE)  # who writes is in the topology lines above
+        present.append(_t(READER_ROLE, language))  # who writes is in the topology lines above
     elif report.get("service_running"):
-        present.append(SERVICE_RUNNING.format(url=report.get("service_url") or "its address"))
+        present.append(_t(SERVICE_RUNNING, language, url=report.get("service_url") or _t(VALUE_ITS_ADDRESS, language)))
     else:
-        present.append(SERVICE_ON_DEMAND)
+        present.append(_t(SERVICE_ON_DEMAND, language))
     off, on = [], []
     knowledge = report.get("knowledge_agent")
     if knowledge == KNOWLEDGE_DISABLED:
-        off.append(MODELS_OFF)
+        off.append(_t(MODELS_OFF, language))
     elif _models_on(report):
-        on.append(MODELS_ON)
+        on.append(_t(MODELS_ON, language))
     tmux = report.get("tmux") or {}
     if tmux:
-        status = cockpit_status(tmux)
+        status = cockpit_status(tmux, language=language)
         if status:
-            off.append(WORKSPACE_OFF.format(status=status, hint=platform_hints.hint("tmux_launch").rstrip(".")))
+            hint = _t(platform_hints.hint("tmux_launch"), language).rstrip(".")
+            off.append(_t(WORKSPACE_OFF, language, status=status, hint=hint))
         else:
-            on.append(WORKSPACE_ON)
+            on.append(_t(WORKSPACE_ON, language))
     for name, client in sorted((report.get("clients") or {}).items(), key=lambda item: (item[0] != "codex", item[0])):
         if not isinstance(client, dict):
             continue
         label = CLIENT_NAMES.get(name, name)
         if client.get("installed") and client.get("verified_resume"):
-            on.append(CLIENT_ON.format(client=label, command=name))
+            on.append(_t(CLIENT_ON, language, client=label, command=name))
         elif not client.get("installed"):
-            off.append(CLIENT_OFF.format(client=label, note=platform_hints.hint("client_note", client=name)))
-    lines = [_line(DATA_DIR.format(data_dir=report.get("data_dir") or "its data directory"))]
+            note = _t(platform_hints.hint("client_note"), language, client=name)
+            off.append(_t(CLIENT_OFF, language, client=label, note=note))
+    lines = [_line(_t(DATA_DIR, language, data_dir=report.get("data_dir") or _t(VALUE_ITS_DATA_DIR, language)))]
     # Storage, memory models and what runs here: topology's own three lines, the one wording of where things run.
     raw_place = report.get("topology")
     place = raw_place if isinstance(raw_place, dict) else {}
-    lines += [_line(text, limit=1000) for text in place.get("lines") or []]
+    if language != "en" and {"storage", "models", "this_machine"} <= set(place):
+        from cairnmind.cli_cmds.topology import lines as topology_lines
+        place_lines = topology_lines(place, language)
+    else:
+        place_lines = place.get("lines") or []
+    lines += [_line(text, limit=1000) for text in place_lines]
     raw_gpu = report.get("gpu")
     gpu = raw_gpu if isinstance(raw_gpu, dict) else {}
     if gpu.get("chip") and gpu.get("memory_gib"):  # only a Mac with an Apple chip has them; Linux and WSL do not
-        lines.append(_line(THIS_MAC.format(chip=gpu["chip"], gib=gpu["memory_gib"])))
-    lines.append(REQUIRED_PRESENT)
+        lines.append(_line(_t(THIS_MAC, language, chip=gpu["chip"], gib=gpu["memory_gib"])))
+    lines.append(_t(REQUIRED_PRESENT, language))
     lines += [f"  - {_line(item)}" for item in present]
     if missing:
-        lines.append(REQUIRED_MISSING)
+        lines.append(_t(REQUIRED_MISSING, language))
         lines += [f"  - {item}" for item in missing]
     else:
-        lines.append(NOTHING_MISSING)
+        lines.append(_t(NOTHING_MISSING, language))
     blockers = report.get("environment_blockers") or []  # listed above as missing
     # A project folder this machine cannot read (#371): a note, never a fault; the exit code does not change.
-    folders = [e["message"] for e in report.get("project_folders") or []
+    folders = [_say_value(e["message"], language) for e in report.get("project_folders") or []
                if isinstance(e, dict) and isinstance(e.get("message"), str)]
     twice = [
         (
-            IN_REMOVED_PROJECT.format(
+            _t(
+                IN_REMOVED_PROJECT,
+                language,
                 project=safe_text(row["project"]),
                 id=safe_text(str(row.get("id") or row["project"])),
                 vertices=row.get("vertices", 0),
                 edges=row.get("edges", 0),
             )
             if row.get("removed")
-            else IN_PROJECT.format(
+            else _t(
+                IN_PROJECT,
+                language,
                 project=shlex.quote(safe_text(row["project"])),
                 vertices=row.get("vertices", 0),
                 edges=row.get("edges", 0),
@@ -299,24 +449,28 @@ def summary(report: dict) -> list[str]:
         if isinstance(row, dict) and isinstance(row.get("project"), str)
     ]  # #456
     sqlite_warnings = [
-        str(w) for w in ((report.get("sqlite") or {}).get("warnings") or []) if isinstance(w, str) and w
+        _say_value(w, language) for w in ((report.get("sqlite") or {}).get("warnings") or []) if isinstance(w, str) and w
     ]
     preflight_warnings = [
-        str(w) for w in ((report.get("storage_preflight") or {}).get("warnings") or [])
+        _say_value(w, language) for w in ((report.get("storage_preflight") or {}).get("warnings") or [])
         if isinstance(w, str) and w
     ]
-    preflight_lines = _preflight_summary(report)
-    for heading, items in ((OPTIONAL_BROKEN, broken), (OPTIONAL_OFF, off), (OPTIONAL_ON, on),
-                           ("Pre-flight:", preflight_lines),
-                           (NOTES, [n for n in notes if n not in blockers] + folders + twice + sqlite_warnings + preflight_warnings)):
+    translated_notes = [_say_value(n, language) for n in notes if n not in blockers]
+    preflight_lines = _preflight_summary(report, language)
+    for heading, items in ((_t(OPTIONAL_BROKEN, language), broken), (_t(OPTIONAL_OFF, language), off),
+                           (_t(OPTIONAL_ON, language), on),
+                           (_t(PREFLIGHT_HEADING, language), preflight_lines),
+                           (_t(NOTES, language),
+                            translated_notes + folders + twice + sqlite_warnings + preflight_warnings)):
         if items:
             lines.append(heading)
             lines += [f"  - {_line(item, limit=900 if item in folders or item in twice else 300)}" for item in items]
-    lines += [FULL_REPORT, NEXT_FIX if missing else NEXT_PROJECTS if report.get("projects") else NEXT_START]
+    next_step = NEXT_FIX if missing else NEXT_PROJECTS if report.get("projects") else NEXT_START
+    lines += [_t(FULL_REPORT, language), _t(next_step, language)]
     return lines
 
 
-def _preflight_summary(report: dict) -> list[str]:
+def _preflight_summary(report: dict, language: str = "en") -> list[str]:
     """Concise pre-flight status lines for Memory Pulse, MCP presets, handshake and security guards."""
     items: list[str] = []
     pulse = report.get("pulse")
@@ -325,43 +479,64 @@ def _preflight_summary(report: dict) -> list[str]:
         drift = len(pulse.get("drift_files") or [])
         stale = len(pulse.get("stale_test_tasks") or [])
         degraded = len(pulse.get("degraded_entities") or [])
-        items.append(f"Memory Pulse: {status} ({drift} drift, {stale} stale tests, {degraded} degraded)")
+        items.append(_t(PULSE_SUMMARY, language, status=status, drift=drift, stale=stale, degraded=degraded))
     presets = report.get("mcp_presets")
     if isinstance(presets, list) and presets:
         formatted = []
         for entry in presets:
             if not isinstance(entry, dict) or not entry.get("configured"):
                 continue
-            client = entry.get("client", "unknown")
+            client = entry.get("client", _t(VALUE_UNKNOWN, language))
             path = entry.get("path") or ""
             short = path.rsplit("/", 2)[-1] if "/" in path else path
             formatted.append(f"{client} ({short})" if short else str(client))
         if formatted:
-            items.append(f"MCP Clients: {', '.join(formatted)}")
+            items.append(_t(MCP_CLIENTS_SUMMARY, language, clients=", ".join(formatted)))
     handshake = report.get("mcp_handshake")
     if isinstance(handshake, dict):
         if handshake.get("ok"):
-            clean = "stdio clean" if handshake.get("stdout_clean", True) else "stdio dirty"
-            items.append(f"MCP Handshake: OK ({handshake.get('latency_ms', 0)} ms, {clean})")
+            stdio = _t(STDIO_CLEAN if handshake.get("stdout_clean", True) else STDIO_DIRTY, language)
+            items.append(_t(MCP_HANDSHAKE_OK, language, latency=handshake.get("latency_ms", 0), stdio=stdio))
         else:
-            items.append(f"MCP Handshake: FAILED ({handshake.get('error') or 'unknown error'})")
+            err = handshake.get("error") or _t(VALUE_UNKNOWN_ERROR, language)
+            items.append(_t(MCP_HANDSHAKE_FAILED_PREFLIGHT, language, error=err))
     guards = report.get("security_guards")
     if isinstance(guards, dict):
         ack = "ON" if guards.get("read_before_write_ack") else "OFF"
-        profile = guards.get("snapshot_profile") or "none"
-        items.append(f"Security Guards: Read-before-write ACK {ack}, snapshot profile={profile}")
+        profile = guards.get("snapshot_profile") or _t(VALUE_NONE, language)
+        items.append(_t(SECURITY_GUARDS_SUMMARY, language, ack=ack, profile=profile))
     return items
 
 
-def main() -> int:
+def _language_for_report(report: dict) -> str:
+    data_dir = report.get("data_dir")
+    if not isinstance(data_dir, str) or not data_dir:
+        return "en"
+    path = Path(data_dir)
+    if not path.is_dir():
+        return "en"
+    try:
+        from cairnmind.config import Settings
+        from cairnmind.terminal.terminal_i18n import language_for
+        return language_for(Settings.load(path))
+    except (OSError, ValueError):
+        return "en"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--language", choices=("en", "pl"), default=None)
+    args, _unknown = parser.parse_known_args(argv)
+    language = args.language or "en"
     try:
         report = json.loads(sys.stdin.read())
         if not isinstance(report, dict) or not report.keys() >= REPORT_KEYS:
             # Any other object, even {}, is not a report that found nothing (#244).
             raise ValueError("not a doctor report")
-        lines = summary(report)
+        effective_language = args.language or _language_for_report(report)
+        lines = summary(report, language=effective_language)
     except (ValueError, AttributeError, TypeError):  # a report of another shape: a sentence, never a traceback
-        print(f"{REPORT_UNREADABLE} {FULL_REPORT}")
+        print(f"{_t(REPORT_UNREADABLE, language)} {_t(FULL_REPORT, language)}")
         return 0
     print("\n".join(lines))
     return 0

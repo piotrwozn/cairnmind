@@ -499,16 +499,23 @@ def _version(found: dict) -> str:
     return " ".join(str(found.get("version") or "").split())[:80]
 
 
-def cockpit_status(tmux: dict) -> str | None:
+def _say(text: str, language: str, **values) -> str:
+    if language == "en":
+        return text.format(**values) if values else text
+    from cairnmind.terminal.terminal_i18n import tr
+    return tr(text, language, **values)
+
+
+def cockpit_status(tmux: dict, language: str = "en") -> str | None:
     """What doctor says about the workspace for a tmux block of NativeRuntime.diagnostics; None when ready."""
     if tmux.get("code") in ("ready", "standalone_windows"):
         return None
     version = _version(tmux)
     if version:
-        return COCKPIT_OLD.format(version=version)
+        return _say(COCKPIT_OLD, language, version=version)
     if tmux.get("code") == "tmux_missing":
-        return COCKPIT_MISSING
-    return COCKPIT_OTHER.format(code=tmux.get("code") or "unknown")
+        return _say(COCKPIT_MISSING, language)
+    return _say(COCKPIT_OTHER, language, code=tmux.get("code") or "unknown")
 
 
 def workspace_refusal(found: dict) -> str:

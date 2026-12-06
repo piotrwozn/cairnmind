@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Localization
+
+- Localized `cairnmind doctor` human-readable summaries (headings, prerequisites, storage/writer/model diagnostics, optional checks, pre-flight summary, and stdin pipe mode) according to the workspace language setting while keeping `cairnmind doctor --json` unchanged, and attached optional `said` wire metadata on `topology.storage`, `topology.storage.writer`, and `topology.models` so the setup screen renders structured storage, engine, and writer messages in the person's language across the service `/status` HTTP/JSON boundary (`#596`).
+
 ### Verification, NLI & External MCP Evidence Parity
 
 - Separated `origin_history: unarchived` from `origin_evidence` (`anchored` vs `degraded`) in `store_validation.py`, `sessions.py`, `external_anchoring.py`, `store_records.py`, `plans.py`, `memory_view.py`, and `ui/schemas.py` (`#624`): external MCP writes anchored in live indexed working-tree repository files (with deterministic `locate_quote` verification) or verified passing `cairnmind check run` evidence now receive `origin_evidence: anchored` and surface as anchored across evidence checks and native resume packets, while `sources: []`, stale files, checkpoints, and third-party tool results stay `degraded`, and human `status: confirmed` stays strictly gated on a person's act. Updated frozen MCP contracts with `remember_anchored.json`.

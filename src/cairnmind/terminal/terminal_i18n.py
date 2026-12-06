@@ -1,7 +1,10 @@
 """Small explicit terminal catalog. User content and API identifiers are never translated."""
 from __future__ import annotations
 
+import re
+
 from cairnmind.agents.recorder_agent import MESSAGES as RECORDER_MESSAGES
+from cairnmind.cli_cmds.doctor_attention import MESSAGES as DOCTOR_ATTENTION_MESSAGES
 from cairnmind.cli_cmds.first_start import MESSAGES as FIRST_START_MESSAGES
 from cairnmind.cli_cmds.index_mark import MESSAGES as INDEX_MARK_MESSAGES
 from cairnmind.cli_cmds.service_version import MESSAGES as SERVICE_VERSION_MESSAGES
@@ -739,6 +742,7 @@ CATALOG.update(LEGACY_GROUP_MESSAGES)  # a person adopts an old task group in th
 CATALOG.update(PERSON_ACT_MESSAGES)  # the consent dialogs of a person's acts (#332)
 CATALOG.update(ENGINE_DOCKER_MESSAGES)  # the engine in Docker (#272)
 CATALOG.update(FIRST_START_MESSAGES)  # tmux only for the workspace; the service started for MCP (#273, #258)
+CATALOG.update(DOCTOR_ATTENTION_MESSAGES)  # doctor human summary headings, statuses and pre-flight lines (#596)
 CATALOG.update(MEMORY_MODELS_MESSAGES)  # an ollama_url on another computer (#288)
 CATALOG.update(TOPOLOGY_MESSAGES)  # where storage and models run (#74)
 CATALOG.update(SETUP_PROFILE_MESSAGES)  # where storage and models run: the profiles (#74)
@@ -803,9 +807,23 @@ def tr(text, language="en", **values):
 FEW = {"{count} items · read only": "{count} wpisy · tylko odczyt"}
 
 
+_WIRE_JOIN_TEMPLATE = re.compile(r"^\{p0\}(?:[\s,;]*\{p\d+\})*$")
+
+
+def _trusted_wire_said(text: Said) -> bool:
+    """Permit wire-reconstructed Said formatting only for known catalog/legacy templates or pure Said.joined wrappers."""
+    if not getattr(text, "_from_wire", False):
+        return True
+    if text.template in CATALOG or text.template in LEGACY:
+        return True
+    return bool(_WIRE_JOIN_TEMPLATE.fullmatch(text.template))
+
+
 def tr_said(text, language="en"):
     """A ``Said`` sentence of the storage layer in ``language``, its values said in it too; any other text as it is."""
     if not isinstance(text, Said):
+        return str(text)
+    if not _trusted_wire_said(text):
         return str(text)
     return tr(text.template, language, **{name: tr_said(value, language) if isinstance(value, Said) else value
                                          for name, value in text.values.items()})
