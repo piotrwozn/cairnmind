@@ -16,6 +16,7 @@ The three lines say where things run by configuration, not whether they answer n
 from __future__ import annotations
 
 from cairnmind.pal.terminal_safe import safe_text
+from cairnmind.storage.said import Said
 
 JAVA_MINIMUM = "Java 21 or newer"  # no version read: only what the engine needs is known, never "Java 21" as found
 STORAGE_NATIVE = "Storage: ArcadeDB on this machine at {url}, started and stopped by Cairnmind (native engine, {java})."
@@ -219,14 +220,17 @@ def topology(settings, *, models: dict | None = None, writer: dict | None = None
         reason = database_credentials.problem(settings)
         if reason:
             storage["problem"] = reason
+    _attach_said(storage, "problem", "engine_problem")
     if writer is not None:
         storage["writer"] = {key: writer[key] for key in ("role", "reason", "problem") if key in writer}
+        _attach_said(storage["writer"], "reason", "problem")
 
     chosen: dict = {}
     try:
         on = knowledge_mode.enabled(settings)
     except ValueError as exc:
-        chosen = {"knowledge_agent": "invalid", "problem": str(exc), "evaluated": None}
+        chosen = {"knowledge_agent": "invalid", "problem": Said.of(exc), "evaluated": None}
+        _attach_said(chosen, "problem")
     else:
         if not on:
             chosen = {"knowledge_agent": "disabled", "evaluated": None}
@@ -279,6 +283,28 @@ def probe(settings) -> dict:
 
 # --- The sentences -------------------------------------------------------------------------------------------------
 
+def _attach_said(container: dict, *keys: str) -> None:
+    """Attach optional ``said`` wire metadata only for fields holding a ``Said`` instance."""
+    entries = {key: container[key].to_wire() for key in keys if isinstance(container.get(key), Said)}
+    if entries:
+        container["said"] = entries
+
+
+def _resolve_said(container: dict, key: str) -> str | Said:
+    """Return a ``Said`` from ``container[key]`` or its matching ``container['said'][key]`` wire payload."""
+    raw = container.get(key)
+    if isinstance(raw, Said):
+        return raw
+    if not isinstance(raw, str):
+        return ""
+    said_map = container.get("said")
+    if isinstance(said_map, dict) and key in said_map:
+        rebuilt = Said.from_wire(said_map[key])
+        if rebuilt is not None and str(rebuilt) == raw:
+            return rebuilt
+    return raw
+
+
 def _say(template: str, language: str, **values) -> str:
     # terminal_i18n merges MESSAGES of this module: it is imported here, not at the top, to avoid a cycle.
     if language == "en":
@@ -310,7 +336,7 @@ def _storage_line(place: dict, language: str) -> str:
             from cairnmind.terminal.terminal_i18n import (
                 tr_said,  # imported here: terminal_i18n imports this module
             )
-            problem = tr_said(storage.get("engine_problem", ""), language)
+            problem = tr_said(_resolve_said(storage, "engine_problem"), language)
             parts = [_say(STORAGE_ENGINE_UNKNOWN, language, url=url, problem=_safe(problem, 400))]
     elif storage["on_this_machine"]:
         parts = [_say(STORAGE_CONNECT_HERE, language, url=url)]
@@ -322,13 +348,20 @@ def _storage_line(place: dict, language: str) -> str:
         from cairnmind.terminal.terminal_i18n import (
             tr_said,  # imported here, as in _say: terminal_i18n imports this module
         )
-        parts.append(_say(STORAGE_PROBLEM, language, problem=_safe(tr_said(storage["problem"], language), 400)))
+        parts.append(_say(STORAGE_PROBLEM, language, problem=_safe(tr_said(_resolve_said(storage, "problem"), language), 400)))
     writer = storage.get("writer")
     if writer:
+        from cairnmind.terminal.terminal_i18n import (
+            tr_said,  # imported here, as in _say: terminal_i18n imports this module
+        )
         # A refused sign-in carries the way out ("The database engine ..."): doctor says it once, under Required (#313).
-        reason = _safe(str(writer.get("reason", "")).split(". The database engine ")[0], 400)
+        raw_reason = str(writer.get("reason", ""))
+        if ". The database engine " in raw_reason:
+            reason = _safe(raw_reason.split(". The database engine ")[0], 400)
+        else:
+            reason = _safe(tr_said(_resolve_said(writer, "reason"), language), 400)
         if writer.get("problem"):  # a writer row that the journal head contradicts: never "this installation writes it"
-            parts.append(_safe(writer["problem"], 400))
+            parts.append(_safe(tr_said(_resolve_said(writer, "problem"), language), 400))
         elif writer["role"] == "writer":
             parts.append(_say(WRITER_YES, language))
         elif writer["role"] == "unknown":
@@ -361,7 +394,10 @@ def _models_line(place: dict, language: str) -> str:
     if models["knowledge_agent"] == "disabled":
         return _say(MODELS_DISABLED, language)
     if "problem" in models:
-        return _say(MODELS_INVALID, language, problem=_safe(models["problem"], 400))
+        from cairnmind.terminal.terminal_i18n import (
+            tr_said,  # imported here, as in _say: terminal_i18n imports this module
+        )
+        return _say(MODELS_INVALID, language, problem=_safe(tr_said(_resolve_said(models, "problem"), language), 400))
     chat, embedding = models["chat"], models["embedding"]
     names = {"chat": _safe(chat["model"]), "embedding": _safe(embedding["model"])}
     if (chat["provider"], chat["url"]) == (embedding["provider"], embedding["url"]):

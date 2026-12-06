@@ -33,6 +33,7 @@ from cairnmind.cli_cmds.first_start import (
     TURNED_ON,
 )
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.storage.said import Said
 
 UNAVAILABLE_CODE = "models_not_configured"
 
@@ -44,7 +45,7 @@ def enabled(settings) -> bool:
         return True
     if value == "disabled":
         return False
-    raise ValueError(KNOWLEDGE_INVALID.format(value=repr(value)[:80]))
+    raise ValueError(Said(KNOWLEDGE_INVALID, value=repr(value)[:80]))
 
 
 def _store(settings, value: str) -> str:
