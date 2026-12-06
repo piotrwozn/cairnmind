@@ -197,49 +197,55 @@ dialog::backdrop {
 }
 
 /* Tables (responsive horizontal scroll without breaking 320px viewports) */
-.table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-}
+@layer components {
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
+  }
 
-.cm-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-  text-align: left;
-}
+  .cm-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    text-align: left;
+  }
 
-.cm-table thead th {
-  padding: 0.85rem 1rem;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--glass-border-hi);
-  background: var(--glass-bg-subtle);
-  white-space: nowrap;
-}
+  .cm-table thead th {
+    padding: 0.85rem 1rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--glass-border-hi);
+    background: var(--glass-bg-subtle);
+    white-space: nowrap;
+  }
 
-.cm-table td,
-.cm-table tbody th {
-  padding: 0.85rem 1rem;
-  border-bottom: 1px solid var(--glass-border);
-  color: var(--text-primary);
-  vertical-align: top;
-}
+  .cm-table thead th.cm-col-highlight {
+    background: var(--accent-surface);
+  }
 
-.cm-table tbody tr:last-child td,
-.cm-table tbody tr:last-child th {
-  border-bottom: none;
-}
+  .cm-table td,
+  .cm-table tbody th {
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--glass-border);
+    color: var(--text-primary);
+    vertical-align: top;
+  }
 
-.cm-table td strong {
-  color: var(--text-strong);
+  .cm-table tbody tr:last-child td,
+  .cm-table tbody tr:last-child th {
+    border-bottom: none;
+  }
+
+  .cm-table td strong {
+    color: var(--text-strong);
+  }
 }
 
 /* Documentation Prose */
