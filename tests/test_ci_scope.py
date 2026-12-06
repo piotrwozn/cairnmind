@@ -205,6 +205,15 @@ def test_every_fast_tier_docs_only_test_module_runs_without_arcade_or_tmux():
     assert tmux_modules == [], f"fast-tests docs-only modules require tmux: {tmux_modules}"
 
 
+def test_run_guard_test_roots_handles_node_without_funcargs(tmp_path):
+    import run_guard
+
+    class Node:
+        funcargs = None
+
+    assert run_guard.test_roots(Node(), [tmp_path]) == [tmp_path]
+
+
 def test_the_scope_script_is_what_every_job_uses_to_decide():
     assert "python3 scripts/ci_scope.py" in job("changes")
     for name in ("deployment-image", "kubernetes-manifests"):
