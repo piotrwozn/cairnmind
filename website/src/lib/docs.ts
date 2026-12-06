@@ -386,7 +386,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
 
       const marked = new Marked({ gfm: true, breaks: false });
       const renderer = new marked.Renderer();
-      const defaultTable = renderer.table.bind(renderer);
+      const defaultTable = renderer.table;
 
       renderer.heading = function (this: unknown, token: Tokens.Heading) {
         const innerHtml = (this as { parser: { parseInline: (t: Tokens.Generic[]) => string } }).parser.parseInline(
@@ -410,8 +410,8 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         return `<h${safeDepth} id="${escapeHtml(id)}">${innerHtml} <a class="doc-anchor" href="#${escapeHtml(id)}" aria-label="Permalink to ${escapeHtml(plainLabel)}">#</a></h${safeDepth}>\n`;
       };
 
-      renderer.table = function (token: Tokens.Table) {
-        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">${defaultTable(token)}</div>\n`;
+      renderer.table = function (this: unknown, token: Tokens.Table) {
+        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">${defaultTable.call(this as InstanceType<typeof marked.Renderer>, token)}</div>\n`;
       };
 
       renderer.link = function (this: unknown, token: Tokens.Link) {
