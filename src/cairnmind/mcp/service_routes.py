@@ -1392,8 +1392,9 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         index_errors = indexed.get("errors", [])
         pending = await asyncio.to_thread(index_pending_sources, ctx.store)
         index_errors.extend(pending.get("errors", []))
+        verifier = body.verifier or "llm"
         stamp = await asyncio.to_thread(ctx.store.cache_stamp, pid)
-        key = (pid, body.question, scope, stamp, identity, contract_key, also_held)
+        key = (pid, body.question, scope, stamp, identity, contract_key, also_held, verifier)
         hit = ctx.cache.get(key)
         if hit and identity is not None and not index_errors and time.monotonic() - hit[0] < 60:
             if keep:
@@ -1410,6 +1411,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                         worktree=scope,
                         answer_schema=answer_schema,
                         also_held=also_held,
+                        verifier=verifier,
                     ),
                     priority=0,
                 ),

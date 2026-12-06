@@ -396,7 +396,8 @@ class _KnowledgeValidationMixin:
         return result, invalid_unknowns
 
     async def _support_gate(self, project_id: str, question: str, result: dict, evidence: dict, started: float,
-                            diagnostics: dict, *, plain: bool = True) -> dict:
+                            diagnostics: dict, *, plain: bool = True,
+                            verifier: str = "llm", nli_scorer: Any | None = None) -> dict:
         """The one place after the citation check (``_validate_final``) where a complete answer may
         lose its status. The checks run in this order and the first that fails decides:
         1. the support check: the subject check, then one judge call that its quotes state the answer;
@@ -429,6 +430,73 @@ class _KnowledgeValidationMixin:
                                 started, result["sources"], code="answer_unsupported")
         from cairnmind.agents.verdict_cache import VerdictCache, prompt_fingerprint, verdict_cache_key
         vcache = VerdictCache(self.settings.data_dir) if getattr(self.settings, "data_dir", None) else None
+        if verifier == "nli":
+            from cairnmind.agents.nli_verifier import (
+                CONTRADICTION_THRESHOLD,
+                NLI_PROMPT_VERSION,
+                evaluate_nli_refuse_only,
+                resolve_scorer_identity,
+            )
+            active_nli, nli_cache_id, nli_max_len = await asyncio.to_thread(
+                resolve_scorer_identity, nli_scorer, getattr(self.settings, "data_dir", None)
+            )
+            if active_nli is None:
+                diagnostics["nli_check"] = "unavailable"
+            else:
+                nli_key = verdict_cache_key(
+                    stage="nli",
+                    question=question,
+                    claim=result["answer"],
+                    sources=result["sources"],
+                    model_id=nli_cache_id,
+                    prompt_hash=prompt_fingerprint(
+                        NLI_PROMPT_VERSION,
+                        {"threshold": CONTRADICTION_THRESHOLD, "max_length": nli_max_len},
+                    ),
+                    verification_mode="nli_refuse_only",
+                    evidence=evidence,
+                    source_text_fn=source_text,
+                ) if vcache is not None else None
+                cached_nli = vcache.get(nli_key) if (vcache is not None and nli_key is not None) else None
+                if isinstance(cached_nli, dict) and cached_nli.get("decision") in ("reject", "escalate"):
+                    nli_decision = str(cached_nli["decision"])
+                    nli_reason = str(cached_nli.get("reason") or "")
+                    diagnostics["nli_cache"] = "hit"
+                else:
+                    nli_res = await asyncio.to_thread(
+                        evaluate_nli_refuse_only,
+                        question,
+                        result["answer"],
+                        result["sources"],
+                        evidence=evidence,
+                        source_text_fn=source_text,
+                        scorer=active_nli,
+                        data_dir=getattr(self.settings, "data_dir", None),
+                    )
+                    nli_decision, nli_reason = nli_res.decision, nli_res.reason
+                    if vcache is not None and nli_key is not None and not nli_reason.startswith(("nli_unavailable", "nli_error")):
+                        vcache.put(nli_key, "nli", {
+                            "decision": nli_decision,
+                            "reason": nli_reason,
+                            "contradiction": nli_res.contradiction,
+                            "entailment": nli_res.entailment,
+                            "truncated": nli_res.truncated,
+                            "model_id": nli_cache_id,
+                        })
+                        diagnostics["nli_cache"] = "miss"
+                if nli_decision == "reject":
+                    diagnostics["nli_check"] = "rejected"
+                    diagnostics["support_check"] = "nli_rejected"
+                    return self._result(
+                        "partial",
+                        "The model's answer could not be verified in the sources.",
+                        evidence,
+                        [*result.get("unknowns", []), f"The quotes do not support the answer: {nli_reason}"],
+                        started,
+                        result["sources"],
+                        code="answer_unsupported",
+                    )
+                diagnostics["nli_check"] = "unavailable" if nli_reason.startswith("nli_unavailable") else "escalated"
         _missing = object()
         cache_id = getattr(self.ollama, "verdict_cache_id", _missing)
         if cache_id is not _missing:
