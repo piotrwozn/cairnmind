@@ -437,6 +437,15 @@ def normalize_contract_payload(value: Any, env: dict[str, Any], *, command_name:
             if command_name == "store_size" and path == ("text",):
                 out = re.sub(r" +[0-9]+(?:\.[0-9]+)? (?:B|KiB|MiB|GiB|TiB)\b", " <SIZE>", out)
                 out = re.sub(r"Measured in [0-9.]+ s\.", "Measured in <SEC> s.", out)
+            if command_name == "brief" and path == ("text",):
+                repo_str = str(env["repo"])
+                repo_posix = repo_str.replace("\\", "/")
+                first_line, sep, rest = out.partition("\n")
+                prefix = "Brief for contract-app in "
+                if first_line.startswith(prefix) and first_line.endswith("…"):
+                    shown = first_line[len(prefix):-1]
+                    if shown and (repo_str.startswith(shown) or repo_posix.startswith(shown)):
+                        out = f"{prefix}<WORKTREE>{sep}{rest}"
             return out
         if isinstance(obj, (int, float)) and not isinstance(obj, bool) and path and (path[-1] in {
             "port", "pid", "elapsed_ms", "elapsed_seconds", "duration_ms", "latency_ms",
