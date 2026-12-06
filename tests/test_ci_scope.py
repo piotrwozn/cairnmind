@@ -193,6 +193,27 @@ def test_a_pull_request_of_unread_markdown_still_runs_lint_the_doc_links_and_the
     assert "pull_request:" in contract and "paths" not in contract  # on every pull request
 
 
+def test_every_fast_tier_docs_only_test_module_runs_without_arcade_or_tmux():
+    import conftest
+
+    fast = job("fast-tests")
+    modules = re.findall(r"tests/(test_[A-Za-z0-9_]+)\.py", fast)
+    assert modules
+    missing = [name for name in modules if name not in conftest.NO_ARCADE_MODULES]
+    assert missing == [], f"fast-tests docs-only modules missing from NO_ARCADE_MODULES: {missing}"
+    tmux_modules = [name for name in modules if name in conftest.TMUX_MODULES]
+    assert tmux_modules == [], f"fast-tests docs-only modules require tmux: {tmux_modules}"
+
+
+def test_run_guard_test_roots_handles_node_without_funcargs(tmp_path):
+    import run_guard
+
+    class Node:
+        funcargs = None
+
+    assert run_guard.test_roots(Node(), [tmp_path]) == [tmp_path]
+
+
 def test_the_scope_script_is_what_every_job_uses_to_decide():
     assert "python3 scripts/ci_scope.py" in job("changes")
     for name in ("deployment-image", "kubernetes-manifests"):

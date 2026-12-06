@@ -469,7 +469,7 @@ def stop_strays(roots: list[Path], leave: str = "") -> list[str]:
 def test_roots(node, directories: list[Path]) -> list[Path]:
     """The folders a test's own processes may name: its tmp_path, and every folder it made with tempfile (a
     short_tmp_path, a mkdtemp of its own), which may be gone by now while a process still names it."""
-    root = node.funcargs.get("tmp_path") if hasattr(node, "funcargs") else None
+    root = (getattr(node, "funcargs", None) or {}).get("tmp_path")
     return ([root] if isinstance(root, Path) and root.is_dir() else []) + directories
 
 
