@@ -686,10 +686,19 @@ one of them cannot be read. The sources its earlier versions cited count too
 citing a project file never lowers the class of text that came from a
 conversation. `cairnmind memory show` reads a package, which carries no
 revisions, so there a record is judged by its current sources. A record or plan
-whose own origin mark says an external session or a third-party result wrote it
-is `third_party`. The class
-says how private text is, not whether it is true: the origin mark and the
-evidence state still say that.
+whose own origin mark says an external session (`origin_history: unarchived`) or
+a third-party result wrote it stays in `third_party`. The sensitivity class
+says how private text is, not whether its repository grounding is verified:
+an unarchived external MCP write (`remember`, plan steps, or task updates)
+keeps `origin_history: unarchived` (and therefore `third_party` privacy class)
+while receiving `origin_evidence: anchored` only when the store deterministically
+verifies a cited current working-tree repository file with a matching verbatim/layout
+`metadata.evidence` quote (`locate_quote`) or a verified passing `local_runner`
+`cairnmind check run` (matching `task_definition_hash` / `check_output` stream);
+writes with `sources: []`, stale/historical sources, missing quotes, or
+`checkpoint` writes remain `origin_evidence: degraded`. Human confirmation
+(`status: confirmed`) remains gated exclusively on a person's act (`confirmation.py`)
+and is refused for any session write regardless of `origin_evidence`.
 
 The inspector returns the class as `sensitivity` for a source (`/inspector/sources`
 and a source's detail, which `read_source` uses) and a record (`/inspector/records`,

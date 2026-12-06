@@ -4,8 +4,9 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
-### Verification & NLI
+### Verification, NLI & External MCP Evidence Parity
 
+- Separated `origin_history: unarchived` from `origin_evidence` (`anchored` vs `degraded`) in `store_validation.py`, `sessions.py`, `external_anchoring.py`, `store_records.py`, `plans.py`, `memory_view.py`, and `ui/schemas.py` (`#624`): external MCP writes anchored in live indexed working-tree repository files (with deterministic `locate_quote` verification) or verified passing `cairnmind check run` evidence now receive `origin_evidence: anchored` and surface as anchored across evidence checks and native resume packets, while `sources: []`, stale files, checkpoints, and third-party tool results stay `degraded`, and human `status: confirmed` stays strictly gated on a person's act. Updated frozen MCP contracts with `remember_anchored.json`.
 - Restored optional `cairnmind[nli]` (`onnxruntime`, `tokenizers`) and opt-in `cairnmind ask --verifier nli` strictly in `refuse-only` mode on local offline ONNX artifacts (`CAIRNMIND_MODEL_DIR` / `<data_dir>/models/nli/`), addressing every `#534` finding: NLI may only reject high-contradiction answers before the Tier-2 LLM judge and never skips the LLM support judge or names check, reads `config.json` `id2label` dynamically, evaluates overflowing premise chunks so tails beyond `max_length` are never silently dropped, vetoes on any contradicting citation, and binds model identity and artifact digest in `VerdictCache` (`#585`).
 
 ## 0.13.0

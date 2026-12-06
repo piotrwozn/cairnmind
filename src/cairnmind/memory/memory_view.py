@@ -114,7 +114,7 @@ def _confirmed_line(row, sources, plan_revisions=None):
 
 
 def _origin_line(own, sources):
-    """The line saying a record or plan is never verified, as the inspector and `ask` say it; None otherwise."""
+    """The line saying a record or plan's external/third-party provenance; None otherwise."""
     if _degraded(own):
         client = str(own.get("origin_client", ""))
         if client.startswith("mcp:"):
@@ -125,6 +125,8 @@ def _origin_line(own, sources):
         # As evidence.evidence_states: such a source never anchors a record, whoever wrote the record.
         return ("  origin: rests only on sources from an external client's session or a third-party tool result; "
                 "never verified")
+    if isinstance(own, dict) and own.get("origin_history") == "unarchived" and own.get("origin_evidence") == "anchored":
+        return "  origin: written by an external client's session (history unarchived, evidence anchored)"
     return None
 
 

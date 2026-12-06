@@ -39,7 +39,13 @@ from cairnmind.storage.storage_query import (
     is_null,
     ne,
 )
-from cairnmind.store import ORIGIN_METADATA, outcome_changed
+from cairnmind.store import (
+    ORIGIN_EVIDENCE_ANCHORED,
+    ORIGIN_EVIDENCE_DEGRADED,
+    ORIGIN_METADATA,
+    degraded_origin,
+    outcome_changed,
+)
 
 _EVIDENCE_FIELDS = {
     "test_passed", "test_source_ids", "review_passed", "review_source_ids",
@@ -175,7 +181,16 @@ def note_task_mutation(
         raise ValueError("Plan version conflict; read the current plan and retry")
     if task["id"] not in plan["step_ids"]:
         raise ValueError("Task is not an active member of its plan")
-    plan.update(version=plan["version"] + 1, updated_at=utc_now(), **(store.current_origin() or {}))
+    current_origin = store.current_origin()
+    if current_origin:
+        task_meta = task.get("metadata") or {}
+        task_origin = {k: task_meta[k] for k in ORIGIN_METADATA if k in task_meta}
+        stamped_origin = dict(task_origin or current_origin)
+        if plan.get("origin_evidence") == ORIGIN_EVIDENCE_DEGRADED:
+            stamped_origin["origin_evidence"] = ORIGIN_EVIDENCE_DEGRADED
+    else:
+        stamped_origin = {}
+    plan.update(version=plan["version"] + 1, updated_at=utc_now(), **stamped_origin)
     db_update_where(tx, "plans", set_fields=plan, where={"id": plan_id, "version": expected_plan_version})
     _revision(store, tx, plan, _tasks(tx, task["project_id"], plan), "task_progress")
 
@@ -357,9 +372,17 @@ class PlanManager:
                         raise ValueError("Plan definitions cannot inject verification or completion evidence")
                 if "state" in metadata and metadata["state"] != (existing["metadata"].get("state", "todo") if existing else "todo"):
                     raise ValueError("Plan definitions preserve progress; new steps must start todo")
+                step_sources = step.get("source_ids", [])
+                if not isinstance(step_sources, list) or not all(isinstance(sid, str) and sid.strip() for sid in step_sources):
+                    raise ValueError("Step source_ids must be a list of nonempty source ID strings")
                 updates = {k: deepcopy(v) for k, v in metadata.items()
                            if k not in _EVIDENCE_FIELDS and k != "state"}
-                definitions[key] = {"step": step, "existing": existing, "metadata": updates}
+                definitions[key] = {
+                    "step": step,
+                    "existing": existing,
+                    "metadata": updates,
+                    "source_ids": list(dict.fromkeys(step_sources)),
+                }
                 ids[key] = task_id
             # Validate the entire final graph before touching any record. Ordering of
             # old edges cannot turn a valid reversal into a transient false cycle.
@@ -447,7 +470,7 @@ class PlanManager:
                             )
                         ):
                             record["status"] = "proposed"
-                sources = list(dict.fromkeys([source["id"]] + (existing["source_ids"] if existing else [])))
+                sources = list(dict.fromkeys([source["id"]] + definition["source_ids"] + (existing["source_ids"] if existing else [])))
                 # Only a step whose stored result differs carries the writer's mark (decided inside _remember on
                 # what it stores, so a field the write drops counts too); an unchanged step keeps its own.
                 try:
@@ -484,7 +507,22 @@ class PlanManager:
                             or (title, goal, constraints, result_plan["step_ids"])
                             != (old["title"], old["goal"], old["constraints"], old["step_ids"]))
             kept = {key: old[key] for key in ORIGIN_METADATA if old and key in old}
-            result_plan.update((plan_changed and self.store.current_origin()) or kept)
+            current_orig = self.store.current_origin()
+            if plan_changed and current_orig:
+                if (
+                    current_orig.get("origin_client") == "external"
+                    and current_orig.get("origin_history") == "unarchived"
+                ):
+                    all_anchored = bool(tasks) and all(not degraded_origin(t.get("metadata")) for t in tasks)
+                    resolved_plan_origin = {
+                        **current_orig,
+                        "origin_evidence": ORIGIN_EVIDENCE_ANCHORED if all_anchored else ORIGIN_EVIDENCE_DEGRADED,
+                    }
+                else:
+                    resolved_plan_origin = current_orig
+                result_plan.update(resolved_plan_origin)
+            else:
+                result_plan.update(kept)
             if old:
                 db_update_where(tx, "plans", set_fields=result_plan, where={"id": plan_id, "version": expected_version})
             else:
