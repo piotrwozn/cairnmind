@@ -7,11 +7,12 @@ import WorksWithRibbon from '@/components/astro/WorksWithRibbon.astro';
 import CaptureShowcase from '@/components/astro/CaptureShowcase.astro';
 import MetricStrip from '@/components/astro/MetricStrip.astro';
 import AdoptionLadder from '@/components/astro/AdoptionLadder.astro';
+import ProductVideo from '@/components/astro/ProductVideo.astro';
 import { SITE } from '@/data/site';
+import { RELEASE, RELEASE_FORMATTED } from '@/data/release';
 import { WHAT_IT_DOES_NOT_DO } from '@/data/features';
 import { COMPARISON_PAGES, HOME_COMPARISON_MATRIX } from '@/data/comparisons';
 import { FAQ_ITEMS, renderInlineCode } from '@/data/faq';
-import benchmarks from '@/data/benchmarks.json';
 import { getAllDocs } from '@/lib/docs';
 import { getRepoStats } from '@/lib/github';
 import { REPO_META } from '@/lib/repoMeta';
@@ -56,7 +57,7 @@ const CONCISE_CAPABILITIES = [
   {
     title: 'Real quotes or “I don’t know”',
     summary:
-      'Answers cite live source lines checked against disk and auto-follow code refactors. Works with zero GPU in deterministic search mode, or with local Ollama models.',
+      'Answers cite live source lines checked against disk. Decisions anchor to AST symbols, so ruff/prettier formatting and moved lines keep them valid: 94.7% fewer stale flags than file-level tracking. Zero GPU needed.',
     href: '/features/#verified-knowledge',
     linkLabel: 'Citation verification',
   },
@@ -77,7 +78,7 @@ const CONCISE_CAPABILITIES = [
   {
     title: 'Terminal UI, local web cockpit & Git team memory',
     summary:
-      'Review memory in the terminal (Linux, macOS, native Windows) or local browser cockpit, and share confirmed team decisions through Git without credentials.',
+      'Inspect blast-radius & citations in the local web cockpit, and confirm decisions in the terminal workspace (Linux, macOS, native Windows). Share confirmed team decisions through Git without credentials.',
     href: '/features/#workspaces-and-contract',
     linkLabel: 'Workspaces & Git memory',
   },
@@ -147,7 +148,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
 
           <!-- Secondary text links + uv alternative (all >= 44px touch targets) -->
           <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
-            <a href="#demo" class="inline-flex items-center min-h-[44px] font-semibold">▶ Watch the 20-second demo</a>
+            <a href="#product-video" class="inline-flex items-center min-h-[44px] font-semibold">▶ Watch the 32-second demo</a>
             <span class="text-[var(--text-dim)]" aria-hidden="true">·</span>
             <a href="/docs/" class="inline-flex items-center min-h-[44px]">Read the docs →</a>
             <span class="text-[var(--text-dim)]" aria-hidden="true">·</span>
@@ -174,7 +175,10 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
     </div>
   </section>
 
-  <!-- 2. WORKS WITH (Monochrome brand marks separated cleanly from "Built on") -->
+  <!-- 2. PRODUCT VIDEO (32 s, 0.13.0): pulse → try → web cockpit, muted loop that plays only in view -->
+  <ProductVideo />
+
+  <!-- 3. WORKS WITH (Monochrome brand marks separated cleanly from "Built on") -->
   <WorksWithRibbon />
 
   <!-- 3. SOUND FAMILIAR? (3 concrete pains -> 3 plain-English fixes) -->
@@ -316,11 +320,11 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
             Proven on real code, including what failed
           </h2>
           <p class="mt-2.5 text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
-            Test gates, verbatim search, and the code graph need <strong class="text-[var(--text-strong)]">zero GPU</strong>. Optional 9B-model evals ran on an {benchmarks.environment.hardware}. Reproduce on your own repo:
+            Test gates, verbatim search, and the code graph need <strong class="text-[var(--text-strong)]">zero GPU</strong>. Optional 9B-model evals: the {RELEASE.version} release gate ran on an Apple M3 Pro, earlier gates on an RTX 4080 Super. Reproduce on your own repo:
             <code class="code-inline ml-1 whitespace-nowrap">cairnmind eval repository .</code>
           </p>
         </div>
-        <a href="/benchmarks/" class="btn-secondary shrink-0">All 6 evals &amp; caveats →</a>
+        <a href="/benchmarks/" class="btn-secondary shrink-0">All evals, 0.13.0 speedups &amp; caveats →</a>
       </div>
 
       <MetricStrip />
@@ -329,11 +333,15 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
       <div class="mt-5 glass-surface px-5 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 font-mono text-xs">
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[var(--text-muted)]">
           <strong class="text-[var(--text-strong)]">Built seriously:</strong>
-          <span><strong class="text-[var(--ok)] tabular">{REPO_META.testFunctionsFormatted}</strong> automated CI tests ({REPO_META.testSuitesFormatted} suites)</span>
+          <span><strong class="text-[var(--ok)] tabular">{RELEASE_FORMATTED.testCasesCollected}</strong> automated test cases ({REPO_META.testFunctionsFormatted} test functions, {REPO_META.testSuitesFormatted} suites)</span>
+          <span>·</span>
+          <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.hardeningRounds}</strong> adversarial hardening rounds, each locked in by regression tests</span>
+          <span>·</span>
+          <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.soak.executions}</strong> soak executions, {RELEASE.soak.productFailures} product failures</span>
           <span>·</span>
           <span><strong class="text-[var(--text-strong)]">3 OSes</strong> (Linux, Windows, macOS)</span>
           <span>·</span>
-          <span><strong class="text-[var(--accent)]">Contract frozen for 1.0</strong> ({REPO_META.contractFixturesFormatted} real JSON fixtures)</span>
+          <span><strong class="text-[var(--accent)]">Contract frozen for 1.0</strong> ({REPO_META.cliContractFixtures} CLI + {REPO_META.mcpContractFixtures} MCP JSON fixtures)</span>
         </div>
         <a href="/features/#contracts" class="inline-flex items-center min-h-[44px] shrink-0 font-semibold">
           Inspect live CI outputs →
@@ -466,7 +474,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
             I got tired of coding agents claiming “all tests pass” after a quick cleanup edit, or inventing config values that never existed. So I built a local gatekeeper that treats every claim as untrusted until verified against live files and fresh local test runs.
           </p>
           <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">
-            Cairnmind’s own {REPO_META.pythonModulesFormatted} Python modules, {REPO_META.testFunctionsFormatted} CI tests, and {REPO_META.contractFixturesFormatted} frozen contract fixtures are developed by coding agents operating under Cairnmind’s own test gates and human-only confirmation key.
+            Cairnmind’s own {REPO_META.pythonModulesFormatted} Python modules, {RELEASE_FORMATTED.testCasesCollected} test cases, and {REPO_META.contractFixturesFormatted} frozen contract fixtures ({REPO_META.cliContractFixtures} CLI + {REPO_META.mcpContractFixtures} MCP) are developed by coding agents operating under Cairnmind’s own test gates and human-only confirmation key.
           </p>
         </div>
 
