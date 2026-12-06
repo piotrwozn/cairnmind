@@ -1,11 +1,17 @@
 ---
 import { FOOTER_COLUMNS, SITE } from '@/data/site';
+
+interface Props {
+  showHeroGraphNote?: boolean;
+}
+
+const { showHeroGraphNote = false } = Astro.props;
 ---
 
 <footer class="section-divider mt-14 bg-[var(--glass-bg-subtle)]">
-  <div class="container-shell py-14">
-    <div class="grid grid-cols-1 gap-10 md:grid-cols-2 lg:grid-cols-[1.35fr_repeat(4,minmax(0,1fr))]">
-      <div class="space-y-3.5">
+  <div class="container-shell py-12 sm:py-14">
+    <div class="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-[1.35fr_repeat(4,minmax(0,1fr))]">
+      <div class="col-span-2 lg:col-span-1 space-y-3.5">
         <a href="/" class="inline-flex items-center gap-2.5 min-h-[44px] text-[var(--text-strong)] no-underline font-semibold">
           <svg
             width="22"
@@ -41,9 +47,10 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
                   href={link.href}
                   target={'external' in link && link.external ? '_blank' : undefined}
                   rel={'external' in link && link.external ? 'noopener noreferrer' : undefined}
-                  class="inline-flex items-center min-h-[44px] min-w-[44px] py-1.5 text-sm text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
+                  class="inline-flex items-center gap-1 min-h-[44px] min-w-[44px] py-1 text-sm text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
                 >
-                  {link.label}{'external' in link && link.external ? ' ↗' : ''}
+                  {'star' in link && link.star && <span aria-hidden="true" class="text-[var(--warn)]">★</span>}
+                  <span>{link.label}{'external' in link && link.external ? ' ↗' : ''}</span>
                 </a>
               </li>
             ))}
@@ -52,21 +59,24 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
       ))}
     </div>
 
-    <!-- Subtle Easter Egg for the Hero Background Graph + Colophon -->
+    <!-- Bottom Colophon (Hero graph Pause toggle shown ONLY on /, where MemoryGraphBackdrop renders) -->
     <div class="mt-10 pt-6 border-t border-[var(--glass-border)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs font-mono">
-      <div class="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[var(--text-muted)]">
-        <span>And you wonder what was in the hero background?</span>
-        <strong class="text-[var(--text-strong)]">This is Cairnmind inside Cairnmind</strong>
-        <span class="text-[var(--text-dim)]">(this repo’s own live memory &amp; code graph).</span>
-        <button
-          type="button"
-          data-cm-graph-pause
-          aria-pressed="false"
-          class="inline-flex items-center min-h-[44px] px-3 rounded-md border border-[var(--glass-border-hi)] bg-[var(--glass-bg)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer text-[11px]"
-        >
-          Pause hero graph
-        </button>
-      </div>
+      {showHeroGraphNote ? (
+        <div class="flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
+          <span>Background illustration: stylized Cairnmind module map (15 nodes, hover for labels).</span>
+          <button
+            type="button"
+            data-cm-graph-pause
+            class="inline-flex items-center min-h-[44px] px-3 rounded-md border border-[var(--glass-border-hi)] bg-[var(--glass-bg)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer text-xs"
+          >
+            Pause hero graph
+          </button>
+        </div>
+      ) : (
+        <p class="text-[var(--text-dim)]">
+          Local-first verified memory and test gates for coding agents.
+        </p>
+      )}
       <p class="text-[var(--text-dim)] shrink-0">
         {SITE.name} · Apache-2.0 · ArcadeDB Apache-2.0
       </p>
@@ -74,21 +84,22 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
   </div>
 </footer>
 
-<script>
-  const btn = document.querySelector<HTMLButtonElement>('[data-cm-graph-pause]');
-  if (btn) {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      btn.textContent = 'Hero graph static';
-      btn.disabled = true;
-    } else {
-      btn.addEventListener('click', () => {
-        window.dispatchEvent(new CustomEvent('cm-graph-toggle'));
-      });
-      window.addEventListener('cm-graph-state', (e) => {
-        const paused = Boolean((e as CustomEvent<{ paused: boolean }>).detail?.paused);
-        btn.setAttribute('aria-pressed', paused ? 'true' : 'false');
-        btn.textContent = paused ? 'Resume hero graph' : 'Pause hero graph';
-      });
+{showHeroGraphNote && (
+  <script>
+    const btn = document.querySelector<HTMLButtonElement>('[data-cm-graph-pause]');
+    if (btn) {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        btn.textContent = 'Hero graph static';
+        btn.disabled = true;
+      } else {
+        btn.addEventListener('click', () => {
+          window.dispatchEvent(new CustomEvent('cm-graph-toggle'));
+        });
+        window.addEventListener('cm-graph-state', (e) => {
+          const paused = Boolean((e as CustomEvent<{ paused: boolean }>).detail?.paused);
+          btn.textContent = paused ? 'Resume hero graph' : 'Pause hero graph';
+        });
+      }
     }
-  }
-</script>
+  </script>
+)}

@@ -41,11 +41,11 @@
   --ambient-3: rgba(143, 208, 138, 0.05);
   --grid-line: rgba(255, 255, 255, 0.035);
 
-  /* Ink & contrast */
+  /* Ink & contrast (every pairing >= 4.5:1 WCAG AA) */
   --text-strong: #f1f5f9;
   --text-primary: #dadee3;
   --text-muted: #98a4b4;
-  --text-dim: #768394;
+  --text-dim: #8391a3;
 
   /* Brand & semantic tokens from terminal_theme.py */
   --accent: #87afd7;

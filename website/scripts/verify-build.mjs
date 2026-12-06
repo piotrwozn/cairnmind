@@ -26,6 +26,8 @@ function checkRequiredStaticFiles() {
     'sitemap-index.xml',
     'favicon.svg',
     'favicon.ico',
+    'icon-512.png',
+    'apple-touch-icon.png',
     'og-image.png',
     'search-index.json',
     '_headers',
@@ -34,7 +36,6 @@ function checkRequiredStaticFiles() {
     'media/try-demo-poster.webp',
     'media/handoff-poster.webp',
     'media/handoff-demo.mp4',
-    'media/handoff-demo.gif',
     'media/tui-workspace.svg',
     'media/author-avatar.webp',
     'media/product-demo-0130.mp4',
@@ -87,6 +88,22 @@ function resolveDistTarget(href) {
   return null;
 }
 
+const htmlIdsCache = new Map();
+
+function getHtmlIds(absPath) {
+  if (htmlIdsCache.has(absPath)) return htmlIdsCache.get(absPath);
+  const ids = new Set();
+  if (fs.existsSync(absPath) && absPath.endsWith('.html')) {
+    const content = fs.readFileSync(absPath, 'utf-8');
+    for (const m of content.matchAll(/\bid=(?:"([^"]+)"|'([^']+)')/gi)) {
+      const val = m[1] || m[2];
+      if (val) ids.add(val);
+    }
+  }
+  htmlIdsCache.set(absPath, ids);
+  return ids;
+}
+
 if (!fs.existsSync(DIST)) {
   console.error('dist/ does not exist. Run `npm run build` first.');
   process.exit(1);
@@ -96,7 +113,8 @@ checkRequiredStaticFiles();
 
 // Release-freshness guards: copy that went stale once must not come back silently.
 const STALE_COPY_GUARDS = [
-  { page: 'index.html', forbidden: ['v0.12.0 ·', 'local browser cockpit', 'auto-follow code refactors'] },
+  { page: 'index.html', forbidden: ['v0.12.0 ·', 'local browser cockpit', 'auto-follow code refactors', 'uvx cairnmind try'] },
+  { page: 'install/index.html', forbidden: ['uvx cairnmind try'] },
   { page: 'benchmarks/index.html', forbidden: ['Time (0.12.0 / 0.11.0)', 'Zero complete-and-wrong'] },
   { page: 'features/index.html', forbidden: ['@decision', 'Obsidian Glass browser inspector'] },
   { page: 'faq/index.html', forbidden: ['Obsidian web inspector'] },
@@ -169,13 +187,18 @@ for (const file of htmlFiles) {
     }
   }
 
-  for (const requiredTag of [
-    /<link\s+rel="canonical"\s+href="https?:\/\/[^"]+"/i,
+  const requiredTags = [
     /<meta\s+property="og:title"\s+content="[^"]+"/i,
     /<meta\s+property="og:description"\s+content="[^"]+"/i,
     /<meta\s+property="og:image"\s+content="[^"]+"/i,
     /<meta\s+name="twitter:card"\s+content="summary_large_image"/i,
-  ]) {
+  ];
+  if (rel !== '404.html') {
+    requiredTags.unshift(/<link\s+rel="canonical"\s+href="https?:\/\/[^"]+"/i);
+  } else if (/<link\s+rel="canonical"/i.test(html)) {
+    errors.push('404.html: must not emit <link rel="canonical"> on noindex 404 page');
+  }
+  for (const requiredTag of requiredTags) {
     if (!requiredTag.test(html)) {
       errors.push(`${rel}: missing required SEO/OG tag matching ${requiredTag}`);
     }
@@ -187,7 +210,12 @@ for (const file of htmlFiles) {
   for (const block of jsonLdBlocks) {
     try {
       const parsed = JSON.parse(block[1]);
-      if (parsed['@type']) ldTypes.add(parsed['@type']);
+      const types = Array.isArray(parsed['@type'])
+        ? parsed['@type']
+        : parsed['@type']
+          ? [parsed['@type']]
+          : [];
+      for (const t of types) ldTypes.add(t);
     } catch (err) {
       errors.push(`${rel}: invalid JSON-LD block (${err.message})`);
     }
@@ -213,12 +241,40 @@ for (const file of htmlFiles) {
     errors.push(`${rel}: contains empty href="" or src="" attribute`);
   }
 
-  // Check internal href and src resolve in dist/
-  for (const link of html.matchAll(/\b(?:href|src)="(\/[^"]*)"/gi)) {
-    const target = link[1];
+  // Check internal href and src resolve in dist/ (including #fragment target IDs)
+  for (const link of html.matchAll(/\b(href|src)="(\/[^"]*)"/gi)) {
+    const attrName = link[1].toLowerCase();
+    const target = link[2];
     if (target.startsWith('//')) continue;
-    if (!resolveDistTarget(target)) {
+    const resolved = resolveDistTarget(target);
+    if (!resolved) {
       errors.push(`${rel}: broken internal target "${target}"`);
+      continue;
+    }
+    const hashIdx = target.indexOf('#');
+    if (attrName === 'href' && hashIdx !== -1) {
+      const rawFrag = target.slice(hashIdx + 1).trim();
+      if (rawFrag) {
+        let frag = rawFrag;
+        try {
+          frag = decodeURIComponent(rawFrag);
+        } catch {}
+        if (!getHtmlIds(resolved).has(frag)) {
+          errors.push(`${rel}: broken internal fragment "#${frag}" in "${target}"`);
+        }
+      }
+    }
+  }
+
+  const selfIds = getHtmlIds(file);
+  for (const sameLink of html.matchAll(/\bhref="#([^"]+)"/gi)) {
+    let frag = sameLink[1].trim();
+    if (!frag) continue;
+    try {
+      frag = decodeURIComponent(frag);
+    } catch {}
+    if (!selfIds.has(frag)) {
+      errors.push(`${rel}: broken same-page fragment "#${frag}"`);
     }
   }
 
@@ -262,7 +318,7 @@ for (const file of htmlFiles) {
         errors.push(`${rel}: attribute contains forbidden em-dash or semicolon: ${m[0].slice(0, 90)}`);
       }
     }
-    const metaRegex = /<meta\s+(?:name|property)="(?:description|og:title|og:description|og:image:alt|twitter:title|twitter:description)"\s+content="([^"]+)"/gi;
+    const metaRegex = /<meta\s+(?:name|property)="(?:description|og:title|og:description|og:image:alt|twitter:title|twitter:description|twitter:image:alt)"\s+content="([^"]+)"/gi;
     for (const m of html.matchAll(metaRegex)) {
       const val = stripEntities(m[1]);
       if (val.includes('—') || val.includes(';')) {

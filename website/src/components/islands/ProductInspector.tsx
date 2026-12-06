@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { Check, Copy, FileCode2, ShieldCheck } from 'lucide-react';
 import type { ContractSample } from '@/lib/contracts';
 
@@ -7,17 +7,42 @@ interface Props {
   repoUrl: string;
 }
 
+function announceCopied(msg: string) {
+  const live = document.getElementById('cm-live-status');
+  if (!live) return;
+  live.textContent = '';
+  window.requestAnimationFrame(() => {
+    live.textContent = msg;
+  });
+}
+
 export default function ProductInspector({ samples, repoUrl }: Props) {
   const [selectedId, setSelectedId] = useState<string>(samples[0]?.id ?? '');
   const [copied, setCopied] = useState(false);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const active = samples.find((s) => s.id === selectedId) ?? samples[0];
   if (!active) return null;
+
+  const isMcpCall = active.command.startsWith('mcp.');
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % samples.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + samples.length) % samples.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = samples.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    setSelectedId(samples[nextIdx].id);
+    tabRefs.current[nextIdx]?.focus();
+  };
 
   const copyCommand = async () => {
     try {
       await navigator.clipboard.writeText(active.command);
       setCopied(true);
+      announceCopied(`Copied ${active.command}`);
       setTimeout(() => setCopied(false), 1600);
     } catch {}
   };
@@ -43,20 +68,24 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
         aria-label="Frozen Cairnmind contract samples"
         className="mt-4 flex flex-wrap gap-2"
       >
-        {samples.map((sample) => {
+        {samples.map((sample, idx) => {
           const isSelected = sample.id === active.id;
           return (
             <button
               key={sample.id}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
               type="button"
               role="tab"
               id={`contract-tab-${sample.id}`}
               aria-selected={isSelected}
-              aria-controls={`contract-panel-${sample.id}`}
+              tabIndex={isSelected ? 0 : -1}
               onClick={() => setSelectedId(sample.id)}
-              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-mono cursor-pointer transition-colors border ${
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-mono cursor-pointer transition-colors border ${
                 isSelected
-                  ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent-border)] font-semibold'
+                  ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] border-b-2 font-semibold'
                   : 'bg-[var(--glass-bg-subtle)] text-[var(--text-muted)] border-[var(--glass-border)] hover:text-[var(--text-strong)]'
               }`}
             >
@@ -106,31 +135,33 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               href={`${repoUrl}/blob/main/${active.fixtureRelPath}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5"
+              className="inline-flex items-center gap-1.5 min-h-[44px]"
             >
               <FileCode2 size={13} aria-hidden="true" />
               View fixture on GitHub ↗
             </a>
-            <a href="/docs/stable-contract/">1.0 Contract →</a>
+            <a href="/docs/stable-contract/" className="inline-flex items-center min-h-[44px]">
+              1.0 Contract →
+            </a>
           </div>
         </div>
 
         <div className="lg:col-span-7 rounded-xl border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden flex flex-col">
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
             <code className="text-xs text-[var(--accent)] truncate" title={active.command}>
-              $ {active.command}
+              {isMcpCall ? `MCP · ${active.command}` : `$ ${active.command}`}
             </code>
             <button
               type="button"
               onClick={copyCommand}
-              aria-label={`Copy command ${active.command}`}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono border border-[var(--glass-border)] bg-[var(--glass-bg)] text-[var(--text-primary)] hover:border-[var(--accent-border)] cursor-pointer shrink-0"
+              aria-label={`Copy ${active.command}`}
+              className="inline-flex items-center gap-1 min-h-[44px] px-3 py-1 rounded-md text-xs font-mono border border-[var(--glass-border)] bg-[var(--glass-bg)] text-[var(--text-primary)] hover:border-[var(--accent-border)] cursor-pointer shrink-0"
             >
               {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <pre className="m-0 p-4 text-[11.5px] leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
+          <pre className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
             <code>{active.payloadPretty}</code>
           </pre>
         </div>

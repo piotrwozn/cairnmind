@@ -33,6 +33,7 @@ def test_website_install_commands_match_repo_docs():
 
     commands: list[str] = []
     commands.extend(install_data["quickTry"]["commands"])
+    commands.extend(install_data["quickTry"].get("localCommands", []))
     commands.extend(install_data["firstProjectFlow"])
     for platform in install_data["platforms"]:
         commands.extend(platform["prereqCommands"])
@@ -97,7 +98,8 @@ def test_website_seo_and_ai_crawler_files_present():
     assert "https://cairnmind.dev/docs/" in llms
 
     llms_full_src = (WEBSITE / "src" / "pages" / "llms-full.txt.ts").read_text(encoding="utf-8")
-    assert "uvx cairnmind try" in llms_full_src
+    assert "cairnmind try" in llms_full_src
+    assert "cairnmind-0.13.0-py3-none-any.whl" in llms_full_src
     assert "REPO_META" in llms_full_src
 
 

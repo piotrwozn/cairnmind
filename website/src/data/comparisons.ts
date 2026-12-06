@@ -33,7 +33,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
     whenAlternativeWins: [
       'Small repositories or solo spikes where a 50-line static style guide is all you need.',
       'Zero runtime setup: plain markdown files require no local service, database, or CLI.',
-      'In fact, Cairnmind works alongside them: `cairnmind install` writes a clean marked block into CLAUDE.md / AGENTS.md and excludes its own block from the search index.',
+      'You only edit one project with a single assistant and do not track multi-step plans or check proofs across sessions.',
     ],
     whenCairnmindWins: [
       'You want every recalled fact or architectural decision checked verbatim against current files, or explicitly answered `unknown`.',
@@ -50,7 +50,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       {
         criterion: 'Drift detection against current code',
         alternative: 'None. Stale rules sit in CLAUDE.md silently until a human notices.',
-        cairnmind: 'Verbatim quote checks against live files, quote self-healing (`memory heal-audit`), and `cairnmind pulse` drift audits.',
+        cairnmind: 'Verbatim quote checks against live files, quote self-healing (`memory heal`), and `cairnmind pulse` drift audits.',
       },
       {
         criterion: 'Cross-assistant compatibility',
@@ -70,7 +70,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       {
         criterion: 'Setup footprint',
         alternative: 'None (plain files in Git).',
-        cairnmind: '15-second `uvx cairnmind try` (SQLite) or full local stack (Python/uv + Java 21 or Docker, with Ollama and tmux optional).',
+        cairnmind: '15-second `uvx --from ... cairnmind try` (ephemeral SQLite sandbox) or full local stack (Python/uv + Java 21 or Docker, with Ollama and tmux optional).',
       },
     ],
     technicalTakeaway:
@@ -93,44 +93,44 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       'Most modern coding assistants include built-in auto-memory or session compaction. That memory is convenient inside a single vendor tool, but it is opaque, unverified against your repository, locked to one vendor, and rarely distinguishes a model guess from a human-confirmed engineering constraint.',
     whenAlternativeWins: [
       'You use only one assistant exclusively and only care about lightweight personal style preferences.',
-      'You prefer zero local infrastructure and are comfortable with vendor-hosted opaque summaries.',
+      'You prefer zero local infrastructure and are satisfied with unverified markdown or session summaries.',
     ],
     whenCairnmindWins: [
       'You switch tools mid-feature (e.g., Codex CLI → Claude Code → Codex CLI) and refuse to lose active plans, constraints, or verified test status.',
       'You need auditability: where a finding came from (`origin`), whether a human confirmed it, and the exact source lines it quotes.',
-      'You have privacy/egress requirements: local-first storage, secret masking, and `memory_remote_classes` holding sensitive transcripts back from hosted models.',
-      'You want versioned team memory traveling through Git (`.memory/cairnmind-published/`) rather than trapped in individual cloud profiles.',
+      'You want egress control for Cairnmind’s own agents: local-first storage, secret masking, and `memory_remote_classes` holding sensitive transcripts back from Cairnmind’s hosted models (external coding clients still send what they read to their own provider API).',
+      'You want versioned team memory traveling through Git (`.memory/cairnmind-published/`) rather than trapped in individual tool profiles.',
     ],
     rows: [
       {
         criterion: 'Cross-assistant portability',
-        alternative: 'Locked to one assistant vendor and session history format.',
+        alternative: 'Tied to one assistant tool and its native memory conventions.',
         cairnmind: 'Neutral local service serving Codex CLI, Claude Code, Copilot SDK, API agents, and external MCP clients.',
       },
       {
         criterion: 'Verification against source files',
-        alternative: 'Usually unchecked prose summaries written by the LLM itself.',
+        alternative: 'Usually unchecked prose notes written by the LLM itself.',
         cairnmind: 'Every `ask` citation must match live source text verbatim. Subject, support, and names checks withhold unsupported claims.',
       },
       {
         criterion: 'Who can mark a rule confirmed',
-        alternative: 'The assistant writes and mutates its own memory freely.',
+        alternative: 'The assistant writes and mutates its own memory files freely.',
         cairnmind: 'Agents can only write `proposed` records. Confirming or replacing confirmed rules requires an explicit person act in the workspace.',
       },
       {
-        criterion: 'Cold hand-off consistency',
-        alternative: 'Lossy compaction summaries with no concurrency checks.',
+        criterion: 'Cold handoff consistency',
+        alternative: 'Compaction or session notes with no concurrency checks.',
         cairnmind: 'Checksummed resume packet (`schema_version: 2`, `state_hash`), mandatory read-before-write ACK, and OCC `expected_version` locks.',
       },
       {
         criterion: 'Team sharing & Git workflow',
-        alternative: 'Per-user or proprietary cloud sync.',
+        alternative: 'Tool-specific cloud history or manual Markdown copy-paste.',
         cairnmind: 'Secret-gated portable snapshots and `.memory/cairnmind-published/` directories committed through Git without credentials.',
       },
       {
         criterion: 'Egress & privacy control',
-        alternative: 'Sent to the assistant vendor by default.',
-        cairnmind: '100% local ArcadeDB/SQLite + optional local Ollama. Sensitivity-class gating keeps private transcripts away from remote APIs.',
+        alternative: 'Files and summaries are handled directly by your assistant vendor.',
+        cairnmind: '100% local ArcadeDB/SQLite + optional local Ollama. `memory_remote_classes` gates Cairnmind’s hosted model calls (external clients still use their own API).',
       },
     ],
     technicalTakeaway:
@@ -156,26 +156,26 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       'You specifically want a hosted SaaS memory API rather than a local-first developer workbench.',
     ],
     whenCairnmindWins: [
-      'You are engineering real software repositories and need exact verbatim citations, abstention on absent technologies (23–24 of 24 refused across four runs), and zero fabricated config values.',
-      'You want unified code intelligence (Tree-sitter + SCIP graph across 12 languages + BM25 + HNSW vectors) rather than flat text chunks alone.',
-      'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `<500 ms` CI `pulse`, and serverless `scan`.',
-      'You need hard provenance boundaries where external MCP writes are server-stamped `origin_evidence: degraded` and never silently upgraded to verified truth.',
+      'You are engineering real software repositories and need verbatim citations checked against disk, high abstention on absent technologies (23–24 of 24 refused across four #452 runs), and measured repository Q&A (20 of 21 absent refused on 0.12.0).',
+      'You want unified code intelligence (Tree-sitter + opt-in SCIP graph across 12 languages + BM25 + HNSW vectors) rather than flat text chunks or conversation entity graphs alone.',
+      'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `<500 ms` CI `pulse`, and serverless `scan --diff`.',
+      'You need hard provenance boundaries where external MCP writes stamp `origin_history: unarchived` (`anchored` only when backed by live files or passing check runs, and `degraded` otherwise) and never self-confirm.',
     ],
     rows: [
       {
         criterion: 'Core unit of storage',
-        alternative: 'Unstructured conversation snippets or entity facts in a vector store.',
+        alternative: 'Conversation snippets or general entity memory graphs without code AST/SCIP edges.',
         cairnmind: 'Versioned decisions, constraints, plans, tasks, check runs, source snapshots, and a multi-language code dependency graph.',
       },
       {
         criterion: 'Hallucination & citation checks',
-        alternative: 'Returns nearest-neighbor chunks and relies on the calling LLM not to hallucinate.',
-        cairnmind: 'Deterministic verbatim quote verification + subject check + support check + product-names check.',
+        alternative: 'Returns nearest-neighbor chunks or entity facts without verbatim source file hashing or test gates.',
+        cairnmind: 'Deterministic verbatim quote & subject verification + LLM support and product-names checks (`partial` / `unknown` on gaps).',
       },
       {
         criterion: 'Code graph & blast-radius analysis',
-        alternative: 'Text chunk similarity only. No symbol definitions or call/import edges.',
-        cairnmind: 'Tree-sitter (Python/JS/TS) + automatic SCIP (Go, Rust, Java, Kotlin, C, C++, C#, PHP, Ruby) + `cairnmind impact`.',
+        alternative: 'General memory retrieval without repository AST/SCIP call or import graphs.',
+        cairnmind: 'Tree-sitter (Python/JS/TS) + opt-in SCIP (Go, Rust, Java, Kotlin, C, C++, C#, PHP, Ruby) + `cairnmind impact`.',
       },
       {
         criterion: 'Task execution & test proof',
@@ -184,12 +184,12 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       },
       {
         criterion: 'External MCP write trust',
-        alternative: 'Any MCP tool call writes at the same trust level as a human.',
-        cairnmind: 'Server stamps external MCP writes `origin_evidence: degraded`. Human confirmation requires the local workspace key.',
+        alternative: 'Typically treats any connected tool write identically without local workspace confirmation keys.',
+        cairnmind: 'Server enforces `origin_history: unarchived` (`degraded` unless anchored to live files/checks) while `confirmed` needs the local key.',
       },
       {
         criterion: 'Frozen 1.0 contract & eval suite',
-        alternative: 'Schemas often change without cross-release fixtures or local refusal evals.',
+        alternative: 'Focused on memory APIs rather than repository test-gate contracts or real-repo abstention benchmarks.',
         cairnmind: 'CI-frozen CLI `--json` + MCP tool schemas, cross-release DB/backup upgrade tests, and 6 explicit real-model eval commands.',
       },
     ],
@@ -216,7 +216,7 @@ export const HOME_COMPARISON_MATRIX = [
     files: 'No',
     builtin: 'Usually no',
     plugin: 'Usually no',
-    cairnmind: 'Every cited quote must match a current file verbatim, or the answer is “unknown”',
+    cairnmind: 'Every cited quote must match a current file verbatim, otherwise the answer is `partial` or `unknown`',
   },
   {
     criterion: 'Works across coding assistants',
@@ -244,14 +244,14 @@ export const HOME_COMPARISON_MATRIX = [
     criterion: 'Code graph & CI health checks',
     files: 'No',
     builtin: 'No',
-    plugin: 'Text vectors only',
-    cairnmind: 'Tree-sitter + 9 SCIP languages, blast-radius impact, <500 ms pulse & CI scan',
+    plugin: 'No code AST/SCIP graph',
+    cairnmind: 'Tree-sitter + 9 opt-in SCIP languages, blast-radius impact, <500 ms pulse & CI scan',
   },
   {
     criterion: 'Setup footprint',
     files: 'None',
     builtin: 'None',
     plugin: 'Usually 1 command',
-    cairnmind: '15 s uvx cairnmind try (SQLite) or Java 21 / Docker + uv (Ollama & tmux optional)',
+    cairnmind: '15 s uvx sandbox (ephemeral SQLite) or Java 21 / Docker + uv (Ollama & tmux optional)',
   },
 ];

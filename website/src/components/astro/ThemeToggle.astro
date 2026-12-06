@@ -13,8 +13,14 @@
 </button>
 
 <script>
-  const ORDER = ['obsidian', 'mineral', 'system'] as const;
-  type Mode = (typeof ORDER)[number];
+  type StoredTheme = 'obsidian' | 'mineral';
+  type Mode = StoredTheme | 'system';
+
+  const lightQuery = window.matchMedia('(prefers-color-scheme: light)');
+
+  function osTheme(): StoredTheme {
+    return lightQuery.matches ? 'mineral' : 'obsidian';
+  }
 
   function readMode(): Mode {
     try {
@@ -22,6 +28,17 @@
       if (saved === 'obsidian' || saved === 'mineral') return saved;
     } catch {}
     return 'system';
+  }
+
+  function syncThemeColor(resolved: StoredTheme) {
+    const color = resolved === 'mineral' ? '#f2f5f9' : '#0a0c10';
+    document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
+      if (!m.media || (resolved === 'mineral' && m.media.includes('light')) || (resolved === 'obsidian' && m.media.includes('dark'))) {
+        m.content = color;
+      }
+    });
+    const dynamicMeta = document.getElementById('cm-theme-color') as HTMLMetaElement | null;
+    if (dynamicMeta) dynamicMeta.content = color;
   }
 
   function applyMode(mode: Mode) {
@@ -37,18 +54,16 @@
         localStorage.setItem('cm-theme', mode);
       } catch {}
     }
-    syncButtons(mode);
+    const resolved = mode === 'system' ? osTheme() : mode;
+    syncThemeColor(resolved);
+    syncButtons(mode, resolved);
   }
 
-  function syncButtons(mode: Mode) {
+  function syncButtons(mode: Mode, resolved: StoredTheme) {
     const icon = mode === 'obsidian' ? '☾' : mode === 'mineral' ? '☀' : '◐';
     const text = mode === 'obsidian' ? 'Obsidian' : mode === 'mineral' ? 'Light' : 'Auto';
-    const label =
-      mode === 'obsidian'
-        ? 'Obsidian theme (click to switch to Light)'
-        : mode === 'mineral'
-          ? 'Light theme (click to switch to Auto)'
-          : 'Auto theme (click to switch to Obsidian dark)';
+    const nextScheme = resolved === 'obsidian' ? 'Light' : 'Obsidian dark';
+    const label = `${text} theme (click to switch to ${nextScheme})`;
     document.querySelectorAll<HTMLButtonElement>('[data-cm-theme-toggle]').forEach((btn) => {
       btn.setAttribute('aria-label', label);
       btn.setAttribute('title', label);
@@ -59,12 +74,27 @@
     });
   }
 
-  syncButtons(readMode());
+  const initMode = readMode();
+  const initResolved = initMode === 'system' ? osTheme() : initMode;
+  syncThemeColor(initResolved);
+  syncButtons(initMode, initResolved);
+
   document.querySelectorAll<HTMLButtonElement>('[data-cm-theme-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const current = readMode();
-      const next = ORDER[(ORDER.indexOf(current) + 1) % ORDER.length];
-      applyMode(next);
+      const mode = readMode();
+      const rendered = mode === 'system' ? osTheme() : mode;
+      const target: StoredTheme = rendered === 'obsidian' ? 'mineral' : 'obsidian';
+      // Undo override back to Auto when target matches current OS preference
+      applyMode(target === osTheme() ? 'system' : target);
     });
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'cm-theme') {
+      const m = readMode();
+      const r = m === 'system' ? osTheme() : m;
+      syncThemeColor(r);
+      syncButtons(m, r);
+    }
   });
 </script>

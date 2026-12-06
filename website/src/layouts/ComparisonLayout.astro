@@ -62,7 +62,7 @@ const others = COMPARISON_PAGES.filter((c) => c.slug !== page.slug);
           <tbody>
             {page.rows.map((row) => (
               <tr>
-                <td><strong>{row.criterion}</strong></td>
+                <th scope="row" class="font-semibold text-[var(--text-strong)]">{row.criterion}</th>
                 <td set:html={renderInlineCode(row.alternative)} />
                 <td set:html={renderInlineCode(row.cairnmind)} />
               </tr>
@@ -94,11 +94,11 @@ const others = COMPARISON_PAGES.filter((c) => c.slug !== page.slug);
       </div>
     </section>
 
-    <section class="mt-10 glass-surface p-6 sm:p-8">
-      <p class="eyebrow">Engineering Takeaway</p>
+    <section class="mt-10 glass-surface p-6 sm:p-8" aria-labelledby="takeaway-heading">
+      <h2 id="takeaway-heading" class="eyebrow m-0">Engineering Takeaway</h2>
       <p class="mt-3 text-base sm:text-lg text-[var(--text-strong)] leading-relaxed" set:html={renderInlineCode(page.technicalTakeaway)} />
       <div class="mt-6 flex flex-wrap gap-3">
-        <a href="/install/" class="btn-primary">Try in 15 seconds: uvx cairnmind try</a>
+        <a href="/install/" class="btn-primary">Try in 15 seconds (v0.13.0 wheel)</a>
         <a href="/benchmarks/" class="btn-secondary">Read measured results</a>
       </div>
     </section>

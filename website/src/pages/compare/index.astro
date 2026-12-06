@@ -47,7 +47,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
           <tbody>
             {HOME_COMPARISON_MATRIX.map((row) => (
               <tr>
-                <td><strong>{row.criterion}</strong></td>
+                <th scope="row" class="font-semibold text-[var(--text-strong)]">{row.criterion}</th>
                 <td class="cm-col-highlight"><strong class="text-[var(--text-strong)]">{row.cairnmind}</strong></td>
                 <td>{row.files}</td>
                 <td>{row.builtin}</td>
@@ -68,7 +68,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
             class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4"
           >
             <div>
-              <span class="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
+              <span class="font-mono text-xs uppercase tracking-wider text-[var(--accent)]">
                 {page.eyebrow}
               </span>
               <h3 class="mt-2.5 text-xl font-semibold text-[var(--text-strong)]">{page.title}</h3>

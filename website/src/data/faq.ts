@@ -42,7 +42,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'How can I try Cairnmind without installing Java, Docker, or Ollama?',
     answer:
-      'Run `uvx cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also start with `cairnmind init --backend sqlite` (Preview) and migrate losslessly to ArcadeDB later via `cairnmind migrate --to server`.',
+      'Run `uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also install the wheel locally, start with `cairnmind init --backend sqlite` (Preview), and migrate losslessly to ArcadeDB later via `cairnmind migrate --to server`.',
     docHref: '/install/',
     docLabel: 'View all install paths',
   },
@@ -60,7 +60,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'Which coding assistants and editors work with Cairnmind?',
     answer:
-      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK, and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_evidence: degraded` attribution.',
+      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise on `main`).',
     docHref: '/docs/external-clients/',
     docLabel: 'External clients documentation',
   },
@@ -69,7 +69,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Verification & Safety',
     question: 'How does Cairnmind prevent agents from hallucinating answers or lying about "done"?',
     answer:
-      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pass deterministic subject checking, support verification, and product-names checking (refusing 23 to 24 of 24 questions about absent technologies in four measured runs, none answered wrongly) or return `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
+      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pair deterministic subject checks with LLM support and product-names verification (refusing 23 to 24 of 24 questions about absent technologies in four measured runs, none answered wrongly), otherwise returning `partial` or `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
     docHref: '/benchmarks/',
     docLabel: 'See measured evaluation figures',
   },
@@ -95,7 +95,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'stable-contract-1x',
     category: 'Core & Architecture',
     question: 'What does the 1.0 stable contract promise not to break?',
-    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, \`cairnmind ui\`) are clearly separated and explicitly documented.`,
+    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, \`cairnmind ui\`, and optional \`cairnmind[nli]\` CPU NLI verifier on main ahead of 1.0) are clearly separated and explicitly documented.`,
     docHref: '/docs/stable-contract/',
     docLabel: 'Read the full 1.0 Stable Contract',
   },

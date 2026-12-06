@@ -22,6 +22,7 @@ export const RELEASE = {
 
   /** Regression-test-locked hardening rounds: tests/**\/test_gate_round1…77 (#863 is round 77). */
   hardeningRounds: 77,
+  hardeningModules: 76,
 
   /** CHANGELOG 0.13.0: 21 consecutive load-suite runs (#221). */
   soak: { runs: 21, executions: '~168,350', productFailures: 0, issue: '#221' },
@@ -48,7 +49,7 @@ export const RELEASE = {
   serviceMemory: {
     before: '1.4 GB',
     after: '~320 MB',
-    environment: 'one long editing session before and after; malloc arenas trimmed (glibc)',
+    environment: 'one long editing session before and after, with malloc arenas trimmed (glibc)',
     issue: '#410',
   },
 

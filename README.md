@@ -15,8 +15,10 @@
 **Try Cairnmind in 15 seconds (Python + `uv` only, zero external services, zero files written in your directory):**
 
 ```bash
-uvx cairnmind try
+uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
 ```
+
+*(Once published to PyPI, bare `uvx cairnmind try` and `uv tool install cairnmind` will work directly; for `v0.13.0`, point `uvx` / `uv tool install` at the release wheel URL above.)*
 
 Works on Linux, macOS, and native Windows using an ephemeral in-memory SQLite store over the bundled [`examples/sample-project`](examples/sample-project/README.md). You can also inspect the snapshot directly with `cairnmind memory show examples/sample-project/.memory/cairnmind`.
 
@@ -44,9 +46,10 @@ Cairnmind runs on Linux, on Windows (natively on Windows 10/11 or inside WSL2 Ub
 **Lightweight local start (embedded SQLite, Python + `uv` only, zero external services):**
 
 ```sh
-uvx cairnmind try                                 # 15-second zero-setup sandbox over examples/sample-project
-uv tool install cairnmind                         # install the CLI
+uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
+uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
 cairnmind init --backend sqlite                   # initializes local SQLite WAL + FTS5 store in data_dir/state.db
+cairnmind project add my-app .                    # registers the current repository before generating MCP config
 ```
 
 Scale losslessly to ArcadeDB at any time with `cairnmind migrate --to server`, or install the full ArcadeDB stack directly below.
@@ -111,7 +114,7 @@ On Linux, WSL2 and macOS, with tmux 3.4+ (`sudo apt install tmux`, or `brew inst
 
 ### Local web UI inspector (`cairnmind ui`)
 
-An optional loopback-only browser inspector (`http://127.0.0.1:4310`) for viewing OCC session alignment, task test gates, verbatim quote provenance with SHA-256 fingerprint diffs, the 4-column dependency & blast-radius graph, and the MCP guardrail audit log alongside a running Cairnmind workspace or service. Release wheels bundle the pre-built frontend (`cairnmind/ui_dist/`), so `uv tool install cairnmind` requires no Node.js. When running directly from a source checkout without a built `ui/dist/`, build the frontend once (Node.js 22+):
+An optional loopback-only browser inspector (`http://127.0.0.1:4310`) for viewing OCC session alignment, task test gates, verbatim quote provenance with SHA-256 fingerprint diffs, the 4-column dependency & blast-radius graph, and the MCP guardrail audit log alongside a running Cairnmind workspace or service. Release wheels bundle the pre-built frontend (`cairnmind/ui_dist/`), so installing the release wheel requires no Node.js. When running directly from a source checkout without a built `ui/dist/`, build the frontend once (Node.js 22+):
 
 ```bash
 cd ui && npm install && npm run build

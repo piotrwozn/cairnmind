@@ -37,7 +37,7 @@ function isCurrent(href: string): boolean {
         <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="currentColor" fill-opacity="0.72" />
       </svg>
       <span class="text-[1.02rem]">{SITE.name}</span>
-      <span class="hidden xl:inline-flex font-mono text-[11px] px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] text-[var(--text-muted)]">
+      <span class="hidden xl:inline-flex font-mono text-xs px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] text-[var(--text-muted)]">
         {repoStats.releaseTag}
       </span>
     </a>
@@ -82,7 +82,7 @@ function isCurrent(href: string): boolean {
         <span aria-hidden="true">★</span>
         <span>Star</span>
         {repoStats.starsFormatted && (
-          <span class="px-1.5 py-0.5 rounded bg-black/25 text-[11px] tabular">{repoStats.starsFormatted}</span>
+          <span class="px-1.5 py-0.5 rounded bg-[var(--glass-bg-subtle)] border border-[var(--glass-border)] text-xs tabular">{repoStats.starsFormatted}</span>
         )}
       </a>
 
@@ -132,63 +132,61 @@ function isCurrent(href: string): boolean {
         rel="noopener noreferrer"
         class="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-lg text-xs font-mono font-semibold no-underline bg-[var(--accent-solid)] text-white"
       >
-        ★ Star on GitHub{repoStats.starsFormatted ? ` (${repoStats.starsFormatted})` : ''}
+        <span aria-hidden="true">★</span>
+        <span>Star on GitHub{repoStats.starsFormatted ? ` (${repoStats.starsFormatted})` : ''}</span>
       </a>
       <a
         href="/#get-started"
         class="inline-flex items-center justify-center min-h-[44px] px-3.5 rounded-lg text-xs font-mono font-medium no-underline border border-[var(--glass-border-hi)] text-[var(--text-strong)]"
       >
-        Try 15s
+        Quick Try
       </a>
     </div>
   </div>
 </nav>
 
-<!-- 100% Opaque Search Modal rendered OUTSIDE sticky <header> (zero bleed-through, full Arrow/Enter keyboard support) -->
-<div
+<!-- 100% Opaque Native <dialog> Search Modal rendered OUTSIDE sticky <header> (top layer, full Arrow/Enter keyboard support) -->
+<dialog
   id="cm-search-modal"
   data-cm-search-modal
-  hidden
-  class="search-modal-backdrop"
-  role="dialog"
-  aria-modal="true"
+  closedby="any"
   aria-label="Search Cairnmind site and documentation"
+  class="cm-search-dialog"
 >
-  <div class="search-modal-panel">
-    <div class="flex items-center gap-2.5 px-4 py-2.5 border-b border-[var(--glass-border)]">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true">
-        <circle cx="11" cy="11" r="8" />
-        <line x1="21" y1="21" x2="16.65" y2="16.65" />
-      </svg>
-      <label for="cm-search-input" class="sr-only">Search documentation and commands</label>
-      <input
-        id="cm-search-input"
-        name="q"
-        data-cm-search-input
-        type="search"
-        autocomplete="off"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls="cm-search-listbox"
-        aria-autocomplete="list"
-        placeholder="Search docs, commands, contracts, comparisons…"
-        class="w-full min-h-[44px] bg-transparent border-none text-sm text-[var(--text-strong)] placeholder:text-[var(--text-dim)] focus:outline-none"
-      />
-      <button
-        type="button"
-        data-cm-search-close
-        aria-label="Close search"
-        class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-mono text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer bg-transparent border border-[var(--glass-border)]"
-      >
-        Esc
-      </button>
-    </div>
-    <div id="cm-search-listbox" role="listbox" class="max-h-[55vh] overflow-y-auto p-2" data-cm-search-results></div>
-    <div class="px-4 py-2 border-t border-[var(--glass-border)] flex items-center justify-between text-[11px] font-mono text-[var(--text-dim)]">
-      <span>↑ ↓ to navigate · Enter to open · Esc to close</span>
-    </div>
+  <div class="flex items-center gap-2.5 px-4 py-2.5 border-b border-[var(--glass-border)]">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true">
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </svg>
+    <label for="cm-search-input" class="sr-only">Search documentation and commands</label>
+    <input
+      id="cm-search-input"
+      name="q"
+      data-cm-search-input
+      type="search"
+      autocomplete="off"
+      role="combobox"
+      aria-expanded="false"
+      aria-controls="cm-search-listbox"
+      aria-autocomplete="list"
+      placeholder="Search docs, commands, contracts, comparisons…"
+      class="w-full min-h-[44px] px-1 rounded bg-transparent border-none text-sm text-[var(--text-strong)] placeholder:text-[var(--text-dim)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] focus-visible:outline-offset-2"
+    />
+    <button
+      type="button"
+      data-cm-search-close
+      aria-label="Close search"
+      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-mono text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer bg-transparent border border-[var(--glass-border)]"
+    >
+      Esc
+    </button>
   </div>
-</div>
+  <p id="cm-search-status" data-cm-search-status role="status" aria-live="polite" class="px-4 py-3 text-xs font-mono text-[var(--text-muted)] hidden"></p>
+  <ul id="cm-search-listbox" role="listbox" aria-label="Search results" class="list-none m-0 max-h-[55vh] overflow-y-auto p-2 space-y-1" data-cm-search-results></ul>
+  <div class="px-4 py-2 border-t border-[var(--glass-border)] flex items-center justify-between text-xs font-mono text-[var(--text-dim)]">
+    <span>↑ ↓ to navigate · Enter to open · Esc to close</span>
+  </div>
+</dialog>
 
 <script>
   // Mobile drawer
@@ -199,6 +197,7 @@ function isCurrent(href: string): boolean {
   if (mobileBtn && mobilePanel && mobileBackdrop) {
     const setOpen = (open: boolean) => {
       mobilePanel.hidden = !open;
+      mobilePanel.setAttribute('aria-hidden', open ? 'false' : 'true');
       mobileBackdrop.hidden = !open;
       mobileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       mobileBtn.textContent = open ? 'Close' : 'Menu';
@@ -208,7 +207,10 @@ function isCurrent(href: string): boolean {
     mobileBackdrop.addEventListener('click', () => setOpen(false));
     mobilePanel.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !mobilePanel.hidden) setOpen(false);
+      if (e.key === 'Escape' && !mobilePanel.hidden) {
+        setOpen(false);
+        mobileBtn.focus();
+      }
     });
   }
 
@@ -220,9 +222,10 @@ function isCurrent(href: string): boolean {
     excerpt: string;
   }
 
-  const searchModal = document.querySelector<HTMLElement>('[data-cm-search-modal]');
+  const searchModal = document.querySelector<HTMLDialogElement>('[data-cm-search-modal]');
   const searchInput = document.querySelector<HTMLInputElement>('[data-cm-search-input]');
   const resultsEl = document.querySelector<HTMLElement>('[data-cm-search-results]');
+  const statusEl = document.querySelector<HTMLElement>('[data-cm-search-status]');
   const searchOpenBtn = document.querySelector<HTMLButtonElement>('[data-cm-search-open]');
   const searchCloseBtn = document.querySelector<HTMLButtonElement>('[data-cm-search-close]');
 
@@ -266,10 +269,11 @@ function isCurrent(href: string): boolean {
     resultsEl.textContent = '';
 
     if (loading) {
-      const p = document.createElement('p');
-      p.className = 'p-4 text-xs font-mono text-[var(--text-muted)]';
-      p.textContent = 'Loading index…';
-      resultsEl.appendChild(p);
+      if (statusEl) {
+        statusEl.textContent = 'Loading index…';
+        statusEl.classList.remove('hidden');
+      }
+      searchInput?.setAttribute('aria-expanded', 'false');
       currentMatches = [];
       activeIndex = -1;
       syncActiveOption();
@@ -289,20 +293,25 @@ function isCurrent(href: string): boolean {
     ).slice(0, 12);
 
     if (currentMatches.length === 0) {
-      const p = document.createElement('p');
-      p.className = 'p-4 text-xs font-mono text-[var(--text-muted)]';
-      p.textContent = `No results for "${query}". Try pulse, SCIP, Windows, MCP, or stable contract.`;
-      resultsEl.appendChild(p);
+      if (statusEl) {
+        statusEl.textContent = `No results for "${query}". Try pulse, SCIP, Windows, MCP, or stable contract.`;
+        statusEl.classList.remove('hidden');
+      }
+      searchInput?.setAttribute('aria-expanded', 'false');
       activeIndex = -1;
       syncActiveOption();
       return;
     }
 
-    const ul = document.createElement('ul');
-    ul.className = 'list-none p-0 m-0 space-y-1';
+    if (statusEl) {
+      statusEl.textContent = '';
+      statusEl.classList.add('hidden');
+    }
+    searchInput?.setAttribute('aria-expanded', 'true');
 
     currentMatches.forEach((item, idx) => {
       const li = document.createElement('li');
+      li.setAttribute('role', 'none');
       const a = document.createElement('a');
       a.id = `cm-search-opt-${idx}`;
       a.href = item.href;
@@ -319,7 +328,7 @@ function isCurrent(href: string): boolean {
       titleSpan.textContent = item.title;
 
       const secSpan = document.createElement('span');
-      secSpan.className = 'font-mono text-[10px] uppercase tracking-wider text-[var(--accent)] shrink-0';
+      secSpan.className = 'font-mono text-xs uppercase tracking-wider text-[var(--accent)] shrink-0';
       secSpan.textContent = item.section;
 
       topRow.appendChild(titleSpan);
@@ -337,10 +346,9 @@ function isCurrent(href: string): boolean {
       });
 
       li.appendChild(a);
-      ul.appendChild(li);
+      resultsEl.appendChild(li);
     });
 
-    resultsEl.appendChild(ul);
     activeIndex = 0;
     syncActiveOption();
   }
@@ -362,7 +370,7 @@ function isCurrent(href: string): boolean {
 
   function openSearch() {
     if (!searchModal) return;
-    searchModal.hidden = false;
+    if (!searchModal.open) searchModal.showModal();
     void ensureIndex();
     renderResults(searchInput?.value ?? '');
     setTimeout(() => searchInput?.focus(), 20);
@@ -370,14 +378,20 @@ function isCurrent(href: string): boolean {
 
   function closeSearch() {
     if (!searchModal) return;
-    searchModal.hidden = true;
-    searchOpenBtn?.focus();
+    if (searchModal.open) searchModal.close();
   }
 
   searchOpenBtn?.addEventListener('click', openSearch);
   searchCloseBtn?.addEventListener('click', closeSearch);
+  searchModal?.addEventListener('close', () => {
+    searchInput?.setAttribute('aria-expanded', 'false');
+    searchOpenBtn?.focus();
+  });
   searchModal?.addEventListener('click', (e) => {
-    if (e.target === searchModal) closeSearch();
+    if (e.target !== searchModal) return;
+    const rect = searchModal.getBoundingClientRect();
+    const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+    if (!inside) closeSearch();
   });
 
   searchInput?.addEventListener('input', () => renderResults(searchInput.value));
@@ -417,11 +431,8 @@ function isCurrent(href: string): boolean {
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      if (searchModal?.hidden) openSearch();
-      else closeSearch();
-    } else if (e.key === 'Escape' && searchModal && !searchModal.hidden) {
-      e.preventDefault();
-      closeSearch();
+      if (searchModal?.open) closeSearch();
+      else openSearch();
     }
   });
 </script>

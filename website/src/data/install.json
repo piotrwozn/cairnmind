@@ -4,11 +4,15 @@
     "id": "try",
     "label": "15-Second Try",
     "badge": "Zero setup · Python + uv",
-    "summary": "Runs an ephemeral in-memory SQLite store over the bundled sample project. Writes nothing into your directory and requires no Java, Docker, or Ollama.",
+    "summary": "Runs an ephemeral in-memory SQLite store over the bundled sample project. Writes nothing into your directory and requires no Java, Docker, or Ollama. Uses the v0.13.0 wheel from GitHub Releases directly via uvx.",
     "commands": [
-      "uvx cairnmind try",
-      "uv tool install cairnmind",
-      "cairnmind init --backend sqlite"
+      "uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try"
+    ],
+    "localLabel": "Keep locally with embedded SQLite (optional)",
+    "localCommands": [
+      "uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl",
+      "cairnmind init --backend sqlite",
+      "cairnmind project add my-app ."
     ],
     "note": "Scale losslessly to the full ArcadeDB engine at any time with cairnmind migrate --to server.",
     "sourceDoc": "README.md"
@@ -19,15 +23,17 @@
       "label": "Linux & WSL2",
       "badge": "Ubuntu 24.04 tested",
       "summary": "Full local stack with Java 21 (or Docker), pinned ArcadeDB 26.11.1, tmux 3.4+ terminal workspace, and optional local Ollama models.",
-      "prereqLabel": "1. System prerequisites (Ubuntu / WSL2)",
+      "prereqLabel": "1. System prerequisites (Ubuntu / WSL2 · Ollama optional)",
       "prereqCommands": [
         "sudo apt update",
         "sudo apt install -y openjdk-21-jre-headless tmux git curl",
         "curl -LsSf https://astral.sh/uv/install.sh | sh",
-        "curl -fsSL https://ollama.com/install.sh | sh"
+        "curl -fsSL https://ollama.com/install.sh | sh  # optional"
       ],
-      "installLabel": "2. Run installer from source or release archive",
+      "installLabel": "2. Clone Cairnmind and run the installer",
       "installCommands": [
+        "git clone https://github.com/piotrwozn/cairnmind.git ~/src/cairnmind",
+        "cd ~/src/cairnmind",
         "bash scripts/install-wsl.sh"
       ],
       "manualLabel": "Or install manually via uv",
@@ -43,15 +49,17 @@
       "id": "macos",
       "label": "macOS",
       "badge": "Apple silicon",
-      "summary": "Tested on Apple silicon with Homebrew Java 21, tmux, uv, and Ollama. Uses the same POSIX installer script.",
-      "prereqLabel": "1. Install via Homebrew and link Java 21",
+      "summary": "Tested on Apple silicon with Homebrew Java 21, tmux, uv, and optional Ollama. Uses the same POSIX installer script.",
+      "prereqLabel": "1. Install via Homebrew and link Java 21 (Ollama optional)",
       "prereqCommands": [
-        "brew install openjdk@21 tmux uv ollama",
-        "brew services start ollama",
+        "brew install openjdk@21 tmux uv",
+        "brew install ollama && brew services start ollama  # optional",
         "sudo ln -sfn \"$(brew --prefix openjdk@21)/libexec/openjdk.jdk\" /Library/Java/JavaVirtualMachines/openjdk-21.jdk"
       ],
-      "installLabel": "2. Run the installer from the unpacked release or clone",
+      "installLabel": "2. Clone Cairnmind and run the installer",
       "installCommands": [
+        "git clone https://github.com/piotrwozn/cairnmind.git ~/src/cairnmind",
+        "cd ~/src/cairnmind",
         "bash scripts/install-wsl.sh"
       ],
       "manualLabel": "Check tool versions",
@@ -73,8 +81,10 @@
       "prereqCommands": [
         "winget install Git.Git astral-sh.uv EclipseAdoptium.Temurin.21.JDK"
       ],
-      "installLabel": "2. Run the native PowerShell installer",
+      "installLabel": "2. Clone Cairnmind and run the PowerShell installer",
       "installCommands": [
+        "git clone https://github.com/piotrwozn/cairnmind.git",
+        "cd cairnmind",
         "pwsh -File scripts/install-windows.ps1"
       ],
       "manualLabel": "Or with Windows PowerShell 5.1",
@@ -98,7 +108,7 @@
       ],
       "manualLabel": "Optional: download local Ollama models",
       "manualCommands": [
-        "cairnmind models pull",
+        "cairnmind models pull  # optional",
         "cairnmind doctor"
       ],
       "sourceDoc": "docs/INSTALL.md"

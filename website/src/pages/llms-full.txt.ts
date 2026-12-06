@@ -12,20 +12,21 @@ export const GET: APIRoute = () => {
 - Repository: ${SITE.repoUrl}
 - Package Version: ${REPO_META.version}
 - Author: Piotr Woznicki (independent Apache-2.0 project dogfooded to build itself under Cairnmind's own test gates and human-key confirmation)
-- Scale: ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases (${REPO_META.testFunctionsFormatted} test functions across ${REPO_META.testSuitesFormatted} test suites; Linux, Windows, macOS CI), ${RELEASE.hardeningRounds} adversarial hardening rounds locked in by regression tests, ${RELEASE.soak.executions} soak executions with ${RELEASE.soak.productFailures} product failures (${RELEASE.soak.issue}), ${REPO_META.contractFixturesFormatted} CI-frozen contract fixtures (${REPO_META.cliContractFixtures} CLI \`--json\` + ${REPO_META.mcpContractFixtures} MCP captures across 8 MCP tools)
+- Scale: ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases (${REPO_META.testFunctionsFormatted} test functions across ${REPO_META.testSuitesFormatted} test suites, Linux/Windows/macOS CI), ${RELEASE.hardeningModules} regression-test modules covering hardening rounds 1–${RELEASE.hardeningRounds}, ${RELEASE.soak.executions} soak executions with ${RELEASE.soak.productFailures} product failures (${RELEASE.soak.issue}), ${REPO_META.contractFixturesFormatted} CI-frozen contract fixtures (${REPO_META.cliContractFixtures} CLI \`--json\` + ${REPO_META.mcpContractFixtures} MCP captures across 8 MCP tools)
 - License: Apache-2.0 (ArcadeDB licensed separately under Apache-2.0)
 
 ## Quick Start Commands
 
 15-second zero-setup sandbox (Python 3.12+ and uv only, ephemeral in-memory SQLite, writes zero files):
 \`\`\`bash
-uvx cairnmind try
+uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
 \`\`\`
 
 Lightweight local SQLite preview:
 \`\`\`bash
-uv tool install cairnmind
+uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
 cairnmind init --backend sqlite
+cairnmind project add my-app .
 cairnmind migrate --to server   # lossless upgrade to ArcadeDB at any time
 \`\`\`
 
@@ -71,8 +72,8 @@ Release ${RELEASE.version} gate (6 Dec 2026, Apple M3 Pro). Earlier gates ran on
 
 ## 1.0 Stable Contract Summary
 
-- Locked in 1.0: documented CLI commands, exit codes (0/1/2/3), \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), 8 MCP tools (\`ask\`, \`remember\`, \`checkpoint\`, \`save_plan\`, \`next_task\`, \`resume_context\`, \`ack_resume\`, \`check_status\`, ${REPO_META.mcpContractFixtures} frozen captures), resume packet v2, lossless ArcadeDB store upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), out-of-process transcript converters (\`importers.json\` v1), \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants.
-- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`) and local web Engineer Cockpit (\`cairnmind ui\`), which saves tasks and facts only as proposals (\`origin_evidence: degraded\`); confirming, disputing and plan approval need the terminal workspace's person key.
+- Locked in 1.0: documented CLI commands, exit codes (0/1/2/3/130), \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), 8 MCP tools (\`ask\`, \`remember\`, \`checkpoint\`, \`save_plan\`, \`next_task\`, \`resume_context\`, \`ack_resume\`, \`check_status\`, ${REPO_META.mcpContractFixtures} frozen captures), resume packet v2, lossless ArcadeDB store upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), out-of-process transcript converters (\`importers.json\` v1), \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants.
+- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`), local web Engineer Cockpit (\`cairnmind ui\`), which saves tasks and facts only as proposals (\`origin_evidence: degraded\`) while confirmation needs the terminal workspace's person key, and optional CPU ONNX NLI verifier (\`cairnmind[nli]\`, \`main\` ahead of 1.0).
 
 ## Explicit Non-Guarantees
 

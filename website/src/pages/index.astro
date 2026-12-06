@@ -57,7 +57,7 @@ const CONCISE_CAPABILITIES = [
   {
     title: 'Real quotes or “I don’t know”',
     summary:
-      'Answers cite live source lines checked against disk. Decisions anchor to AST symbols, so ruff/prettier formatting and moved lines keep them valid: 94.7% fewer stale flags than file-level tracking. Zero GPU needed.',
+      `Answers cite live source lines checked against disk. Decisions anchor to AST symbols, so ruff/prettier formatting and moved lines keep them valid: ${RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking. Zero GPU needed.`,
     href: '/features/#verified-knowledge',
     linkLabel: 'Citation verification',
   },
@@ -93,6 +93,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
   title="Cairnmind: Make AI coding agents prove “Done”"
   description="Free, local-first fact-checker and test gate for Claude Code, Codex CLI, Cursor, and Copilot: blocks fake Done, cites real repo lines, zero GPU."
   pathname="/"
+  showHeroGraphNote={true}
   jsonLd={jsonLd}
 >
   <!-- 1. HERO: Calm Hero-only Cairnmind-inside-Cairnmind graph, pain-first headline, ★ Star CTA -->
@@ -148,22 +149,24 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
 
           <!-- Secondary text links + uv alternative (all >= 44px touch targets) -->
           <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
-            <a href="#product-video" class="inline-flex items-center min-h-[44px] font-semibold">▶ Watch the 32-second demo</a>
+            <a href="#product-video" class="inline-flex items-center gap-1.5 min-h-[44px] font-semibold">
+              <span aria-hidden="true">▶</span>
+              <span>Watch the 32-second demo</span>
+            </a>
             <span class="text-[var(--text-dim)]" aria-hidden="true">·</span>
             <a href="/docs/" class="inline-flex items-center min-h-[44px]">Read the docs →</a>
             <span class="text-[var(--text-dim)]" aria-hidden="true">·</span>
             <span class="inline-flex items-center gap-1.5 min-h-[44px] text-[var(--text-muted)]">
-              <span>No uv? →</span>
-              <code class="code-inline">pipx run cairnmind try</code>
+              <span>No uv? Swap <code class="code-inline">uvx --from</code> for <code class="code-inline">pipx run --spec</code></span>
             </span>
           </div>
 
           <!-- Zero-friction reassurance -->
           <div class="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-xs text-[var(--text-muted)]">
-            <span><strong class="text-[var(--ok)]">✓</strong> Free &amp; Apache-2.0</span>
-            <span><strong class="text-[var(--ok)]">✓</strong> No account, no cloud, no GPU</span>
-            <span><strong class="text-[var(--ok)]">✓</strong> 0 files written to your repo</span>
-            <span><strong class="text-[var(--ok)]">✓</strong> <code class="code-inline">uvx</code> leaves nothing installed</span>
+            <span><strong class="text-[var(--ok)]" aria-hidden="true">✓</strong> Free &amp; Apache-2.0</span>
+            <span><strong class="text-[var(--ok)]" aria-hidden="true">✓</strong> No account, no cloud, no GPU</span>
+            <span><strong class="text-[var(--ok)]" aria-hidden="true">✓</strong> 0 files written to your repo</span>
+            <span><strong class="text-[var(--ok)]" aria-hidden="true">✓</strong> <code class="code-inline">uvx</code> leaves nothing installed</span>
           </div>
         </div>
 
@@ -196,13 +199,13 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
           <article class="glass-surface glass-interactive p-6 flex flex-col justify-between gap-4">
             <div class="space-y-3.5">
               <div class="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-surface)] p-3">
-                <p class="font-mono text-[10.5px] uppercase tracking-wider text-[var(--danger)] font-semibold mb-1">
+                <p class="font-mono text-xs uppercase tracking-wider text-[var(--danger)] font-semibold mb-1">
                   The pain
                 </p>
                 <p class="text-sm text-[var(--text-primary)] leading-snug">{row.pain}</p>
               </div>
               <div class="pl-1">
-                <p class="font-mono text-[10.5px] uppercase tracking-wider text-[var(--ok)] font-semibold mb-1">
+                <p class="font-mono text-xs uppercase tracking-wider text-[var(--ok)] font-semibold mb-1">
                   With Cairnmind
                 </p>
                 <p class="text-sm text-[var(--text-strong)] leading-relaxed">{row.fix}</p>
@@ -249,7 +252,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
           <span class="font-mono text-xs text-[var(--accent)] font-semibold">2. Your Agent</span>
           <h3 class="mt-2 text-base font-semibold">Claude, Codex, Cursor…</h3>
           <p class="mt-1.5 text-sm text-[var(--text-muted)]">
-            Connects over local MCP. Must confirm it read the latest plan before editing or saving state.
+            Connects over local MCP. Must confirm it read the latest plan before saving decisions, plans, or task state.
           </p>
         </div>
         <div class="glass-elevated p-5">
@@ -269,7 +272,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
       </div>
 
       <p class="mt-4 font-mono text-xs text-[var(--text-dim)]">
-        Built on: SQLite (instant try / lightweight) · ArcadeDB 26.11 (optional full graph) · Tree-sitter + SCIP (12 languages) · Ollama (optional local models).
+        Built on: ArcadeDB 26.11.1 (1.0 stable engine) · SQLite (preview / instant try) · Tree-sitter + SCIP (12 languages) · Ollama (optional local models).
       </p>
     </div>
   </section>
@@ -287,7 +290,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
         <a href="/features/" class="btn-secondary shrink-0">Deep dive &amp; CLI contracts →</a>
       </div>
 
-      <p class="md:hidden font-mono text-[11px] text-[var(--text-dim)] mb-2.5">
+      <p class="md:hidden font-mono text-xs text-[var(--text-dim)] mb-2.5">
         Swipe cards to explore all 6 →
       </p>
 
@@ -324,7 +327,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
             <code class="code-inline ml-1 whitespace-nowrap">cairnmind eval repository .</code>
           </p>
         </div>
-        <a href="/benchmarks/" class="btn-secondary shrink-0">All evals, 0.13.0 speedups &amp; caveats →</a>
+        <a href="/benchmarks/" class="btn-secondary shrink-0">All evals, {RELEASE.version} speedups &amp; caveats →</a>
       </div>
 
       <MetricStrip />
@@ -335,7 +338,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
           <strong class="text-[var(--text-strong)]">Built seriously:</strong>
           <span><strong class="text-[var(--ok)] tabular">{RELEASE_FORMATTED.testCasesCollected}</strong> automated test cases ({REPO_META.testFunctionsFormatted} test functions, {REPO_META.testSuitesFormatted} suites)</span>
           <span>·</span>
-          <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.hardeningRounds}</strong> adversarial hardening rounds, each locked in by regression tests</span>
+          <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.hardeningModules}</strong> regression-test modules (hardening rounds 1–{RELEASE.hardeningRounds})</span>
           <span>·</span>
           <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.soak.executions}</strong> soak executions, {RELEASE.soak.productFailures} product failures</span>
           <span>·</span>
@@ -378,7 +381,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
           <tbody>
             {HOME_COMPARISON_MATRIX.map((row) => (
               <tr>
-                <td><strong>{row.criterion}</strong></td>
+                <th scope="row" class="font-semibold text-[var(--text-strong)]">{row.criterion}</th>
                 <td class="cm-col-highlight"><strong class="text-[var(--text-strong)]">{row.cairnmind}</strong></td>
                 <td>{row.files}</td>
                 <td>{row.builtin}</td>
@@ -389,16 +392,16 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
         </table>
       </div>
 
-      <!-- Mobile scannable comparison cards (cuts horizontal scroll & vertical bulk) -->
-      <div class="md:hidden space-y-3">
+      <!-- Mobile scannable comparison cards (2-col from sm up, compact vertical density) -->
+      <div class="md:hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
         {HOME_COMPARISON_MATRIX.map((row) => (
-          <div class="glass-surface p-4 space-y-2">
-            <p class="font-mono text-[11px] uppercase tracking-wider text-[var(--text-dim)]">{row.criterion}</p>
+          <div class="glass-surface p-4 space-y-1.5">
+            <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)]">{row.criterion}</p>
             <p class="text-sm font-semibold text-[var(--text-strong)]">
               <span class="text-[var(--ok)]">Cairnmind:</span> {row.cairnmind}
             </p>
             <p class="text-xs text-[var(--text-muted)] leading-snug">
-              <strong class="text-[var(--text-primary)]">CLAUDE.md:</strong> {row.files} ·
+              <strong class="text-[var(--text-primary)]">Files:</strong> {row.files} ·
               <strong class="text-[var(--text-primary)]"> Built-in:</strong> {row.builtin} ·
               <strong class="text-[var(--text-primary)]"> MCP plugin:</strong> {row.plugin}
             </p>
@@ -428,7 +431,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
               What Cairnmind does not do
             </h2>
           </div>
-          <a href="/install/#supported-matrix" class="inline-flex items-center min-h-[44px] font-mono text-xs shrink-0">
+          <a href="/install/#supported-matrix" class="btn-secondary shrink-0">
             Full OS &amp; client support matrix →
           </a>
         </div>
@@ -494,7 +497,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
                   {SITE.authorHandle} ↗
                 </a>
               </div>
-              <p class="font-mono text-[11px] text-[var(--text-dim)] -mt-2">
+              <p class="font-mono text-xs text-[var(--text-dim)] -mt-1">
                 Last release: {repoStats.releaseTag} · {repoStats.releaseDateFormatted}
               </p>
             </div>
@@ -516,16 +519,17 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
       <div class="lg:col-span-7 glass-surface p-6 sm:p-7">
         <div class="flex items-center justify-between gap-2 mb-3">
           <h2 class="text-xl font-semibold">Quick answers</h2>
-          <a href="/faq/" class="inline-flex items-center min-h-[44px] font-mono text-xs">
+          <a href="/faq/" class="btn-secondary shrink-0">
             All {FAQ_ITEMS.length} FAQs →
           </a>
         </div>
         <div class="divide-y divide-[var(--glass-border)]">
           {INLINE_FAQ.map((item, idx) => (
-            <details open={idx === 0} class="py-2 first:pt-0 last:pb-0">
-              <summary class="cursor-pointer font-semibold text-sm sm:text-base text-[var(--text-strong)] list-none flex items-center justify-between gap-3 min-h-[44px]">
+            <details open={idx === 0} class="group py-2 first:pt-0 last:pb-0">
+              <summary class="cm-faq-summary cursor-pointer font-semibold text-sm sm:text-base text-[var(--text-strong)] list-none flex items-center justify-between gap-3 min-h-[44px]">
                 <span>{item.question}</span>
-                <span class="font-mono text-xs text-[var(--accent)] shrink-0">+</span>
+                <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)] shrink-0 group-open:hidden">+</span>
+                <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)] shrink-0 hidden group-open:inline">−</span>
               </summary>
               <p class="pb-2.5 pt-1 text-sm text-[var(--text-muted)] leading-relaxed" set:html={renderInlineCode(item.answer)} />
             </details>

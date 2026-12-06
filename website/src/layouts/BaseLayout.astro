@@ -14,6 +14,7 @@ interface Props {
   ogType?: 'website' | 'article';
   jsonLd?: Record<string, unknown>[];
   noindex?: boolean;
+  showHeroGraphNote?: boolean;
 }
 
 const {
@@ -23,6 +24,7 @@ const {
   ogType = 'website',
   jsonLd = [],
   noindex = false,
+  showHeroGraphNote = false,
 } = Astro.props;
 
 const canonical = buildCanonical(pathname);
@@ -39,21 +41,22 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
+    {!noindex && <link rel="canonical" href={canonical} />}
     {shouldNoIndex && <meta name="robots" content="noindex, nofollow" />}
-    <meta name="theme-color" content="#0a0c10" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f2f5f9" media="(prefers-color-scheme: light)" />
+    <meta id="cm-theme-color" name="theme-color" content="#0a0c10" />
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" href="/sitemap-index.xml" />
 
     <!-- Open Graph -->
     <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:type" content={ogType} />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonical} />
+    {!noindex && <meta property="og:url" content={canonical} />}
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -64,6 +67,7 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
     <meta name="twitter:title" content={fullTitle} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content="Your coding agent says “Done”. Cairnmind makes it prove it." />
 
     <!-- No-flash theme hydration before paint -->
     <script is:inline>
@@ -73,17 +77,23 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
           if (saved === 'obsidian' || saved === 'mineral') {
             document.documentElement.setAttribute('data-theme', saved);
           }
+          const isLight =
+            saved === 'mineral' ||
+            (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+          const themeMeta = document.getElementById('cm-theme-color');
+          if (themeMeta) themeMeta.setAttribute('content', isLight ? '#f2f5f9' : '#0a0c10');
         } catch {}
       })();
     </script>
 
     {jsonLd.map((schema) => (
-      <script type="application/ld+json" set:html={JSON.stringify(schema)} />
+      <script type="application/ld+json" set:html={JSON.stringify(schema).replace(/</g, '\\u003c')} />
     ))}
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <div class="ambient-base" aria-hidden="true"></div>
+    <div id="cm-live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <Header currentPath={pathname} />
 
@@ -91,7 +101,7 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
       <slot />
     </main>
 
-    <Footer />
+    <Footer showHeroGraphNote={showHeroGraphNote} />
 
     <!-- Zero-React pointer refraction glint + global clipboard copy handler -->
     <script>
@@ -135,6 +145,8 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
               lbl.textContent = orig || 'Copy';
             }, 1600);
           }
+          const liveStatus = document.getElementById('cm-live-status');
+          if (liveStatus) liveStatus.textContent = 'Copied command to clipboard';
         } catch {}
       });
     </script>

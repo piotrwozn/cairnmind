@@ -50,7 +50,7 @@ Inside Ubuntu:
 sudo apt update
 sudo apt install -y openjdk-21-jre-headless tmux git curl
 curl -LsSf https://astral.sh/uv/install.sh | sh
-curl -fsSL https://ollama.com/install.sh | sh
+curl -fsSL https://ollama.com/install.sh | sh  # optional
 ```
 
 Open a new terminal so that `uv` is on your `PATH`, then check the versions:
@@ -67,8 +67,8 @@ ollama --version
 With [Homebrew](https://brew.sh) installed, in Terminal:
 
 ```bash
-brew install openjdk@21 tmux uv ollama
-brew services start ollama
+brew install openjdk@21 tmux uv
+brew install ollama && brew services start ollama  # optional
 ```
 
 Homebrew's programs (tmux, uv) are found only in a shell that has `/opt/homebrew/bin` on its PATH. If `tmux -V` says the command is not found, add Homebrew to your shell profile with the `brew shellenv` line its installer printed ("Next steps"), then open a new Terminal window. For the current window only:
@@ -106,6 +106,8 @@ winget install Git.Git astral-sh.uv EclipseAdoptium.Temurin.21.JDK
 Open a new Windows Terminal or PowerShell window, clone or unpack Cairnmind, and run the native Windows installer:
 
 ```powershell
+git clone https://github.com/piotrwozn/cairnmind.git
+cd cairnmind
 pwsh -File scripts/install-windows.ps1
 # or with Windows PowerShell 5.1:
 powershell -ExecutionPolicy Bypass -File scripts/install-windows.ps1
@@ -183,8 +185,10 @@ An installation that uses such a database is connect-only: it never installs, st
 
 Ollama usually runs as a service after installation. If it does not, start it in a separate terminal with `ollama serve`. Then:
 
+Optional: download local Ollama models:
+
 ```bash
-cairnmind models pull
+cairnmind models pull  # optional
 cairnmind doctor
 ```
 

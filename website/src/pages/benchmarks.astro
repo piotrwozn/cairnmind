@@ -25,7 +25,7 @@ const jsonLd = [
 
 <BaseLayout
   title="Cairnmind Benchmarks: Recall, Refusal & Injection Evals"
-  description="Cairnmind 0.13.0 evals: 20/20 golden recall, 16/20 repo Q&A (1 wrong), 23–24/24 absent-feature refusals, 24× faster snapshots, ~320 MB service memory."
+  description="Cairnmind 0.13.0 release gate: 20/20 golden recall, 16/20 repo Q&A (1 wrong), 21.7% extraction noise, 24× faster snapshots, and 23–24/24 absent refusal (#452)."
   pathname={pathname}
   ogType="article"
   jsonLd={jsonLd}
@@ -39,7 +39,7 @@ const jsonLd = [
         Measured figures, with hardware, digests, and honest failures
       </h1>
       <p class="mt-4 text-lg text-[var(--text-muted)] leading-relaxed">
-        Cairnmind ships six explicit evaluation commands that run against real local models in isolated throwaway databases. Every number below comes directly from <a href="/docs/evaluation/">docs/EVALUATION.md</a> and <a href="/docs/evaluation/results/">docs/evaluation/RESULTS.md</a>.
+        Cairnmind ships six explicit evaluation commands (including <code class="code-inline">eval run --clients</code> for cross-assistant handoffs) that run against real local models (<code class="code-inline">eval extraction</code> needs only the chat model server, with no database). Every number below comes from <a href="/docs/evaluation/">Explicit Evaluations</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
       </p>
     </header>
 
@@ -75,7 +75,7 @@ const jsonLd = [
 
     <section class="mt-10" aria-labelledby="suite-table-heading">
       <h2 id="suite-table-heading" class="text-2xl font-semibold mb-2">
-        All six evaluation harnesses
+        Release-gate evaluations &amp; measured harnesses
       </h2>
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         <strong class="text-[var(--warn)]">Timings are not comparable across columns:</strong> the 0.13.0 gate ran on an Apple M3 Pro (<code class="code-inline">ask_timeout</code> 120 s), the 0.12.0 gate on an RTX 4080 Super (<code class="code-inline">ask_timeout</code> 60 s). Compare results, not seconds.
@@ -121,19 +121,19 @@ const jsonLd = [
             <div>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="font-mono text-2xl font-bold tabular text-[var(--ok)]">{p.value}</span>
-                <span class="glass-pill tabular text-[10.5px] px-2 py-0.5">{p.issue}</span>
+                <span class="glass-pill tabular text-xs px-2 py-0.5">{p.issue}</span>
               </div>
               <p class="mt-2.5 text-sm font-semibold text-[var(--text-strong)]">{p.label}</p>
               <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{p.detail}</p>
             </div>
-            <div class="pt-3 border-t border-[var(--glass-border)] font-mono text-[10.5px] text-[var(--text-dim)] leading-snug">
+            <div class="pt-3 border-t border-[var(--glass-border)] font-mono text-xs text-[var(--text-dim)] leading-snug">
               {p.environment}
             </div>
           </div>
         ))}
       </div>
       <p class="mt-3 text-xs text-[var(--text-muted)]">
-        Also in 0.13.0: records anchored to an AST symbol survive formatting and moved lines, with {RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking ({RELEASE.symbolAnchoring.symbolEvaluations} vs {RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations over {RELEASE.symbolAnchoring.commits} commits, {RELEASE.symbolAnchoring.issue}), and {RELEASE.soak.runs} consecutive load-suite runs gave {RELEASE.soak.executions} executions with {RELEASE.soak.productFailures} product failures ({RELEASE.soak.issue}). Sources: <a href="/docs/changelog/">CHANGELOG.md</a> and <a href="/docs/evaluation/results/">docs/evaluation/RESULTS.md</a>.
+        Also in 0.13.0: records anchored to an AST symbol survive formatting and moved lines, with {RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking ({RELEASE.symbolAnchoring.symbolEvaluations} vs {RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations over {RELEASE.symbolAnchoring.commits} commits on Cairnmind’s src/ history, {RELEASE.symbolAnchoring.issue}), and {RELEASE.soak.runs} consecutive load-suite runs gave {RELEASE.soak.executions} executions with {RELEASE.soak.productFailures} product failures ({RELEASE.soak.issue}). Sources: <a href="/docs/changelog/">Changelog</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
       </p>
     </section>
 
@@ -148,8 +148,8 @@ const jsonLd = [
         ))}
       </ul>
       <div class="mt-6 flex flex-wrap gap-3">
-        <a href="/docs/evaluation/" class="btn-primary">Read docs/EVALUATION.md</a>
-        <a href="/docs/evaluation/results/" class="btn-secondary">Read raw RESULTS.md logs</a>
+        <a href="/docs/evaluation/" class="btn-primary">Read Evaluation Guide</a>
+        <a href="/docs/evaluation/results/" class="btn-secondary">Read Raw Results Logs</a>
       </div>
     </section>
   </article>

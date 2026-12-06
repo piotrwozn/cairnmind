@@ -13,7 +13,7 @@ export default defineConfig({
   integrations: [
     react(),
     sitemap({
-      filter: (page) => !page.endsWith('/404/'),
+      filter: (page) => !/\/404(?:\.html|\/)?$/i.test(page),
       changefreq: 'weekly',
       priority: 0.7,
       serialize(item) {
