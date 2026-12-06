@@ -459,3 +459,22 @@ def test_a_plan_step_marks_a_task_an_external_session_or_a_tool_result_moved(sna
             "or a third-party tool result; never verified)") in text.splitlines()
     assert ("  3. [done] Ship it. (t3) (written after a result of the third-party tool server ci; never verified)"
             in text.splitlines())
+
+
+def test_anchored_external_record_is_distinguished_from_degraded(snapshot):
+    manifest, payload = snapshot
+    anchored = {"origin_client": "external", "origin_session_id": "x1", "origin_history": "unarchived",
+                "origin_evidence": "anchored"}
+    payload["records"] += [
+        _record("a1", "fact", "Anchored external fact.", sources=("s1",), **anchored),
+        _record("d1", "fact", "Degraded external fact.", sources=("s1",), **EXTERNAL),
+    ]
+    manifest["counts"]["records"] = 6
+    text = render_snapshot(manifest, payload)
+    anchored_idx = text.index("  id: a1")
+    degraded_idx = text.index("  id: d1")
+    anchored_block = text[anchored_idx:anchored_idx + 400]
+    degraded_block = text[degraded_idx:degraded_idx + 400]
+    assert "  origin: written by an external client's session (history unarchived, evidence anchored)" in anchored_block
+    assert "never verified" not in anchored_block
+    assert EXTERNAL_LINE in degraded_block

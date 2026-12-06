@@ -101,6 +101,18 @@ def classify_record_origin(
             detail="origin_evidence=degraded: proposed in the web cockpit and not reviewed by a person yet.",
         )
 
+    if origin_evidence in {"anchored", "verified"} and origin_client == "external":
+        return make_origin(
+            "ENGINE_VERIFIED",
+            "verified",
+            origin_client="external",
+            source_label="external (anchored)",
+            detail=(
+                "origin_history=unarchived, origin_evidence=anchored: external MCP write verified "
+                "against current repository sources or check runs."
+            ),
+        )
+
     if (
         origin_evidence == "degraded"
         or str(origin_client or "").startswith("mcp:")

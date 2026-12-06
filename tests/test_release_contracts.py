@@ -232,7 +232,7 @@ def test_frozen_cli_json_and_mcp_tool_examples_match_contract(tmp_path):
     cli_files = sorted(cli_dir.glob("*.json"))
     mcp_files = sorted(mcp_dir.glob("*.json"))
     assert cli_files, "Frozen CLI JSON examples are missing"
-    assert len(mcp_files) == 9, f"Expected 9 frozen MCP tool captures (8 tools + short resume), found {len(mcp_files)}"
+    assert len(mcp_files) == 10, f"Expected 10 frozen MCP tool captures (8 tools + short resume + anchored remember), found {len(mcp_files)}"
 
     env = build_contract_environment(tmp_path)
     with run_contract_service(env["settings"]):

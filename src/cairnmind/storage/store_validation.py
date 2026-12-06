@@ -40,9 +40,12 @@ MANAGED_DEFINITION_METADATA_FIELDS = frozenset({
 # Definition fields that say nothing about whether a task was proven: changing one keeps reported evidence.
 ADVISORY_DEFINITION_FIELDS = frozenset({"check_proposals", "scope"})
 
-# Where a write came from, set by the service from the session row and never by a client: today only
-# for an external client's session, whose conversation is unarchived and whose evidence is degraded.
+# Where a write came from, set by the service from the session row and never by a client: for
+# an external client's session whose conversation is unarchived, ``origin_evidence`` starts
+# degraded and is promoted to anchored when the write cites verifiable repo sources or check runs.
 ORIGIN_METADATA = ("origin_client", "origin_session_id", "origin_history", "origin_evidence")
+ORIGIN_EVIDENCE_ANCHORED = "anchored"
+ORIGIN_EVIDENCE_DEGRADED = "degraded"
 
 # Set only by the extraction worker's own write, on the version it wrote, and dropped by any later write:
 # the archived source this version was extracted from (#168). A client can neither set nor keep it.
@@ -243,5 +246,14 @@ def outcome_changed(old: Any, content: Any, key: Any, metadata: dict[str, Any]) 
 
 
 def degraded_origin(metadata: Any) -> bool:
-    """Whether a record, source or plan was written by an external session (never verified)."""
-    return isinstance(metadata, dict) and metadata.get("origin_evidence") == "degraded"
+    """Whether a record, source or plan has unverified/degraded origin evidence."""
+    return isinstance(metadata, dict) and metadata.get("origin_evidence") == ORIGIN_EVIDENCE_DEGRADED
+
+
+def anchored_external_origin(metadata: Any) -> bool:
+    """Whether an unarchived external MCP write was deterministically anchored (#624)."""
+    return (
+        isinstance(metadata, dict)
+        and metadata.get("origin_history") == "unarchived"
+        and metadata.get("origin_evidence") == ORIGIN_EVIDENCE_ANCHORED
+    )

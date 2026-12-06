@@ -77,12 +77,16 @@ from cairnmind.storage.storage_query import (
 from cairnmind.store import EXTRACTION_MARK
 
 
-def origin_mark(session: SessionRecord | Mapping[str, Any]) -> dict[str, str] | None:
+def origin_mark(session: SessionRecord | Mapping[str, Any], *, anchored: bool = False) -> dict[str, str] | None:
     """The mark a write made in this session carries, derived from the session row alone."""
     if session.get("client") != EXTERNAL_CLIENT:
         return None
-    return {"origin_client": EXTERNAL_CLIENT, "origin_session_id": session["id"],
-            "origin_history": "unarchived", "origin_evidence": "degraded"}
+    return {
+        "origin_client": EXTERNAL_CLIENT,
+        "origin_session_id": session["id"],
+        "origin_history": "unarchived",
+        "origin_evidence": "anchored" if anchored else "degraded",
+    }
 
 
 def session_write_mark(store: Any, project_id: str, session_id: str | None) -> tuple[str | None, dict[str, str] | None]:

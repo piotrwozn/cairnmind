@@ -146,8 +146,12 @@ packet, readback ACK and require_ack as any client. status() adds history/eviden
 Writes in an external session (records, sources, plans) carry server-derived
 origin_client/origin_session_id/origin_history/origin_evidence, set in write_scoped
 from the session row; clients can neither set nor clear them, and they stay on every
-later version. Evidence state 'degraded' (never 'anchored') for such records and for
-records resting only on such sources; check evidence still comes only from local runs.
+later version. origin_evidence starts 'degraded' (keeping origin_history:'unarchived')
+and is promoted to 'anchored' only when deterministically grounded in live working-tree
+indexed repository files (locate_quote) or verified passing local_runner check_runs;
+sources:[], stale/historical files, unverified notes and checkpoints stay 'degraded',
+and status:'confirmed' stays strictly gated on a person's act. Check evidence still
+comes only from local_runner runs.
 
 ## Integrations and HTTP (root owns server/CLI)
 

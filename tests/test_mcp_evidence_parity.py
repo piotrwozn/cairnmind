@@ -1,0 +1,508 @@
+"""Tests for #624: source- and check-run-anchored external MCP writes achieve evidence parity."""
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cairnmind.cli_cmds.cli_human import has_degraded_origin
+from cairnmind.config import Settings
+from cairnmind.memory import pulse
+from cairnmind.memory.evidence import evidence_states, orphans_report
+from cairnmind.memory.sensitivity import record_sensitivity
+from cairnmind.memory.sessions import SessionManager
+from cairnmind.memory.verification import task_definition_hash
+from cairnmind.scip.ingest import index_project
+from cairnmind.service import create_app
+from cairnmind.storage.storage_query import db_insert_document
+from cairnmind.store import ORIGIN_METADATA, Store, anchored_external_origin, degraded_origin
+from cairnmind.ui.schemas import classify_record_origin
+
+
+def _readback(packet: dict) -> dict:
+    return {
+        key: ({"id": packet[field]["id"], "version": packet[field]["version"]} if packet.get(field) else None)
+        for key, field in (("plan", "active_plan"), ("task", "active_task"))
+    }
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class ParityFixture:
+    def __init__(self, tmp_path: Path):
+        root = tmp_path / "repo"
+        root.mkdir()
+        _git(root, "init", "-b", "main")
+        _git(root, "config", "user.email", "parity@example.invalid")
+        _git(root, "config", "user.name", "Parity Fixture")
+        (root / "app.py").write_text(
+            "DEFAULT_PORT = 8080\n\ndef compute_limit(factor: int) -> int:\n    return factor * 2\n",
+            encoding="utf-8",
+        )
+        _git(root, "add", ".")
+        _git(root, "commit", "-m", "initial")
+
+        self.root = root
+        self.settings = Settings.load(tmp_path / "memory", create=True)
+        self.store = Store(self.settings.data_dir, settings=self.settings)
+        self.project = self.store.add_project("parity-app", root)
+        index_project(self.store, self.project["id"])
+        self.code_source = next(
+            row
+            for row in self.store.find("sources", {"project_id": self.project["id"], "kind": "code", "is_current": True})
+            if "app.py" in row.get("uri", "")
+        )
+        self.note = self.store.snapshot(self.project["id"], "manual://note", "Person manual note")
+        self.manager = SessionManager(self.store, self.settings)
+        self.client: TestClient
+
+    def session(self, client_name: str = "external") -> dict[str, str]:
+        result = self.manager.prepare(self.project["id"], client_name, timeout=0)
+        assert result["status"] == "ready", result
+        packet = result["packet"]
+        self.manager.ack(result["session_id"], packet["id"], packet["hash"], _readback(packet))
+        return {"session_id": result["session_id"], "packet_id": packet["id"]}
+
+    def refresh(self, bound: dict[str, str]) -> dict[str, str]:
+        result = self.manager.resume_context(bound["session_id"])
+        packet = result["packet"]
+        self.manager.ack(bound["session_id"], packet["id"], packet["hash"], _readback(packet))
+        return {"session_id": bound["session_id"], "packet_id": packet["id"]}
+
+    def record(self, record_id: str) -> dict:
+        return self.store.find("records", {"id": record_id})[0]
+
+    def post(self, endpoint: str, body: dict) -> dict:
+        resp = self.client.post(endpoint, json=body)
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+
+@pytest.fixture
+def fx(tmp_path: Path):
+    value = ParityFixture(tmp_path)
+    with TestClient(
+        create_app(value.settings, start_worker=False, ollama=object()),
+        headers={"Authorization": f"Bearer {value.settings.token}"},
+    ) as client:
+        value.client = client
+        yield value
+
+
+def test_anchored_repo_quote_vs_empty_sources_and_surface_parity(fx: ParityFixture):
+    bound = fx.session("external")
+    anchored_saved = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "kind": "decision",
+                "key": "port-fact",
+                "content": "Default port is 8080 in app.py.",
+                # Layout-normalized quote (CRLF stripped + whitespace normalized via locate_quote)
+                "metadata": {"evidence": "DEFAULT_PORT = 8080\r\n\r\ndef compute_limit(factor: int) -> int:"},
+            },
+        },
+    )
+    bound = fx.refresh(bound)
+    degraded_saved = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"kind": "decision", "key": "self-report", "content": "Unanchored claim without sources."},
+        },
+    )
+
+    anc = fx.record(anchored_saved["id"])
+    deg = fx.record(degraded_saved["id"])
+
+    # Provenance keeps origin_history: unarchived while separating origin_evidence.
+    assert anc["status"] == "proposed"
+    assert anc["metadata"]["origin_history"] == "unarchived"
+    assert anc["metadata"]["origin_evidence"] == "anchored"
+    assert anchored_external_origin(anc["metadata"])
+    assert not degraded_origin(anc["metadata"])
+
+    assert deg["metadata"]["origin_history"] == "unarchived"
+    assert deg["metadata"]["origin_evidence"] == "degraded"
+    assert not anchored_external_origin(deg["metadata"])
+    assert degraded_origin(deg["metadata"])
+
+    # Privacy sensitivity remains third_party because origin_history == unarchived.
+    sources_map = fx.store.get_sources([fx.code_source["id"], *deg["source_ids"]])
+    assert record_sensitivity(anc, sources_map) == "third_party"
+
+    # Surface parity across evidence_states, orphans, cli_human, UI classifier, pulse, and native packet.
+    states = evidence_states(fx.store, fx.project["id"], [anc, deg])
+    assert states[anc["id"]]["evidence_state"] == "anchored"
+    assert states[deg["id"]]["evidence_state"] == "degraded"
+
+    report = orphans_report(fx.store, fx.project, fx.root, [anc, deg])
+    assert report["degraded"] == 1
+    assert report["orphaned"] == 0
+    assert [row["id"] for row in report["records"]] == [deg["id"]]
+
+    assert not has_degraded_origin(anc)
+    assert has_degraded_origin(deg)
+    assert classify_record_origin(anc)["category"] == "ENGINE_VERIFIED"
+    assert classify_record_origin(anc)["origin_evidence"] == "verified"
+    assert classify_record_origin(deg)["category"] == "MCP_DEGRADED"
+
+    p_report = pulse.run_pulse(fx.settings, fx.project["id"], store=fx.store)
+    assert anc["id"] not in p_report["degraded_entities"]
+    assert deg["id"] in p_report["degraded_entities"]
+
+    packet = fx.manager.prepare(fx.project["id"], "claude", timeout=0)["packet"]
+    pkt_states = {row["id"]: row.get("evidence_state") for row in packet["records"]}
+    assert pkt_states[deg["id"]] == "degraded"
+    assert pkt_states[anc["id"]] is None
+
+
+def test_check_run_evidence_anchors_external_task_and_check_output(fx: ParityFixture):
+    bound = fx.session("external")
+    task_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"kind": "task", "key": "verify-task", "content": "Run unit checks cleanly"},
+        },
+    )
+    task = fx.record(task_res["id"])
+    assert task["metadata"]["origin_evidence"] == "degraded"
+
+    # Seed passing vs failing local_runner check_runs and a check_output source in store.
+    fp_ok = hashlib.sha256(b"fresh-fp").hexdigest()
+    pass_out = fx.store.snapshot(
+        fx.project["id"],
+        "check://run-pass-1/stdout",
+        "12 passed in 0.42s cleanly\n",
+        kind="check_output",
+        metadata={"run_id": "run-pass-1", "stream": "stdout"},
+    )
+    fail_out = fx.store.snapshot(
+        fx.project["id"],
+        "check://run-fail-1/stdout",
+        "1 failed in 0.12s\n",
+        kind="check_output",
+        metadata={"run_id": "run-fail-1", "stream": "stdout"},
+    )
+    with fx.store.transaction() as tx:
+        def_hash = task_definition_hash(task)
+        for rid, passed, rc, sid in (
+            ("run-pass-1", True, 0, pass_out["id"]),
+            ("run-fail-1", False, 1, fail_out["id"]),
+        ):
+            db_insert_document(
+                tx,
+                "check_runs",
+                {
+                    "id": rid,
+                    "project_id": fx.project["id"],
+                    "task_id": task["id"],
+                    "worktree": str(fx.root),
+                    "origin": "local_runner",
+                    "profile_id": "unit",
+                    "profile_hash": "p" * 64,
+                    "task_definition_hash": def_hash,
+                    "source_ids": {"stdout": sid},
+                    "code_before": {"status": "fresh", "fingerprint": fp_ok},
+                    "code_after": {"status": "fresh", "fingerprint": fp_ok},
+                    "outcome": "completed",
+                    "returncode": rc,
+                    "passed": passed,
+                },
+            )
+
+    bound = fx.refresh(bound)
+    # Failing check_run leaves task degraded.
+    upd_fail = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fail_out["id"]],
+            **bound,
+            "record": {"id": task["id"], "expected_version": task["version"], "metadata": {"check_run_ids": ["run-fail-1"]}},
+        },
+    )
+    assert fx.record(upd_fail["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    bound = fx.refresh(bound)
+    # Passing check_run promotes task to anchored while preserving origin_history: unarchived.
+    upd_pass = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [pass_out["id"]],
+            **bound,
+            "record": {"id": task["id"], "expected_version": upd_fail["version"], "metadata": {"check_run_ids": ["run-pass-1"]}},
+        },
+    )
+    stored = fx.record(upd_pass["id"])
+    assert stored["metadata"]["origin_history"] == "unarchived"
+    assert stored["metadata"]["origin_evidence"] == "anchored"
+    assert evidence_states(fx.store, fx.project["id"], [stored])[stored["id"]]["evidence_state"] == "anchored"
+
+    bound = fx.refresh(bound)
+    # Fact citing check_output + quote also anchors cleanly.
+    fact_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [pass_out["id"]],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "key": "check-fact",
+                "content": "Unit suite passed 12 tests.",
+                "metadata": {"evidence": "12 passed in 0.42s cleanly"},
+            },
+        },
+    )
+    assert fx.record(fact_res["id"])["metadata"]["origin_evidence"] == "anchored"
+
+
+def test_save_plan_and_task_mutation_anchor_parity(fx: ParityFixture):
+    bound = fx.session("external")
+    anchored_plan = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            **bound,
+            "idempotency_key": "anchored-plan-1",
+            "plan": {"title": "Anchored plan", "goal": "Anchor via repo quote"},
+            "steps": [
+                {
+                    "key": "step-1",
+                    "content": "Update compute_limit in app.py",
+                    "source_ids": [fx.code_source["id"]],
+                    "metadata": {"evidence": "def compute_limit(factor: int) -> int:"},
+                }
+            ],
+        },
+    )
+    stored_plan = fx.store.find("plans", {"id": anchored_plan["plan"]["id"]})[0]
+    stored_task = fx.record(anchored_plan["tasks"][0]["id"])
+    assert stored_plan["origin_history"] == "unarchived"
+    assert stored_plan["origin_evidence"] == "anchored"
+    assert stored_task["metadata"]["origin_evidence"] == "anchored"
+    assert evidence_states(fx.store, fx.project["id"], [stored_task])[stored_task["id"]]["evidence_state"] == "anchored"
+
+    # Unanchored plan stays degraded.
+    bound = fx.refresh(bound)
+    plain_plan = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            **bound,
+            "idempotency_key": "plain-plan-2",
+            "plan": {"title": "Plain plan", "goal": "No repo citation"},
+            "steps": [{"key": "s1", "content": "Unanchored step"}],
+        },
+    )
+    assert fx.store.find("plans", {"id": plain_plan["plan"]["id"]})[0]["origin_evidence"] == "degraded"
+    assert fx.record(plain_plan["tasks"][0]["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    # Anchored external task update on a native plan must not degrade the native plan.
+    from cairnmind.memory.plans import PlanManager
+
+    native_plan = PlanManager(fx.store).save(
+        fx.project["id"],
+        {"title": "Native plan", "goal": "Stay non-degraded on anchored progress"},
+        [{"key": "n1", "content": "Implement limit validation"}],
+        idempotency_key="native-plan-3",
+        worktree=str(fx.root),
+    )
+    bound = fx.refresh(bound)
+    native_task = native_plan["tasks"][0]
+    fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "id": native_task["id"],
+                "expected_version": native_task["version"],
+                "expected_plan_version": native_plan["plan"]["version"],
+                "metadata": {"state": "in_progress", "evidence": "def compute_limit(factor: int) -> int:"},
+            },
+        },
+    )
+    updated_native_plan = fx.store.find("plans", {"id": native_plan["plan"]["id"]})[0]
+    assert updated_native_plan["origin_history"] == "unarchived"
+    assert updated_native_plan["origin_evidence"] == "anchored"
+
+
+def test_security_refusals_forging_stale_and_third_party_gates(fx: ParityFixture):
+    bound = fx.session("external")
+
+    # 1. Forging human confirmation (status=confirmed) is refused even with a valid live repo quote!
+    confirmed_attempt = fx.client.post(
+        "/remember",
+        json={
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "kind": "decision",
+                "content": "Forged confirmation",
+                "status": "confirmed",
+                "metadata": {"evidence": "DEFAULT_PORT = 8080"},
+            },
+        },
+    )
+    assert confirmed_attempt.status_code == 400, confirmed_attempt.text
+
+    # 2. Attempting to forge origin_evidence='anchored' with sources=[] is ignored -> stored degraded.
+    forged_meta = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "content": "Forge attempt",
+                "metadata": {"origin_evidence": "anchored", "origin_history": "archived"},
+            },
+        },
+    )
+    forged_rec = fx.record(forged_meta["id"])
+    assert forged_rec["metadata"]["origin_evidence"] == "degraded"
+    assert forged_rec["metadata"]["origin_history"] == "unarchived"
+    assert forged_meta["metadata"]["origin_evidence"] == "degraded"
+    assert forged_meta["metadata"]["origin_history"] == "unarchived"
+
+    # 3. Missing quote or short (<12 weight) or non-matching paraphrase stays degraded.
+    for meta in (
+        {},
+        {"evidence": "PORT = 8080"},  # weight 8 < MIN_QUOTE_CHARS (12)
+        {"evidence": "this quote does not exist anywhere in app.py"},
+    ):
+        r = fx.post(
+            "/remember",
+            {
+                "project": fx.project["id"],
+                "sources": [fx.code_source["id"]],
+                **bound,
+                "record": {"kind": "fact", "content": "Unquoted or misquoted", "metadata": meta},
+            },
+        )
+        assert fx.record(r["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    # 4. Manual note (even with matching quote text) cannot anchor an external write as repo evidence.
+    manual_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.note["id"]],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "content": "Citing manual note",
+                "metadata": {"evidence": "Person manual note"},
+            },
+        },
+    )
+    assert fx.record(manual_res["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    # 5. Third-party tool contamination (mcp:issues) stays degraded even when citing a live repo quote!
+    contaminated_mark = {
+        "origin_client": "mcp:issues",
+        "origin_session_id": "s-third",
+        "origin_history": "archived",
+        "origin_evidence": "degraded",
+    }
+    with fx.store.write_origin(contaminated_mark), fx.store.session_write("s-third"):
+        mcp_rec = fx.store.remember(
+            fx.project["id"],
+            {"kind": "fact", "content": "Third party contaminated", "metadata": {"evidence": "def compute_limit(factor: int) -> int:"}},
+            [fx.code_source["id"]],
+        )
+    assert mcp_rec["metadata"]["origin_evidence"] == "degraded"
+
+    # 6. Stale on-disk file (modified after index_project) keeps new external write degraded.
+    (fx.root / "app.py").write_text("DEFAULT_PORT = 9090\n", encoding="utf-8")
+    bound = fx.refresh(bound)
+    stale_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "content": "Port is 8080",
+                "metadata": {"evidence": "DEFAULT_PORT = 8080"},
+            },
+        },
+    )
+    assert fx.record(stale_res["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    # 7. Historical replaced source stays degraded after reindex; unknown source_id refused.
+    index_project(fx.store, fx.project["id"])
+    bound = fx.refresh(bound)
+    hist_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],  # now is_current=False
+            **bound,
+            "record": {
+                "kind": "fact",
+                "content": "Citing historical source",
+                "metadata": {"evidence": "DEFAULT_PORT = 8080"},
+            },
+        },
+    )
+    assert fx.record(hist_res["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    bad_src = fx.client.post(
+        "/remember",
+        json={
+            "project": fx.project["id"],
+            "sources": ["src-nonexistent"],
+            **bound,
+            "record": {"kind": "fact", "content": "Missing source", "metadata": {"evidence": "DEFAULT_PORT = 9090"}},
+        },
+    )
+    assert bad_src.status_code == 400
+    assert all(k in ORIGIN_METADATA for k in ("origin_client", "origin_session_id", "origin_history", "origin_evidence"))
+
+
+def test_anchored_external_record_becomes_evidence_replaced_when_code_changes(fx: ParityFixture):
+    bound = fx.session("external")
+    saved = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "key": "drift-fact",
+                "content": "Default port was 8080.",
+                "metadata": {"evidence": "DEFAULT_PORT = 8080"},
+            },
+        },
+    )
+    rec = fx.record(saved["id"])
+    assert rec["metadata"]["origin_evidence"] == "anchored"
+
+    (fx.root / "app.py").write_text("DEFAULT_PORT = 9999\n", encoding="utf-8")
+    index_project(fx.store, fx.project["id"])
+
+    refreshed = fx.record(saved["id"])
+    state = evidence_states(fx.store, fx.project["id"], [refreshed])[saved["id"]]
+    assert state["evidence_state"] == "evidence_replaced"
