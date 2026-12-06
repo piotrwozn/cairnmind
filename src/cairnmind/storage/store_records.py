@@ -720,7 +720,21 @@ class _StoreRecordsMixin:
                 parsed_scope=parsed_scope,
             )
         # Decided on the final metadata, after every field this write drops (criteria links, reported proof).
-        origin = self.current_origin()
+        from cairnmind.memory.external_anchoring import resolve_external_origin
+
+        origin = resolve_external_origin(
+            self,
+            tx,
+            project_id,
+            self.current_origin(),
+            record_id=record_id,
+            kind=kind,
+            content=content,
+            key=key,
+            sources=dedup_sources,
+            source_rows=source_rows,
+            metadata=metadata,
+        )
         if origin and (mark_only_changes or kept) and not outcome_changed(old, content, key, metadata):
             # A plan save rewrites every step; one it leaves as it was keeps its own mark, or none. The same
             # for a record a person confirmed: a write that stores nothing new does not stamp its origin on it.

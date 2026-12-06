@@ -618,6 +618,21 @@ async def capture_mcp_tool_contracts(env: dict[str, Any]) -> dict[str, Any]:
         )
         results["remember"] = rem_res
 
+        _, rem_anchored_res = await server.call_tool(
+            "remember",
+            {
+                "project": "contract-app",
+                "record": {
+                    "kind": "fact",
+                    "key": "mcp-anchored-fact",
+                    "content": "MCP recorded fact anchored in repository code.",
+                    "metadata": {"evidence": "def compute_total(a: int, b: int) -> int:"},
+                },
+                "sources": [env["code_source_id"]],
+            },
+        )
+        results["remember_anchored"] = rem_anchored_res
+
         _, chk_res = await server.call_tool(
             "checkpoint",
             {"project": "contract-app", "state": {"summary": "Contract checkpoint verified", "next": "done"}},

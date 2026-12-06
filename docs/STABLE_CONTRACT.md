@@ -22,7 +22,7 @@ Every item below names where it is specified and the automated test(s) that guar
 
 - **Scope:** the eight MCP tools exposed by `cairnmind mcp` (`ask`, `remember`, `checkpoint`, `save_plan`, `next_task`, `resume_context`, `ack_resume`, `check_status`), strict rejection of undeclared tool arguments, the resume packet (`schema_version: 2`, `state_hash`, `origin` attribution, `omitted_by_origin`, `held_back`), and short readback (`unchanged: true`, `acknowledged: true`, `newer_automatic_proposals`) when unchanged.
 - **Defined in:** [CONTRACTS.md](CONTRACTS.md), [V03_CONTRACTS.md](V03_CONTRACTS.md), [EXTERNAL_CLIENTS.md](EXTERNAL_CLIENTS.md), and `tests/fixtures/contracts/mcp_tools/*.json`.
-- **Guarded by:** `tests/test_release_contracts.py` (frozen captures of all 8 MCP tools + short resume, and field-removal self-test), `tests/test_resume_mcp_protocol.py`, `tests/test_mcp_unknown_argument.py`, `tests/test_sessions.py`, `tests/test_external_mcp.py`, `tests/test_external_session_writes.py`.
+- **Guarded by:** `tests/test_release_contracts.py` (frozen captures of all 8 MCP tools + short resume + anchored external `remember`, and field-removal self-test), `tests/test_resume_mcp_protocol.py`, `tests/test_mcp_unknown_argument.py`, `tests/test_sessions.py`, `tests/test_external_mcp.py`, `tests/test_external_session_writes.py`, `tests/test_mcp_evidence_parity.py`.
 
 ### 3. Formats that outlive a release
 
@@ -81,7 +81,7 @@ Cairnmind's release gate and CI test the following matrix ([INSTALL.md](INSTALL.
 | Java / Docker | Java `21` or newer (native engine) **or** Docker Engine / Docker Desktop | At least one is required for the ArcadeDB stack. |
 | Terminal multiplexer | `tmux 3.4` or newer (POSIX only, optional) | Required only for the POSIX multi-pane workspace; native Windows uses the standalone Textual workspace; all other CLI commands work without `tmux`. |
 | Local models (optional) | Ollama (default `qwen3.5:9b` at 16,384 context and `qwen3-embedding:0.6b`) or OpenAI-compatible HTTPS server | Optional; Cairnmind runs in deterministic-only mode without models. |
-| Coding clients | Codex CLI, Claude Code (`>= 2.1.238` for `cairnmind-recorder`), GitHub Copilot SDK (the optional extra `cairnmind[copilot]`), OpenAI/Anthropic/Ollama API profiles, external MCP clients (Cursor, Cline, Zed, VS Code, Windsurf, etc.) | External MCP clients run in `origin_evidence: degraded` sessions. |
+| Coding clients | Codex CLI, Claude Code (`>= 2.1.238` for `cairnmind-recorder`), GitHub Copilot SDK (the optional extra `cairnmind[copilot]`), OpenAI/Anthropic/Ollama API profiles, external MCP clients (Cursor, Cline, Zed, VS Code, Windsurf, etc.) | External MCP sessions always stamp `origin_history: unarchived`; `origin_evidence` is `anchored` when deterministically verified against live indexed repo sources (`locate_quote`) or passing `cairnmind check run` evidence, and `degraded` otherwise (`sources: []`, stale files, unverified notes, checkpoints). |
 
 ## Enforcing contract review on pull requests
 
