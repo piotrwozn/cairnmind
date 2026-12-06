@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from cairnmind import __version__
 from cairnmind.cli_cmds.service_version import instance_id
@@ -278,9 +278,82 @@ async def log_answer(
         log.warning("The answer log could not be written: %s", exc)
 
 
+def _obs(ctx: ServiceContext) -> Any | None:
+    obs = getattr(ctx, "observability", None)
+    return obs if obs is not None and obs.enabled else None
+
+
+def _record_ask_obs(ctx: ServiceContext, pid: str, result: dict[str, Any], duration_s: float) -> None:
+    obs = _obs(ctx)
+    if obs is None:
+        return
+    raw_diag = result.get("diagnostics")
+    diag: dict[str, Any] = raw_diag if isinstance(raw_diag, dict) else {}
+    status = str(result.get("status") or "unknown")
+    code = str(diag.get("code") or status)
+    mode = "deterministic" if code == "models_not_configured" else "llm"
+    obs.inc("retrieval", "cairnmind_retrieval_queries_total", mode=mode, status=status)
+    obs.observe("retrieval", "cairnmind_retrieval_duration_seconds", duration_s, mode=mode)
+    held_raw = diag.get("held_back")
+    held_count = sum(v for v in held_raw.values() if isinstance(v, int)) if isinstance(held_raw, dict) else 0
+    obs.log(
+        "ask",
+        "ask_completed",
+        project_id=pid,
+        status=status,
+        code=code,
+        cached=bool(result.get("cached", False)),
+        held_back=held_count,
+        duration_ms=round(duration_s * 1000.0, 2),
+    )
+    if held_count > 0:
+        obs.inc("security", "cairnmind_security_events_total", kind="ask_held_back", outcome="held")
+        obs.audit_event("egress", "ask_context_filtered", "held", project_id=pid, held_back=held_count)
+    calls = diag.get("model_calls")
+    for call in calls if isinstance(calls, list) else ():
+        if not isinstance(call, dict):
+            continue
+        role = str(call.get("phase") or "chat")
+        outcome = "ok" if call.get("ok", True) else "error"
+        obs.inc("llm", "cairnmind_llm_calls_total", role=role, outcome=outcome)
+        elapsed_ms = call.get("elapsed_ms")
+        if isinstance(elapsed_ms, (int, float)) and not isinstance(elapsed_ms, bool):
+            obs.observe("llm", "cairnmind_llm_duration_seconds", float(elapsed_ms) / 1000.0, role=role)
+
+
 def register_middleware_and_handlers(app: FastAPI, ctx: ServiceContext) -> None:
     from cairnmind.memory.memory import MemoryConflict
     from cairnmind.storage.arcade import ArcadeError
+
+    @app.middleware("http")
+    async def observability_http_middleware(request: Request, call_next: Callable[[Request], Any]) -> Any:
+        obs = _obs(ctx)
+        if obs is None:
+            return await call_next(request)
+        started = time.monotonic()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = getattr(response, "status_code", 200)
+            return response
+        finally:
+            duration_s = max(0.0, time.monotonic() - started)
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", None)
+            if not isinstance(route_path, str) or not route_path:
+                route_path = request.url.path if status_code < 404 else "unmatched"
+            method = request.method.upper()
+            status_class = f"{int(status_code) // 100}xx"
+            obs.inc("http", "cairnmind_http_requests_total", method=method, route=route_path, status_class=status_class)
+            obs.observe("http", "cairnmind_http_request_duration_seconds", duration_s, method=method, route=route_path)
+            obs.log(
+                "http",
+                "http_request",
+                method=method,
+                route=route_path,
+                status=int(status_code),
+                duration_ms=round(duration_s * 1000.0, 2),
+            )
 
     @app.middleware("http")
     async def migration_quiesce_middleware(request: Request, call_next: Callable[[Request], Any]) -> Any:
@@ -335,6 +408,16 @@ def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) ->
             "instance": instance_id(ctx.settings),
             "backend": ctx.active_backend_label(),
         }, headers={"X-Cairnmind-Started-By": os.environ.get("CAIRNMIND_STARTED_BY", "")})
+
+    @app.get("/metrics", dependencies=auth)
+    async def metrics() -> Any:
+        obs = _obs(ctx)
+        if obs is None or not obs.config.metrics.enabled or not obs.config.metrics.prometheus:
+            return JSONResponse(status_code=404, content={"detail": "Metrics are disabled in observability configuration."})
+        return PlainTextResponse(
+            obs.metrics.render_prometheus(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
 
     @app.post("/internal/reload-store", dependencies=auth)
     async def reload_store() -> dict[str, Any]:
@@ -1343,6 +1426,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         from cairnmind.memory.verification import capture_code_state, load_profiles
         from cairnmind.scip.ingest import index_pending_sources, index_project_if_changed
 
+        ask_started = time.monotonic()
         pid = resolve_project(ctx, body.project)["id"]
         answer_schema = prepare_answer_schema(body.answer_schema)
         contract_key = json.dumps(answer_schema, sort_keys=True, separators=(",", ":"))
@@ -1369,7 +1453,9 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                     "warnings": [],
                     "elapsed_seconds": ctx.settings.ask_timeout + 5,
                 }
-            return knowledge_mode.unavailable_answer(found, [*indexed.get("errors", []), *pending.get("errors", [])])
+            res_unavail = knowledge_mode.unavailable_answer(found, [*indexed.get("errors", []), *pending.get("errors", [])])
+            _record_ask_obs(ctx, pid, res_unavail, time.monotonic() - ask_started)
+            return res_unavail
         keep = body.log if body.log is not None else getattr(ctx.settings, "answer_log", False) is True
         code_state: dict[str, Any] = {}
 
@@ -1401,7 +1487,9 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 background.add_task(
                     log_answer, ctx, pid, body, scope, answer_schema, code_state, {**hit[1], "cached": True}
                 )
-            return {**hit[1], "cached": True}
+            cached_result = {**hit[1], "cached": True}
+            _record_ask_obs(ctx, pid, cached_result, time.monotonic() - ask_started)
+            return cached_result
         try:
             result = await asyncio.wait_for(
                 ctx.inference.submit(
@@ -1434,6 +1522,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             }
             if keep:
                 background.add_task(log_answer, ctx, pid, body, scope, answer_schema, code_state, result)
+            _record_ask_obs(ctx, pid, result, time.monotonic() - ask_started)
             return result
         if index_errors:
             result["unknowns"] = [*result.get("unknowns", []), *map(str, index_errors[:5])]
@@ -1448,7 +1537,9 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             background.add_task(
                 log_answer, ctx, pid, body, scope, answer_schema, code_state, {**result, "cached": False}
             )
-        return {**result, "cached": False}
+        final_result = {**result, "cached": False}
+        _record_ask_obs(ctx, pid, final_result, time.monotonic() - ask_started)
+        return final_result
 
     @app.post("/remember", dependencies=auth)
     async def remember(body: RememberBody) -> Any:
@@ -1501,6 +1592,10 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             before_tx=_preflight_record,
         )
         ctx.cache.clear()
+        obs = _obs(ctx)
+        if obs is not None and isinstance(result, dict):
+            obs.inc("store", "cairnmind_store_operations_total", operation="remember", backend=ctx.active_backend_label(), outcome="ok")
+            obs.log("store", "record_remembered", project_id=pid, record_id=result.get("id"), kind=result.get("kind"), status=result.get("status"))
         return await asyncio.to_thread(with_dropped, ctx, result) if body.name_dropped else result
 
     @app.post("/findings", dependencies=auth)
@@ -1560,6 +1655,10 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
 
         result = await asyncio.to_thread(run_save)
         ctx.cache.clear()
+        obs = _obs(ctx)
+        if obs is not None and isinstance(result, dict):
+            obs.inc("store", "cairnmind_store_operations_total", operation="finding", backend=ctx.active_backend_label(), outcome="ok")
+            obs.log("acts" if not body.session_id else "store", "finding_saved", project_id=pid, record_id=result.get("id"), kind=result.get("kind"), status=result.get("status"))
         return result
 
     @app.post("/checkpoint", dependencies=auth)
@@ -1574,6 +1673,10 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             lambda scope: ctx.store.checkpoint(pid, body.state, worktree=scope),
         )
         ctx.cache.clear()
+        obs = _obs(ctx)
+        if obs is not None and isinstance(result, dict):
+            obs.inc("store", "cairnmind_store_operations_total", operation="checkpoint", backend=ctx.active_backend_label(), outcome="ok")
+            obs.log("store", "checkpoint_saved", project_id=pid, record_id=result.get("id"))
         return await asyncio.to_thread(with_dropped, ctx, result) if body.name_dropped else result
 
 

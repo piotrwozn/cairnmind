@@ -167,6 +167,14 @@ def create_inspector_router(store, settings):
         except ArcadeError:
             raise HTTPException(status_code=503, detail="Memory storage is unavailable") from None
 
+    def _audit(category: str, action: str, *, actor: str = "person", **fields) -> None:
+        from cairnmind.observability import hub_for
+        obs = hub_for(settings)
+        if not obs.enabled:
+            return
+        obs.audit_event(category, action, "completed", actor=actor, **fields)
+        obs.log("acts", f"{category}_{action}", actor=actor, **fields)
+
     async def whole_graph(method, *args, **kwargs):
         # These ask the database for a page, and read the whole graph only for a scope that holds back more than
         # inspector_graph.HELD_LIMIT rows (#450). What a read took goes back to the system either way (#410).
@@ -276,9 +284,11 @@ def create_inspector_router(store, settings):
 
     @router.post("/inspector/conflicts/resolve", dependencies=person)
     async def resolve_conflict(body: ConflictBody):
-        return await call(conflicts.resolve, inspector, body.project, body.record_id, body.other_id, body.action,
-                          body.expected_version, body.other_expected_version, keep=body.keep, reason=body.reason,
-                          worktree=body.worktree)
+        out = await call(conflicts.resolve, inspector, body.project, body.record_id, body.other_id, body.action,
+                         body.expected_version, body.other_expected_version, keep=body.keep, reason=body.reason,
+                         worktree=body.worktree)
+        _audit("confirmation", "conflict_resolve", project_id=body.project, record_id=body.record_id, resolution=body.action)
+        return out
 
     async def impact_call(method, *args):
         # Mapped by type, not by text: a commit name or a path in a message must not turn 400 into 409.
@@ -301,21 +311,27 @@ def create_inspector_router(store, settings):
 
     @router.post("/inspector/impact/verdict", dependencies=person)
     async def impact_verdict(body: ImpactVerdictBody):
-        return await impact_call(impact_verdicts.resolve, body.project, body.worktree, body.since, body.record_id,
-                                 body.fingerprint, body.verdict, body.note)
+        out = await impact_call(impact_verdicts.resolve, body.project, body.worktree, body.since, body.record_id,
+                                body.fingerprint, body.verdict, body.note)
+        _audit("confirmation", "impact_verdict", project_id=body.project, record_id=body.record_id, verdict=body.verdict)
+        return out
 
     @router.post("/inspector/records/{record_id}/review", dependencies=person)
     async def review(record_id: str, body: ReviewBody):
-        return await call(inspector.review, body.project, record_id, body.action, body.expected_version,
-                          expected_plan_version=body.expected_plan_version, reason=body.reason,
-                          worktree=body.worktree)
+        out = await call(inspector.review, body.project, record_id, body.action, body.expected_version,
+                         expected_plan_version=body.expected_plan_version, reason=body.reason,
+                         worktree=body.worktree)
+        _audit("confirmation", f"record_{body.action}", project_id=body.project, record_id=record_id)
+        return out
 
     @router.post("/inspector/plans/{plan_id}/confirm", dependencies=person)
     async def confirm_plan(plan_id: str, body: ConfirmPlanBody):
         # A person confirms a plan and its steps at once (#170); the audit lets them travel as published memory.
         from cairnmind.memory.memory_acts import confirm
-        return await call(confirm, inspector, body.project, plan_id, body.expected_plan_version, reason=body.reason,
-                          worktree=body.worktree)
+        out = await call(confirm, inspector, body.project, plan_id, body.expected_plan_version, reason=body.reason,
+                         worktree=body.worktree)
+        _audit("confirmation", "plan_confirm", project_id=body.project, plan_id=plan_id)
+        return out
 
     @router.post("/inspector/records/{record_id}/release", dependencies=person)
     async def release_record(record_id: str, body: ReleaseBody):
@@ -323,14 +339,18 @@ def create_inspector_router(store, settings):
         # it needs the open workspace's key as a review does (#306).
         from cairnmind.memory.memory_published_release import release
         project_id = (await call(inspector._project, body.project))["id"]
-        return await call(release, store, project_id, record_id, body.reason, body.worktree)
+        out = await call(release, store, project_id, record_id, body.reason, body.worktree)
+        _audit("confirmation", "record_release", project_id=project_id, record_id=record_id)
+        return out
 
     @router.post("/inspector/records/{record_id}/replace", dependencies=person)
     async def replace_record(record_id: str, body: ReplaceBody):
         # A person replaces a record with a new text (#222); it needs the open workspace's key.
         from cairnmind.memory.record_replace import replace
-        return await call(replace, inspector, body.project, record_id, body.content, body.expected_version,
-                          reason=body.reason, worktree=body.worktree)
+        out = await call(replace, inspector, body.project, record_id, body.content, body.expected_version,
+                         reason=body.reason, worktree=body.worktree)
+        _audit("confirmation", "record_replace", project_id=body.project, record_id=record_id)
+        return out
 
     @router.get("/inspector/record-kinds")
     async def record_kinds_overview(project: str):
@@ -347,11 +367,15 @@ def create_inspector_router(store, settings):
 
     @router.post("/inspector/record-kinds/accept", dependencies=person)
     async def accept_record_kind(body: RecordKindBody):
-        return await record_kind_act(body, False)
+        out = await record_kind_act(body, False)
+        _audit("confirmation", "record_kind_accept", project_id=body.project, client=body.client, kind=body.kind)
+        return out
 
     @router.post("/inspector/record-kinds/withdraw", dependencies=person)
     async def withdraw_record_kind(body: RecordKindBody):
-        return await record_kind_act(body, True)
+        out = await record_kind_act(body, True)
+        _audit("confirmation", "record_kind_withdraw", project_id=body.project, client=body.client, kind=body.kind)
+        return out
 
     @router.get("/inspector/legacy-groups")
     async def legacy_groups(project: str):
@@ -365,8 +389,10 @@ def create_inspector_router(store, settings):
         # A person adopts an old task group into a plan (#305); it needs the open workspace's key.
         from cairnmind.memory.memory_acts import adopt_group
         project_id = (await call(inspector._project, body.project))["id"]
-        return await call(adopt_group, store, project_id, body.group, body.task_versions, title=body.title,
-                          worktree=body.worktree)
+        out = await call(adopt_group, store, project_id, body.group, body.task_versions, title=body.title,
+                         worktree=body.worktree)
+        _audit("confirmation", "legacy_group_adopt", project_id=project_id, group=body.group)
+        return out
 
     @router.get("/inspector/projects/deletable")
     async def deletable_projects():
@@ -381,7 +407,9 @@ def create_inspector_router(store, settings):
     @router.post("/inspector/projects/forget", dependencies=[Depends(forget_route)])
     async def forget_project(body: ForgetProjectBody):
         # A person deletes a project's whole memory (#347); it needs the open workspace's key.
-        return await call(project_forget.delete, settings, store, body.project)
+        out = await call(project_forget.delete, settings, store, body.project)
+        _audit("project_lifecycle", "project_forget", project_id=body.project)
+        return out
 
     @router.get("/events")
     async def events(request: Request, after: str | None = None, project: str | None = None, once: bool = False,

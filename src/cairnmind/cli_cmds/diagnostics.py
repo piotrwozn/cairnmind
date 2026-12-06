@@ -297,6 +297,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.storage.engine import log_settings_problems
         # The same lines `engine start` prints, so a mistyped log setting is not seen only at start (#238).
         result["environment_notes"] += [line.removeprefix("cairnmind: ") for line in log_settings_problems(ctx.obj)]
+        from cairnmind.observability import ObservabilityHub
+        result["environment_notes"] += list(ObservabilityHub.from_settings(ctx.obj).config.problems)
         result["models_lock_present"] = (ctx.obj.data_dir / "models.lock.json").exists()
         from cairnmind.storage.store_writer import inspect as writer_role
         result["store_writer"] = writer_role(ctx.obj)

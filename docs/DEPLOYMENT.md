@@ -854,3 +854,7 @@ Each Cairnmind release pins one ArcadeDB version (`arcade_version`, shown by `ca
 4. Check with `cairnmind engine status` and `cairnmind doctor`.
 
 If the new server does not start or reports errors, either go back to the old checkout and image with the volume snapshot, or start the new version on an empty volume and `cairnmind restore` the logical backup.
+
+## Observability (logging, metrics, and audit)
+
+By default Cairnmind leaves structured telemetry off for minimal local overhead. Teams running shared or audited environments can enable structured logs (`text` or `json` across 10 categories), Prometheus `/metrics` + OpenTelemetry OTLP/HTTP metric export (8 cardinality-bounded groups), and a dedicated security/compliance audit stream (`audit.jsonl`) via `observability` in `<data_dir>/config.json`: see [OBSERVABILITY.md](OBSERVABILITY.md).

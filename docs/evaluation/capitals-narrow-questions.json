@@ -89,7 +89,7 @@
     {"id": "vault-password", "question": "Where does VAULT keep the database password?", "answer": {"absent": true, "names": ["Vault"]}},
     {"id": "rabbitmq-nats", "question": "Does the service talk to RABBITMQ or to NATS?", "answer": {"absent": true, "names": ["RabbitMQ", "NATS"]}},
     {"id": "jaeger-traces", "question": "Can I send the traces to JAEGER?", "answer": {"absent": true, "names": ["Jaeger"]}},
-    {"id": "prometheus-export", "question": "Does Cairnmind export its metrics to PROMETHEUS?", "answer": {"absent": true, "names": ["Prometheus"]}},
+    {"id": "graphite-export", "question": "Does Cairnmind export its metrics to GRAPHITE?", "answer": {"absent": true, "names": ["Graphite"]}},
     {"id": "cockroachdb-replica", "question": "Is the data replicated to COCKROACHDB?", "answer": {"absent": true, "names": ["CockroachDB"]}},
     {"id": "elasticsearch-indexer", "question": "Does the indexer write to ELASTICSEARCH?", "answer": {"absent": true, "names": ["Elasticsearch"]}},
     {"id": "memcached-polish", "question": "Czy usługa łączy się z MEMCACHED?", "answer": {"absent": true, "names": ["Memcached"]}},

@@ -4,6 +4,10 @@ All notable changes are listed here, newest first. Releases up to 0.8.0 were pub
 
 ## Unreleased
 
+### Team Observability
+
+- Added opt-in modular observability (`config.json` `observability`) under `cairnmind.observability` with zero-overhead disabled defaults (`#810`): structured `text`/`json` operational logging (`stderr` and `0600` symlink-safe rotating JSONL across 10 categories), bounded-cardinality Prometheus `GET /metrics` and OpenTelemetry OTLP/HTTP JSON metrics export (8 selectable groups, HTTPS + `allow_remote` + `env:` credential references), and a dedicated private `audit` JSONL stream covering `person_proof`, confirmations/project lifecycle, backup/restore, writer takeover, and `egress` refusals, all filtered through a strict metadata-only `sanitize_fields` + `Masker` privacy barrier. Documented in `docs/OBSERVABILITY.md` and `docs/STABLE_CONTRACT.md`; replaced Prometheus/OpenTelemetry placeholders in absent-product evaluation suites.
+
 ### Verification, NLI & External MCP Evidence Parity
 
 - Separated `origin_history: unarchived` from `origin_evidence` (`anchored` vs `degraded`) in `store_validation.py`, `sessions.py`, `external_anchoring.py`, `store_records.py`, `plans.py`, `memory_view.py`, and `ui/schemas.py` (`#624`): external MCP writes anchored in live indexed working-tree repository files (with deterministic `locate_quote` verification) or verified passing `cairnmind check run` evidence now receive `origin_evidence: anchored` and surface as anchored across evidence checks and native resume packets, while `sources: []`, stale files, checkpoints, and third-party tool results stay `degraded`, and human `status: confirmed` stays strictly gated on a person's act. Updated frozen MCP contracts with `remember_anchored.json`.
