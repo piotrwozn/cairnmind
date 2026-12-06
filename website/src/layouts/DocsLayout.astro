@@ -48,9 +48,10 @@ const grouped = DOC_GROUPS.map((group) => ({
     <div class="grid grid-cols-1 gap-8 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)_220px]">
       <!-- Sidebar (desktop sticky + mobile disclosure works without JS) -->
       <aside aria-label="Documentation navigation">
-        <details class="glass-surface p-4 lg:hidden mb-4">
-          <summary class="flex items-center min-h-[44px] cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold">
-            Documentation Menu ({allDocs.length} guides)
+        <details class="group glass-surface p-4 lg:hidden mb-4">
+          <summary class="flex items-center justify-between gap-2 min-h-[44px] cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold list-none [&::-webkit-details-marker]:hidden">
+            <span>Documentation Menu ({allDocs.length} guides)</span>
+            <span aria-hidden="true" class="text-sm leading-none transition-transform group-open:rotate-180">▾</span>
           </summary>
           <nav class="mt-4 space-y-5" aria-label="Mobile documentation links">
             {grouped.map(({ group, items }) => (
@@ -83,7 +84,7 @@ const grouped = DOC_GROUPS.map((group) => ({
         </details>
 
         <nav
-          class="hidden lg:block sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto pr-2 space-y-6"
+          class="hidden lg:block sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto p-1.5 pr-2 space-y-6"
           aria-label="Documentation sections"
         >
           {grouped.map(({ group, items }) => (
@@ -130,7 +131,7 @@ const grouped = DOC_GROUPS.map((group) => ({
                 href={doc.githubUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="glass-pill min-h-[44px] no-underline hover:border-[var(--accent-border)]"
+                class="glass-pill min-h-[44px] max-w-full break-all no-underline hover:border-[var(--accent-border)]"
               >
                 Source: {doc.sourceRelPath} ↗
               </a>
@@ -172,7 +173,7 @@ const grouped = DOC_GROUPS.map((group) => ({
       <!-- Right TOC -->
       <aside class="hidden xl:block" aria-label="On this page">
         {doc.toc.length > 0 && (
-          <div class="sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto pl-2">
+          <div class="sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto p-1.5 pl-2">
             <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)] mb-3">
               On this page
             </p>

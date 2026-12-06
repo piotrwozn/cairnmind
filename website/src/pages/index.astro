@@ -294,11 +294,11 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
         Swipe cards to explore all 6 →
       </p>
 
-      <div class="flex md:grid overflow-x-auto md:overflow-visible snap-x snap-mandatory gap-4 -mx-4 px-4 pt-1.5 pb-3 md:mx-0 md:px-0 md:py-0 md:grid-cols-2 lg:grid-cols-3">
+      <div class="flex md:grid overflow-x-auto md:overflow-visible scroll-px-4 snap-x snap-mandatory gap-4 -mx-4 px-4 pt-1.5 pb-3 md:mx-0 md:px-0 md:py-0 md:grid-cols-2 lg:grid-cols-3">
         {CONCISE_CAPABILITIES.map((cap) => (
           <a
             href={cap.href}
-            class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4 min-w-[82vw] sm:min-w-[330px] md:min-w-0 snap-start min-h-[44px]"
+            class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4 min-w-[82vw] sm:min-w-[330px] md:min-w-0 snap-start scroll-mx-1.5 min-h-[44px]"
           >
             <div>
               <h3 class="text-lg font-semibold text-[var(--text-strong)]">{cap.title}</h3>
@@ -367,7 +367,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
       </div>
 
       <!-- Desktop 5-col comparison table -->
-      <div class="hidden md:block table-wrap">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Comparison matrix table">
         <table class="cm-table">
           <thead>
             <tr>

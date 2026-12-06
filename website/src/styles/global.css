@@ -208,7 +208,7 @@ dialog::backdrop {
   text-align: left;
 }
 
-.cm-table th {
+.cm-table thead th {
   padding: 0.85rem 1rem;
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -221,14 +221,16 @@ dialog::backdrop {
   white-space: nowrap;
 }
 
-.cm-table td {
+.cm-table td,
+.cm-table tbody th {
   padding: 0.85rem 1rem;
   border-bottom: 1px solid var(--glass-border);
   color: var(--text-primary);
   vertical-align: top;
 }
 
-.cm-table tbody tr:last-child td {
+.cm-table tbody tr:last-child td,
+.cm-table tbody tr:last-child th {
   border-bottom: none;
 }
 
@@ -242,6 +244,7 @@ dialog::backdrop {
   font-size: 0.975rem;
   line-height: 1.72;
   max-width: 74ch;
+  overflow-wrap: break-word;
 }
 
 .prose-cm > * + * {
@@ -364,7 +367,8 @@ dialog::backdrop {
 }
 
 :root[data-theme="mineral"] .shiki span[style*="--shiki-light:#6E7781" i] {
-  --shiki-light: #57606a;
+  --shiki-light: #57606a !important;
+  color: #57606a !important;
 }
 
 @media (prefers-color-scheme: light) {
@@ -373,7 +377,8 @@ dialog::backdrop {
     color: var(--shiki-light);
   }
   :root:not([data-theme="obsidian"]) .shiki span[style*="--shiki-light:#6E7781" i] {
-    --shiki-light: #57606a;
+    --shiki-light: #57606a !important;
+    color: #57606a !important;
   }
 }
 

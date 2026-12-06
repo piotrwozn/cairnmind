@@ -38,7 +38,7 @@ export const GET: APIRoute = async () => {
       title: 'Compare Cairnmind vs Alternatives',
       href: '/compare/',
       section: 'Compare',
-      excerpt: 'Side-by-side comparison against markdown rules, plain vector RAG, graph-only memory, session compaction, and multi-agent sync hacks.',
+      excerpt: 'Honest side-by-side comparisons against CLAUDE.md and AGENTS.md instruction files, built-in assistant memory, and vector or MCP memory layers.',
     },
     ...COMPARISON_PAGES.map((c) => ({
       title: c.title,
@@ -50,7 +50,7 @@ export const GET: APIRoute = async () => {
       title: 'Production Use Cases',
       href: '/use-cases/',
       section: 'Use Cases',
-      excerpt: 'Workflow guides for solo coding-agent builders, multi-agent teams, large monorepos, and native Windows engineers.',
+      excerpt: 'Production workflows: cross-agent cold handoffs, preventing hallucinated Done via fingerprint test gates, local 12-language code graph, and Git team memory.',
     },
     ...USE_CASE_PAGES.map((u) => ({
       title: u.title,
