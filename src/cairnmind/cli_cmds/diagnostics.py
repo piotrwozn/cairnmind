@@ -383,7 +383,9 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result = {"topology": topology(ctx.obj, models=result.get("memory_models"), writer=result["store_writer"],
                                          java_major=java.get("major") if java.get("compatible") else None), **result}
         from cairnmind.cli_cmds.doctor_attention import required_missing, summary
-        _io._human_or_json(result, as_json, lambda: summary(result))
+        from cairnmind.terminal.terminal_i18n import language_for
+        language = language_for(ctx.obj)
+        _io._human_or_json(result, as_json, lambda: summary(result, language=language))
         if required_missing(result):
             raise typer.Exit(1)  # something required is missing; models, tmux and clients never change this (#313)
 
