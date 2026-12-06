@@ -1,6 +1,6 @@
 {
-  "command": "uvx cairnmind try",
-  "sourceModule": "src/cairnmind/try_demo.py",
+  "command": "uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try",
+  "sourceModule": "src/cairnmind/cli_cmds/try_demo.py",
   "filesIndexed": 4,
   "lines": [
     "Cairnmind Try Sandbox (ephemeral SQLite :memory:, zero files touched in your cwd)",
@@ -26,6 +26,6 @@
     "Next steps for your own repository:",
     "  cairnmind init --backend sqlite",
     "  cairnmind project add my-app /path/to/repo",
-    "  cairnmind check run my-app <task-id> unit"
+    "  cairnmind check run my-app unit --task <task-id>"
   ]
 }

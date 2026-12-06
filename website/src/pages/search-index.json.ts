@@ -26,13 +26,19 @@ export const GET: APIRoute = async () => {
       title: 'Install Cairnmind (Linux, WSL2, macOS, Native Windows, Docker, MCP)',
       href: '/install/',
       section: 'Product',
-      excerpt: 'uvx cairnmind try, install-wsl.sh, install-windows.ps1, Docker engine, remote DB, cairnmind mcp generate.',
+      excerpt: 'v0.13.0 wheel quick-try (uvx --from ... cairnmind try), install-wsl.sh, install-windows.ps1, Docker engine, remote DB, cairnmind mcp generate.',
     },
     {
       title: 'Measured Evaluations & Benchmarks',
       href: '/benchmarks/',
       section: 'Product',
-      excerpt: '0.13.0 release gate: 20/20 golden recall, 14/14 portable-memory checks, 15/15 kept extraction records, 16/20 real-repo Q&A (1 wrong), 23–24/24 absent-feature refusal, plus 24× faster snapshots and ~320 MB service memory.',
+      excerpt: '0.13.0 release gate (M3 Pro): 20/20 golden recall, 14/14 portable-memory checks, 15/15 kept extraction records, 16/20 real-repo Q&A (1 wrong), 21.7% noise. Prior baselines: ~320 MB glibc idle memory (#410), 23–24/24 absent refusal (#452), and 24× faster snapshots (#169).',
+    },
+    {
+      title: 'Compare Cairnmind vs Alternatives',
+      href: '/compare/',
+      section: 'Compare',
+      excerpt: 'Honest side-by-side comparisons against CLAUDE.md and AGENTS.md instruction files, built-in assistant memory, and vector or MCP memory layers.',
     },
     ...COMPARISON_PAGES.map((c) => ({
       title: c.title,
@@ -40,12 +46,24 @@ export const GET: APIRoute = async () => {
       section: 'Compare',
       excerpt: c.intro,
     })),
+    {
+      title: 'Production Use Cases',
+      href: '/use-cases/',
+      section: 'Use Cases',
+      excerpt: 'Production workflows: cross-agent cold handoffs, preventing hallucinated Done via fingerprint test gates, local 12-language code graph, and Git team memory.',
+    },
     ...USE_CASE_PAGES.map((u) => ({
       title: u.title,
       href: `/use-cases/${u.slug}/`,
       section: 'Use Cases',
       excerpt: u.problemStatement,
     })),
+    {
+      title: 'Documentation Index',
+      href: '/docs/',
+      section: 'Docs',
+      excerpt: 'Architecture, CLI and MCP contracts, evaluation methodology, SQLite/ArcadeDB storage, privacy guarantees, and upgrade guides.',
+    },
     {
       title: 'Technical FAQ',
       href: '/faq/',

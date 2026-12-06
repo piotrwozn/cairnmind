@@ -7,7 +7,7 @@ const WEBSITE_ROOT = path.resolve(__dirname, '..');
 const REPO_ASSETS = path.resolve(WEBSITE_ROOT, '..', 'docs', 'assets');
 const PUBLIC_MEDIA = path.join(WEBSITE_ROOT, 'public', 'media');
 
-const FILES = ['demo-60s.svg', 'handoff-demo.gif'];
+const FILES = ['demo-60s.svg'];
 
 fs.mkdirSync(PUBLIC_MEDIA, { recursive: true });
 

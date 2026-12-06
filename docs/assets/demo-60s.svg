@@ -18,7 +18,7 @@
       .bad { fill: #ff7b72; }
       .good { fill: #56d364; }
       .warn { fill: #d29922; }
-      .act-label { font-size: 11.5px; font-weight: 600; fill: #8b949e; }
+      .act-label { font-size: 12px; font-weight: 600; fill: #8b949e; }
       .bar-track { fill: #21262d; }
       .bar-fill { fill: #58a6ff; }
 
@@ -59,7 +59,7 @@
 
   <!-- Top timeline bar -->
   <text class="sans title" x="30" y="30">Trail Notes (examples/sample-project) — 60-second before &amp; after</text>
-  <text class="mono muted" x="742" y="30">0:00–0:20 · 0:20–0:45 · 0:45–1:00</text>
+  <text class="mono muted" x="950" y="30" text-anchor="end">0:00–0:20 · 0:20–0:45 · 0:45–1:00</text>
   <rect class="bar-track" x="30" y="42" width="920" height="5" rx="2.5" />
   <rect class="bar-fill progress-bar" x="30" y="42" width="0" height="5" rx="2.5" />
 

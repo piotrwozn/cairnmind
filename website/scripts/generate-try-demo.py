@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +125,7 @@ def render_frame(
     elapsed_ms: int,
     total_ms: int,
     active_step: int,
+    source_module: str,
 ) -> Image.Image:
     img = Image.new("RGB", (W, H), BG)
     draw = ImageDraw.Draw(img)
@@ -198,7 +200,7 @@ def render_frame(
     total_s = total_ms / 1000.0
     draw.text(
         (24, H - 22),
-        "Real CLI output captured from src/cairnmind/try_demo.py",
+        f"Real CLI output captured from {source_module}",
         fill=DIM,
         font=FONT_UI,
     )
@@ -228,17 +230,17 @@ def main() -> None:
     while all_lines and not all_lines[-1].strip():
         all_lines.pop()
 
-    cmd = "uvx cairnmind try"
+    cmd = "cairnmind try"
     # Find indices of major milestones in all_lines
-    idx_banner = next(i for i, l in enumerate(all_lines) if l.startswith("Indexed ")) + 1
-    idx_s1_q1 = next(i for i, l in enumerate(all_lines) if "--turbo-cache-flag" in l) + 1
+    idx_banner = next(i for i, line in enumerate(all_lines) if line.startswith("Indexed ")) + 1
+    idx_s1_q1 = next(i for i, line in enumerate(all_lines) if "--turbo-cache-flag" in line) + 1
     idx_s1_a1 = idx_s1_q1 + 1
-    idx_s1_end = next(i for i, l in enumerate(all_lines) if "Verified verbatim quote" in l) + 1
-    idx_s2_hdr = next(i for i, l in enumerate(all_lines) if l.startswith("[2/3]")) + 1
+    idx_s1_end = next(i for i, line in enumerate(all_lines) if "Verified verbatim quote" in line) + 1
+    idx_s2_hdr = next(i for i, line in enumerate(all_lines) if line.startswith("[2/3]")) + 1
     idx_s2_pass = idx_s2_hdr + 1
     idx_s2_edit = idx_s2_pass + 1
-    idx_s2_blocked = next(i for i, l in enumerate(all_lines) if "Task completion requires" in l) + 1
-    idx_s3_hdr = next(i for i, l in enumerate(all_lines) if l.startswith("[3/3]")) + 1
+    idx_s2_blocked = next(i for i, line in enumerate(all_lines) if "Task completion requires" in line) + 1
+    idx_s3_hdr = next(i for i, line in enumerate(all_lines) if line.startswith("[3/3]")) + 1
     idx_s3_pass = idx_s3_hdr + 1
     idx_s3_done = len(all_lines)
 
@@ -265,9 +267,10 @@ def main() -> None:
     frames: list[Image.Image] = []
     durations: list[int] = []
     elapsed = 0
+    source_module = str(payload.get("sourceModule", "src/cairnmind/cli_cmds/try_demo.py"))
     for idx_frame, (typed, cursor_on, count, step, dur) in enumerate(spec):
         shown_ms = total_ms if idx_frame == len(spec) - 1 else elapsed + dur
-        frame = render_frame(typed, cursor_on, all_lines[:count], shown_ms, total_ms, step)
+        frame = render_frame(typed, cursor_on, all_lines[:count], shown_ms, total_ms, step, source_module)
         frames.append(frame)
         durations.append(dur)
         elapsed += dur

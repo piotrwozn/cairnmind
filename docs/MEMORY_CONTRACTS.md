@@ -83,7 +83,7 @@ provenance, with local scope bindings kept separately.
 
 When a portable snapshot is imported into a Git checkout (`MemoryManager.import_snapshot` with
 `heal_quotes=True`, or via `POST /memory/heal` / `cairnmind memory heal`), Cairnmind runs a
-three-phase deterministic self-healing pass (`cairnmind.quote_healing`) without calling any model:
+three-phase deterministic self-healing pass (`cairnmind.memory.quote_healing`) without calling any model:
 
 1. **Detection and change mapping (Phase 1):** outside the database writer lock, Cairnmind scans
    Git diffs (`git diff --name-status -M`, `git diff -U0`) between each cited file source's
@@ -149,7 +149,7 @@ verdict (it has no workspace proof) and is refused as before.
 
 A record with `origin: automatic_extraction` carries `metadata.extractor`
 beside `extracted_by`: `version` (the hand-bumped `EXTRACTOR_VERSION` of
-`src/cairnmind/extraction_input.py`), `prompt_sha256` (the first 16 hex
+`src/cairnmind/agents/extraction_input.py`), `prompt_sha256` (the first 16 hex
 characters of the sha256 over the extraction instructions, the schema and its
 passage windows, the correction and the output budgets, and the requests built
 from a few fixed sample messages, so that a change to how the prompt is put
@@ -494,7 +494,7 @@ service again. Anything else (no workspace, a closed one, one an earlier version
 started, tmux that cannot be run, a server, CI) takes the other way, and exit
 code 0 in both. Every row is still restored, in transactions of bounded size with one
 outcome (the whole backup, or the store as it was, except its vectors, which are rebuilt as after any restore; the mark of an unfinished restore stays when neither could be reached; see "How a restore writes" in
-STORAGE_AND_MAINTENANCE.md), so disaster recovery works with no workspace. In the other way, as each row is inserted:
+[STORAGE_AND_MAINTENANCE.md](STORAGE_AND_MAINTENANCE.md#data-and-backups)), so disaster recovery works with no workspace. In the other way, as each row is inserted:
 
 - a confirmed record, and each confirmed revision of it, that carries a person's
   mark or none (confirmed before the rule) gets an `import` mark with package
@@ -664,9 +664,9 @@ machine is not part of a snapshot, its state hash, published memory or a record.
 
 ## Sensitivity classes
 
-Every source and record has a sensitivity class, computed on each read by one
-function (`cairnmind.sensitivity`, also `store.source_sensitivity` and
-`store.record_sensitivity`) from what the store already holds: the source kind
+Every source and record has a sensitivity class, computed on each read in
+`cairnmind.memory.sensitivity` (`source_sensitivity` and `record_sensitivity`,
+also exposed as `store.source_sensitivity` and `store.record_sensitivity`) from what the store already holds: the source kind
 and the origin mark the service writes. The class is stored nowhere, not in the
 database and not in a package, so a client cannot set it, it cannot go stale,
 and a row written before classes existed gets one without being rewritten or

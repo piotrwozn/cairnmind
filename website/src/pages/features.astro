@@ -37,16 +37,16 @@ const jsonLd = [
     <Breadcrumbs items={crumbs} />
 
     <header class="mt-5 max-w-3xl">
-      <p class="eyebrow">Full Platform Inventory</p>
+      <p class="eyebrow">Capabilities &amp; Contracts</p>
       <h1 class="mt-2 text-3xl sm:text-5xl font-semibold">
-        Everything implemented in Cairnmind
+        Every capability in Cairnmind
       </h1>
       <p class="mt-4 text-lg text-[var(--text-muted)] leading-relaxed">
         Cairnmind is more than a memory store for coding assistants. It combines verified citation Q&amp;A, optimistic concurrency for plans and handoffs, machine-verified test gates, a 12-language local code graph, human-only confirmation security, and terminal/browser workspaces in one local service.
       </p>
       <nav aria-label="Jump to subsystem" class="mt-6 flex flex-wrap gap-2">
         {FEATURE_PILLARS.map((p) => (
-          <a href={`#${p.id}`} class="glass-pill no-underline hover:border-[var(--accent-border)]">
+          <a href={`#${p.id}`} class="glass-pill min-h-[44px] px-3.5 no-underline hover:border-[var(--accent-border)]">
             {p.eyebrow.split('·')[1]?.trim() || p.title}
           </a>
         ))}
@@ -83,15 +83,15 @@ const jsonLd = [
                   <p class="mt-2 text-sm text-[var(--text-muted)] leading-relaxed">{cap.detail}</p>
                 </div>
                 {cap.command && (
-                  <pre class="code-block text-xs py-2.5 px-3"><code>$ {cap.command}</code></pre>
+                  <pre tabindex="0" class="code-block text-xs py-2.5 px-3"><code>$ {cap.command}</code></pre>
                 )}
               </div>
             ))}
           </div>
 
           <div class="mt-5 pt-4 border-t border-[var(--glass-border)] flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
-            <a href={pillar.docHref}>{pillar.docLabel} →</a>
-            <a href="/docs/stable-contract/">Check frozen 1.0 contract →</a>
+            <a href={pillar.docHref} class="inline-flex items-center min-h-[44px]">{pillar.docLabel} →</a>
+            <a href="/docs/stable-contract/" class="inline-flex items-center min-h-[44px]">Check frozen 1.0 contract →</a>
           </div>
         </section>
       ))}

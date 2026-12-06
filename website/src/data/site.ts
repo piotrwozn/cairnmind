@@ -72,7 +72,7 @@ export const FOOTER_COLUMNS = [
   {
     title: 'Community & Source',
     links: [
-      { label: '★ Star on GitHub', href: SITE.repoUrl, external: true },
+      { label: 'Star on GitHub', star: true, href: SITE.repoUrl, external: true },
       { label: 'Discussions', href: SITE.discussionsUrl, external: true },
       { label: 'Good First Issues', href: SITE.goodFirstIssuesUrl, external: true },
       { label: 'Contributing Guide', href: SITE.contributingUrl, external: true },

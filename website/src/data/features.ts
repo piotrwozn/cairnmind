@@ -22,25 +22,25 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
     title: 'Verbatim source quotes or an explicit unknown',
     summary:
       'Cairnmind never promotes a model claim into independent evidence. Every answer is checked verbatim against current files and passed through deterministic subject, support, and names verification.',
-    stability: 'Stable 1.0 + Preview',
+    stability: 'Stable 1.0',
     capabilities: [
       {
         name: 'Verbatim quote & multi-stage support checks',
         detail:
-          'Quotes must occur literally in current sources. Subject, support, and product-names checks withhold unsupported claims as partial or unknown instead of fabricating numbers.',
+          'Quotes must occur literally in current sources. Deterministic subject verification pairs with LLM support and product-names checks to withhold unsupported claims as partial or unknown instead of fabricating numbers.',
         command: 'cairnmind ask my-app "When do accounts lock?" --json',
       },
       {
         name: 'Deterministic-only mode (zero models required)',
         detail:
           'Runs without Ollama or any LLM: plans, tasks, checks, impact, indexing, and full-text passage search stay operational while ask explicitly reports status: unavailable instead of guessing.',
-        command: 'cairnmind status --json',
+        command: 'cairnmind status',
       },
       {
         name: 'Quote self-healing & symbol-anchored evidence',
         detail:
           'Tracks source lines across refactors using Git diffs, AST symbol context, SHA-256 validation, and CAS audit logs. Records anchored to a function, class or method survive ruff/prettier formatting and moved lines (94.7% fewer stale flags than file-level tracking), plus opt-in repository decisions from DECISION: / INVARIANT: / WHY: code comments, docs/adr/*.md, or Git trailers, always saved as proposed.',
-        command: 'cairnmind memory heal-audit my-app --json',
+        command: 'cairnmind memory heal-audit my-app',
       },
     ],
     docHref: '/docs/contracts/',
@@ -58,24 +58,24 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         name: 'Checksummed resume packets (v2) & read-before-write ACK',
         detail:
           'Sessions receive a bounded packet with state_hash, origin attribution (unattributed, external, automatic_extraction), and short readback when unchanged. Session writes are refused until ACK matches live state.',
-        command: 'cairnmind session show SESSION_ID --json',
+        command: 'cairnmind session show SESSION_ID',
       },
       {
-        name: 'Versioned plans, stage router & CAS concurrency',
+        name: 'Versioned plans, next-task selection & CAS concurrency',
         detail:
-          'Atomic plan and step updates enforce expected_version / expected_plan_version so two assistants never silently clobber each other. The stage next command recommends the next assistant or check.',
-        command: 'cairnmind plan next my-app --json',
+          'Atomic plan and step updates enforce expected_version / expected_plan_version so two assistants never silently clobber each other. Use plan next to inspect the next unblocked task or stage next for workflow guidance.',
+        command: 'cairnmind plan next my-app',
       },
       {
         name: 'First-class & external coding assistants (MCP presets)',
         detail:
-          'Launches Codex CLI, Claude Code (including cairnmind-recorder subagent), GitHub Copilot SDK, and built-in API agents (OpenAI, Anthropic, Ollama, OpenAI-compatible). Generates atomic, backed-up MCP configs for popular editors and any MCP client.',
+          'Launches Codex CLI, Claude Code (including cairnmind-recorder subagent), GitHub Copilot SDK (via optional cairnmind[copilot] extra), and built-in API agents (OpenAI, Anthropic, Ollama, OpenAI-compatible). Generates atomic, backed-up MCP configs for popular editors and any MCP client.',
         command: 'cairnmind mcp generate --client claude-code --write',
       },
       {
         name: 'Direct MCP Mode for external editors (transparent provenance)',
         detail:
-          'Cursor, Cline, Windsurf, VS Code, Zed, and Gemini CLI connect via cairnmind mcp --client external. Cairnmind does not wrap the IDE process, so writes carry origin_evidence: degraded in JSON and you always see what was engine-verified vs IDE-reported.',
+          'Cursor, Cline, Windsurf, VS Code, Zed, and Gemini CLI connect via cairnmind mcp --client external. Writes stamp origin_history: unarchived and origin_evidence: degraded in v0.13.0 (promoting to anchored on main post-v0.13.0 when backed by verified live files or passing check runs).',
         command: 'cairnmind mcp test-connection',
       },
     ],
@@ -105,8 +105,8 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Serverless CI scan & blast-radius impact',
         detail:
-          'Run cairnmind scan in CI pipelines without a running service, or query cairnmind impact to see which stored decisions, constraints, and docs are affected by changes since HEAD.',
-        command: 'cairnmind impact my-app --json',
+          'Run cairnmind scan --diff in CI pipelines without a running service, or query cairnmind impact to see which stored decisions, constraints, and docs are affected by changes since HEAD.',
+        command: 'cairnmind impact my-app --since HEAD --json',
       },
       {
         name: 'Local answer logging, usage logs & regression replay',
@@ -127,10 +127,10 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
     stability: 'Stable 1.0 + Preview',
     capabilities: [
       {
-        name: 'Tree-sitter (Python/JS/TS) + automatic SCIP (9 more languages)',
+        name: 'Tree-sitter (Python/JS/TS) + opt-in SCIP (9 more languages)',
         detail:
-          'Background SCIP worker indexes Go, Rust, Java, Kotlin, C, C++, C#, PHP, and Ruby into the same defines/imports/calls/references/test_imports graph, with offline cairnmind scip import support.',
-        command: 'cairnmind scip status --json',
+          'Opt-in SCIP indexing (cairnmind scip enable) indexes Go, Rust, Java, Kotlin, C, C++, C#, PHP, and Ruby into the same defines/imports/calls/references/test_imports graph, with offline cairnmind scip import support.',
+        command: 'cairnmind scip status my-app',
       },
       {
         name: 'Hybrid RAG + GraphRAG retrieval',
@@ -141,8 +141,8 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Pinned ArcadeDB 26.11.1 + lossless SQLite preview',
         detail:
-          'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency SQLite WAL+FTS5 (Preview) with lossless cairnmind migrate --to server.',
-        command: 'cairnmind migrate --to server',
+          'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency SQLite WAL+FTS5 (Preview) with lossless upgrade (cairnmind engine install, then cairnmind migrate --to server).',
+        command: 'cairnmind engine install && cairnmind migrate --to server',
       },
       {
         name: 'Checksummed backups & single-writer protection',
@@ -172,7 +172,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         name: 'Secret masking & publication gate',
         detail:
           'Masks registered secrets and high-entropy tokens before indexing or transcript conversion, and blocks publication in .memory/cairnmind-published/ until a person reviews or explicitly releases it.',
-        command: 'cairnmind memory publish my-app --preview --json',
+        command: 'cairnmind memory publish my-app --preview',
       },
       {
         name: 'Sensitivity-class egress control',
@@ -218,7 +218,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       },
       {
         name: 'Frozen 1.0 CLI, MCP & storage contract (v0.13 → 1.0)',
-        detail: `Contract frozen ahead of 1.0 (no breaking changes planned from v0.13): ${REPO_META.cliContractFixtures} CLI --json shapes, ${REPO_META.mcpContractFixtures} captures across all 8 MCP tools, and cross-release store/backup upgrade fixtures guarded on every PR.`,
+        detail: `Contract frozen ahead of 1.0 (no breaking changes planned from v0.13): ${REPO_META.cliContractFixtures} CLI --json shapes, ${REPO_META.mcpContractFixtures} captures across all 8 MCP tools, and cross-release store/backup upgrade fixtures guarded on every PR. Run doctor --contract to verify local Codex and Claude client readiness.`,
         command: 'cairnmind doctor --contract --format text',
       },
     ],
@@ -231,7 +231,7 @@ export const WHAT_IT_DOES_NOT_DO = [
   {
     claim: 'Does not replace your coding assistant',
     detail:
-      'Codex CLI, Claude Code, Copilot, Cursor, and API agents still write code under their own billing and tool permissions. Cairnmind is the local memory, verification, and hand-off service beside them.',
+      'Codex CLI, Claude Code, Copilot, Cursor, and API agents still write code under their own billing and tool permissions. Cairnmind is the local memory, verification, and handoff service beside them.',
   },
   {
     claim: 'Does not guarantee an LLM understood what it acknowledged',
@@ -249,9 +249,14 @@ export const WHAT_IT_DOES_NOT_DO = [
       'Because Cairnmind holds local service and database credentials, all extension surfaces (check profiles, external MCP clients, third-party MCP tool servers, history converters) run strictly out of process.',
   },
   {
-    claim: 'Does not verify semantic interpretation beyond source quotes',
+    claim: 'Does not prove tests cover every acceptance criterion',
     detail:
-      'Passing tests prove the declared check profile succeeded on the current code fingerprint. They do not prove that every acceptance criterion was met or reviewed by a human.',
+      'Passing tests prove the declared check profile succeeded on the current code fingerprint. Semantic interpretation beyond verified source quotes and human review stays outside automated proof.',
+  },
+  {
+    claim: 'Does not trace dynamic runtime dispatch',
+    detail:
+      'The local code graph analyzes 12 languages statically via Tree-sitter and opt-in SCIP. Reflection, dynamic imports, and runtime plugin wiring stay outside static call edges.',
   },
 ];
 
@@ -278,12 +283,12 @@ export const SUPPORTED_MATRIX = [
   },
   {
     component: 'Coding Assistants',
-    supported: 'Codex CLI, Claude Code (≥ 2.1.238 for cairnmind-recorder), GitHub Copilot SDK, OpenAI/Anthropic/Ollama API agents',
+    supported: 'Codex CLI, Claude Code (≥ 2.1.238 for cairnmind-recorder), GitHub Copilot SDK (cairnmind[copilot]), OpenAI/Anthropic/Ollama API agents',
     notes: 'External MCP presets for Cursor, Cline, Windsurf, VS Code, Roo Code, Gemini CLI, Zed, Claude Desktop, and generic.',
   },
   {
     component: 'Code Graph Languages',
-    supported: 'Tree-sitter: Python, JavaScript, TypeScript · Auto SCIP: Go, Rust, Java, Kotlin, C, C++, C#, PHP, Ruby',
+    supported: 'Tree-sitter: Python, JavaScript, TypeScript · Opt-in SCIP: Go, Rust, Java, Kotlin, C, C++, C#, PHP, Ruby',
     notes: 'All other UTF-8 languages remain indexed and searchable as text.',
   },
 ];

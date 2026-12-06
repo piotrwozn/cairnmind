@@ -2,6 +2,7 @@
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import Breadcrumbs from '@/components/astro/Breadcrumbs.astro';
 import { COMPARISON_PAGES, HOME_COMPARISON_MATRIX } from '@/data/comparisons';
+import { renderInlineCode } from '@/data/faq';
 import { breadcrumbListJsonLd } from '@/lib/seo';
 
 const pathname = '/compare/';
@@ -33,7 +34,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
 
     <section class="mt-10" aria-labelledby="matrix-heading">
       <h2 id="matrix-heading" class="text-2xl font-semibold mb-4">Overview matrix</h2>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">
         <table class="cm-table">
           <thead>
             <tr>
@@ -47,11 +48,11 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
           <tbody>
             {HOME_COMPARISON_MATRIX.map((row) => (
               <tr>
-                <td><strong>{row.criterion}</strong></td>
-                <td class="cm-col-highlight"><strong class="text-[var(--text-strong)]">{row.cairnmind}</strong></td>
-                <td>{row.files}</td>
-                <td>{row.builtin}</td>
-                <td>{row.plugin}</td>
+                <th scope="row" class="font-semibold text-[var(--text-strong)]">{row.criterion}</th>
+                <td class="cm-col-highlight font-semibold text-[var(--text-strong)]" set:html={renderInlineCode(row.cairnmind)} />
+                <td set:html={renderInlineCode(row.files)} />
+                <td set:html={renderInlineCode(row.builtin)} />
+                <td set:html={renderInlineCode(row.plugin)} />
               </tr>
             ))}
           </tbody>
@@ -68,7 +69,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
             class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4"
           >
             <div>
-              <span class="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
+              <span class="font-mono text-xs uppercase tracking-wider text-[var(--accent)]">
                 {page.eyebrow}
               </span>
               <h3 class="mt-2.5 text-xl font-semibold text-[var(--text-strong)]">{page.title}</h3>

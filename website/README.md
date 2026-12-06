@@ -34,7 +34,7 @@ npm run generate:og
 - **Documentation (`/docs/*`) and Changelog (`/docs/changelog/`)** are compiled directly from `../docs/*.md` and `../CHANGELOG.md` at build time (`src/lib/docs.ts`). Never duplicate docs markdown into `website/`.
 - **Release tag, release date, release highlight, and GitHub stars** are pulled automatically at build time from the GitHub Releases API (`src/lib/github.ts`), falling back cleanly to `../pyproject.toml` and the matching release heading in `../CHANGELOG.md` (`src/lib/repoMeta.ts`).
 - **Engineering scale counts** (Python modules, test suites, CI test functions, and frozen CLI/MCP fixtures) are counted directly from `../src/`, `../tests/`, and `../tests/fixtures/contracts/` at build time (`src/lib/repoMeta.ts`).
-- **Install commands (`src/data/install.json`)**, **live `cairnmind try` output (`src/data/try-output.json`)**, and **measured figures (`src/data/benchmarks.json`)** are verified against `docs/INSTALL.md`, `README.md`, `src/cairnmind/try_demo.py`, `docs/EVALUATION.md`, and `docs/evaluation/RESULTS.md` by `tests/test_website_sync.py`.
+- **Install commands (`src/data/install.json`)**, **live `cairnmind try` output (`src/data/try-output.json`)**, and **measured figures (`src/data/benchmarks.json`)** are verified against `docs/INSTALL.md`, `README.md`, `src/cairnmind/cli_cmds/try_demo.py`, `docs/EVALUATION.md`, and `docs/evaluation/RESULTS.md` by `tests/test_website_sync.py`.
 - **Live contract explorer (`src/lib/contracts.ts`)** loads real frozen JSON fixtures directly from `../tests/fixtures/contracts/`.
 - **Real captures (`public/media/`)** are synced from `../docs/assets/` by `scripts/sync-media.mjs`.
 

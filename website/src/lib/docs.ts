@@ -24,6 +24,7 @@ export interface DocTocItem {
 }
 
 export interface RenderedDoc extends DocMeta {
+  titleId: string | null;
   html: string;
   toc: DocTocItem[];
   plainExcerpt: string;
@@ -113,7 +114,7 @@ const DOC_REGISTRY: DocMeta[] = [
     slug: 'external-clients',
     sourceRelPath: 'docs/EXTERNAL_CLIENTS.md',
     title: 'External MCP Clients',
-    description: 'Connecting Cursor, Cline, Windsurf, VS Code, Zed, Gemini CLI, and cairnmind-recorder over stdio MCP with degraded provenance rules.',
+    description: 'Connecting Cursor, Cline, Windsurf, VS Code, Zed, Gemini CLI, and cairnmind-recorder over stdio MCP with unarchived origin provenance and live-source anchoring.',
     group: 'Clients & Workspaces',
     order: 90,
   },
@@ -133,6 +134,14 @@ const DOC_REGISTRY: DocMeta[] = [
     description: 'Running ArcadeDB in containers, connect-only installations, two-machine remote database trials, and Kubernetes manifests.',
     group: 'Operations & Deployment',
     order: 110,
+  },
+  {
+    slug: 'observability',
+    sourceRelPath: 'docs/OBSERVABILITY.md',
+    title: 'Observability, Logging & Metrics',
+    description: 'Structured logging, Prometheus and OTLP metrics export, audit event streams, and privacy redaction rules for the local knowledge service.',
+    group: 'Operations & Deployment',
+    order: 115,
   },
   {
     slug: 'releasing',
@@ -274,9 +283,6 @@ function resolveDocHref(rawHref: string, currentSourceRelPath: string): { href: 
   if (relToRepo === 'docs/assets/demo-60s.svg') {
     return { href: '/media/demo-60s.svg', external: false };
   }
-  if (relToRepo === 'docs/assets/handoff-demo.gif') {
-    return { href: '/media/handoff-demo.gif', external: false };
-  }
 
   // Everything else inside the repo points cleanly to GitHub main
   const isDir = fs.existsSync(resolvedAbs) && fs.statSync(resolvedAbs).isDirectory();
@@ -315,16 +321,24 @@ const LANG_ALIASES: Record<string, string> = {
   '': 'text',
 };
 
-function stripMarkdownTitle(raw: string): { body: string; extractedH1: string | null } {
+function stripMarkdownTitle(raw: string): { body: string; extractedH1: string | null; extractedH1Id: string | null } {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
-  let i = 0;
-  while (i < lines.length && lines[i].trim() === '') i += 1;
-  const match = lines[i]?.match(/^#\s+(.+?)\s*#*\s*$/);
-  if (match) {
-    lines.splice(i, 1);
-    return { body: lines.join('\n').trimStart(), extractedH1: match[1].trim() };
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed === '' || trimmed.startsWith('>')) continue;
+    const match = lines[i].match(/^#\s+(.+?)\s*#*\s*$/);
+    if (match) {
+      const headingText = match[1].trim();
+      lines.splice(i, 1);
+      return {
+        body: lines.join('\n').trimStart(),
+        extractedH1: headingText,
+        extractedH1Id: githubAnchor(headingText),
+      };
+    }
+    break;
   }
-  return { body: raw, extractedH1: null };
+  return { body: raw, extractedH1: null, extractedH1Id: null };
 }
 
 function escapeHtml(text: string): string {
@@ -362,13 +376,17 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       if (!fs.existsSync(absPath)) continue;
 
       const raw = applyDocAnnotations(meta.slug, fs.readFileSync(absPath, 'utf-8'));
-      const { body, extractedH1 } = stripMarkdownTitle(raw);
+      const { body, extractedH1, extractedH1Id } = stripMarkdownTitle(raw);
 
       const seenAnchors = new Map<string, number>();
+      if (extractedH1Id) {
+        seenAnchors.set(extractedH1Id, 1);
+      }
       const toc: DocTocItem[] = [];
 
       const marked = new Marked({ gfm: true, breaks: false });
       const renderer = new marked.Renderer();
+      const defaultTable = renderer.table;
 
       renderer.heading = function (this: unknown, token: Tokens.Heading) {
         const innerHtml = (this as { parser: { parseInline: (t: Tokens.Generic[]) => string } }).parser.parseInline(
@@ -381,11 +399,19 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
 
         // Ensure no second <h1> appears in rendered doc body
         const safeDepth = token.depth <= 1 ? 2 : token.depth;
+        const plainLabel = token.text
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/\s*—\s*/g, ' - ')
+          .replace(/;/g, ',');
         if (safeDepth === 2 || safeDepth === 3) {
-          const plainLabel = token.text.replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
           toc.push({ id, text: plainLabel, depth: safeDepth });
         }
-        return `<h${safeDepth} id="${escapeHtml(id)}"><a class="doc-anchor" href="#${escapeHtml(id)}" aria-label="Link to ${escapeHtml(token.text)}">${innerHtml}</a></h${safeDepth}>\n`;
+        return `<h${safeDepth} id="${escapeHtml(id)}">${innerHtml} <a class="doc-anchor" href="#${escapeHtml(id)}" aria-label="Permalink to ${escapeHtml(plainLabel)}">#</a></h${safeDepth}>\n`;
+      };
+
+      renderer.table = function (this: unknown, token: Tokens.Table) {
+        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">${defaultTable.call(this as InstanceType<typeof marked.Renderer>, token)}</div>\n`;
       };
 
       renderer.link = function (this: unknown, token: Tokens.Link) {
@@ -430,6 +456,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       results.push({
         ...meta,
         title: meta.title || extractedH1 || meta.slug,
+        titleId: extractedH1Id,
         html,
         toc,
         plainExcerpt,

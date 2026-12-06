@@ -15,8 +15,10 @@
 **Try Cairnmind in 15 seconds (Python + `uv` only, zero external services, zero files written in your directory):**
 
 ```bash
-uvx cairnmind try
+uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
 ```
+
+*(Once published to PyPI, bare `uvx cairnmind try` and `uv tool install cairnmind` will work directly; for `v0.13.0`, point `uvx` / `uv tool install` at the release wheel URL above.)*
 
 Works on Linux, macOS, and native Windows using an ephemeral in-memory SQLite store over the bundled [`examples/sample-project`](examples/sample-project/README.md). You can also inspect the snapshot directly with `cairnmind memory show examples/sample-project/.memory/cairnmind`.
 
@@ -44,12 +46,13 @@ Cairnmind runs on Linux, on Windows (natively on Windows 10/11 or inside WSL2 Ub
 **Lightweight local start (embedded SQLite, Python + `uv` only, zero external services):**
 
 ```sh
-uvx cairnmind try                                 # 15-second zero-setup sandbox over examples/sample-project
-uv tool install cairnmind                         # install the CLI
+uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
+uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
 cairnmind init --backend sqlite                   # initializes local SQLite WAL + FTS5 store in data_dir/state.db
+cairnmind project add my-app .                    # registers the current repository before generating MCP config
 ```
 
-Scale losslessly to ArcadeDB at any time with `cairnmind migrate --to server`, or install the full ArcadeDB stack directly below.
+Scale losslessly to ArcadeDB at any time (`cairnmind engine install` or `cairnmind engine start --docker`, then `cairnmind migrate --to server`), or install the full ArcadeDB stack directly below.
 
 **What you need** (full ArcadeDB stack): `uv` (`curl -LsSf https://astral.sh/uv/install.sh | sh`) and one way to run the database. **Java 21** is the simplest (`sudo apt install -y openjdk-21-jre-headless` on Ubuntu/WSL2), or Docker. Nothing else is required upfront: no Ollama, no models, no GPU, no tmux and no coding assistant are needed.
 
@@ -111,7 +114,7 @@ On Linux, WSL2 and macOS, with tmux 3.4+ (`sudo apt install tmux`, or `brew inst
 
 ### Local web UI inspector (`cairnmind ui`)
 
-An optional loopback-only browser inspector (`http://127.0.0.1:4310`) for viewing OCC session alignment, task test gates, verbatim quote provenance with SHA-256 fingerprint diffs, the 4-column dependency & blast-radius graph, and the MCP guardrail audit log alongside a running Cairnmind workspace or service. Release wheels bundle the pre-built frontend (`cairnmind/ui_dist/`), so `uv tool install cairnmind` requires no Node.js. When running directly from a source checkout without a built `ui/dist/`, build the frontend once (Node.js 22+):
+An optional loopback-only browser inspector (`http://127.0.0.1:4310`) for viewing OCC session alignment, task test gates, verbatim quote provenance with SHA-256 fingerprint diffs, the 4-column dependency & blast-radius graph, and the MCP guardrail audit log alongside a running Cairnmind workspace or service. Release wheels bundle the pre-built frontend (`cairnmind/ui_dist/`), so installing the release wheel requires no Node.js. When running directly from a source checkout without a built `ui/dist/`, build the frontend once (Node.js 22+):
 
 ```bash
 cd ui && npm install && npm run build
@@ -126,7 +129,7 @@ cairnmind ui --port 4310 --read-only        # strictly read-only inspection (dis
 cairnmind ui --port 4310 --mock             # preview all states with deterministic sample data (no database needed)
 ```
 
-Pass `--no-open` to skip opening a browser tab automatically. Each launch prints a one-time bootstrap URL (`/auth/bootstrap?ticket=...`, valid for two minutes, never logged) that issues an `HttpOnly; SameSite=Strict` session cookie of another secret that expires after 12 hours and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, never confirms, supersedes or rewrites what a person decided (an agent proposes; the cockpit stores only proposals through the Store, and the review is made in the workspace), streams live updates over SSE (`/api/ui/events`), and provides `Ctrl+K` search and `j`/`k`/`1`–`4`/`Esc` keyboard navigation.
+Pass `--no-open` to skip opening a browser tab automatically. Each launch prints a one-time bootstrap URL (`/auth/bootstrap?ticket=...`, valid for two minutes, never logged) that issues an `HttpOnly; SameSite=Strict` session cookie of another secret that expires after 12 hours and a per-session CSRF token (`X-Cairnmind-UI-Token`), enforces strict loopback `Host`/`Origin`/`Sec-Fetch-Site` validation, never confirms, supersedes or rewrites what a person decided (an agent proposes; the cockpit stores only proposals through the Store, and the review is made in the workspace), streams live updates over SSE (`/api/ui/events`), and provides `Ctrl+K` search and `j`/`k`/`1`–`7`/`Esc` keyboard navigation.
 
 ## How it compares
 
@@ -149,12 +152,12 @@ Measured with `qwen3.5:9b` and `qwen3-embedding:0.6b` in isolated databases (`0.
 | Recall: 20 golden questions (threshold 0.9) | 1.0 (20/20) on 0.13.0, 0.12.0 and 0.11.0 · 1.0 in 6 of 6 runs on 0.8.0 |
 | Portable memory: extraction, transfer, cited recall, project isolation | 14/14 checks passed on 0.13.0 · passed on 0.11.0 and 0.12.0 · 3 of 3 runs on 0.8.0 |
 | Extraction from conversations | 15/15 kept in 3/3 runs on 0.13.0 (21.7% rejected share of 23 proposals) · 29% of 28 proposals on 0.12.0 |
-| Questions about Cairnmind's own repository (complete and right) | 16 of 20 (1,179 files, 6,335 chunks) on 0.13.0 · 19–20 of 20 on 0.11.0 / 0.12.0 · none wrong |
+| Questions about Cairnmind's own repository (complete and right) | 16 of 20 (1 wrong, 3 partial; 1,179 files, 6,335 chunks) on 0.13.0 · 19–20 of 20 (none wrong) on 0.11.0 / 0.12.0 |
 | Questions about absent features, refused | 20 of 21 (24 of 24 after subject/names checks, see [RESULTS.md](docs/evaluation/RESULTS.md)) |
 
 ## Documentation
 
-Version 0.13.0 is the current release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md) and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is+issue+label+roadmap).
+Version 0.13.0 is the current release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md) and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
 
 - [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md): what the `1.x` stable contract covers (CLI `--json`, MCP tools, persistent formats, settings, safety rules, deprecation policy, supported matrix and PR enforcement).
 - [docs/CONTRACTS.md](docs/CONTRACTS.md): architecture taxonomy, guarantees, limits, implementation contracts and [extension surfaces](docs/CONTRACTS.md#extension-surfaces).

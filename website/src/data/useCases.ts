@@ -32,7 +32,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
       'Cairnmind maintains one local project store outside every assistant process, holding versioned plans, task dependencies, source snapshots, and reviewed architectural decisions.',
       'When a fresh assistant connects via MCP, it receives a bounded, checksummed resume packet (schema_version: 2) with a recomputed state_hash covering the active plan, next task, scoped records, and current worktree code fingerprint.',
       'Session writes are refused until the assistant calls ack_resume with the exact packet and plan/task versions. If another session updates the plan concurrently, expected_version CAS rejects stale overwrites.',
-      'External MCP clients (Cursor, Cline, Windsurf, Zed, VS Code) participate safely through cairnmind mcp generate presets, with their writes transparently stamped origin_evidence: degraded.',
+      'External MCP clients (Cursor, Cline, Windsurf, Zed, VS Code) participate safely through cairnmind mcp generate presets, with writes stamped origin_history: unarchived (origin_evidence: degraded in v0.13.0, promoting to anchored on main post-v0.13.0 when cited against live indexed files or passing checks).',
     ],
     workflowSteps: [
       {
@@ -59,7 +59,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
     guarantees: [
       'Session writes never succeed without acknowledging the live state_hash and exact plan/task versions.',
       'Concurrent sessions cannot silently overwrite plan steps thanks to optimistic concurrency (expected_version).',
-      'External MCP writes are always server-marked degraded and never shown as verified evidence.',
+      'External MCP writes carry server-enforced unarchived origin provenance and never count as human confirmation.',
     ],
     limits: [
       'ACK proves receipt and readback of specific versions, not that the model reasoned perfectly about them.',
@@ -84,13 +84,13 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
     howCairnmindSolvesIt: [
       'Named check profiles declared in .cairnmind/checks.toml run locally without a shell and bind their passing exit code to the exact task definition and worktree code fingerprint.',
       'Any single-line edit in the worktree immediately marks earlier check runs stale. Marking a requires_test task done is refused until a fresh passing run matches the current code.',
-      'For factual questions, ask requires verbatim quotes verified against live files plus deterministic subject checks, support checks, and product-names checks. In four measured runs it refused 23 to 24 of 24 absent-feature questions, none answered wrongly.',
-      'In CI and pre-push hooks, cairnmind pulse --strict (< 500 ms) catches drift and stale test gates, while cairnmind scan runs serverless checks without starting the local service.',
+      'For factual questions, ask verifies verbatim quotes deterministically against live files and pairs deterministic subject checks with LLM support and product-names checks. In four measured runs (#452) it refused 23 to 24 of 24 absent-feature questions, returning partial or unknown with zero wrong answers.',
+      'In CI and pre-push hooks, cairnmind pulse --strict (< 500 ms) catches drift and stale test gates, while cairnmind scan --diff runs serverless checks without starting the local service.',
     ],
     workflowSteps: [
       {
         step: '1. Declare deterministic check profiles in Git',
-        command: 'cairnmind check profiles my-app --json',
+        command: 'cairnmind check profiles my-app',
         outcome: 'Validates argv, timeout, and output budgets from .cairnmind/checks.toml.',
       },
       {
@@ -135,7 +135,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
     problemStatement:
       'Cloud code-indexing tools upload entire proprietary repositories and chat transcripts to third-party servers, while basic local grep lacks symbol dependency graphs, blast-radius analysis, and semantic recall.',
     howCairnmindSolvesIt: [
-      'Tree-sitter analyzes Python, JavaScript, and TypeScript directly, while Cairnmind’s asynchronous SCIP worker indexes Go, Rust, Java, Kotlin, C, C++, C#, PHP, and Ruby into the same local ArcadeDB code graph (defines, imports, calls, references, test_imports).',
+      'Tree-sitter analyzes Python, JavaScript, and TypeScript directly, while Cairnmind’s opt-in SCIP indexer (`cairnmind scip enable`) adds Go, Rust, Java, Kotlin, C, C++, C#, PHP, and Ruby into the same local ArcadeDB code graph (defines, imports, calls, references, test_imports).',
       'Hybrid RAG + GraphRAG fuses BM25 full-text search, HNSW vector embeddings, definition lookups, and graph traversal locally on your workstation, or runs in zero-LLM deterministic-only mode.',
       'Registered secrets and high-entropy tokens are masked before indexing or transcript import. Cairnmind also respects .cairnmindignore and .gitignore automatically.',
       'When you optionally connect hosted models or built-in API agents, memory_remote_classes (default ["project"]) automatically holds back private conversation and third-party sources.',
@@ -144,21 +144,21 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
       {
         step: '1. Inspect topology and data-egress boundaries',
         command: 'cairnmind setup --json',
-        outcome: 'Reports where storage runs, where each model runs, and whether any memory text leaves your machine.',
+        outcome: 'Reports where storage runs, where each model runs, and whether any memory text leaves your machine (note: external coding clients still send files they read to their own model APIs).',
       },
       {
         step: '2. Check multi-language SCIP indexers',
-        command: 'cairnmind scip status --json',
-        outcome: 'Lists detected repository languages and background SCIP indexer readiness (auto, manual, or off).',
+        command: 'cairnmind scip status my-app',
+        outcome: 'Lists detected repository languages and SCIP indexer readiness (default manual, or opt-in auto/off).',
       },
       {
         step: '3. Measure blast radius before merging changes',
-        command: 'cairnmind impact my-app --json',
+        command: 'cairnmind impact my-app --since HEAD --json',
         outcome: 'Finds stored decisions, constraints, and docs potentially affected by modified symbols and files since HEAD.',
       },
       {
         step: '4. Optional remote DB or Kubernetes deployment',
-        command: 'cairnmind setup remote-db --url https://… --password-file ~/.secrets/db',
+        command: 'cairnmind setup remote-db --url https://db.example.com --user cairnmind --database cairnmind --password-file ~/.secrets/db --yes',
         outcome: 'Connects securely over TLS with private 0600 credential files (never passing passwords on CLI arguments).',
       },
     ],
@@ -196,7 +196,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
     workflowSteps: [
       {
         step: '1. Preview exactly what would be published',
-        command: 'cairnmind memory publish my-app --preview --json',
+        command: 'cairnmind memory publish my-app --preview',
         outcome: 'Lists eligible confirmed records and explicitly names every held-back proposal or secret hit without writing files.',
       },
       {
@@ -206,12 +206,12 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
       },
       {
         step: '3. Verify integrity in pull requests',
-        command: 'cairnmind pulse my-app --strict',
-        outcome: 'Checks snapshot and published memory integrity alongside code drift in under 500 ms.',
+        command: 'cairnmind memory check-published .memory/cairnmind-published',
+        outcome: 'Validates published team memory FORMAT v1 files, hashes, and structure cleanly for CI and pull requests.',
       },
       {
         step: '4. Import on a teammate’s workstation',
-        command: 'cairnmind memory import my-app .memory/cairnmind-published',
+        command: 'cairnmind memory import-published .memory/cairnmind-published --project my-app',
         outcome: 'Imports reviewed team knowledge while preserving origin attribution and human-confirmation rules.',
       },
     ],

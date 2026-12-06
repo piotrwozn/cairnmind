@@ -48,14 +48,15 @@ const grouped = DOC_GROUPS.map((group) => ({
     <div class="grid grid-cols-1 gap-8 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)_220px]">
       <!-- Sidebar (desktop sticky + mobile disclosure works without JS) -->
       <aside aria-label="Documentation navigation">
-        <details class="glass-surface p-4 lg:hidden mb-4">
-          <summary class="cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold">
-            Documentation Menu ({allDocs.length} guides)
+        <details class="group glass-surface p-4 lg:hidden mb-4">
+          <summary class="flex items-center justify-between gap-2 min-h-[44px] cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold list-none [&::-webkit-details-marker]:hidden">
+            <span>Documentation Menu ({allDocs.length} guides)</span>
+            <span aria-hidden="true" class="text-sm leading-none transition-transform group-open:rotate-180">▾</span>
           </summary>
           <nav class="mt-4 space-y-5" aria-label="Mobile documentation links">
             {grouped.map(({ group, items }) => (
               <div>
-                <p class="font-mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2">{group}</p>
+                <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)] mb-2">{group}</p>
                 <ul class="space-y-1 list-none p-0 m-0">
                   {items.map((item) => {
                     const active = item.slug === doc.slug;
@@ -65,7 +66,7 @@ const grouped = DOC_GROUPS.map((group) => ({
                           href={`/docs/${item.slug}/`}
                           aria-current={active ? 'page' : undefined}
                           class:list={[
-                            'block rounded-md px-2.5 py-1.5 text-sm no-underline transition-colors',
+                            'flex items-center min-h-[44px] rounded-md px-2.5 py-2 text-sm no-underline transition-colors',
                             active
                               ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] font-semibold border border-[var(--accent-border)]'
                               : 'text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--glass-bg-subtle)]',
@@ -83,12 +84,12 @@ const grouped = DOC_GROUPS.map((group) => ({
         </details>
 
         <nav
-          class="hidden lg:block sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto pr-2 space-y-6"
+          class="hidden lg:block sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto p-1.5 pr-2 space-y-6"
           aria-label="Documentation sections"
         >
           {grouped.map(({ group, items }) => (
             <div>
-              <p class="font-mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-2 px-2.5">
+              <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)] mb-2 px-2.5">
                 {group}
               </p>
               <ul class="space-y-0.5 list-none p-0 m-0">
@@ -130,12 +131,12 @@ const grouped = DOC_GROUPS.map((group) => ({
                 href={doc.githubUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="glass-pill no-underline hover:border-[var(--accent-border)]"
+                class="glass-pill min-h-[44px] max-w-full break-all no-underline hover:border-[var(--accent-border)]"
               >
                 Source: {doc.sourceRelPath} ↗
               </a>
             </div>
-            <h1 class="text-3xl sm:text-4xl font-semibold tracking-tight">{doc.title}</h1>
+            <h1 id={doc.titleId || undefined} class="text-3xl sm:text-4xl font-semibold tracking-tight">{doc.title}</h1>
             <p class="mt-3 text-[var(--text-muted)] text-base leading-relaxed">{doc.description}</p>
           </header>
 
@@ -172,16 +173,16 @@ const grouped = DOC_GROUPS.map((group) => ({
       <!-- Right TOC -->
       <aside class="hidden xl:block" aria-label="On this page">
         {doc.toc.length > 0 && (
-          <div class="sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto pl-2">
-            <p class="font-mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] mb-3">
+          <div class="sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100vh-var(--header-h)-3rem)] overflow-y-auto p-1.5 pl-2">
+            <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)] mb-3">
               On this page
             </p>
             <ul class="space-y-1.5 list-none p-0 m-0 border-l border-[var(--glass-border)]">
-              {doc.toc.slice(0, 28).map((item) => (
+              {doc.toc.map((item) => (
                 <li class={item.depth === 3 ? 'pl-5' : 'pl-3'}>
                   <a
                     href={`#${item.id}`}
-                    class="block text-xs leading-snug text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline py-0.5"
+                    class="block text-xs leading-snug text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline py-1"
                   >
                     {item.text}
                   </a>
@@ -197,29 +198,52 @@ const grouped = DOC_GROUPS.map((group) => ({
 
 <style is:global>
   .prose-cm .doc-anchor {
-    color: inherit;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    color: var(--text-dim);
     text-decoration: none;
+    margin-left: 0.15rem;
+    transition: color 150ms ease;
   }
-  .prose-cm .doc-anchor:hover::after {
-    content: " #";
+  .prose-cm .doc-anchor::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+  .prose-cm h2:hover .doc-anchor,
+  .prose-cm h3:hover .doc-anchor,
+  .prose-cm h4:hover .doc-anchor,
+  .prose-cm .doc-anchor:focus-visible {
     color: var(--accent);
+  }
+  .doc-code-wrap {
+    position: relative;
+    margin: 1rem 0;
   }
   .prose-cm pre {
     position: relative;
-    padding-top: 2.55rem;
+    padding-top: 3.5rem;
+  }
+  .doc-code-wrap pre {
+    margin: 0;
   }
   .doc-copy-btn {
     position: absolute;
-    top: 8px;
-    right: 8px;
-    min-height: 28px;
-    padding: 3px 10px;
+    top: 0.5rem;
+    right: 0.5rem;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 6px 12px;
     border-radius: 6px;
     border: 1px solid var(--glass-border-hi);
     background: var(--glass-bg-floating);
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     cursor: pointer;
     z-index: 2;
     transition: color 150ms ease, border-color 150ms ease;
@@ -231,9 +255,25 @@ const grouped = DOC_GROUPS.map((group) => ({
 </style>
 
 <script>
+  function announceDocCopy(msg: string) {
+    const live = document.getElementById('cm-live-status');
+    if (!live) return;
+    live.textContent = '';
+    window.requestAnimationFrame(() => {
+      live.textContent = msg;
+    });
+  }
+
+  const docCopyTimers = new WeakMap<HTMLButtonElement, number>();
   document.querySelectorAll<HTMLPreElement>('.prose-cm pre').forEach((pre) => {
     const code = pre.querySelector('code');
-    if (!code || pre.querySelector('.doc-copy-btn')) return;
+    if (!code || pre.parentElement?.classList.contains('doc-code-wrap')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'doc-code-wrap';
+    pre.parentNode?.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+    pre.tabIndex = 0;
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'doc-copy-btn';
@@ -243,11 +283,17 @@ const grouped = DOC_GROUPS.map((group) => ({
       try {
         await navigator.clipboard.writeText(code.innerText);
         btn.textContent = 'Copied ✓';
-        setTimeout(() => {
-          btn.textContent = 'Copy';
-        }, 1600);
+        announceDocCopy('Copied code snippet to clipboard');
+        const prev = docCopyTimers.get(btn);
+        if (prev) window.clearTimeout(prev);
+        docCopyTimers.set(
+          btn,
+          window.setTimeout(() => {
+            btn.textContent = 'Copy';
+          }, 1600)
+        );
       } catch {}
     });
-    pre.appendChild(btn);
+    wrap.appendChild(btn);
   });
 </script>

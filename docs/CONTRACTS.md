@@ -27,7 +27,7 @@ imported confirmation is kept as confirmed elsewhere
 Updates require `id` and `expected_version`; task completion checks its declared
 acceptance/test/review requirements. New test-gated completion requires fresh local
 runner evidence; reported text and legacy booleans alone cannot satisfy it.
-The same tools serve an external MCP client (`cairnmind mcp --client external`): its resume packet says `history: unarchived` and `evidence: degraded` because Cairnmind cannot archive its conversation, and its writes carry server-set `origin_*` marks (`origin_history: unarchived`), promoting `origin_evidence` to `anchored` when deterministically verified against live repository files or passing `cairnmind check run` evidence, and keeping `origin_evidence: degraded` for unanchored claims or checkpoints (V03_CONTRACTS.md).
+The same tools serve an external MCP client (`cairnmind mcp --client external`): its resume packet says `history: unarchived` and `evidence: degraded` because Cairnmind cannot archive its conversation, and its writes carry server-set `origin_*` marks (`origin_history: unarchived`), promoting `origin_evidence` to `anchored` when deterministically verified against live repository files or passing `cairnmind check run` evidence, and keeping `origin_evidence: degraded` for unanchored claims or checkpoints ([V03_CONTRACTS.md](V03_CONTRACTS.md)).
 
 What a coding agent reads from memory through `read_source`, `ask`, `resume_context` and
 `memory_records` goes to that agent's own provider. The built-in agent on a hosted model (every
@@ -56,8 +56,10 @@ in the record and in its revisions; a package can also leave them out, and its r
 show `unattributed`. Labels supplied by a package are taken as given, not checked. The
 preview puts the latest checkpoint first, then confirmed records, then the others; within
 each of the two groups the order is `unattributed`, `external`, `automatic_extraction`, each
-by kind and id. `confirmed` is a status any client with a write can set, so the order is a
-convenience, not a sign of trust; the origin label is what says where a record came from.
+by kind and id. Only a person in the open local workspace can set `confirmed`
+([MEMORY_CONTRACTS.md](MEMORY_CONTRACTS.md#only-a-person-confirms-a-record)); client writes
+can only store `proposed` records, so the order is a convenience and the origin label is
+what says where a record came from.
 Proposed records are labelled, never removed for being proposed. `omitted_records` counts what
 was left out and `omitted_by_origin` counts it per origin. When a packet is over its byte
 budget, preview records leave it from the end of that order, one at a time and counted, before
@@ -148,11 +150,13 @@ horizon proved complete whose transcript is gone keeps its proof, as before.
 
 `Store` owns native transactions, project isolation, source snapshots, record
 revisions, task validation, durable job leases, native graph identity, export and
-checksummed source-complete `.cairnmind.json.gz` backups (`.devbrain.json.gz` up to 0.9.0; both are restored). Callers use named-parameter
-ArcadeSQL through `query`, `command` and `transaction`, never another storage engine.
+checksummed source-complete `.cairnmind.json.gz` backups (`.devbrain.json.gz` up to 0.9.0; both are restored). Inside the
+ArcadeDB backend layer, database operations use named-parameter ArcadeSQL via
+`StorageBackend` (`query`, `command`, and `transaction`), while callers above `Store`
+use typed DAL helpers enforced by `tests/test_storage_dal_guard.py` (embedded SQLite runs in Preview mode).
 A database has one declared writer, an installation identified by `installation.json` in its data
 directory (#70): another installation that points at the same database reads it only, and only a
-person moves the role, with `cairnmind store takeover --yes` (see ARCADE_CONTRACTS.md).
+person moves the role, with `cairnmind store takeover --yes` (see [ARCADE_CONTRACTS.md](ARCADE_CONTRACTS.md)).
 
 The local service owns the priority inference queue. End hooks write durable
 filesystem events without connecting to the database; scanning imports them later.
@@ -178,7 +182,7 @@ Local memory reduces how much history an assistant must carry, but it does not r
 
 Tests for storage, full-text search, the graph and the vector index use a real ArcadeDB engine. They require Java 21; the default test session prepares an isolated engine. Automated tests of Ollama answers and client sessions use controlled adapters; a real handoff of work between clients has to be measured in the target environment.
 
-Syntax analysis covers Python, JavaScript and TypeScript. Other languages remain searchable as text. Static analysis does not guarantee a complete graph of dynamic calls. The scanner indexes UTF-8 text files up to 2 MiB, respects `.gitignore` and skips, among others, dependency directories and `.env`/key files. History import preserves the original source content.
+Syntax analysis uses Tree-sitter for Python, JavaScript and TypeScript, plus opt-in SCIP indexers (`cairnmind scip enable`) for Go, Rust, Java, Kotlin, C, C++, C#, PHP and Ruby. Other languages remain searchable as text. Static analysis does not guarantee a complete graph of dynamic calls. The scanner indexes UTF-8 text files up to 2 MiB, respects `.gitignore` and skips, among others, dependency directories and `.env`/key files. History import preserves the original source content.
 
 `ask` answers and the startup context still consume Codex or Claude tokens. Local memory reduces the need to carry the whole history along; it does not remove context limits or the cost of model work. API and Copilot connections use their own account billing and permissions.
 
