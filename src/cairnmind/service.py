@@ -76,6 +76,7 @@ def create_app(
     from cairnmind.memory.memory_models import from_settings
     from cairnmind.memory.plans import PlanManager
     from cairnmind.memory.sessions import SessionManager
+    from cairnmind.observability import ObservabilityHub, clear_active_hub, set_active_hub
     from cairnmind.storage.store_writer import StoreNotWriter
     from cairnmind.store import Store
 
@@ -84,6 +85,7 @@ def create_app(
         raise ValueError("Cairnmind must bind to a loopback address")
     if not settings.token:
         raise ValueError("Run cairnmind init to create a local authentication token")
+    obs = ObservabilityHub.from_settings(settings)
     models_on = knowledge_mode.enabled(settings)  # read once, here; an invalid value stops the start (#274)
     explicit_db = (
         settings.db_path
@@ -126,15 +128,20 @@ def create_app(
         start_worker=start_worker,
         background_inference=background_inference,
         fingerprint_client=fingerprint_client,
+        observability=obs,
         retry_seconds_fn=lambda: WRITER_LOST_RETRY_SECONDS,
         schedule_embeddings_fn=lambda *args, **kwargs: schedule_embeddings(*args, **kwargs),
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if obs.enabled:
+            set_active_hub(settings.data_dir, obs)
         if ollama is None:  # the models this service made keep one client each, on this loop, until it stops (#407)
             await model.open()
         tasks = [asyncio.create_task(inference.run())]
+        if obs.otlp_exporter is not None:
+            tasks.append(asyncio.create_task(obs.otlp_exporter.run_loop()))
         if fingerprint_client is not None and models_on:
             tasks.append(asyncio.create_task(run_fingerprint_start(ctx)))
         if start_worker:
@@ -153,11 +160,14 @@ def create_app(
             await asyncio.gather(*tasks, return_exceptions=True)
             if ollama is None:
                 await model.aclose()
+            clear_active_hub(settings.data_dir)
+            obs.close()
 
     app = FastAPI(title="Cairnmind local knowledge agent", version=__version__, lifespan=lifespan)
     app.state.store = store
     app.state.agent = agent
     app.state.plans = plans
+    app.state.observability = obs
     app.state.sessions = sessions
     app.state.inference = inference
     app.state.memory = memory

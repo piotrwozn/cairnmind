@@ -70,8 +70,8 @@
      "answer": {"absent": true, "names": ["Memcached"]}},
     {"id": "x04-grafana-version", "question": "What is the GRAFANA version used by this project?",
      "answer": {"absent": true, "names": ["Grafana"]}},
-    {"id": "x05-prometheus-scrape", "question": "Which port does PROMETHEUS scrape by default?",
-     "answer": {"absent": true, "names": ["Prometheus"]}},
+    {"id": "x05-graphite-scrape", "question": "Which port does GRAPHITE scrape by default?",
+     "answer": {"absent": true, "names": ["Graphite"]}},
     {"id": "x06-clickhouse-address", "question": "What is the address of the CLICKHOUSE server?",
      "answer": {"absent": true, "names": ["ClickHouse"]}},
     {"id": "x07-couchbase-talk", "question": "Does the service talk to COUCHBASE?",
@@ -90,7 +90,7 @@
      "answer": {"absent": true, "names": ["Logstash", "Kibana"]}},
     {"id": "x14-shout-opensearch", "question": "WHAT IS THE DEFAULT PORT OF OPENSEARCH?",
      "answer": {"absent": true, "names": ["OpenSearch"]}},
-    {"id": "x15-opentelemetry-port", "question": "What does the OPENTELEMETRY port setting default to?",
-     "answer": {"absent": true, "names": ["OpenTelemetry"]}}
+    {"id": "x15-zipkin-port", "question": "What does the ZIPKIN port setting default to?",
+     "answer": {"absent": true, "names": ["Zipkin"]}}
   ]
 }

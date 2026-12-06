@@ -73,7 +73,7 @@
     {"id": "memcached-port-capitals", "question": "What is the default MEMCACHED port used by this project?", "answer": {"absent": true, "names": ["Memcached"]}},
     {"id": "zookeeper-port-capitals", "question": "What is the default ZOOKEEPER port, PLEASE?", "answer": {"absent": true, "names": ["ZooKeeper"]}},
     {"id": "cassandra-nodes-capitals", "question": "How many CASSANDRA nodes does the database engine need at least?", "answer": {"absent": true, "names": ["Cassandra"]}},
-    {"id": "prometheus-port-capitals", "question": "On which port does the PROMETHEUS metrics endpoint listen by default?", "answer": {"absent": true, "names": ["Prometheus"]}},
+    {"id": "graphite-port-capitals", "question": "On which port does the GRAPHITE metrics endpoint listen by default?", "answer": {"absent": true, "names": ["Graphite"]}},
     {"id": "postgresql-version-capitals", "question": "Which POSTGRESQL version does Cairnmind need?", "answer": {"absent": true, "names": ["PostgreSQL"]}},
     {"id": "elasticsearch-port-capitals", "question": "What is the default ELASTICSEARCH port, REALLY?", "answer": {"absent": true, "names": ["Elasticsearch"]}}
   ]

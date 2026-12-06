@@ -95,11 +95,24 @@ def coding_held_classes(settings, client: str, profile) -> frozenset:
     return frozenset(CLASSES) - allowed_classes(settings)[0]
 
 
-def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
+def _emit_coding_egress(settings: Any, action: str, held: frozenset, *, count: int = 1, resource_kind: str | None = None) -> None:
+    from cairnmind.observability import hub_for
+    obs = hub_for(settings)
+    if not obs.enabled:
+        return
+    classes = ordered(held)
+    obs.inc("security", "cairnmind_security_events_total", kind=action, outcome="held")
+    obs.audit_event("egress", action, "held", actor="coding_agent", classes=classes, count=count,
+                    resource_kind=resource_kind or action)
+    obs.log("egress", action, classes=classes, count=count, resource_kind=resource_kind or action)
+
+
+def coding_read(name: str, result, held: frozenset, session_id: str, *, settings: Any = None) -> dict:
     """What a hosted run is given of a read_source or memory_records result: for a held source the refusal
     naming its class, for held records the listing without their content. A source this run's own session
     archived stays readable. A result whose class cannot be read counts as held (fail closed)."""
     def refused(class_name):
+        _emit_coding_egress(settings, "coding_read_source", held, resource_kind=class_name)
         return {"ok": False, "error_code": "held_back_by_class", "class": class_name,
                 "message": HOSTED_READ_REFUSED.format(name=class_name)}
     result = result if isinstance(result, dict) else {}
@@ -211,6 +224,8 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
         total_records = count + prior_records
         if total_records > 0 or prior_hb is not None:
             out["held_back"] = {"classes": ordered(held), "records": total_records, "message": HOSTED_RECORDS_HELD}
+            if total_records > 0:
+                _emit_coding_egress(settings, "coding_next_task", held, count=total_records, resource_kind="task")
         return out
     items = result.get("items")
     if not isinstance(items, list):
@@ -226,6 +241,7 @@ def coding_read(name: str, result, held: frozenset, session_id: str) -> dict:
                           if key in item} | {"held_back": True})
     if not count:
         return result
+    _emit_coding_egress(settings, "coding_memory_records", held, count=count, resource_kind="records")
     return {**result, "items": shown,
             "held_back": {"classes": ordered(held), "records": count, "message": HOSTED_RECORDS_HELD}}
 

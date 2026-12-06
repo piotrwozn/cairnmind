@@ -162,14 +162,33 @@ class _StoreBackupMixin:
         return result
 
     def backup(self, destination: Path | str) -> Path:
+        import time
+
+        from cairnmind.observability import hub_for
         from cairnmind.storage.restore_staged import refuse_if_unfinished
+        started = time.monotonic()
+        obs = hub_for(getattr(self, "settings", None), data_dir=getattr(self, "data_dir", None))
         refuse_if_unfinished(self.client)  # a backup of part of a restore would pass for a whole one (#362)
         destination = Path(destination).expanduser().resolve()
         if destination.is_dir():
             destination /= f"cairnmind-{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid4().hex[:8]}{BACKUP_SUFFIXES[0]}"
         # Rows are read, hashed and compressed a page at a time inside one transaction; the file is moved
         # into place only after that transaction commits (#196).
-        return streamed_backup(self.transaction, destination, EXPORT_TYPES, 5)
+        try:
+            out = streamed_backup(self.transaction, destination, EXPORT_TYPES, 5)
+        except Exception as exc:
+            if obs.enabled:
+                obs.inc("backup_restore", "cairnmind_backup_restore_total", operation="backup", outcome="failed")
+                obs.audit_event("backup_restore", "backup", "failed", error_type=type(exc).__name__)
+                obs.log("backup_restore", "backup_failed", level="WARNING", error_type=type(exc).__name__)
+            raise
+        if obs.enabled:
+            duration_s = max(0.0, time.monotonic() - started)
+            obs.inc("backup_restore", "cairnmind_backup_restore_total", operation="backup", outcome="ok")
+            obs.observe("backup_restore", "cairnmind_backup_restore_duration_seconds", duration_s, operation="backup")
+            obs.audit_event("backup_restore", "backup", "ok", format_version=5, duration_ms=round(duration_s * 1000.0, 2))
+            obs.log("backup_restore", "backup_completed", format_version=5, duration_ms=round(duration_s * 1000.0, 2))
+        return out
 
     @staticmethod
     def _write_backup(destination: Path | str, payload: dict[str, Any]) -> Path:
@@ -285,13 +304,31 @@ class _StoreBackupMixin:
         rows are written as they are; `cairnmind restore` decides by the open workspace's key."""
         # The file is validated in two passes over it before anything changes, and read a third time for
         # the inserts; it is never held in memory whole (#196, backup_reader).
+        import time
+
+        from cairnmind.observability import hub_for
         from cairnmind.storage.restore_staged import staged_restore
         from cairnmind.storage.store_writer import require_writer
+        started = time.monotonic()
+        obs = hub_for(getattr(self, "settings", None), data_dir=getattr(self, "data_dir", None))
         path = Path(backup).expanduser().resolve()
-        with opened_backup(path, self._validated_backup, RESTORE_TYPES) as source:
-            require_writer(self)  # only the writer restores, and the restored data keeps naming it (#70)
-            # The safety copy, the mark, the bounded transactions and, when one fails, the way back (#362).
-            staged_restore(self, source, path, claims)
+        try:
+            with opened_backup(path, self._validated_backup, RESTORE_TYPES) as source:
+                require_writer(self)  # only the writer restores, and the restored data keeps naming it (#70)
+                # The safety copy, the mark, the bounded transactions and, when one fails, the way back (#362).
+                staged_restore(self, source, path, claims)
+        except Exception as exc:
+            if obs.enabled:
+                obs.inc("backup_restore", "cairnmind_backup_restore_total", operation="restore", outcome="failed")
+                obs.audit_event("backup_restore", "restore", "failed", error_type=type(exc).__name__)
+                obs.log("backup_restore", "restore_failed", level="WARNING", error_type=type(exc).__name__)
+            raise
+        if obs.enabled:
+            duration_s = max(0.0, time.monotonic() - started)
+            obs.inc("backup_restore", "cairnmind_backup_restore_total", operation="restore", outcome="ok")
+            obs.observe("backup_restore", "cairnmind_backup_restore_duration_seconds", duration_s, operation="restore")
+            obs.audit_event("backup_restore", "restore", "ok", claims_downgraded=claims is not None, duration_ms=round(duration_s * 1000.0, 2))
+            obs.log("backup_restore", "restore_completed", claims_downgraded=claims is not None, duration_ms=round(duration_s * 1000.0, 2))
         if claims is not None:
             self.confirmations_before_rule = None  # nothing restored is a person's, so nothing is marked as one
             return

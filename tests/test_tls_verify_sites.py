@@ -4,6 +4,7 @@ httpx ignores `verify` when a transport is given, so the sites are driven with a
 classes: it keeps the `verify` each site chose and gives the site a mock-backed client. What a `verify` value means
 is read from a real client: its pool's TLS context.
 """
+import asyncio
 import contextlib
 import ssl
 
@@ -20,6 +21,8 @@ from cairnmind.cli_cmds import topology
 from cairnmind.config import ENV_PREFIXES, Settings, tls_verify
 from cairnmind.memory import integrations
 from cairnmind.memory.memory_models import doctor_verify
+from cairnmind.observability.config import MetricsConfig, OtlpConfig
+from cairnmind.observability.metrics import MetricsRegistry, OtlpMetricsExporter
 from cairnmind.terminal import cockpit
 from cairnmind.terminal.terminal_client import BrokerClient, BrokerError
 
@@ -130,7 +133,14 @@ def _probe(settings, url, tmp_path, monkeypatch):
         topology.probe(settings)
 
 
-SITES = [_ollama, _provider, _model_pull, _stop_cockpit, _doctor, _missing_models, _probe]
+def _otlp_exporter(settings, url, tmp_path, monkeypatch):
+    registry = MetricsRegistry(MetricsConfig(enabled=True))
+    registry.inc("http", "cairnmind_http_requests_total", method="GET", route="/status", status_class="2xx")
+    exporter = OtlpMetricsExporter(registry, OtlpConfig(enabled=True, endpoint=url))
+    asyncio.run(exporter.export_once())
+
+
+SITES = [_ollama, _provider, _model_pull, _stop_cockpit, _doctor, _missing_models, _probe, _otlp_exporter]
 ALSO_PLAIN = (_model_pull, _doctor, _probe)
 
 

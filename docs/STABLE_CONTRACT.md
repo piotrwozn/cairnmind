@@ -15,6 +15,7 @@ Every item below names where it is specified and the automated test(s) that guar
 ### 1. Command-line interface and `--json` outputs
 
 - **Scope:** documented `cairnmind` commands, subcommands, positional arguments, options, exit codes (`0` success, `1` operational/check failure, `2` usage or policy refusal, and for `pulse` also broken integrity or an unavailable store, `3` evaluation `not_run`, `130` an interrupted `cairnmind try`), and the exact keys and shapes of `--json` outputs, including core workflow, memory, storage, importer (`importer add|remove|list`, `import --via`), `pulse`, `scan`, `scip status`, `memory heal-audit`, and `mcp generate` commands.
+- **Additive observability endpoint:** when `observability.metrics.enabled` and `observability.metrics.prometheus` are enabled in `config.json`, the authenticated local service exposes `GET /metrics` (`text/plain; version=0.0.4`); otherwise it returns `404`.
 - **Additive diagnostic localization metadata:** `topology.storage.said`, `topology.storage.writer.said`, and `topology.models.said` are optional additive structured translation metadata dictionaries emitted on `GET /status`, `cairnmind setup --json`, and `cairnmind doctor --json` only when a corresponding diagnostic field (`problem`, `engine_problem`, or `reason`) carries a structured `Said` template; they are omitted on healthy installations, and existing plain-string fields remain unchanged.
 - **Defined in:** [WORKFLOW.md](WORKFLOW.md), [MEMORY.md](MEMORY.md), [STORAGE_AND_MAINTENANCE.md](STORAGE_AND_MAINTENANCE.md), [EXTERNAL_CLIENTS.md](EXTERNAL_CLIENTS.md), [CONTRACTS.md](CONTRACTS.md), and `tests/fixtures/contracts/cli_json/*.json`.
 - **Guarded by:** `tests/test_release_contracts.py` (frozen `--json` examples and field-removal self-test), `tests/test_workspace_cli.py`, `tests/test_importers.py`, `tests/test_pulse.py`, `tests/test_pulse_arcade.py`, `tests/test_mcp_presets.py`, `tests/test_quote_healing.py`, `tests/test_scip_manager.py`.
@@ -37,10 +38,10 @@ Every item below names where it is specified and the automated test(s) that guar
 
 ### 4. Configuration (`config.json`) and environment variables
 
-- **Scope:** keys persisted in `<data_dir>/config.json` (absent newer keys retain safe upgrade defaults, e.g. `engine_mode` defaults to `native`, `knowledge_agent` defaults to `enabled` for pre-0.13.0 configs) and process-scoped `CAIRNMIND_*` environment variables (which override settings for that process without mutating `config.json`; empty strings count as unset).
+- **Scope:** keys persisted in `<data_dir>/config.json` (absent newer keys retain safe upgrade defaults, e.g. `engine_mode` defaults to `native`, `knowledge_agent` defaults to `enabled` for pre-0.13.0 configs, `observability` defaults to `null`/disabled) and process-scoped `CAIRNMIND_*` environment variables (which override settings for that process without mutating `config.json`; empty strings count as unset).
 - **Legacy `DEVBRAIN_*` compatibility:** `DEVBRAIN_*` environment variables, `.devbrain/checks.toml`, `.memory/devbrain`, and `.devbrain.json.gz` backups remain accepted as deprecated aliases throughout `1.x` and are eligible for removal no earlier than `2.0.0`.
-- **Defined in:** [API.md](API.md), [DEPLOYMENT.md](DEPLOYMENT.md), [UPGRADING.md](UPGRADING.md).
-- **Guarded by:** `tests/test_environment_names.py`, `tests/test_environment_port.py`, `tests/test_setup_profiles.py`, `tests/test_setup_profiles_store.py`, `tests/test_setup_change.py`, `tests/test_ollama_url_consent.py`.
+- **Defined in:** [API.md](API.md), [DEPLOYMENT.md](DEPLOYMENT.md), [OBSERVABILITY.md](OBSERVABILITY.md), [UPGRADING.md](UPGRADING.md).
+- **Guarded by:** `tests/test_environment_names.py`, `tests/test_environment_port.py`, `tests/test_setup_profiles.py`, `tests/test_setup_profiles_store.py`, `tests/test_setup_change.py`, `tests/test_ollama_url_consent.py`, `tests/test_observability.py`.
 
 ### 5. Safety rules
 
