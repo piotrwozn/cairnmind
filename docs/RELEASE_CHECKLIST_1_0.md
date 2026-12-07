@@ -22,7 +22,7 @@ Complete these before cutting `v1.0.0-rc1`:
 
 ## 2. Pre-release installation, upgrade, and rollback (#250)
 
-Run on an isolated environment (`CAIRNMIND_DATA_DIR` or dedicated host/VM) following [INSTALL.md](INSTALL.md#pre-releases-release-candidates) and [UPGRADING.md](UPGRADING.md#pre-releases-and-release-candidates):
+Run on an isolated environment (`CAIRNMIND_HOME` / `--data-dir` or dedicated host/VM) following [INSTALL.md](INSTALL.md#pre-releases-release-candidates) and [UPGRADING.md](UPGRADING.md#pre-releases-and-release-candidates):
 
 - [ ] **Checksums verified:** `sha256sum --ignore-missing -c SHA256SUMS` succeeds on downloaded RC `.whl` and `.tar.gz` assets from the GitHub pre-release.
 - [ ] **Clean wheel install works:** installing `cairnmind-1.0.0rcN-py3-none-any.whl` via `uv tool install --python 3.12` succeeds cleanly, `cairnmind --version` matches, and `cairnmind ui` serves the bundled UI without Node.js.
@@ -38,7 +38,7 @@ Assign Areas 1 through 10 to isolated testers using separate data directories, d
 
 ### Area 1: Installation, `cairnmind try`, SQLite, ArcadeDB, and `cairnmind migrate`
 
-- [ ] **Zero-dependency sandbox (`cairnmind try`):** interactive and non-interactive (`--no-interactive`) demo runs end to end in a temporary directory without Java, Docker, Ollama, or tmux.
+- [ ] **Zero-dependency sandbox (`cairnmind try`):** interactive and non-interactive (`--non-interactive`) demo runs end to end in a temporary directory without Java, Docker, Ollama, or tmux.
 - [ ] **Embedded SQLite backend (`cairnmind init --backend sqlite`):** init, project indexing, vector storage (`".[vec]"`), `remember`, `ask`, and `doctor` work without Java or Docker.
 - [ ] **ArcadeDB native and Docker:** `cairnmind engine install`, `cairnmind engine start --native`, `cairnmind engine start --docker`, `cairnmind engine status`, and `cairnmind engine stop`.
 - [ ] **Lossless migration (`cairnmind migrate`):** SQLite -> ArcadeDB (`--to server`) and ArcadeDB -> SQLite (`--to sqlite`, including `--force` threshold check, `--include-cache`, and interrupted `--resume` / `--abort`) preserve exact per-collection counts and canonical SHA-256 parity.
@@ -82,7 +82,7 @@ Assign Areas 1 through 10 to isolated testers using separate data directories, d
 
 - [ ] **Every documented command and option:** execute every CLI command and option documented across `README.md` and `docs/`, checking both human terminal output and `--json` pipe output match docs and exit codes (`doctor --contract --format text`, `setup`, `store`, `project`, `scip manifest/import`, `models`, `records`).
 - [ ] **Observability subsystem ([OBSERVABILITY.md](OBSERVABILITY.md), #810):**
-  - Default off: unconfigured installation creates zero log/audit telemetry files and returns `404` on `GET /metrics`.
+  - Default off: unconfigured installation creates zero log/audit telemetry files and returns `404` on authenticated `GET /metrics` (`401` without the service Bearer token).
   - Structured logging (`text` and `json`) writes operational metadata only (zero raw code, memory content, tokens, or prompts).
   - Prometheus `GET /metrics` and OpenTelemetry OTLP/HTTP JSON export report counters/histograms accurately; invalid config (bad category, relative path, non-HTTPS remote OTLP URL, raw token in `credential_ref`) surfaces in `cairnmind doctor` without crashing.
   - Dedicated audit stream (`<data_dir>/logs/audit.jsonl`) uses `0600` private permissions, `schema_version: 1`, and redacts sensitive payloads.
