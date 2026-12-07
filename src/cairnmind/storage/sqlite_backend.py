@@ -17,6 +17,7 @@ import os
 import random
 import sqlite3
 import stat
+import tempfile
 import threading
 import time
 import weakref
@@ -27,9 +28,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from cairnmind.pal.private_files import (
+    atomic_replace,
     ensure_private_dir,
+    is_link,
     make_private,
     make_private_best_effort,
+    make_private_fd,
+    open_no_follow,
     owner_uid_mismatch,
 )
 from cairnmind.pal.system_links import passes_planted_link
@@ -313,11 +318,23 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             if self._is_memory:
                 conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
             elif self._read_only:
+                for suffix in ("", "-wal", "-shm"):
+                    if is_link(f"{self.db_path}{suffix}"):
+                        raise ValueError("Database path must belong to the user and be private.")
                 uri = self.db_path.as_uri() + "?mode=ro"
                 conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
                 opened_ro_uri = True
             else:
                 _ensure_db_parent(self.db_path.parent)
+                for suffix in ("", "-wal", "-shm"):
+                    if is_link(f"{self.db_path}{suffix}"):
+                        raise ValueError("Database path must belong to the user and be private.")
+                if not self.db_path.exists():
+                    fd = open_no_follow(self.db_path, os.O_CREAT | os.O_RDWR, 0o600)
+                    try:
+                        make_private_fd(fd, self.db_path)
+                    finally:
+                        os.close(fd)
                 conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
             try:
                 conn.row_factory = sqlite3.Row
@@ -437,17 +454,29 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
         if self._is_memory or not self.db_path.exists():
             return None
         backup = self.db_path.with_name(f"{self.db_path.name}.pre-v{old_version}.bak")
+        if is_link(backup):
+            raise ValueError("Database backup path cannot be a symbolic link.")
         if not backup.exists():
             # The online backup API reads the pages still in the WAL; a file copy of state.db alone would not (#499).
-            copy = sqlite3.connect(str(backup), isolation_level=None)
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{backup.name}.", dir=backup.parent)
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            make_private(tmp_path)
+            copy = sqlite3.connect(str(tmp_path), isolation_level=None)
             try:
                 self._conn().backup(copy)
             except BaseException:
                 copy.close()
-                backup.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
+                tmp_path.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
                 raise
             copy.close()
-            make_private_best_effort(backup)
+            make_private_best_effort(tmp_path)
+            try:
+                if is_link(backup):
+                    raise ValueError("Database backup path cannot be a symbolic link.")
+                atomic_replace(tmp_path, backup)
+            finally:
+                tmp_path.unlink(missing_ok=True)
         return backup
 
     def _live_fence_store(self) -> Any:

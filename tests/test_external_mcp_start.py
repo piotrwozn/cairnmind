@@ -139,7 +139,8 @@ def test_the_service_is_started_as_ask_starts_it(monkeypatch, settings, data):
     own_package(monkeypatch, "cairnmind", "subprocess", Popen=popen)
     mcp_server.start_service(settings)
     (command, kwargs), = spawned
-    assert command == [sys.executable, "-m", "cairnmind", "--data-dir", str(settings.data_dir), "serve"]
+    assert command == [sys.executable, "-I", "-m", "cairnmind", "--data-dir", str(settings.data_dir), "serve"]
+    assert kwargs["cwd"] == str(settings.data_dir)
     from cairnmind.pal.process_control import detached_popen_kwargs
     for key, expected in detached_popen_kwargs().items():
         assert kwargs[key] == expected

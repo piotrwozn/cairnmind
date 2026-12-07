@@ -5,21 +5,31 @@ import json
 import sys
 import threading
 from datetime import UTC, datetime
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 from uuid import uuid4
 
 from cairnmind.observability.config import AuditConfig
 from cairnmind.observability.privacy import mask_and_sanitize_text, sanitize_fields
 from cairnmind.observability.sinks import PrivateRotatingFileSink
 
+if TYPE_CHECKING:
+    from cairnmind.memory.secret_mask import Masker
+
 
 class AuditStream:
     """Private JSONL audit stream for person acts, writer takeovers, backups, and egress refusals."""
 
-    def __init__(self, config: AuditConfig, *, stderr_stream: TextIO | None = None) -> None:
+    def __init__(
+        self,
+        config: AuditConfig,
+        *,
+        stderr_stream: TextIO | None = None,
+        masker: Masker | None = None,
+    ) -> None:
         self.config = config
         self._stderr_stream = stderr_stream
         self._stderr_lock = threading.Lock()
+        self._masker = masker
         self._file_sink = (
             PrivateRotatingFileSink(
                 config.file_path,
@@ -46,18 +56,18 @@ class AuditStream:
         """Record a metadata-only audit event when enabled for `category`."""
         if not self.accepts(category):
             return None
-        clean_fields = sanitize_fields(fields)
+        clean_fields = sanitize_fields(fields, masker=self._masker)
         entry: dict[str, Any] = {
             "ts": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "schema_version": 1,
             "event_id": uuid4().hex,
             "category": category,
-            "action": mask_and_sanitize_text(str(action), limit=80),
-            "outcome": mask_and_sanitize_text(str(outcome), limit=40),
-            "actor": mask_and_sanitize_text(str(actor), limit=64),
+            "action": mask_and_sanitize_text(str(action), limit=80, masker=self._masker),
+            "outcome": mask_and_sanitize_text(str(outcome), limit=40, masker=self._masker),
+            "actor": mask_and_sanitize_text(str(actor), limit=64, masker=self._masker),
         }
         if installation_id:
-            entry["installation_id"] = mask_and_sanitize_text(str(installation_id), limit=64)
+            entry["installation_id"] = mask_and_sanitize_text(str(installation_id), limit=64, masker=self._masker)
         for key, value in clean_fields.items():
             entry.setdefault(key, value)
 

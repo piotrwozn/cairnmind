@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
+from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
 from cairnmind.storage.sql import unregistered_root
 from cairnmind.storage.storage_query import db_find
 
@@ -23,11 +24,11 @@ def _root(store, project_id, worktree=None) -> Path:
 
 def _git(root, *args) -> bytes:
     result = subprocess.run(
-        ["git", "-C", str(root), *args],
+        safe_git_argv(root, *args),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=20,
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        env=safe_git_env(),
     )
     if result.returncode:
         raise ValueError("Cannot inspect Git worktree")
@@ -70,11 +71,11 @@ def require_git_tree(root: Path, *, git_fn=None) -> bool:
     if not path_within(root, top):
         raise ValueError("Registered root is not inside its Git worktree")
     ignored = subprocess.run(
-        ["git", "-C", str(root), "check-ignore", "-q", "."],
+        safe_git_argv(root, "check-ignore", "-q", "."),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=20,
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        env=safe_git_env(),
     )
     if ignored.returncode == 0:
         raise ValueError("Registered root is ignored by Git, which lists none of its files")

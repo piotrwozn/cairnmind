@@ -32,7 +32,7 @@ from cairnmind.cli_cmds.first_start import (
     SERVER_DOWN,
     TURNED_ON,
 )
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.storage.said import Said
 
 UNAVAILABLE_CODE = "models_not_configured"
@@ -52,7 +52,7 @@ def _store(settings, value: str) -> str:
     """Save knowledge_agent in config.json under the settings lock, as engine_docker.store_engine_mode saves
     engine_mode; return the value stored before."""
     settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (settings.data_dir / "config.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(settings.data_dir / "config.lock") as lock:
         lock_exclusive(lock)
         stored = config.Settings.load(settings.data_dir)
         before = stored.knowledge_agent

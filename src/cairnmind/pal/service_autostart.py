@@ -28,16 +28,38 @@ def task_name(settings: Settings) -> str:
     return f"{TASK_PREFIX}-{digest}"
 
 
+def _which_outside_cwd(name: str) -> str | None:
+    """Resolve `name` from PATH (and exclude current directory on Windows where `which()` searches CWD first)."""
+    if sys.platform != "win32":
+        return shutil.which(name)
+
+    def _inside_cwd(candidate: Path) -> bool:
+        try:
+            cwd = Path.cwd().resolve()
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return True
+        return resolved == cwd or cwd in resolved.parents
+
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry or not Path(entry).is_absolute() or _inside_cwd(Path(entry)):
+            continue
+        found = shutil.which(os.path.join(entry, name))
+        if found and Path(found).is_absolute() and not _inside_cwd(Path(found)):
+            return found
+    return None
+
+
 def resolve_service_command(settings: Settings, *, executable: str | None = None) -> tuple[str, str]:
     """Return (command, arguments) to run the foreground knowledge service for settings.data_dir."""
     data_dir = str(canonical_disk_path(settings.data_dir))
     base_args = ["--data-dir", data_dir, "serve"]
     if executable:
         return executable, subprocess.list2cmdline(base_args)
-    found = shutil.which("cairnmind")
+    found = _which_outside_cwd("cairnmind")
     if found:
         return str(Path(found).resolve()), subprocess.list2cmdline(base_args)
-    return sys.executable, subprocess.list2cmdline(["-m", "cairnmind", *base_args])
+    return sys.executable, subprocess.list2cmdline(["-I", "-m", "cairnmind", *base_args])
 
 
 def build_task_xml(settings: Settings, *, executable: str | None = None, user_id: str | None = None) -> str:
@@ -91,7 +113,7 @@ def build_task_xml(settings: Settings, *, executable: str | None = None, user_id
 
 
 def _schtasks_path() -> str | None:
-    return shutil.which("schtasks") or shutil.which("schtasks.exe")
+    return _which_outside_cwd("schtasks") or _which_outside_cwd("schtasks.exe")
 
 
 def _run_schtasks(args: list[str]) -> subprocess.CompletedProcess[str]:

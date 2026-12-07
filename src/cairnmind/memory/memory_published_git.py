@@ -39,10 +39,11 @@ class GitReadError(ValueError):
 
 
 def _git(root, *args, data: bytes | None = None) -> bytes:
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
-        result = subprocess.run(["git", "--literal-pathspecs", "-C", str(root), *args], input=data,
-                                capture_output=True, timeout=120,
-                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"})
+        result = subprocess.run(safe_git_argv(root, *args, literal_pathspecs=True), input=data,
+                                capture_output=True, timeout=120, env=safe_git_env())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GitReadError(f"Git could not be run in {safe_text(root)}: {exc.__class__.__name__}") from None
     if result.returncode:

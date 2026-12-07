@@ -30,7 +30,7 @@ import httpx
 from cairnmind.cli_cmds import service_version, topology, upgrade_mark
 from cairnmind.config import SESSION_NAMES, Settings, drop_env, session_value, tls_verify
 from cairnmind.memory import memory_models, project_removal
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.pal.private_files import open_no_follow
 from cairnmind.pal.process_control import detached_popen_kwargs
 from cairnmind.storage import database_mode, engine_docker, store_writer
@@ -545,7 +545,7 @@ def _left(result: dict) -> list:
 def _apply(settings, request, expected, out) -> tuple[str, object]:
     """setup_profiles.run with the service stopped: ("changed", result), ("refused", item), ("failed", item),
     ("not_put_back", item) or ("interrupted", None)."""
-    with (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(settings.data_dir / "service.lock") as lock:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError:

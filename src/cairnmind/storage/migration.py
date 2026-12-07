@@ -44,7 +44,7 @@ from uuid import uuid4
 import httpx
 
 from cairnmind.config import Settings, env_names, resolved_backend, sqlite_db_path, tls_verify
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.pal.private_files import make_private, make_private_best_effort
 from cairnmind.storage import migration_messages as messages
 from cairnmind.storage import store_writer
@@ -543,7 +543,7 @@ def abort_migration(settings: Settings) -> dict[str, Any]:
     lock_path = data_dir / MIGRATION_LOCK_FILE
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     cleaned_target = False
-    with lock_path.open("a", encoding="utf-8") as lock:
+    with open_lock_file(lock_path) as lock:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError as exc:
@@ -759,7 +759,7 @@ def migrate(
     cutover_committed = False
     hold = ExitStack()
 
-    with lock_path.open("a", encoding="utf-8") as lock:
+    with open_lock_file(lock_path) as lock:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError as exc:
@@ -778,7 +778,7 @@ def migrate(
                 archived = None
                 if target_backend == "arcade":
                     # The file the configuration named before the cutover (saved in the state), under the writer lock.
-                    with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
+                    with open_lock_file(data_dir / "database-writer.lock") as writers:
                         lock_exclusive(writers)
                         archived = _archive_sqlite_file(Path(existing_state.get("source_db_path") or data_dir / "state.db"))
                     migration_state_path(data_dir).unlink(missing_ok=True)
@@ -1120,7 +1120,7 @@ def migrate(
 
             archived_sqlite: Path | None = None
             if target_backend == "arcade" and source_db_path is not None:
-                with (data_dir / "database-writer.lock").open("a", encoding="utf-8") as writers:
+                with open_lock_file(data_dir / "database-writer.lock") as writers:
                     lock_exclusive(writers)
                     archived_sqlite = _archive_sqlite_file(Path(source_db_path))
                 migration_state_path(data_dir).unlink(missing_ok=True)

@@ -35,13 +35,15 @@ def _git_history_transcript_leaks(repo_root: Path) -> list[dict[str, Any]]:
     """Inspect Git history for historical commits where a snapshot manifest had `contains_transcripts: true`."""
     if not is_git_worktree(repo_root):
         return []
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
+    env = safe_git_env()
     targets = [
         (directory / "manifest.json").as_posix()
         for directory in MEMORY_DIRECTORIES
     ]
     prefix_res = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "--show-prefix"],
+        safe_git_argv(repo_root, "rev-parse", "--show-prefix"),
         capture_output=True, timeout=15, env=env, check=False,
     )
     prefix = prefix_res.stdout.decode("utf-8", "surrogateescape").strip("\n") if prefix_res.returncode == 0 else ""
@@ -51,7 +53,7 @@ def _git_history_transcript_leaks(repo_root: Path) -> list[dict[str, Any]]:
     for rel in targets:
         try:
             log = subprocess.run(
-                ["git", "--literal-pathspecs", "-C", str(repo_root), "log", "--all", "--format=%H", "--", rel],
+                safe_git_argv(repo_root, "log", "--all", "--format=%H", "--", rel, literal_pathspecs=True),
                 capture_output=True, timeout=30, env=env, check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -65,7 +67,7 @@ def _git_history_transcript_leaks(repo_root: Path) -> list[dict[str, Any]]:
             seen_commits.add((commit, rel))
             try:
                 blob = subprocess.run(
-                    ["git", "--literal-pathspecs", "-C", str(repo_root), "cat-file", "-p", f"{commit}:{prefix}{rel}"],
+                    safe_git_argv(repo_root, "cat-file", "-p", f"{commit}:{prefix}{rel}", literal_pathspecs=True),
                     capture_output=True, timeout=15, env=env, check=False,
                 )
             except (OSError, subprocess.TimeoutExpired):

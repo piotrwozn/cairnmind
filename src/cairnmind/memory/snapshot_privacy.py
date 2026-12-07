@@ -67,11 +67,13 @@ def validate_profile_options(profile: str, include_transcripts: bool) -> str:
 
 
 def _git_bytes(root: Path, *args: str, data: bytes | None = None) -> bytes | None:
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
         result = subprocess.run(
-            ["git", "--literal-pathspecs", "-C", str(root), *args],
+            safe_git_argv(root, *args, literal_pathspecs=True),
             input=data, capture_output=True, timeout=60,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+            env=safe_git_env(),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

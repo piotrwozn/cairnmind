@@ -249,7 +249,7 @@ async def test_after_a_third_party_result_the_sessions_own_words_and_writes_are_
     assert evidence_states(store, project["id"], [row])[record["id"]]["evidence_state"] == "degraded"
     # What the session remembers afterwards through the service carries the mark of its server.
     app = create_app(store.settings, start_worker=False)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765") as client:
         async def remember(session_id):
             context = await client.post("/sessions/context", json={"session_id": session_id},
                                         headers={"Authorization": "Bearer " + store.settings.token})

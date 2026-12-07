@@ -302,9 +302,12 @@ def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> d
     try:
         below = require_git_tree(root)
         nested = nested_reserved(store, root)
+        from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
         head = _git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
-        branch = subprocess.run(["git", "-C", str(root), "symbolic-ref", "--quiet", "--short", "HEAD"],
-                                capture_output=True, timeout=20).stdout.decode(errors="replace").strip() or None
+        branch = subprocess.run(safe_git_argv(root, "symbolic-ref", "--quiet", "--short", "HEAD"),
+                                capture_output=True, timeout=20, env=safe_git_env()).stdout.decode(
+                                    errors="replace").strip() or None
         first, unknowns = _manifest(root, patterns, nested)
         second, later_unknowns = _manifest(root, patterns, nested)
         later_head = _git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()

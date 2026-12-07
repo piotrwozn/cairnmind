@@ -78,10 +78,12 @@ def _identifier(*parts: Any) -> str:
 
 
 def _git(root: Path, *args: str) -> str:
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, timeout=15,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, check=False,
+            safe_git_argv(root, *args), capture_output=True, timeout=15,
+            env=safe_git_env(), check=False,
         )
         return result.stdout.decode("utf-8", "replace").strip() if result.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):

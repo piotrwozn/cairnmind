@@ -54,7 +54,7 @@ def test_the_autostart_fallback_command_runs_the_module_that_has_a_main(tmp_path
 
     own_module(monkeypatch, service_autostart, "shutil", which=lambda name: None)
     command, arguments = service_autostart.resolve_service_command(Settings.load(tmp_path / "data", create=True))
-    assert command == sys.executable and arguments.startswith("-m cairnmind --data-dir ")
+    assert command == sys.executable and arguments.startswith("-I -m cairnmind --data-dir ")
     # `cairnmind.cli` has no main guard: run that way it imports and exits 0 without serving anything.
-    done = subprocess.run([command, "-m", "cairnmind", "--help"], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([command, "-I", "-m", "cairnmind", "--help"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and "serve" in done.stdout

@@ -10,6 +10,7 @@ from cairnmind.agents.agent_memory import is_mcp_source
 from cairnmind.memory.impact_verdicts import is_verdict_source
 from cairnmind.memory.quote_healing import is_healing_audit_source
 from cairnmind.pal.file_locks import lock_exclusive, unlock
+from cairnmind.pal.private_files import ensure_private_dir, open_no_follow
 from cairnmind.scip.ingest_walk import MANAGED_FILES, _chunks, _identifier, _metadata
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.embed_jobs import queue_embed_jobs
@@ -61,9 +62,9 @@ def _ingestion_lock(
     acquire = lock_exclusive if lock_exclusive_fn is None else lock_exclusive_fn
     clock = time if time_mod is None else time_mod
     folder = store.data_dir / "locks"
-    folder.mkdir(exist_ok=True, mode=0o700)
+    ensure_private_dir(folder)
     filename = folder / f"{category}-{_identifier(identity)}.lock"
-    descriptor = os.open(filename, os.O_CREAT | os.O_RDWR, 0o600)
+    descriptor = open_no_follow(filename, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         if deadline is None:
             try:

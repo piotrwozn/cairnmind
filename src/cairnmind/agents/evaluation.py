@@ -196,12 +196,14 @@ class MeasuredOllama:
 
 
 def _git(path: Path, *args: str) -> None:
-    env = {
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
+    env = safe_git_env({
         **os.environ,
         "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
         "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
-    }
-    subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, timeout=30, env=env)
+    })
+    subprocess.run(safe_git_argv(path, *args), check=True, capture_output=True, timeout=30, env=env)
 
 
 def _fixture_settings(settings: Settings, data_dir: Path) -> Settings:
@@ -552,7 +554,7 @@ def _native_client(client: str, root: Path, settings: Settings, project_id: str,
         server_env = {env_names("ARCADE_DATABASE")[0]: settings.arcade_database}
         if active_backend == "sqlite":
             server_env[env_names("STORAGE_BACKEND")[0]] = active_backend
-        server = {"command": sys.executable, "args": ["-m", "cairnmind.agents.evaluation", "mcp", "--data-dir",
+        server = {"command": sys.executable, "args": ["-I", "-m", "cairnmind.agents.evaluation", "mcp", "--data-dir",
                   str(settings.data_dir)], "env": server_env}
         if session:
             server["args"] += ["--session-id", session["session_id"]]

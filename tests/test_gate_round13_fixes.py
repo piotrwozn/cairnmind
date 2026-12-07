@@ -178,8 +178,8 @@ def test_ensure_service_forwards_overridden_backend_and_db_path(
     assert cli.ensure_service(overridden) is True
     assert len(spawned) == 1
     cmd = spawned[0]
-    assert cmd[:6] == [sys.executable, "-m", "cairnmind", "--data-dir", str(data_dir), "--backend"]
-    assert cmd[6] == "sqlite"
+    assert cmd[:7] == [sys.executable, "-I", "-m", "cairnmind", "--data-dir", str(data_dir), "--backend"]
+    assert cmd[7] == "sqlite"
     assert "--db-path" in cmd and str(alt_db) in cmd
     assert cmd.index("--backend") < cmd.index("serve")
     assert cmd.index("--db-path") < cmd.index("serve")

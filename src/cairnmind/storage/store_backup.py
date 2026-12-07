@@ -26,7 +26,9 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from cairnmind.config import BACKUP_FORMATS
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.private_files import is_link, make_private_fd
+from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.storage.sql import clean_row, json_text, utc_now
 
 # Rows are read in pages whose size adapts to the size of the rows: a page whose text is larger than
@@ -122,12 +124,25 @@ def streamed_export(tx, collections: Iterable[str], format_version: int) -> dict
     return payload
 
 
+def _prepare_backup_destination(destination) -> Path:
+    raw = Path(destination).expanduser()
+    if is_link(raw) or passes_planted_link(raw):
+        raise ValueError(f"Refusing to write a backup through a symbolic link: {raw}")
+    parent = canonical_disk_path(raw.parent)
+    if is_link(parent) or passes_planted_link(parent):
+        raise ValueError(f"Refusing to write a backup through a symbolic link: {parent}")
+    dest = parent / raw.name
+    if is_link(dest):
+        raise ValueError(f"Refusing to write a backup through a symbolic link: {dest}")
+    return dest
+
+
 def write_temporary(destination, payload: dict) -> Path:
     """Compress ``payload`` into a new temporary file next to ``destination`` and return its path.
 
     The caller moves it into place with ``publish`` or removes it. On any failure here it is removed.
     """
-    destination = Path(destination).expanduser().resolve()
+    destination = _prepare_backup_destination(destination)
     try:
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, name = tempfile.mkstemp(prefix=TEMPORARY_PREFIX, dir=destination.parent)
@@ -136,6 +151,7 @@ def write_temporary(destination, payload: dict) -> Path:
         raise ValueError(f"Cannot write a backup into {destination.parent}: {exc.strerror or exc}") from None
     temporary = Path(name)
     try:
+        make_private_fd(fd, temporary)
         with os.fdopen(fd, "wb") as handle, gzip.GzipFile(fileobj=handle, mode="wb") as compressed:
             digest = hashlib.sha256()
             compressed.write(('{"format":' + json_text(BACKUP_FORMATS[0]) + ',"payload":').encode())
@@ -159,11 +175,13 @@ def write_temporary(destination, payload: dict) -> Path:
 def publish(temporary: Path, destination) -> Path:
     """Sync a complete temporary backup to disk and move it to ``destination``; it is removed on failure."""
     from cairnmind.pal.private_files import atomic_replace, fsync_directory, make_private
-    destination = Path(destination).expanduser().resolve()
+    destination = _prepare_backup_destination(destination)
     try:
         with open(temporary, "r+b") as handle:
             os.fsync(handle.fileno())
         make_private(temporary)
+        if is_link(destination):
+            raise ValueError(f"Refusing to write a backup through a symbolic link: {destination}")
         atomic_replace(temporary, destination)
         fsync_directory(destination.parent)
         return destination

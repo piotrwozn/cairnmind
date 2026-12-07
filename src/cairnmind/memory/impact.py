@@ -24,7 +24,6 @@ at them (see ``cairnmind.memory.impact_docs`` for what counts as a mention).
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import subprocess
 import unicodedata
@@ -63,6 +62,7 @@ from cairnmind.memory.memory_paths import (
 )
 from cairnmind.memory.symbol_anchor import posix_path
 from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case, resolve_under_roots, same_path
+from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
 from cairnmind.scip.code_graph import CODE_GRAPH_NOT_BUILT, code_graph_pending
 from cairnmind.scip.ignore_rules import IgnoreMatcher, git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.ingest_walk import is_excluded_rel_path, normalize_safe_rel_path
@@ -174,7 +174,8 @@ def _changes(root, commit, nested=(), *, ignore_matcher=None):
     # the memory of a project registered below this root (``nested``, #174).
     root_path = Path(root)
     pathspec = git_pathspec(nested, root=root_path)
-    raw = _git_out(root, "diff", "--name-status", "-M", "-z", "--relative", commit, *pathspec)
+    raw = _git_out(root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", "--relative", commit,
+                   *pathspec)
     untracked = _git_out(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec)
     if raw is None or untracked is None:
         raise ValueError("Cannot compare the worktree with that commit")
@@ -190,8 +191,8 @@ def _old_text(root, commit, name):
         return None
     # Read without trimming, by the same rules as the file on disk, so that both sides compare byte for byte.
     try:
-        shown = subprocess.run(["git", "-C", str(root), "show", spec], capture_output=True, timeout=15, check=False,
-                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        shown = subprocess.run(safe_git_argv(root, "show", "--no-ext-diff", "--no-textconv", spec),
+                               capture_output=True, timeout=15, check=False, env=safe_git_env())
         return None if shown.returncode or b"\0" in shown.stdout else shown.stdout.decode("utf-8")
     except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
         return None
