@@ -48,6 +48,7 @@ from cairnmind.memory.memory_paths import (
     source_expected_sha256,
     strip_relative_prefix,
 )
+from cairnmind.pal.file_locks import is_exclusively_locked
 from cairnmind.pal.path_spelling import (
     canonical_disk_path,
     ignores_case,
@@ -1354,6 +1355,77 @@ def _check_degraded(
     return sorted(degraded_ids), details
 
 
+def _inspect_migration_lock(lock_candidate: Path) -> tuple[str, str, str] | None:
+    """Return `(error, broken_ref, action)` when `lock_candidate` indicates a live or corrupt lock."""
+    try:
+        has_lock = lock_candidate.exists() or is_link(lock_candidate)
+    except OSError as exc:
+        return (
+            f"Unable to inspect migration lock {lock_candidate}: {exc}",
+            f"lock:{lock_candidate}",
+            "Run `cairnmind doctor` to inspect storage readiness",
+        )
+    if not has_lock:
+        return None
+    try:
+        if is_link(lock_candidate):
+            return (
+                f"Blocked migration lock present: {lock_candidate}",
+                f"lock:{lock_candidate}",
+                f"Verify no migration is active, then remove {lock_candidate}",
+            )
+        st = lock_candidate.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return (
+            f"Unable to inspect migration lock {lock_candidate}: {exc}",
+            f"lock:{lock_candidate}",
+            "Run `cairnmind doctor` to inspect storage readiness",
+        )
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 0:
+        return (
+            f"Blocked migration lock present: {lock_candidate}",
+            f"lock:{lock_candidate}",
+            f"Verify no migration is active, then remove {lock_candidate}",
+        )
+    # Completed `flock`/`LockFileEx` migrations leave an idle 0-byte lockfile; only an actively held lock blocks.
+    try:
+        held = is_exclusively_locked(lock_candidate)
+    except OSError as exc:
+        return (
+            f"Unable to inspect migration lock {lock_candidate}: {exc}",
+            f"lock:{lock_candidate}",
+            "Run `cairnmind doctor` to inspect storage readiness",
+        )
+    if held:
+        return (
+            f"Blocked migration lock present: {lock_candidate}",
+            f"lock:{lock_candidate}",
+            "Wait for the active migration to finish, then re-run `cairnmind pulse`",
+        )
+    return None
+
+
+def _inspect_migration_marker(marker: Path, *, label: str) -> tuple[str, str, str] | None:
+    """Return `(error, broken_ref, action)` when an unfinished migration marker or checkpoint is present."""
+    try:
+        present = marker.exists() or is_link(marker)
+    except OSError as exc:
+        return (
+            f"Unable to inspect migration state {marker}: {exc}",
+            f"lock:{marker}",
+            "Run `cairnmind doctor` to inspect storage readiness",
+        )
+    if present:
+        return (
+            f"Unfinished migration {label} present: {marker}",
+            f"lock:{marker}",
+            "Wait for the active migration to finish, or run `cairnmind migrate --resume` / `cairnmind migrate --abort`",
+        )
+    return None
+
+
 def _check_snapshot_and_locks(
     settings: Settings,
     root: Path,
@@ -1371,15 +1443,16 @@ def _check_snapshot_and_locks(
         root / ".cairnmind" / "migration.lock",
         root / MEMORY_RELATIVE / "migration.lock",
     ):
-        try:
-            has_lock = lock_candidate.exists() or is_link(lock_candidate)
-        except OSError as exc:
-            integrity_errors.append(f"Unable to inspect migration lock {lock_candidate}: {exc}")
-            broken_refs.append(f"lock:{lock_candidate}")
-            continue
-        if has_lock:
-            integrity_errors.append(f"Blocked migration lock present: {lock_candidate}")
-            broken_refs.append(f"lock:{lock_candidate}")
+        if issue := _inspect_migration_lock(lock_candidate):
+            integrity_errors.append(issue[0])
+            broken_refs.append(issue[1])
+    for marker, label in (
+        (settings.data_dir / "migration-in-progress", "marker"),
+        (settings.data_dir / "runtime" / "migration-state.json", "checkpoint"),
+    ):
+        if issue := _inspect_migration_marker(marker, label=label):
+            integrity_errors.append(issue[0])
+            broken_refs.append(issue[1])
 
     from cairnmind.cli_cmds import upgrade_mark
     from cairnmind.terminal import setup_mark
@@ -1599,18 +1672,15 @@ def run_pulse(
             "recommended_actions": actions or [],
         })
 
-    # Fast pre-check for top-level data_dir migration lock even if DB is unreachable.
-    top_lock = settings.data_dir / "migration.lock"
-    try:
-        has_top_lock = top_lock.exists() or is_link(top_lock)
-    except OSError as exc:
-        return broken([str(exc)], actions=["Run `cairnmind doctor` to inspect storage readiness"])
-    if has_top_lock:
-        return broken(
-            [f"Blocked migration lock present: {top_lock}"],
-            broken_refs=[f"lock:{top_lock}"],
-            actions=[f"Verify no migration is active, then remove {top_lock}"],
-        )
+    # Fast pre-check for top-level data_dir migration lock or unfinished state even if DB is unreachable.
+    for issue in (
+        _inspect_migration_lock(settings.data_dir / "migration.lock"),
+        _inspect_migration_marker(settings.data_dir / "migration-in-progress", label="marker"),
+        _inspect_migration_marker(settings.data_dir / "runtime" / "migration-state.json", label="checkpoint"),
+    ):
+        if issue is not None:
+            error_msg, broken_ref, action = issue
+            return broken([error_msg], broken_refs=[broken_ref], actions=[action])
 
     owns_store = store is None
     if store is None:

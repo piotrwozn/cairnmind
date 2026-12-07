@@ -244,3 +244,43 @@ def test_product_locks_work_on_this_platform(tmp_path):
     state = CockpitState(settings)
     state.update({"language": "pl"})
     assert state.load()["language"] == "pl"
+
+
+def test_is_exclusively_locked_missing_idle_same_process_and_cross_process(tmp_path):
+    """Read-only probe never creates files and distinguishes idle 0-byte locks from held locks."""
+    target = tmp_path / "probe.lock"
+    assert file_locks.is_exclusively_locked(target) is False
+    assert not target.exists()
+
+    target.touch()
+    assert target.stat().st_size == 0
+    assert file_locks.is_exclusively_locked(target) is False
+    assert target.stat().st_size == 0
+
+    with file_locks.locked_path(target, blocking=False):
+        assert file_locks.is_exclusively_locked(target) is True
+    assert file_locks.is_exclusively_locked(target) is False
+
+    code = (
+        "import sys; from pathlib import Path; from cairnmind.pal import file_locks\n"
+        "with file_locks.locked_path(Path(sys.argv[1]), blocking=False):\n"
+        "    print('LOCKED', flush=True)\n"
+        "    sys.stdin.readline()\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(target)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None and child.stdin is not None
+        assert child.stdout.readline().strip() == "LOCKED"
+        assert file_locks.is_exclusively_locked(target) is True
+    finally:
+        if child.stdin is not None:
+            child.stdin.close()
+        child.wait(timeout=15)
+        if child.stdout is not None:
+            child.stdout.close()
+    assert file_locks.is_exclusively_locked(target) is False

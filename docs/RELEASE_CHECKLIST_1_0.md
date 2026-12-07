@@ -25,7 +25,7 @@ Complete these before cutting `v1.0.0-rc1`:
 Run on an isolated environment (`CAIRNMIND_HOME` / `--data-dir` or dedicated host/VM) following [INSTALL.md](INSTALL.md#pre-releases-release-candidates) and [UPGRADING.md](UPGRADING.md#pre-releases-and-release-candidates):
 
 - [ ] **Checksums verified:** `sha256sum --ignore-missing -c SHA256SUMS` succeeds on downloaded RC `.whl` and `.tar.gz` assets from the GitHub pre-release.
-- [ ] **Clean wheel install works:** installing `cairnmind-1.0.0rcN-py3-none-any.whl` via `uv tool install --python 3.12` succeeds cleanly, `cairnmind --version` matches, and `cairnmind ui` serves the bundled UI without Node.js.
+- [ ] **Clean wheel install works:** installing `cairnmind-1.0.0rcN-py3-none-any.whl` via `uv tool install --python 3.12` succeeds cleanly, `cairnmind version` matches, and `cairnmind ui` serves the bundled UI without Node.js.
 - [ ] **Clean source-archive install works:** unpacking `cairnmind-1.0.0rcN.tar.gz` and running `bash scripts/install-wsl.sh` (POSIX) or Windows manual install completes cleanly and ends with `cairnmind doctor` exit code `0`.
 - [ ] **Upgrade from `0.13.0` to `1.0.0-rc1` with real data:** take `cairnmind backup`, stop workspace/cockpit/service/UI/external MCP, install RC, run `cairnmind install <project>` for each registered project, confirm existing records/plans/tasks remain intact, and verify `cairnmind doctor`.
 - [ ] **Candidate-to-candidate upgrade (`rcN -> rcN+1`):** upgrading onto an existing RC installation succeeds cleanly while preserving data and project bindings.

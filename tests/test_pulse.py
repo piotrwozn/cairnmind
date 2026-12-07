@@ -422,3 +422,66 @@ def test_pulse_worktree_isolation(tmp_path):
     rep_b = pulse.run_pulse(store.settings, "multi", worktree=wt_b, store=store)
     assert rep_a["status"] == "healthy" and rep_a["drift_files"] == []
     assert rep_b["status"] == "drift" and rep_b["drift_files"] == ["app.py"]
+
+
+def test_pulse_ignores_idle_zero_byte_migration_lock_and_blocks_when_held(tmp_path):
+    """Completed `migrate` leaves an unlocked 0-byte migration.lock; only live or incomplete locks block."""
+    from cairnmind.pal import file_locks
+
+    root = tmp_path / "repo"
+    _init_git_repo(root)
+    data_dir = tmp_path / "memory"
+    data_dir.mkdir()
+    lock = data_dir / "migration.lock"
+    lock.touch()
+
+    project = {"id": "p1", "name": "demo", "root": str(root.resolve())}
+    store = _FakeStore(data_dir, project, [root])
+
+    idle_report = pulse.run_pulse(store.settings, "demo", store=store)
+    assert idle_report["status"] == "healthy"
+    assert idle_report["broken_refs"] == []
+    assert pulse.exit_code_for_pulse(idle_report) == 0
+    assert lock.exists() and lock.stat().st_size == 0
+
+    with file_locks.locked_path(lock, blocking=False):
+        held_report = pulse.run_pulse(store.settings, "demo", store=store)
+        assert held_report["status"] == "broken"
+        assert held_report["would_block_done"] is True
+        assert any("migration.lock" in ref for ref in held_report["broken_refs"])
+        assert pulse.exit_code_for_pulse(held_report) == 2
+
+    released_report = pulse.run_pulse(store.settings, "demo", store=store)
+    assert released_report["status"] == "healthy"
+    assert pulse.exit_code_for_pulse(released_report) == 0
+
+
+def test_pulse_broken_on_migration_in_progress_marker_and_checkpoint(tmp_path):
+    root = tmp_path / "repo"
+    _init_git_repo(root)
+    data_dir = tmp_path / "memory"
+    data_dir.mkdir()
+    (data_dir / "migration.lock").touch()
+
+    project = {"id": "p1", "name": "demo", "root": str(root.resolve())}
+    store = _FakeStore(data_dir, project, [root])
+
+    marker = data_dir / "migration-in-progress"
+    marker.write_text('{"migration_id": "mig-1"}\n', encoding="utf-8")
+    marker_report = pulse.run_pulse(store.settings, "demo", store=store)
+    assert marker_report["status"] == "broken"
+    assert marker_report["would_block_done"] is True
+    assert any("migration-in-progress" in ref for ref in marker_report["broken_refs"])
+    marker.unlink()
+
+    checkpoint = data_dir / "runtime" / "migration-state.json"
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_text('{"status": "copying"}\n', encoding="utf-8")
+    ckpt_report = pulse.run_pulse(store.settings, "demo", store=store)
+    assert ckpt_report["status"] == "broken"
+    assert ckpt_report["would_block_done"] is True
+    assert any("migration-state.json" in ref for ref in ckpt_report["broken_refs"])
+    checkpoint.unlink()
+
+    clean_report = pulse.run_pulse(store.settings, "demo", store=store)
+    assert clean_report["status"] == "healthy"
