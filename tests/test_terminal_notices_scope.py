@@ -1,8 +1,10 @@
 """A notice is stored for the project it is about, and a stored name or folder cannot forge an entry (#130)."""
 from __future__ import annotations
 
+import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from consent_steps import consent_drawn, form_ready
@@ -240,8 +242,9 @@ async def test_the_inspector_import_notice_belongs_to_the_new_project_and_stays_
         await settle(app, pilot)
         await pilot.click("#memory-import")
         await pilot.pause()
-        app.screen.query_one("#field-path", Input).value = "/projects/a/.memory/cairnmind"
-        app.screen.query_one("#field-root", Input).value = "/projects/a"
+        root_a = Path(os.path.abspath(os.sep)) / "projects" / "a"
+        app.screen.query_one("#field-path", Input).value = str(root_a / ".memory" / "cairnmind")
+        app.screen.query_one("#field-root", Input).value = str(root_a)
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
         await settle(app, pilot)
@@ -254,4 +257,4 @@ async def test_the_inspector_import_notice_belongs_to_the_new_project_and_stays_
                              "the import notice on the line")
         assert notice_of(app) == app.t("Memory imported. No client was started automatically.")
         entry = app.notice_history.on_line()
-        assert (entry.project_id, entry.worktree) == ("project-a", "/projects/a")
+        assert (entry.project_id, entry.worktree) == ("project-a", str(root_a))

@@ -5,6 +5,9 @@ test_person_key_workspace); here the requests are what the panel decides to send
 """
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -33,9 +36,9 @@ def ids(count):
 
 
 class PublishedBroker(FakeBroker):
-    def __init__(self, project, destination="/projects/a/.memory/cairnmind-published"):
+    def __init__(self, project, destination=None):
         super().__init__(project)
-        self.destination = destination
+        self.destination = destination or str(Path(os.path.abspath(os.sep)) / "projects" / "a" / ".memory" / "cairnmind-published")
         self.check = {"status": "dry_run", "inserted": [], "advanced": [], "unchanged": 0, "taken": [], "plans": [],
                       "replaces_confirmed_here": {"total": 0, "records": []}}
         self.imported = {"status": "imported", "inserted": [], "advanced": [], "taken": [],
@@ -239,8 +242,17 @@ def test_taken_ids_accepts_ids_and_file_names_and_refuses_the_rest():
     assert taken_ids(f"{one} ../x") is None and taken_ids("fact/.md") is None
     assert taken_ids(" ".join(ids(1000))) is not None and taken_ids(" ".join(ids(1001))) is None
     assert take_error(one) is None and take_error("nonsense") == published.TAKE_ENTRY
-    assert folder_error("relative/folder") == published.FULL_PATH and folder_error("/projects/a") is None
+    abs_project = str(Path(os.path.abspath(os.sep)) / "projects" / "a")
+    assert folder_error("relative/folder") == published.FULL_PATH and folder_error(abs_project) is None
     assert folder_error("~/published") is None
+
+
+def test_folder_error_platform_absolute_and_windows_drive_relative(tmp_path):
+    assert folder_error("relative/folder") == published.FULL_PATH
+    assert folder_error(str(tmp_path / "projects" / "a")) is None
+    if sys.platform == "win32":
+        assert folder_error("/projects/a") == published.FULL_PATH
+        assert folder_error(r"C:\projects\a") is None
 
 
 @pytest.mark.skipif(__import__("sys").platform == "win32", reason="WSL wslpath conversion is not used on native Windows")
@@ -262,7 +274,7 @@ async def test_typed_input_is_checked_before_anything_is_sent(tmp_path, monkeypa
         app.screen.query_one("#field-path", Input).value = "relative/path"
         await refused_form(app, pilot, published.FULL_PATH)
         assert published.FULL_PATH in str(app.screen.query_one("#form-error", Static).render())
-        app.screen.query_one("#field-path", Input).value = "/projects/a/published"
+        app.screen.query_one("#field-path", Input).value = str(Path(os.path.abspath(os.sep)) / "projects" / "a" / "published")
         for value in ("../x", " ".join(ids(1001))):
             app.screen.query_one("#field-take", TextArea).text = value
             await refused_form(app, pilot, published.TAKE_ENTRY)

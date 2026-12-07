@@ -101,7 +101,7 @@ def gate_script() -> str:
     return textwrap.dedent(body)
 
 
-GATED = ("tests", "sqlite-tests", "windows-fast-tests", "windows-arcade-tests", "coverage", "eval-replay", "ui-tests-and-wheel")
+GATED = ("tests", "sqlite-tests", "windows-fast-tests", "windows-py313-fast-tests", "windows-arcade-tests", "coverage", "eval-replay", "ui-tests-and-wheel")
 HEAVY_JOBS = ("server-tests", "restore-size")
 
 
@@ -281,7 +281,7 @@ def test_the_coverage_job_enforces_the_floors_when_the_tests_passed():
     assert "coverage_summary.py" in block
 
 
-@pytest.mark.parametrize("name", ["windows-fast-tests", "windows-arcade-tests"])
+@pytest.mark.parametrize("name", ["windows-fast-tests", "windows-py313-fast-tests", "windows-arcade-tests"])
 def test_a_windows_job_logs_its_forced_terminations_and_uploads_the_log_when_it_fails(name):
     text = job(name)
     assert "CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl" in text

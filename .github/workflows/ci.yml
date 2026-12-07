@@ -407,6 +407,47 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
+  windows-py313-fast-tests:
+    # The fast tier on native Windows with Python 3.13 (#580): guards OS/Python path and runtime regressions.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: if ("${{ needs.changes.result }}" -ne "success") { exit 1 }
+        shell: pwsh
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --python 3.13 --locked --extra dev
+      - name: Fast tier (Python 3.13)
+        shell: pwsh
+        timeout-minutes: 25
+        env:
+          CAIRNMIND_KILL_LOG: ${{ runner.temp }}/kill-log.jsonl
+        run: |
+          $ErrorActionPreference = "Continue"
+          uv run --python 3.13 pytest -n 4 -m "not arcade and not tmux" -q -ra --junitxml=windows-py313-junit.xml 2>&1 | Tee-Object -FilePath windows-py313-pytest.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: windows-py313-fast-tests-report
+          path: |
+            windows-py313-junit.xml
+            windows-py313-pytest.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-py313-fast-tests-kill-log
+          path: ${{ runner.temp }}/kill-log.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
   windows-arcade-tests:
     # Real pinned ArcadeDB on Java 21 on native Windows (excluding tmux-only modules), sharded in 6 parts.
     name: windows-arcade-tests (${{ matrix.shard }} of 6)
@@ -547,7 +588,7 @@ jobs:
     # neither the store, the engine, the graph write nor the workflows (the last two). It always runs, because a
     # skipped required check would count as passed. The other required checks are `lint`, `fast-tests` and the
     # macOS fast tier.
-    needs: [changes, tests, sqlite-tests, windows-fast-tests, windows-arcade-tests, coverage, eval-replay, ui-tests-and-wheel, server-tests, restore-size]
+    needs: [changes, tests, sqlite-tests, windows-fast-tests, windows-py313-fast-tests, windows-arcade-tests, coverage, eval-replay, ui-tests-and-wheel, server-tests, restore-size]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
@@ -560,6 +601,7 @@ jobs:
           WHEN_CODE: >-
             tests=${{ needs.tests.result }} sqlite-tests=${{ needs.sqlite-tests.result }}
             windows-fast-tests=${{ needs.windows-fast-tests.result }}
+            windows-py313-fast-tests=${{ needs.windows-py313-fast-tests.result }}
             windows-arcade-tests=${{ needs.windows-arcade-tests.result }} coverage=${{ needs.coverage.result }}
             eval-replay=${{ needs.eval-replay.result }} ui-tests-and-wheel=${{ needs.ui-tests-and-wheel.result }}
           WHEN_HEAVY: >-

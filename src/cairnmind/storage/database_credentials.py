@@ -127,7 +127,7 @@ def read_private_file(path: str, setting: str) -> str:
     The file itself is never a link, except in the layout of a mounted Kubernetes secret (#211); its
     file must then be a regular file of this user that group and others cannot read.
     """
-    if not path or not os.path.isabs(path):
+    if not path or not Path(path).is_absolute():
         raise ValueError(Said(said.SETTING_NOT_ABSOLUTE, setting=setting))
     target = Path(path)
     try:
@@ -271,7 +271,7 @@ def tls_context(settings) -> ssl.SSLContext:
     CAIRNMIND_ARCADE_CA_FILE: verification stays on whichever authorities it names.
     """
     authority = getattr(settings, "arcade_ca_file", "") or ""
-    if authority and not os.path.isabs(authority):
+    if authority and not Path(authority).is_absolute():
         raise ValueError(Said(said.CA_NOT_ABSOLUTE))
     try:
         context = ssl.create_default_context(cafile=authority or None)

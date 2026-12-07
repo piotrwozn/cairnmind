@@ -177,7 +177,7 @@ def _looks_like_path(value: str) -> bool:
     because the service would read it from its own working directory. A bare name ("app") is never read
     as a local folder, as on the command line (cli.caller_path) and in Store.resolve_project (#238).
     """
-    return value.startswith((".", "~")) or os.path.isabs(value)
+    return value.startswith((".", "~")) or Path(value).is_absolute()
 
 
 def _written_as_path(value: str) -> bool:
@@ -196,7 +196,7 @@ def _resolve_local_project(project: str) -> str:
 
 def _resolve_base_dir(project: str) -> Path | None:
     try:
-        candidate = Path(project) if os.path.isabs(project) and Path(project).is_dir() else Path.cwd()
+        candidate = Path(project) if Path(project).is_absolute() and Path(project).is_dir() else Path.cwd()
         return canonical_disk_path(candidate)
     except (OSError, RuntimeError, ValueError):
         return None
@@ -387,7 +387,7 @@ class ServiceClient:
 
     async def _project_for_service(self, project: str) -> str:
         """A name wins over a local folder; a relative path is read from this process's working directory."""
-        if os.path.isabs(project):
+        if Path(project).is_absolute():
             return project
         listed: list[ProjectRecord | dict[str, Any]] = (
             await self._send("GET", "/projects", None, {}, allow_list=True)

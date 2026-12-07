@@ -1,7 +1,6 @@
 """Validated configuration schema for structured logging, metrics, and audit streams (#810)."""
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -199,7 +198,7 @@ def _resolve_log_path(
         if not isinstance(raw_path, str):
             problems.append(f"observability.{section}.file_path must be an absolute path string.")
             return ""
-        if not os.path.isabs(raw_path):
+        if not Path(raw_path).is_absolute():
             problems.append(f"observability.{section}.file_path must be an absolute path.")
             return ""
         candidate = Path(raw_path)
