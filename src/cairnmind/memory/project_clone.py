@@ -236,10 +236,12 @@ def validate_branch(branch: str) -> str:
 
 def clone_environment(*, interactive: bool, environ: dict[str, str] | None = None) -> dict[str, str]:
     """Build a child-process environment without Cairnmind's own variables or credentials."""
+    from cairnmind.pal.safe_git import safe_git_env
+
     base = os.environ if environ is None else environ
-    env = {key: value for key, value in base.items() if not is_own_variable(key)}
+    stripped_own = {key: value for key, value in base.items() if not is_own_variable(key)}
+    env = safe_git_env(stripped_own, allow_ssh=True, interactive=interactive, optional_locks=True)
     if not interactive:
-        env["GIT_TERMINAL_PROMPT"] = "0"
         env["GH_PROMPT_DISABLED"] = "1"
     return env
 

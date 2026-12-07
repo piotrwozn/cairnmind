@@ -376,9 +376,13 @@ if sys.platform == "win32":
                 raise OSError("Failed to build private Windows DACL")
             sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
             if bound_to is None:
-                status = _advapi32.SetNamedSecurityInfoW(
-                    str(path), _SE_FILE_OBJECT, sec_info, None, None, dacl, None
-                )
+                with _security_fd(path, _READ_CONTROL | _WRITE_DAC) as (named, handle):
+                    info = _BY_HANDLE_FILE_INFORMATION()
+                    if not _kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    if info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+                        raise OSError(errno.ELOOP, "Refusing to change permissions on a symbolic link", str(path))
+                    status = _advapi32.SetSecurityInfo(handle, _SE_FILE_OBJECT, sec_info, None, None, dacl, None)
             else:
                 with _security_fd(path, _READ_CONTROL | _WRITE_DAC) as (named, handle):
                     named_info, held_info = os.fstat(named), os.fstat(bound_to)
@@ -532,15 +536,36 @@ if sys.platform == "win32":
 
     def ensure_private_dir(path: Path | str, *, error: str = "Directory must belong to the user and be private.") -> Path:
         """Create a private directory atomically if absent, and verify ownership and permissions."""
+        from cairnmind.pal.system_links import passes_planted_link
+
         target = Path(path)
+        if passes_planted_link(target):
+            raise ValueError(error)
         if target.exists() or is_reparse_point(target):
             if is_reparse_point(target) or not target.is_dir():
                 raise ValueError(error)
             if not _check_private_dacl(target):
                 raise ValueError(error)
             return target
-        if target.parent != target and not target.parent.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
+        missing: list[Path] = []
+        cursor = target
+        while cursor != cursor.parent and not cursor.exists() and not is_reparse_point(cursor):
+            missing.append(cursor)
+            cursor = cursor.parent
+        for anc in reversed(missing):
+            if anc != target:
+                sd_anc = _build_private_sd(directory=True)
+                try:
+                    sa_anc = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd_anc, False)
+                    created_anc = _kernel32.CreateDirectoryW(str(anc), ctypes.byref(sa_anc))
+                    if not created_anc:
+                        err_anc = ctypes.get_last_error()
+                        if err_anc != _ERROR_ALREADY_EXISTS:
+                            raise ValueError(error) from ctypes.WinError(err_anc)
+                finally:
+                    _kernel32.LocalFree(sd_anc)
+                if is_reparse_point(anc) or not anc.is_dir() or not _check_private_dacl(anc):
+                    raise ValueError(error)
         sd = _build_private_sd(directory=True)
         try:
             sa = _SECURITY_ATTRIBUTES(ctypes.sizeof(_SECURITY_ATTRIBUTES), sd, False)
@@ -852,19 +877,27 @@ else:
             return mode == (0o700 if directory else 0o600)
         return (mode & 0o077) == 0
 
-    def make_private(path: Path | str, *, directory: bool = False) -> None:
-        """Restrict path to owner-only (0600/0700 on POSIX, Protected DACL on Windows). Never follows symlinks."""
-        target = Path(path)
+    def _chmod_no_follow(target: Path, mode: int) -> None:
         if is_reparse_point(target):
             raise OSError(errno.ELOOP, "Refusing to change permissions on a symbolic link", str(target))
-        os.chmod(target, 0o700 if directory else 0o600)
+        if os.chmod in os.supports_follow_symlinks:
+            try:
+                os.chmod(target, mode, follow_symlinks=False)
+                return
+            except (NotImplementedError, OSError) as exc:
+                if isinstance(exc, OSError) and exc.errno not in {errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)}:
+                    raise
+        if is_reparse_point(target):
+            raise OSError(errno.ELOOP, "Refusing to change permissions on a symbolic link", str(target))
+        os.chmod(target, mode)
+
+    def make_private(path: Path | str, *, directory: bool = False) -> None:
+        """Restrict path to owner-only (0600/0700 on POSIX, Protected DACL on Windows). Never follows symlinks."""
+        _chmod_no_follow(Path(path), 0o700 if directory else 0o600)
 
     def make_executable(path: Path | str) -> None:
         """Restrict a downloaded runtime binary to owner-only executable (0700 on POSIX, Protected DACL on Windows)."""
-        target = Path(path)
-        if is_reparse_point(target):
-            raise OSError(errno.ELOOP, "Refusing to change permissions on a symbolic link", str(target))
-        os.chmod(target, 0o700)
+        _chmod_no_follow(Path(path), 0o700)
 
     def make_private_fd(fd: int, path: Path | str, *, directory: bool = False) -> None:
         """Apply owner-only permissions to an already-open descriptor (fchmod on POSIX, DACL on Windows)."""
@@ -892,10 +925,28 @@ else:
 
     def ensure_private_dir(path: Path | str, *, error: str = "Directory must belong to the user and be private.") -> Path:
         """Create a private directory atomically if absent, and verify ownership and permissions."""
+        from cairnmind.pal.system_links import passes_planted_link
+
         target = Path(path)
+        if passes_planted_link(target):
+            raise ValueError(error)
+        missing: list[Path] = []
+        cursor = target
+        while cursor != cursor.parent and not cursor.exists() and not is_reparse_point(cursor):
+            missing.append(cursor)
+            cursor = cursor.parent
         try:
-            target.mkdir(parents=True, exist_ok=True, mode=0o700)
-        except FileExistsError:
+            for anc in reversed(missing):
+                with contextlib.suppress(FileExistsError):
+                    anc.mkdir(mode=0o700)
+                info_anc = anc.lstat()
+                if not stat.S_ISDIR(info_anc.st_mode) or info_anc.st_uid != os.getuid():
+                    raise ValueError(error)
+                if stat.S_IMODE(info_anc.st_mode) != 0o700:
+                    _chmod_no_follow(anc, 0o700)
+        except ValueError:
+            raise
+        except OSError:
             raise ValueError(error) from None
         info = target.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:

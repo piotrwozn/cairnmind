@@ -33,6 +33,10 @@ from cairnmind.config import BACKUP_FORMATS
 from cairnmind.storage.sql import IDENTIFIER, json_text
 
 READ_CHARS = 1 << 16
+MAX_BACKUP_DECOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_WHOLE_BACKUP_BYTES = 16 * 1024 * 1024
+MAX_BACKUP_TOKEN_CHARS = 8 * 1024 * 1024
+_MAX_TOKEN_STEP_CHARS = 1024 * 1024
 _DECODER = json.JSONDecoder()
 _SPACE = " \t\n\r"
 _MISSING = object()
@@ -47,6 +51,51 @@ CHANGED = ("The backup file changed while it was being read for the restore; not
 WRAPPED = (OSError, EOFError, KeyError, TypeError, json.JSONDecodeError)
 
 
+class BackupSizeLimitError(ValueError):
+    """Backup decompressed stream or token exceeds safe memory limits."""
+
+
+class BoundedGzipReader(io.RawIOBase):
+    """Stream wrapper enforcing an upper bound on decompressed bytes read from gzip."""
+
+    def __init__(self, stream: Any, max_bytes: int = MAX_BACKUP_DECOMPRESSED_BYTES) -> None:
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self._bytes_read = 0
+
+    @property
+    def name(self) -> Any:
+        return getattr(self._stream, "name", "")
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int | None = -1) -> bytes:
+        if size == 0:
+            return b""
+        remaining = self._max_bytes - self._bytes_read
+        if remaining <= 0:
+            chunk = self._stream.read(1)
+            if chunk:
+                raise BackupSizeLimitError("Backup exceeds maximum decompressed size limit")
+            return b""
+        limit = remaining + 1
+        to_read = limit if (size is None or size < 0 or size > limit) else size
+        chunk = self._stream.read(to_read)
+        if not chunk:
+            return b""
+        self._bytes_read += len(chunk)
+        if self._bytes_read > self._max_bytes:
+            raise BackupSizeLimitError("Backup exceeds maximum decompressed size limit")
+        return chunk
+
+    def read1(self, size: int = -1) -> bytes:
+        return self.read(size)
+
+    def close(self) -> None:
+        super().close()
+
+
 class Unusual(Exception):
     """Valid JSON whose layout the walk does not follow; the in-memory reader takes it over."""
 
@@ -58,8 +107,12 @@ class _Text:
         self._stream, self.buf, self.pos = stream, "", 0
 
     def _more(self) -> bool:
-        # The window grows geometrically while one large value is read, so reading it stays linear.
-        data = self._stream.read(max(READ_CHARS, len(self.buf) - self.pos))
+        pending = len(self.buf) - self.pos
+        if pending >= MAX_BACKUP_TOKEN_CHARS:
+            raise BackupSizeLimitError("Backup contains an oversized JSON token")
+        budget = MAX_BACKUP_TOKEN_CHARS - pending
+        # The window grows smoothly while one large value is read, capped at 1 MiB steps and token budget.
+        data = self._stream.read(min(max(READ_CHARS, pending), budget, _MAX_TOKEN_STEP_CHARS))
         if not data:
             return False
         self.buf, self.pos = self.buf[self.pos:] + data, 0
@@ -339,7 +392,8 @@ class StreamedBackup:
         raw = _Hashed(self._handle)
         stream: Any = raw
         with gzip.GzipFile(fileobj=stream, mode="rb") as compressed:
-            text = io.TextIOWrapper(compressed, encoding="utf-8")
+            bounded = BoundedGzipReader(compressed, MAX_BACKUP_DECOMPRESSED_BYTES)
+            text = io.TextIOWrapper(bounded, encoding="utf-8")
             yield from _walk(_Text(text), canonical or _Ignored(), self._collections)
         while raw.read(1 << 20):
             pass

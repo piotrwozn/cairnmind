@@ -61,6 +61,8 @@ from cairnmind.config import Settings
 from cairnmind.memory.memory_models import from_settings
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within, relative_path_within, same_path
 from cairnmind.pal.private_files import is_link
+from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 from cairnmind.storage.storage_query import db_find
 
@@ -224,10 +226,14 @@ def tracked_files(root: Path, excluded: list[str]) -> list[str]:
     A link, a path that resolves outside ``root`` and a tracked path missing on disk are left out.
     Raises ValueError when ``root`` is not a Git worktree.
     """
-    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--full-name"],
-                            capture_output=True, timeout=60, check=False)
-    top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True, timeout=30, check=False)
+    listed = subprocess.run(
+        safe_git_argv(root, "ls-files", "-z", "--cached", "--full-name"),
+        capture_output=True, timeout=60, env=safe_git_env(), check=False,
+    )
+    top = subprocess.run(
+        safe_git_argv(root, "rev-parse", "--show-toplevel"),
+        capture_output=True, text=True, timeout=30, env=safe_git_env(), check=False,
+    )
     if listed.returncode or top.returncode or not same_path(top.stdout.strip(), root):
         raise ValueError(f"{root} is not the top of a Git worktree; the evaluation indexes only the files Git tracks")
     files = []
@@ -416,7 +422,7 @@ def run_repository_evaluation(settings: Settings, root: Path, questions_path: Pa
         handle.write("\n")
     report["report_path"] = str(path)
     if report["isolation"].get("database_dropped") is False:
-        print(f"The evaluation database {report['isolation']['database']} could not be dropped; "
+        print(f"The evaluation database {safe_text(report['isolation']['database'])} could not be dropped; "
               "see docs/EVALUATION.md to remove it.", flush=True)
     if interrupted:
         raise KeyboardInterrupt

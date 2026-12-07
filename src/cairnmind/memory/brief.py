@@ -9,7 +9,6 @@ they come last, after a ``|``.
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
@@ -63,9 +62,11 @@ def _flat(value: Any) -> str:
 
 def _git_out(root: Path | str, *args: str) -> str | None:
     """Git's output, or None when Git could not be run or failed; a failure is never an empty answer."""
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=15, check=False,
-                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        result = subprocess.run(safe_git_argv(root, *args), capture_output=True, timeout=15, check=False,
+                                env=safe_git_env())
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.decode("utf-8", "replace").strip() if result.returncode == 0 else None

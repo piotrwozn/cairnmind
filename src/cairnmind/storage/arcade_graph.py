@@ -18,6 +18,15 @@ def vector_type_name(project_id: str, namespace: str, dimension: int) -> str:
     return "vector_" + hashlib.sha256(identity.encode()).hexdigest()[:24]
 
 
+def _lucene_fts_query(words: list[str]) -> str:
+    phrases = [
+        f'"{clean}"'
+        for raw in words
+        if (clean := str(raw).replace("\x00", "").replace("\\", " ").replace('"', " ").strip())
+    ]
+    return " OR ".join(phrases)
+
+
 class _ArcadeGraphMixin:
     """Mixin providing FTS, vector, graph, and symbol/URI queries for ArcadeBackend."""
 
@@ -57,7 +66,9 @@ class _ArcadeGraphMixin:
         slot in the type's one bucket, which a later insert reuses."""
         if not words or (eligible_sources is not None and not eligible_sources):
             return []
-        expression = " OR ".join(words)
+        expression = _lucene_fts_query(words)
+        if not expression:
+            return []
         return self._store.query(
             "SELECT *, $score AS search_score FROM chunks "
             "WHERE SEARCH_INDEX('chunks[text]', :query)=true AND project_id=:project AND is_current=true "
@@ -76,12 +87,15 @@ class _ArcadeGraphMixin:
     ) -> list[dict[str, Any]]:
         if not words or not eligible_records:
             return []
+        expression = _lucene_fts_query(words)
+        if not expression:
+            return []
         return self._store.query(
             "SELECT *, $score AS search_score FROM records "
             "WHERE SEARCH_INDEX('records[content]', :query)=true AND project_id=:project AND status<>'superseded' "
             "AND id IN :eligible_records "
             f"ORDER BY $score DESC, @rid LIMIT {int(limit)}",  # a tie: the record stored first (#424)
-            {"query": " OR ".join(words), "project": project_id, "eligible_records": eligible_records},
+            {"query": expression, "project": project_id, "eligible_records": eligible_records},
         )
 
     def words_in_current_chunks(self, project_id: str, words: list[str]) -> list[str]:
@@ -91,7 +105,7 @@ class _ArcadeGraphMixin:
         pairs = [
             (word, f'"{clean}"')
             for word in words
-            if (clean := word.replace("\\", " ").replace('"', " ").strip())
+            if (clean := str(word).replace("\x00", "").replace("\\", " ").replace('"', " ").strip())
         ]
         if not pairs:
             return []

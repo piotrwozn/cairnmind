@@ -65,7 +65,8 @@ def _resolve_commit(root: Path, ref: str, label: str = "revision") -> str:
 def _diff_commits(root: Path, base: str, target: str, nested=(), *, ignore_matcher=None) -> dict[str, dict[str, Any]]:
     """Diff two committed trees ``base`` -> ``target`` with rename detection."""
     pathspec = git_pathspec(nested, root=root)
-    raw = _git_out(root, "diff", "--name-status", "-M", "-z", "--relative", base, target, *pathspec)
+    raw = _git_out(root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", "--relative", base,
+                   target, *pathspec)
     if raw is None:
         raise ValueError("Cannot compare those Git revisions")
     return _apply_git_diff_entries(raw, root, nested, loose=None, ignore_matcher=ignore_matcher)

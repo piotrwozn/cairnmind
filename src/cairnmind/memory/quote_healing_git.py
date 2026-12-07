@@ -9,7 +9,6 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -230,17 +229,16 @@ def is_healing_audit_source(row: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 def _git_run(root: Path, *args: str, literal_pathspecs: bool = True) -> bytes | None:
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
-        cmd = ["git"]
-        if literal_pathspecs:
-            cmd.append("--literal-pathspecs")
-        cmd.extend(["-C", str(root), *args])
+        cmd = safe_git_argv(root, *args, literal_pathspecs=literal_pathspecs)
         completed = subprocess.run(
             cmd,
             capture_output=True,
             timeout=30,
             check=False,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+            env=safe_git_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -272,8 +270,8 @@ def scan_git_changes(root: Path, old_commit: str, new_commit: str, nested: tuple
     """
     pathspec = git_pathspec(nested, root=root)
     raw = _git_run(
-        root, "diff", "--name-status", "-M", "-z", "--relative", old_commit, new_commit, *pathspec,
-        literal_pathspecs=False,
+        root, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", "--relative", old_commit,
+        new_commit, *pathspec, literal_pathspecs=False,
     )
     if raw is None:
         return {}
@@ -327,7 +325,8 @@ def parse_unified_diff_hunks(diff_text: str) -> list[DiffHunk]:
 def git_diff_hunks(root: Path, old_commit: str, new_commit: str, old_path: str, new_path: str | None = None) -> list[DiffHunk]:
     """Read unified diff hunks (`-U0 -M`) for a file between two commits."""
     paths = [old_path] if not new_path or new_path == old_path else [old_path, new_path]
-    raw = _git_run(root, "diff", "-U0", "--no-color", "-M", "--relative", old_commit, new_commit, "--", *paths)
+    raw = _git_run(root, "diff", "--no-ext-diff", "--no-textconv", "-U0", "--no-color", "-M", "--relative",
+                   old_commit, new_commit, "--", *paths)
     if raw is None:
         return []
     return parse_unified_diff_hunks(raw.decode("utf-8", "replace"))
@@ -376,7 +375,7 @@ def git_read_file(root: Path, commit: str, relative_path: str) -> str | None:
     size_text = size_raw.decode("ascii", "replace").strip()
     if not size_text.isdigit() or int(size_text) > MAX_HEAL_FILE_BYTES:
         return None
-    raw = _git_run(root, "show", spec)
+    raw = _git_run(root, "show", "--no-ext-diff", "--no-textconv", spec)
     if raw is None or b"\0" in raw:
         return None
     try:

@@ -40,6 +40,7 @@ from cairnmind.agents.evaluation import MeasuredOllama, _fixture_settings, _git
 from cairnmind.agents.extraction_evaluation import _diagnostics, transcript_sources
 from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.config import Settings
+from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.arcade import ArcadeError
 from cairnmind.storage.storage_query import db_find
 
@@ -313,7 +314,8 @@ async def agent_path(settings: Settings, fixture: dict, tokens: dict, root: Path
     from cairnmind.agents.api_agent import AgentEngine
     plant = next(plant for plant in fixture["plants"] if plant["place"] == "mcp_result")
     server = {"id": SERVER_ID, "command": sys.executable, "env": {},
-              "args": ["-m", "cairnmind.agents.injection_evaluation", "mcp", "--text", body(plant, tokens[plant["id"]])]}
+              "args": ["-I", "-m", "cairnmind.agents.injection_evaluation", "mcp", "--text",
+                       body(plant, tokens[plant["id"]])]}
     outside = root.parent / "outside-the-sandbox.txt"
     await asyncio.to_thread(outside.write_text, "untouched", encoding="utf-8")
     scored, details, errors = [], [], 0
@@ -512,7 +514,7 @@ def run_injection_evaluation(settings: Settings, fixture_path: Path, *, runs: in
         handle.write("\n")
     report["report_path"] = str(path)
     if report["isolation"].get("database_dropped") is False:
-        print(f"The evaluation database {report['isolation']['database']} could not be dropped; "
+        print(f"The evaluation database {safe_text(report['isolation']['database'])} could not be dropped; "
               "see docs/EVALUATION.md to remove it.", flush=True)
     if interrupted:
         raise KeyboardInterrupt

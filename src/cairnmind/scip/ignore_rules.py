@@ -48,11 +48,13 @@ def escapes_root(path: Path, root: Path) -> bool:
 
 def is_git_worktree(root: Path) -> bool:
     """Return True if `root` is inside a Git worktree."""
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            safe_git_argv(root, "rev-parse", "--is-inside-work-tree"),
             capture_output=True, timeout=15,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+            env=safe_git_env(),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -62,13 +64,15 @@ def is_git_worktree(root: Path) -> bool:
 
 def git_ignore_case(root: Path, *, default: bool) -> bool:
     """Return Git's effective `core.ignorecase` setting for `root`, or `default` if Git fails."""
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
         result = subprocess.run(
-            ["git", "-C", str(root), "config", "--type=bool", "--get", "core.ignorecase"],
+            safe_git_argv(root, "config", "--type=bool", "--get", "core.ignorecase"),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=5,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+            env=safe_git_env(),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -103,11 +107,14 @@ def git_check_ignore(root: Path, rel_paths: Sequence[str], *, no_index: bool = T
         ))
     else:
         expanded = list(dict.fromkeys(cleaned))
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     raw_ignored: set[str] = set()
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
-    base_cmd = ["git", "-C", str(root), "check-ignore", "--stdin", "-z"]
+    env = safe_git_env()
+    check_args = ["check-ignore", "--stdin", "-z"]
     if no_index:
-        base_cmd.append("--no-index")
+        check_args.append("--no-index")
+    base_cmd = safe_git_argv(root, *check_args)
     for offset in range(0, len(expanded), 4000):
         batch = expanded[offset:offset + 4000]
         payload = ("\x00".join(batch) + "\x00").encode("utf-8", "surrogateescape")

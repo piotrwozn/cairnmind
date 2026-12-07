@@ -5,11 +5,14 @@ import json
 import sys
 import threading
 from datetime import UTC, datetime
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from cairnmind.observability.config import LOG_LEVEL_VALUES, LoggingConfig
 from cairnmind.observability.privacy import mask_and_sanitize_text, sanitize_fields
 from cairnmind.observability.sinks import PrivateRotatingFileSink
+
+if TYPE_CHECKING:
+    from cairnmind.memory.secret_mask import Masker
 
 
 def _utc_iso() -> str:
@@ -39,11 +42,13 @@ class StructuredLogger:
         config: LoggingConfig,
         *,
         stderr_stream: TextIO | None = None,
+        masker: Masker | None = None,
     ) -> None:
         self.config = config
         self._min_level = LOG_LEVEL_VALUES.get(config.level, 20)
         self._stderr_stream = stderr_stream
         self._stderr_lock = threading.Lock()
+        self._masker = masker
         self._file_sink = (
             PrivateRotatingFileSink(
                 config.file_path,
@@ -62,8 +67,8 @@ class StructuredLogger:
         return category in self.config.categories
 
     def format_record(self, category: str, event: str, *, level: str = "INFO", **fields: Any) -> str:
-        clean_event = mask_and_sanitize_text(str(event), limit=120)
-        clean_fields = sanitize_fields(fields)
+        clean_event = mask_and_sanitize_text(str(event), limit=120, masker=self._masker)
+        clean_fields = sanitize_fields(fields, masker=self._masker)
         ts = _utc_iso()
         lvl = level.upper()
         if self.config.format == "text":

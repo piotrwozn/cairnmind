@@ -20,8 +20,9 @@ import typer
 
 from cairnmind.config import SERVICE_NAMES, Settings, drop_env, session_value, tls_verify
 from cairnmind.pal import kill_log
-from cairnmind.pal.file_locks import lock_exclusive, unlock
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file, unlock
 from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, same_path
+from cairnmind.pal.private_files import make_private_best_effort, open_no_follow
 from cairnmind.pal.process_control import detached_popen_kwargs
 from cairnmind.pal.service_token import (
     PORT_ADVICE as _PORT_ADVICE,
@@ -316,7 +317,7 @@ def _service_stopped(settings: Settings, held: str, running: str):
     reason = setup_mark.refusal(settings.data_dir)
     if reason:
         refuse(str(reason))  # a change of setup holds this data directory (#339)
-    with (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(settings.data_dir / "service.lock") as lock:
         try:
             lock_exclusive(lock, blocking=False)
         except BlockingIOError:
@@ -365,7 +366,7 @@ def service_lock_held(settings: Settings) -> bool:
     slow. The system gives the lock up when its holder ends, so a dead process never holds it (its stale lock is
     taken over, as `serve` does) and no process number is compared."""
     try:
-        with (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
+        with open_lock_file(settings.data_dir / "service.lock") as lock:
             try:
                 lock_exclusive(lock, blocking=False)
             except BlockingIOError:
@@ -444,15 +445,20 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
             raise ServiceOfOtherVersion(reason)
         return False  # used, and stoppable, during an upgrade too: the mark only stops a start
     _refuse_while_changing(settings)  # before anything starts, so the caller announces no start
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_best_effort(settings.data_dir, directory=True)
     log = settings.data_dir / "service.log"
-    with log.open("ab") as handle:
+    with open(log, "ab", opener=lambda p, f: open_no_follow(p, f, 0o600)) as handle:
         started_at = handle.tell()
-        env = dict(os.environ)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("PYTHON") or k in {"PYTHONUTF8", "PYTHONIOENCODING", "PYTHONHASHSEED"}
+        }
         # The service is a shared system worker, not a child actor of one coding session.
         drop_env(env, "SESSION_ID", "PACKET_ID")
         env["CAIRNMIND_STARTED_BY"] = starter = secrets.token_hex(8)  # /health says it: whose service answers
-        command = [sys.executable, "-m", "cairnmind", "--data-dir", str(settings.data_dir)]
+        command = [sys.executable, "-I", "-m", "cairnmind", "--data-dir", str(settings.data_dir)]
         baseline = Settings.load(settings.data_dir, create=False)
         chosen_backend = (settings.storage_backend or "").strip()
         if chosen_backend and chosen_backend != (baseline.storage_backend or "").strip():
@@ -466,6 +472,7 @@ def ensure_service(settings: Settings, *, background_inference: bool = True) -> 
         if not background_inference:
             command.append("--defer-background-inference")
         process = subprocess.Popen(command,
+                                   cwd=str(settings.data_dir),
                                    stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
                                    env=env, **detached_popen_kwargs())
     try:

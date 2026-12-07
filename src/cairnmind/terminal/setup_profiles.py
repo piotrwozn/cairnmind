@@ -35,7 +35,7 @@ from cairnmind.agents.ollama import OllamaUnavailable
 from cairnmind.cli_cmds import topology
 from cairnmind.config import Settings, derived_database, env_names, env_value
 from cairnmind.memory import memory_egress, memory_models
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.pal.private_files import atomic_replace, is_link, make_private
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import database_credentials, database_mode, engine, engine_docker, store_writer
@@ -483,7 +483,7 @@ def save_storage(data_dir: Path, fields: dict) -> None:
         raise ValueError(f"Unexpected storage fields: {sorted(set(fields) - set(STORAGE_FIELDS))}")
     path = data_dir / "config.json"
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (data_dir / "config.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(data_dir / "config.lock") as lock:
         lock_exclusive(lock)
         values = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         if not isinstance(values, dict):
@@ -494,7 +494,7 @@ def save_storage(data_dir: Path, fields: dict) -> None:
 
 def _put_back(path: Path, data: bytes) -> None:
     """config.json as it was, byte for byte: atomic, owner-readable, under the settings lock."""
-    with (path.parent / "config.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(path.parent / "config.lock") as lock:
         lock_exclusive(lock)
         descriptor, name = tempfile.mkstemp(prefix=".config-", dir=path.parent)
         try:
@@ -520,7 +520,7 @@ def _generated_password(path: Path, snapshot: bytes) -> str | None:
 
 def _keep_password(path: Path, password: str) -> None:
     """After a put-back: the password a started engine uses stays, unless config.json already holds one."""
-    with (path.parent / "config.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(path.parent / "config.lock") as lock:
         lock_exclusive(lock)
         values = json.loads(path.read_text(encoding="utf-8"))
         values.setdefault("arcade_password", password)

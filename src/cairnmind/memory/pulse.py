@@ -139,13 +139,15 @@ def _is_nested_reserved(
 
 
 def _git_run(root: Path, *args: str, timeout: float = 5.0) -> subprocess.CompletedProcess[bytes] | None:
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
         return subprocess.run(
-            ["git", "-C", str(root), *args],
+            safe_git_argv(root, *args),
             capture_output=True,
             timeout=timeout,
             check=False,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            env=safe_git_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

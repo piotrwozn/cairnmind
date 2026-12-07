@@ -13,7 +13,7 @@ import typer
 from cairnmind.cli_cmds import io as _io
 from cairnmind.cli_cmds.io import JSON_FLAG, initialized
 from cairnmind.config import Settings
-from cairnmind.pal.file_locks import lock_exclusive, unlock
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file, unlock
 
 _log = logging.getLogger(__name__)
 
@@ -625,7 +625,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         from cairnmind.service import create_app
         memory_release.limit_arenas()  # before the first worker thread: one arena per thread kept every thread's peak (#410)
         settings = ctx.obj
-        with (settings.data_dir / "service.lock").open("a", encoding="utf-8") as lock:
+        with open_lock_file(settings.data_dir / "service.lock") as lock:
             try:
                 lock_exclusive(lock, blocking=False)
             except BlockingIOError:

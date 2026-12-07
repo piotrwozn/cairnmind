@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from cairnmind.observability.audit import AuditStream
 from cairnmind.observability.config import ObservabilityConfig, parse_observability
 from cairnmind.observability.logging_sink import StructuredLogger
 from cairnmind.observability.metrics import MetricsRegistry, OtlpMetricsExporter
 from cairnmind.pal.path_spelling import canonical_disk_path
+
+if TYPE_CHECKING:
+    from cairnmind.memory.secret_mask import Masker
 
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_HUBS: dict[str, ObservabilityHub] = {}
@@ -23,11 +26,12 @@ class ObservabilityHub:
         config: ObservabilityConfig,
         *,
         stderr_stream: TextIO | None = None,
+        masker: Masker | None = None,
     ) -> None:
         self.config = config
-        self.logger = StructuredLogger(config.logging, stderr_stream=stderr_stream)
+        self.logger = StructuredLogger(config.logging, stderr_stream=stderr_stream, masker=masker)
         self.metrics = MetricsRegistry(config.metrics)
-        self.audit = AuditStream(config.audit, stderr_stream=stderr_stream)
+        self.audit = AuditStream(config.audit, stderr_stream=stderr_stream, masker=masker)
         self.otlp_exporter = (
             OtlpMetricsExporter(self.metrics, config.metrics.otlp)
             if (config.metrics.enabled and config.metrics.otlp.enabled)
@@ -50,7 +54,20 @@ class ObservabilityHub:
         cfg = parse_observability(raw, Path(data_dir) if data_dir is not None else None)
         if not cfg.any_enabled and not cfg.problems and stderr_stream is None:
             return DISABLED_HUB
-        return cls(cfg, stderr_stream=stderr_stream)
+        masker = None
+        if settings is not None:
+            from cairnmind.memory.secret_mask import Masker, ingest_masker
+
+            try:
+                masker = ingest_masker(settings)
+            except (OSError, ValueError):
+                fallback = [
+                    v
+                    for v in (getattr(settings, "token", None), getattr(settings, "arcade_password", None))
+                    if isinstance(v, str) and v
+                ]
+                masker = Masker(fallback)
+        return cls(cfg, stderr_stream=stderr_stream, masker=masker)
 
     def log(self, category: str, event: str, *, level: str = "INFO", **fields: Any) -> str | None:
         return self.logger.emit(category, event, level=level, **fields)

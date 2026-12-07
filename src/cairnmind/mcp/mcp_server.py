@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -362,6 +363,20 @@ class ServiceClient:
             raise RuntimeError("resume_required: start the native client through the Cairnmind verified launcher")
         return self.session_id
 
+    def _bound_external_project(self) -> str | None:
+        if self.external is None:
+            return None
+        ext_proj = self.external.get("project")
+        if isinstance(ext_proj, str) and ext_proj.strip():
+            return ext_proj
+        ext_wt = self.external.get("worktree")
+        if isinstance(ext_wt, str) and ext_wt.strip():
+            return ext_wt
+        try:
+            return str(canonical_disk_path(Path.cwd()))
+        except OSError:
+            return None
+
     async def _start_external(self) -> dict[str, Any]:
         """Prepare this process's one external session on its first resume_context."""
         async with self._starting:
@@ -454,6 +469,16 @@ class ServiceClient:
                         target["worktree"] = ext_wt
                     elif not same_path(str(req_wt), ext_wt):
                         raise ValueError("Requested read worktree differs from session scope")
+                ext_proj = self._bound_external_project()
+                if ext_proj:
+                    req_proj = target.get("project")
+                    if req_proj is None or req_proj == "":
+                        target["project"] = ext_proj
+                    elif _looks_like_path(ext_proj) and _looks_like_path(str(req_proj)):
+                        canon_req = canonical_disk_path(str(req_proj))
+                        canon_ext = canonical_disk_path(ext_proj)
+                        if not path_within(canon_req, canon_ext) and not path_within(canon_ext, canon_req):
+                            raise ValueError("Requested read project differs from session scope")
         if endpoint == "/sessions/ack" and (not self.packet_id or body.get("packet_id") != self.packet_id):
             raise RuntimeError("resume_required: read resume_context before acknowledging its exact packet")
         return await self._send(method, endpoint, body, query, adopt=endpoint == "/sessions/context")
@@ -464,9 +489,14 @@ class ServiceClient:
         timeout = (self.settings.ask_timeout + 15 if endpoint == "/ask" else
                    45 if endpoint in {"/sessions/context", "/sessions/prepare"} else 15)
         try:
+            headers = {"Authorization": f"Bearer {self.settings.token}"}
+            if self.external is not None and not self.session_id and endpoint in self.SCOPED_READS:
+                bound_proj = self._bound_external_project()
+                if bound_proj:
+                    headers["X-Cairnmind-External-Project"] = quote(bound_proj, safe="")
             response = await self._client().request(
                 method, f"{self.settings.url}{endpoint}", json=body if method == "POST" else None, params=query,
-                headers={"Authorization": f"Bearer {self.settings.token}"}, timeout=timeout)
+                headers=headers, timeout=timeout)
             response.raise_for_status()
             result = response.json()
             if allow_list and isinstance(result, list):

@@ -16,9 +16,14 @@ from cairnmind.config import Settings
 
 # The sensitivity class of a source and a record (#180): derived on every read, stored nowhere.
 from cairnmind.memory.sensitivity import record_sensitivity, source_sensitivity  # noqa: F401
-from cairnmind.pal.file_locks import lock_exclusive, unlock
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file, unlock
 from cairnmind.pal.path_spelling import canonical_disk_path, lies_in, path_within, same_path
-from cairnmind.pal.private_files import ensure_private_dir, make_private, owner_uid_mismatch
+from cairnmind.pal.private_files import (
+    ensure_private_dir,
+    make_private,
+    make_private_best_effort,
+    owner_uid_mismatch,
+)
 from cairnmind.pal.system_links import passes_planted_link
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage import store_graph, store_jobs
@@ -145,6 +150,7 @@ def _prepare_private_data_dir(data_dir: Path | str) -> Path:
                 raise ValueError("Directory must belong to the user and be private.")
             if os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002):
                 raise ValueError("Directory must belong to the user and be private.")
+            make_private_best_effort(target, directory=True)
     except (OSError, RuntimeError):
         raise ValueError("Directory must belong to the user and be private.") from None
     return canonical_disk_path(target)
@@ -321,7 +327,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
         if getattr(self._local, "lock_held", False):
             yield  # this thread holds it already; a second flock on a new handle would wait for itself
             return
-        with (self.data_dir / "database-writer.lock").open("a", encoding="utf-8") as handle:
+        with open_lock_file(self.data_dir / "database-writer.lock") as handle:
             lock_exclusive(handle)
             self._local.lock_held = True
             try:

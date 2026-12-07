@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from cairnmind.agents.ollama import OllamaUnavailable
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 
 FINGERPRINT_TEXT = "Cairnmind embedding fingerprint: a fixed sentence that is the same on every computer."
 FILE = "models.fingerprints.json"
@@ -126,7 +126,7 @@ def _record_fingerprint(fingerprint_dir: Path | str, base: str, vector: list[flo
     path = Path(fingerprint_dir)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    with (path / LOCK).open("a", encoding="utf-8") as lock:
+    with open_lock_file(path / LOCK) as lock:
         lock_exclusive(lock)
         _cache.pop(path / FILE, None)
         records = dict(_read(path))

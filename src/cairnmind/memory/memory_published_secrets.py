@@ -19,10 +19,12 @@ registered secret is never released.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import math
 import re
 import tomllib
 import unicodedata
+from typing import Any
 
 REGISTERED = "registered_secret"
 PRIVATE_KEY = "private_key"
@@ -85,6 +87,102 @@ _PRIVATE_IP = re.compile(
 MAX_ALLOWLIST_VALUES = 200
 MAX_ALLOWLIST_PATTERNS = 50
 MAX_INTERNAL_DOMAINS = 50
+_RE_CONSTANTS: Any = importlib.import_module("re._constants")
+_RE_PARSER: Any = importlib.import_module("re._parser")
+_ALLOWLIST_FORBIDDEN_CANARIES = (
+    "a",
+    "0",
+    "A",
+    "AKIAIOSFODNN7EXAMPLE",
+    "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+    "sk-ant-api03-1234567890abcdefghijklmnopqrstuvwxyz",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456",
+    "tok_9F8e7D6c5B4a3Z2y1X0w9V8u7T6s5R4q3",
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "user@example.com",
+    "192.168.10.5",
+)
+
+
+def _has_redos_risk(pattern: str) -> bool:
+    """Detect ReDoS risks via CPython regex AST (nested quantifiers, repeated alternations, backrefs)."""
+    try:
+        parsed = _RE_PARSER.parse(pattern)
+    except re.error:
+        return False
+
+    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool]:
+        has_var_quant = False
+        has_branch = False
+        for op, av in sub:
+            if op in (
+                _RE_CONSTANTS.GROUPREF,
+                _RE_CONSTANTS.GROUPREF_EXISTS,
+                _RE_CONSTANTS.GROUPREF_IGNORE,
+                _RE_CONSTANTS.GROUPREF_LOC_IGNORE,
+                _RE_CONSTANTS.GROUPREF_UNI_IGNORE,
+            ):
+                return True, True, True
+            if op in (_RE_CONSTANTS.MAX_REPEAT, _RE_CONSTANTS.MIN_REPEAT, _RE_CONSTANTS.POSSESSIVE_REPEAT):
+                min_c, max_c, body = av
+                is_multi = max_c == _RE_CONSTANTS.MAXREPEAT or int(max_c) > 1
+                is_var = int(min_c) != int(max_c) or is_multi
+                r_found, b_var, b_br = walk(body, inside_multi_repeat or is_multi)
+                if r_found or (is_multi and (b_var or b_br)):
+                    return True, True, True
+                if is_var or b_var:
+                    has_var_quant = True
+                if b_br:
+                    has_branch = True
+            elif op is _RE_CONSTANTS.ATOMIC_GROUP:
+                r_found, b_var, b_br = walk(av, inside_multi_repeat)
+                if r_found:
+                    return True, True, True
+                if b_var:
+                    has_var_quant = True
+                if b_br:
+                    has_branch = True
+            elif op is _RE_CONSTANTS.SUBPATTERN:
+                r_found, b_var, b_br = walk(av[-1], inside_multi_repeat)
+                if r_found:
+                    return True, True, has_branch
+                if b_var:
+                    has_var_quant = True
+                if b_br:
+                    has_branch = True
+            elif op is _RE_CONSTANTS.BRANCH:
+                branches = av[1]
+                if len(branches) > 1:
+                    if inside_multi_repeat:
+                        return True, True, True
+                    has_branch = True
+                for br in branches:
+                    r_found, b_var, _ = walk(br, inside_multi_repeat)
+                    if r_found:
+                        return True, True, True
+                    if b_var:
+                        has_var_quant = True
+            elif op in (_RE_CONSTANTS.ASSERT, _RE_CONSTANTS.ASSERT_NOT):
+                r_found, b_var, b_br = walk(av[1], inside_multi_repeat)
+                if r_found or (inside_multi_repeat and (b_var or b_br)):
+                    return True, True, True
+        return False, has_var_quant, has_branch
+
+    return walk(parsed)[0]
+
+
+def _compile_safe_regex(raw_pat: str, *, allowlist: bool, error_message: str) -> re.Pattern[str]:
+    if _has_redos_risk(raw_pat):
+        raise SecretRulesError("regular expression contains unsafe repetition")
+    try:
+        compiled = re.compile(raw_pat)
+    except re.error:
+        raise SecretRulesError(error_message) from None
+    if compiled.search("") is not None:
+        raise SecretRulesError("regular expression must not match empty text")
+    if allowlist and any(compiled.search(probe) is not None for probe in _ALLOWLIST_FORBIDDEN_CANARIES):
+        raise SecretRulesError("[allowlist] pattern is overly broad")
+    return compiled
 _REDACT_TAGS = {
     "jwt": "[REDACTED:JWT]",
     "email": "[REDACTED:EMAIL]",
@@ -180,6 +278,8 @@ class Rules:
             return False
         if value in self.allowlist_values or value_sha256(value) in self.allowlist_sha256:
             return True
+        if kind == "private_key":
+            return False
         return any(pattern.fullmatch(value) or pattern.search(value) for pattern in self.allowlist_patterns)
 
 
@@ -224,10 +324,14 @@ def load_rules(text: str | None, registered=()) -> Rules:
                 or not 0 < len(item["regex"]) <= 200):
             raise SecretRulesError("each personal pattern has a distinct lowercase name and a regex of at most "
                                    "200 characters")
-        try:
-            compiled.append((f"personal:{item['name']}", re.compile(item["regex"])))
-        except re.error:
-            raise SecretRulesError(f"the personal pattern {item['name']} is not a valid regular expression") from None
+        compiled.append((
+            f"personal:{item['name']}",
+            _compile_safe_regex(
+                item["regex"],
+                allowlist=False,
+                error_message=f"the personal pattern {item['name']} is not a valid regular expression",
+            ),
+        ))
         names.add(item["name"])
 
     secrets_cfg = value.get("secrets", {})
@@ -260,12 +364,14 @@ def load_rules(text: str | None, registered=()) -> Rules:
     if (not isinstance(raw_allow_patterns, list) or len(raw_allow_patterns) > MAX_ALLOWLIST_PATTERNS
             or any(not isinstance(p, str) or not 0 < len(p) <= 200 for p in raw_allow_patterns)):
         raise SecretRulesError(f"[allowlist] patterns is a list of at most {MAX_ALLOWLIST_PATTERNS} regexes")
-    allow_patterns = []
-    for raw_pat in raw_allow_patterns:
-        try:
-            allow_patterns.append(re.compile(raw_pat))
-        except re.error:
-            raise SecretRulesError("invalid regular expression in [allowlist] patterns") from None
+    allow_patterns = [
+        _compile_safe_regex(
+            raw_pat,
+            allowlist=True,
+            error_message="invalid regular expression in [allowlist] patterns",
+        )
+        for raw_pat in raw_allow_patterns
+    ]
 
     return Rules(
         registered, detect, compiled,

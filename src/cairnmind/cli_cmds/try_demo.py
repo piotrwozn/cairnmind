@@ -48,7 +48,9 @@ GIT_WAIT = 120  # seconds for one git step of the sample: 15 ran out on a loaded
 
 
 def _git(repo: Path, *args: str) -> None:
-    env = {
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
+    env = safe_git_env({
         **os.environ,
         "GIT_AUTHOR_NAME": "Cairnmind Try",
         "GIT_AUTHOR_EMAIL": "try@cairnmind.local",
@@ -56,10 +58,10 @@ def _git(repo: Path, *args: str) -> None:
         "GIT_COMMITTER_EMAIL": "try@cairnmind.local",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
-    }
+    }, optional_locks=True)
     try:
         res = subprocess.run(
-            ["git", "-C", str(repo), *args],
+            safe_git_argv(repo, *args),
             capture_output=True,
             text=True,
             env=env,
