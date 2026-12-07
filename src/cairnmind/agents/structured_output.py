@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 
 REFUSED = "structured_output_unavailable"
 # The error text of the refusal; the status must be 501 as well (ollama._api_error_code).
@@ -48,7 +48,7 @@ def remember(data_dir, server: str, model: str) -> None:
     try:
         path = Path(data_dir)
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (path / LOCK).open("a", encoding="utf-8") as lock:
+        with open_lock_file(path / LOCK) as lock:
             lock_exclusive(lock)
             records = dict(_read(path))
             records[_name(server, model)] = {

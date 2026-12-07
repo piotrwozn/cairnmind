@@ -53,7 +53,7 @@ class ServiceTransport(httpx.BaseTransport):
     def handle_request(self, request):
         async def forward():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
-                                         base_url="http://memory.invalid") as client:
+                                         base_url="http://127.0.0.1:8765") as client:
                 answer = await client.request(request.method, request.url.raw_path.decode(),
                                               content=request.read(), headers=dict(request.headers))
                 return httpx.Response(answer.status_code, content=answer.content,

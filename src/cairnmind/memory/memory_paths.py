@@ -194,8 +194,10 @@ def _repository_place(path: Path) -> tuple[Path, tuple[str, ...]] | None:
         except OSError:
             return None
         try:
-            result = subprocess.run(["git", "-C", str(path), "rev-parse", "--git-common-dir", "--show-prefix"],
-                                    capture_output=True, timeout=20, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+            from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
+            result = subprocess.run(safe_git_argv(path, "rev-parse", "--git-common-dir", "--show-prefix"),
+                                    capture_output=True, timeout=20, env=safe_git_env())
         except (OSError, subprocess.SubprocessError):
             return None
         lines = os.fsdecode(result.stdout).split("\n")

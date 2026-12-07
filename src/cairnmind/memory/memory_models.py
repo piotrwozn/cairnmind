@@ -32,7 +32,7 @@ from cairnmind.agents.api_profiles import MODEL_ID, _credential_ref, normalize_b
 from cairnmind.agents.ollama import Ollama, OllamaUnavailable
 from cairnmind.config import Settings, tls_verify
 from cairnmind.memory.memory_openai import OpenAICompatible, server_tag
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.pal.private_files import atomic_replace, make_private
 
 ROLES = ("chat", "embedding")
@@ -578,7 +578,7 @@ def save_role(data_dir: Path, role: str, row: dict | None, model: str) -> None:
     """
     path = data_dir / "config.json"
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (data_dir / "config.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(data_dir / "config.lock") as lock:
         lock_exclusive(lock)
         values = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         if not isinstance(values, dict):

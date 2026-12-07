@@ -203,7 +203,7 @@ def quote_fts5_query(words: list[str]) -> str:
     """Safely quote tokens for SQLite FTS5 MATCH (prevents operator/punctuation injection)."""
     quoted = []
     for raw in words:
-        token = str(raw).strip()
+        token = str(raw).replace("\x00", "").strip()
         if not token:
             continue
         escaped = token.replace('"', '""')

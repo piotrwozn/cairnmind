@@ -19,6 +19,8 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, Protocol
 
+from cairnmind.pal.private_files import open_no_follow
+
 
 class _HasFileno(Protocol):
     def fileno(self) -> int: ...
@@ -194,10 +196,20 @@ def is_exclusively_locked(path: Path | str) -> bool:
         os.close(fd)
 
 
+def open_lock_file(path: Path | str) -> IO[str]:
+    """Open a lock file in append mode without following symlinks and with owner-only permissions."""
+    return open(
+        path,
+        "a",
+        encoding="utf-8",
+        opener=lambda target, flags: open_no_follow(target, flags, 0o600),
+    )
+
+
 @contextmanager
 def locked_path(path: Path | str, *, blocking: bool = True) -> Iterator[IO[str]]:
     """Open path in append mode (non-inheritable) and hold an exclusive lock for the context."""
-    with Path(path).open("a", encoding="utf-8") as handle:
+    with open_lock_file(path) as handle:
         os.set_inheritable(handle.fileno(), False)
         lock_exclusive(handle, blocking=blocking)
         try:

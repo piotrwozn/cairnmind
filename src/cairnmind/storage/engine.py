@@ -37,7 +37,6 @@ from cairnmind.pal.private_files import (
     fsync_directory,
     is_link,
     is_reparse_point,
-    make_private,
     make_private_best_effort,
     make_private_fd,
     open_no_follow,
@@ -363,9 +362,9 @@ def write_root_password(settings: Settings) -> Path:
     and mounted into the container (#272)."""
     password_file = settings.data_dir / "arcade" / "root-password"
     fd = open_no_follow(password_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    make_private_fd(fd, password_file)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(settings.arcade_password)
-    make_private(password_file)
     return password_file
 
 

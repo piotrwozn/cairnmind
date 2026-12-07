@@ -73,12 +73,13 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.pal.path_spelling import canonical_disk_path, path_identity, same_path
 from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
     make_private,
+    make_private_best_effort,
     owner_uid_mismatch,
     read_text_shared,
 )
@@ -278,6 +279,7 @@ def installation(data_dir: Path | str, *, original_dir: Path | str | None = None
                 raise ValueError("Directory must belong to the user and be private.")
             if os.name != "nt" and (stat.S_IMODE(st.st_mode) & 0o002):
                 raise ValueError("Directory must belong to the user and be private.")
+            make_private_best_effort(canon_dir, directory=True)
         canon_dir = canonical_disk_path(canon_dir)
     except (OSError, RuntimeError):
         raise ValueError("Directory must belong to the user and be private.") from None
@@ -291,7 +293,7 @@ def installation(data_dir: Path | str, *, original_dir: Path | str | None = None
     if not same_path(raw_dir, canon_dir):
         raw_dir = given_dir
     path = canon_dir / INSTALLATION_FILE
-    with (canon_dir / "config.lock").open("a", encoding="utf-8") as lock:
+    with open_lock_file(canon_dir / "config.lock") as lock:
         lock_exclusive(lock)
         fingerprint = _fingerprint(canon_dir)
         legacy = _legacy_fingerprints(canon_dir, raw_dir)

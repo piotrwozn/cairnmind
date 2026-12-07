@@ -375,7 +375,7 @@ class Provider:
     def _http(self):
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=15), follow_redirects=False,
-                                             verify=tls_verify(self.profile["base_url"]))
+                                             trust_env=False, verify=tls_verify(self.profile["base_url"]))
         return self._client
 
     def _headers(self):

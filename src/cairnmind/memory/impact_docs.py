@@ -69,9 +69,11 @@ _TICKS = re.compile(r"`+")
 
 def _git_bytes(root, *args):
     """Git's raw output, or None when Git failed. Not decoded or stripped: a file name may be any bytes."""
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
     try:
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=15, check=False,
-                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        result = subprocess.run(safe_git_argv(root, *args), capture_output=True, timeout=15, check=False,
+                                env=safe_git_env())
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout if result.returncode == 0 else None

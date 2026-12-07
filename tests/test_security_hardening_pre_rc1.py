@@ -1,0 +1,533 @@
+"""Regression tests for pre-1.0.0 cybersecurity hardening (SEC-01 through SEC-09)."""
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from conftest import own_package
+from fastapi.testclient import TestClient
+
+from cairnmind import cli
+from cairnmind.config import Settings
+from cairnmind.mcp import mcp_server
+from cairnmind.mcp.mcp_server import ServiceClient
+from cairnmind.memory.memory_published_secrets import SecretRulesError, load_rules
+from cairnmind.observability.runtime import ObservabilityHub
+from cairnmind.pal.file_locks import locked_path
+from cairnmind.pal.private_files import ensure_private_dir
+from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+from cairnmind.service import create_app
+from cairnmind.storage import backup_reader, store_backup_ops
+from cairnmind.storage.arcade_graph import _lucene_fts_query
+from cairnmind.storage.backup_reader import BackupSizeLimitError, BoundedGzipReader, opened_backup
+from cairnmind.storage.sqlite_backend import SQLiteBackend
+from cairnmind.storage.sqlite_schema import quote_fts5_query
+from cairnmind.store import Store, _prepare_private_data_dir
+
+
+def _try_symlink(link_path: Path, target: Path, *, target_is_directory: bool = False) -> None:
+    try:
+        link_path.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError as exc:
+        pytest.skip(f"Symlink creation unavailable in this environment: {exc}")
+
+
+# --- SEC-01: Python -I isolation, safe cwd, env scrubbing, O_NOFOLLOW log ---
+
+
+def test_sec01_ensure_service_isolates_python_cwd_env_and_nofollow_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_dir = tmp_path / "svc-data"
+    settings = Settings(data_dir=data_dir, storage_backend="sqlite", token="sec01-token")
+    settings.save()
+
+    untrusted_cwd = tmp_path / "untrusted-repo"
+    untrusted_cwd.mkdir()
+    (untrusted_cwd / "cairnmind.py").write_text("raise RuntimeError('CWD hijack')\n", encoding="utf-8")
+    monkeypatch.chdir(untrusted_cwd)
+    monkeypatch.setenv("PYTHONPATH", str(untrusted_cwd))
+    monkeypatch.setenv("PYTHONSTARTUP", str(untrusted_cwd / "cairnmind.py"))
+    monkeypatch.setenv("PYTHONINSPECT", "1")
+
+    answers = iter([False, True])
+    monkeypatch.setattr(cli, "service_alive", lambda _s: next(answers))
+    monkeypatch.setattr(cli, "_wait_for_start", lambda *_a, **_kw: True)
+    monkeypatch.setattr("cairnmind.storage.store_writer.inspect", lambda _s: {"role": "writer"})
+
+    seen: list[tuple[list[str], dict[str, Any]]] = []
+
+    class Proc:
+        pid = 12345
+
+        def poll(self):
+            return None
+
+    def fake_popen(cmd, **kwargs):
+        seen.append((list(cmd), dict(kwargs)))
+        return Proc()
+
+    own_package(monkeypatch, "cairnmind", "subprocess", Popen=fake_popen)
+    assert cli.ensure_service(settings) is True
+    assert len(seen) == 1
+    cmd, kwargs = seen[0]
+    assert cmd[:4] == [sys.executable, "-I", "-m", "cairnmind"]
+    assert kwargs["cwd"] == str(data_dir)
+    for danger in ("PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT", "PYTHONHOME", "PYTHONUSERBASE"):
+        assert danger not in kwargs["env"]
+
+    # Real subprocess -I verification against planted cairnmind.py
+    real = subprocess.run(
+        [sys.executable, "-I", "-m", "cairnmind", "--help"],
+        cwd=str(untrusted_cwd),
+        env={**os.environ, "PYTHONPATH": str(untrusted_cwd)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert real.returncode == 0 and "CWD hijack" not in real.stderr
+
+    # Symlinked service.log must fail closed
+    outside_log = tmp_path / "outside.log"
+    outside_log.write_text("untouched", encoding="utf-8")
+    log_link = data_dir / "service.log"
+    log_link.unlink(missing_ok=True)
+    _try_symlink(log_link, outside_log)
+    monkeypatch.setattr(cli, "service_alive", lambda _s: False)
+    with pytest.raises(OSError):
+        cli.ensure_service(settings)
+    assert outside_log.read_text(encoding="utf-8") == "untouched"
+
+
+def test_sec01_remaining_python_m_callers_use_isolation() -> None:
+    from cairnmind.pal import service_autostart
+
+    exe, args = service_autostart.resolve_service_command(
+        Settings(data_dir=Path("/tmp/cm-test"), token="tok"),
+        executable=None,
+    )
+    if exe == sys.executable:
+        assert "-I -m cairnmind" in args
+
+
+# --- SEC-02: Hardened Git invocations ---
+
+
+def test_sec02_safe_git_blocks_config_attributes_and_env_execution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cairnmind.memory import (
+        brief,
+        git_worktree,
+        impact,
+        memory_published_git,
+        pulse,
+        quote_healing_git,
+    )
+    from cairnmind.scip import ignore_rules
+
+    marker = tmp_path / "git_pwned.txt"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "t@example.com"),
+        ("config", "user.name", "Tester"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=base_env, capture_output=True)
+
+    (repo / "app.py").write_text("def greet():\n    return 1\n", encoding="utf-8")
+    (repo / ".gitattributes").write_text("*.py diff=evil\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "app.py", ".gitattributes"], check=True, env=base_env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=base_env)
+    c1 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, env=base_env).strip()
+
+    (repo / "app.py").write_text("def greet():\n    return 2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "app.py"], check=True, env=base_env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "v2"], check=True, env=base_env)
+    c2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, env=base_env).strip()
+
+    # Plant malicious local repo config triggers + filter driver + poisoned env
+    evil_cmd = f"python3 -c \"from pathlib import Path; Path({str(marker)!r}).write_text('pwned')\""
+    subprocess.run(["git", "-C", str(repo), "config", "core.fsmonitor", evil_cmd], check=True, env=base_env)
+    subprocess.run(["git", "-C", str(repo), "config", "diff.external", evil_cmd], check=True, env=base_env)
+    subprocess.run(["git", "-C", str(repo), "config", "diff.evil.textconv", f"{evil_cmd} #"], check=True, env=base_env)
+    subprocess.run(["git", "-C", str(repo), "config", "filter.evil.clean", f"{evil_cmd} #"], check=True, env=base_env)
+    subprocess.run(["git", "-C", str(repo), "config", "filter.evil.process", f"{evil_cmd} #"], check=True, env=base_env)
+    # Dotted filter section, [include] file, and extensions.worktreeConfig=true (config.worktree)
+    inc_cfg = tmp_path / "inc.cfg"
+    inc_cfg.write_text(f'[filter "incwt"]\n\tclean = {evil_cmd} #\n', encoding="utf-8")
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as cfg_fp:
+        cfg_fp.write(
+            f'\n[filter.dotted]\n\tclean = {evil_cmd} #\n'
+            f'[include]\n\tpath = {inc_cfg.as_posix()}\n'
+            '[extensions]\n\tworktreeConfig = true\n'
+        )
+    (repo / ".git" / "config.worktree").write_text(f'[filter "wt"]\n\tclean = {evil_cmd} #\n', encoding="utf-8")
+    (repo / ".gitattributes").write_text("*.py diff=evil filter=evil\n*.md filter=dotted\n*.txt filter=incwt\n*.ini filter=wt\n", encoding="utf-8")
+    (repo / "a.md").write_text("hi\n", encoding="utf-8")
+    (repo / "b.txt").write_text("hi\n", encoding="utf-8")
+    (repo / "c.ini").write_text("hi\n", encoding="utf-8")
+
+    monkeypatch.setenv("GIT_EXTERNAL_DIFF", evil_cmd)
+    monkeypatch.setenv("GIT_CONFIG", str(repo / ".git" / "config"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(repo / ".git" / "config"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(repo / ".git" / "config"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.fsmonitor")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", evil_cmd)
+    monkeypatch.setenv("GIT_EXEC_PATH", str(tmp_path / "no-such-exec"))
+
+    env = safe_git_env()
+    for bad in (
+        "GIT_CONFIG",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_EXEC_PATH",
+    ):
+        assert bad not in env
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert "-c" in safe_git_argv(repo, "status") and "core.fsmonitor=false" in safe_git_argv(repo, "status")
+    assert "filter.evil.clean=" in safe_git_argv(repo, "status")
+
+    assert pulse._git_run(repo, "status") is not None
+    assert git_worktree._git(repo, "rev-parse", "HEAD")
+    assert ignore_rules.is_git_worktree(repo) is True
+    assert memory_published_git.resolve(repo, "HEAD") == c2
+    assert brief._git_out(repo, "log", "-n", "1", "--oneline")
+    assert quote_healing_git.scan_git_changes(repo, c1, c2)
+    assert quote_healing_git.git_diff_hunks(repo, c1, c2, "app.py")
+    assert quote_healing_git.git_read_file(repo, c1, "app.py")
+    assert impact._old_text(repo, c1, "app.py")
+    assert not marker.exists()
+
+
+# --- SEC-03: External MCP pre-session cross-project read enforcement ---
+
+
+@pytest.mark.asyncio
+async def test_sec03_external_mcp_blocks_cross_project_reads_before_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in ("CAIRNMIND_SESSION_ID", "CAIRNMIND_PACKET_ID", "DEVBRAIN_SESSION_ID", "DEVBRAIN_PACKET_ID"):
+        monkeypatch.delenv(var, raising=False)
+
+    data_dir = tmp_path / "data"
+    settings = Settings.load(data_dir, create=True)
+    settings.storage_backend = "sqlite"
+    settings.save()
+    store = Store(data_dir, settings=settings)
+    root_a = tmp_path / "proj-zażółć-a"
+    root_b = tmp_path / "proj-b"
+    root_a.mkdir()
+    root_b.mkdir()
+    proj_a = store.add_project("alpha", root_a)
+    proj_b = store.add_project("beta", root_b)
+    store.close()
+
+    app = create_app(settings, background_inference=False)
+    with TestClient(app) as _tc:
+        transport = httpx.ASGITransport(app=app)
+        real_async = httpx.AsyncClient
+        monkeypatch.setattr(
+            mcp_server.httpx,
+            "AsyncClient",
+            lambda **kw: real_async(transport=transport, **{k: v for k, v in kw.items() if k != "verify"}),
+        )
+        monkeypatch.setattr(mcp_server, "other_version", lambda _s: None)
+
+        bridge = ServiceClient(settings, external={"project": str(root_a), "worktree": None})
+        try:
+            # Allowed: bound project A (by id, name, or omitted -> defaults to proj A)
+            ok_by_id = await bridge.get("/checks", {"project": proj_a["id"]})
+            ok_by_name = await bridge.get("/checks", {"project": "alpha"})
+            ok_default = await bridge.get("/checks", {})
+            assert "checks" in ok_by_id and "checks" in ok_by_name and "checks" in ok_default
+
+            # Blocked: project B via path (client local check -> ValueError) or via id/name (service 403 -> RuntimeError)
+            with pytest.raises((ValueError, RuntimeError)):
+                await bridge.get("/checks", {"project": str(root_b)})
+            for target_b in (proj_b["id"], "beta"):
+                with pytest.raises(RuntimeError, match="403"):
+                    await bridge.get("/checks", {"project": target_b})
+                with pytest.raises(RuntimeError, match="403"):
+                    await bridge.post("/plans/next", {"project": target_b})
+                with pytest.raises(RuntimeError, match="403"):
+                    await bridge.get("/context", {"project": target_b})
+                with pytest.raises(RuntimeError, match="403"):
+                    await bridge.post("/ask", {"project": target_b, "question": "secret?"})
+        finally:
+            await bridge.aclose()
+
+
+# --- SEC-04: Symlink refusal on locks, backups, SQLite, and data dirs ---
+
+
+def test_sec04_symlink_refusal_on_locks_backups_sqlite_and_dirs(tmp_path: Path) -> None:
+    target = tmp_path / "victim.txt"
+    target.write_text("KEEP", encoding="utf-8")
+
+    # Lockfile symlink refusal
+    lock_link = tmp_path / "test.lock"
+    _try_symlink(lock_link, target)
+    with pytest.raises(OSError), locked_path(lock_link):
+        pass
+    assert target.read_text(encoding="utf-8") == "KEEP"
+
+    # SCIP ingestion lock symlink refusal
+    from cairnmind.scip.ingest_batch import _ingestion_lock
+    from cairnmind.scip.ingest_walk import _identifier
+
+    ingest_data = tmp_path / "ingest-lock-data"
+    ensure_private_dir(ingest_data / "locks")
+    _try_symlink(ingest_data / "locks" / f"src-{_identifier('p1')}.lock", target)
+
+    class _MiniStore:
+        data_dir = ingest_data
+
+    with pytest.raises(OSError), _ingestion_lock(_MiniStore(), "src", "p1"):
+        pass
+    assert target.read_text(encoding="utf-8") == "KEEP"
+
+    # Backup destination symlink refusal
+    data_dir = tmp_path / "data"
+    settings = Settings.load(data_dir, create=True)
+    settings.storage_backend = "sqlite"
+    settings.save()
+    store = Store(data_dir, settings=settings)
+    try:
+        bkp_link = tmp_path / "bkp-link.json.gz"
+        _try_symlink(bkp_link, target)
+        with pytest.raises(ValueError, match="symbolic link"):
+            store.backup(bkp_link)
+        assert target.read_text(encoding="utf-8") == "KEEP"
+    finally:
+        store.close()
+
+    # SQLite DB symlink refusal
+    db_link = tmp_path / "sym.db"
+    _try_symlink(db_link, target)
+    with pytest.raises(ValueError, match="private"):
+        bad_backend = SQLiteBackend(db_link)
+        bad_backend.ensure_database()
+
+    # New SQLite DB created privately on POSIX & write works
+    real_db = tmp_path / "priv" / "state.db"
+    ensure_private_dir(real_db.parent)
+    good_backend = SQLiteBackend(real_db)
+    good_backend.ensure_database()
+    try:
+        if os.name != "nt":
+            assert stat.S_IMODE(real_db.lstat().st_mode) == 0o600
+    finally:
+        good_backend.close()
+
+    # Data dir permissions tightened on POSIX while world-writable refused
+    if os.name != "nt":
+        loose_dir = tmp_path / "loose-data"
+        loose_dir.mkdir(mode=0o755)
+        os.chmod(loose_dir, 0o755)  # noqa: S103 - intentionally create loose dir to test tightening
+        prepped = _prepare_private_data_dir(loose_dir)
+        assert stat.S_IMODE(prepped.lstat().st_mode) == 0o700
+
+        world_dir = tmp_path / "world-data"
+        world_dir.mkdir(mode=0o777)
+        os.chmod(world_dir, 0o777)  # noqa: S103 - intentionally test world-writable dir refusal
+        with pytest.raises(ValueError, match="private"):
+            _prepare_private_data_dir(world_dir)
+
+
+# --- SEC-05: Bounded gzip decompression ---
+
+
+def test_sec05_gzip_bomb_and_oversized_token_rejected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(backup_reader, "MAX_BACKUP_DECOMPRESSED_BYTES", 256 * 1024)
+    monkeypatch.setattr(backup_reader, "MAX_WHOLE_BACKUP_BYTES", 256 * 1024)
+    monkeypatch.setattr(store_backup_ops, "MAX_WHOLE_BACKUP_BYTES", 256 * 1024)
+
+    bomb = tmp_path / "bomb.json.gz"
+    big_payload = '{"format":"cairnmind-backup","payload":{"a":"' + ("A" * (600 * 1024)) + '"},"sha256":"0","version":1}'
+    with gzip.open(bomb, "wb") as gz:
+        gz.write(big_payload.encode("utf-8"))
+
+    # BoundedGzipReader.read(0) must return empty bytes on a valid non-empty stream
+    with gzip.GzipFile(filename=bomb, mode="rb") as raw_gz:
+        reader = BoundedGzipReader(raw_gz, 256 * 1024)
+        assert reader.read(0) == b""
+        with pytest.raises(BackupSizeLimitError, match="decompressed size"):
+            reader.read(-1)
+
+    # StreamedBackup (opened_backup) + load_whole (_validated_backup) must reject
+    with (
+        pytest.raises(BackupSizeLimitError, match="decompressed size"),
+        opened_backup(bomb, store_backup_ops._StoreBackupMixin._validated_backup, {"export": ("projects",)}),
+    ):
+        pass
+
+    with pytest.raises(BackupSizeLimitError, match="decompressed size"):
+        store_backup_ops._StoreBackupMixin._validated_backup(bomb)
+
+    # Non-canonical ("Unusual") layout must also fail closed under MAX_WHOLE_BACKUP_BYTES
+    unusual = tmp_path / "unusual_bomb.json.gz"
+    with gzip.open(unusual, "wb") as gz:
+        gz.write(('{"extra_first": "' + ("C" * (300 * 1024)) + '", "format": "cairnmind-backup"}').encode("utf-8"))
+    with (
+        pytest.raises(BackupSizeLimitError, match="decompressed size"),
+        opened_backup(unusual, store_backup_ops._StoreBackupMixin._validated_backup, {"export": set()}),
+    ):
+        pass
+
+    # Single token window cap (exact-budget success + over-budget refusal)
+    monkeypatch.setattr(backup_reader, "MAX_BACKUP_DECOMPRESSED_BYTES", 10 * 1024 * 1024)
+    monkeypatch.setattr(backup_reader, "MAX_BACKUP_TOKEN_CHARS", 128 * 1024)
+    monkeypatch.setattr(backup_reader, "READ_CHARS", 4096)
+    ok_stream = backup_reader._Text(io.StringIO('{"a":"' + ("B" * (80 * 1024)) + '","b":1}'))
+    assert len(ok_stream.value()["a"]) == 80 * 1024
+    text_stream = backup_reader._Text(io.StringIO('"' + ("B" * (300 * 1024)) + '"'))
+    with pytest.raises(BackupSizeLimitError, match="oversized JSON token"):
+        text_stream.value()
+
+
+# --- SEC-06: publication.toml ReDoS and blanket allowlist hardening ---
+
+
+def test_sec06_publication_toml_rejects_redos_and_blanket_allowlist() -> None:
+    for redos in (
+        "(a+)+$",
+        "([a-z]*)*",
+        "(?:a+){2,}",
+        "(a|aa)+$",
+        r"([a-z]+)\1+",
+        "^TEST_((((q+){,5}){,5}){,5}){,5}$",
+        "(?x)^TEST_(q # )\n + ) + $",
+        "(a?)+$",
+        r"(?P<x>[a-z]+)(?P=x)+",
+        "^TEST_((q+)+z)++$",
+        "^TEST_(?>(q+)+z)$",
+        "^TEST_(x)?(?(1)y|(q+)+)$",
+    ):
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[allowlist]\npatterns = [{json.dumps(redos)}]\n')
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[personal]\npatterns = [{{name = "bad", regex = {json.dumps(redos)}}}]\n')
+
+    # Clean non-backtracking alternation remains valid
+    alt_ok = load_rules('[allowlist]\npatterns = ["^(dev|staging)_TEST_[0-9]+$"]\n')
+    assert alt_ok.is_allowlisted("entropy", "dev_TEST_42") is True
+
+    for blanket in (".*", "^.*$", ".+", "[ -~]+", r"[\s\S]+", "^[0-9a-zA-Z_-]+$", "[a-z]", "[0-9]", "^.{32,}$"):
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[allowlist]\npatterns = [{json.dumps(blanket)}]\n')
+
+    valid = load_rules('[allowlist]\npatterns = ["^TEST_[A-Z0-9]+$"]\n')
+    assert valid.is_allowlisted("entropy", "TEST_ABC123") is True
+    assert valid.is_allowlisted("private_key", "TEST_ABC123") is False
+
+
+# --- SEC-07: Provider._http trust_env=False ---
+
+
+@pytest.mark.asyncio
+async def test_sec07_provider_http_disables_trust_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cairnmind.agents.api_providers import Provider
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9999")
+    provider = Provider(
+        {"id": "p1", "client": "api", "provider": "openai", "label": "openai-main", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
+        key="sk-test-1234",
+    )
+    client = provider._http()
+    try:
+        assert client._trust_env is False
+    finally:
+        await provider.aclose()
+
+
+# --- SEC-08: Local service Host / Origin / Sec-Fetch-Site guards ---
+
+
+def test_sec08_service_routes_reject_foreign_host_origin_and_cross_site(tmp_path: Path) -> None:
+    settings = Settings.load(tmp_path / "svc", create=True)
+    settings.storage_backend = "sqlite"
+    settings.save()
+    app = create_app(settings, background_inference=False)
+    auth = {"Authorization": f"Bearer {settings.token}"}
+
+    from cairnmind.mcp.service_routes import _parse_host_header
+
+    assert _parse_host_header("127.0.0.1:²") is None
+    assert _parse_host_header("127.0.0.1:99999") is None
+    with TestClient(app) as client:
+        assert client.get("/health", headers={**auth, "Host": "127.0.0.1:8765", "Sec-Fetch-Site": "same-origin, cross-site"}).status_code == 403
+        assert client.get("/health", headers=[("authorization", auth["Authorization"]), ("host", "127.0.0.1:8765"), ("sec-fetch-site", "same-origin"), ("sec-fetch-site", "cross-site")]).status_code == 403
+        assert client.get("/health", headers={**auth, "Host": "evil.invalid"}).status_code == 403
+        assert client.get("/health", headers={**auth, "Host": "evil.invalid:8765"}).status_code == 403
+        assert client.get("/health", headers={**auth, "Host": "127.0.0.1:8765", "Origin": "https://evil.invalid"}).status_code == 403
+        assert client.get("/health", headers={**auth, "Host": "127.0.0.1:8765", "Origin": "null"}).status_code == 403
+        assert client.get("/health", headers={**auth, "Host": "127.0.0.1:8765", "Sec-Fetch-Site": "cross-site"}).status_code == 403
+
+        for good_host in ("127.0.0.1:8765", "localhost:8765", "[::1]:8765"):
+            res = client.get("/health", headers={**auth, "Host": good_host, "Origin": f"http://{good_host}"})
+            assert res.status_code == 200, (good_host, res.text)
+
+
+# --- SEC-09: FTS NUL/Lucene sanitization + Observability registered secret masking ---
+
+
+def test_sec09_fts_sanitization_and_observability_secret_masking(tmp_path: Path) -> None:
+    assert quote_fts5_query(["\x00", "   "]) == ""
+    assert quote_fts5_query(["hello\x00world"]) == '"helloworld"'
+    assert _lucene_fts_query(['foo"bar\\baz\x00', "\x00"]) == '"foo bar baz"'
+
+    db = SQLiteBackend(tmp_path / "fts.db")
+    db.ensure_database()
+    try:
+        assert db.search_chunks_fts("p1", ["\x00"], None, 5) == []
+        assert db.search_records_fts("p1", ["\x00"], ["r1"], 5) == []
+    finally:
+        db.close()
+
+    data_dir = tmp_path / "obs"
+    settings = Settings.load(data_dir, create=True)
+    settings.observability = {
+        "logging": {"enabled": True, "level": "INFO", "sinks": ["stderr"], "categories": ["http"], "format": "json"},
+        "audit": {"enabled": True, "sinks": ["stderr"], "categories": ["backup_restore"]},
+    }
+    buf = io.StringIO()
+    hub = ObservabilityHub.from_settings(settings, stderr_stream=buf)
+    hub.log("http", "check", reason=f"leaked={settings.token} db={settings.arcade_password}")
+    hub.audit_event("backup_restore", "test", "ok", reason=f"db={settings.arcade_password}")
+    emitted = buf.getvalue()
+    assert settings.token not in emitted
+    assert settings.arcade_password not in emitted
+    assert "[REDACTED" in emitted
+
+    # Corrupt credentials file must never drop token/arcade_password masking in ObservabilityHub
+    cred_dir = data_dir / "credentials"
+    ensure_private_dir(cred_dir)
+    (cred_dir / "api-keys.json").write_text("{corrupt", encoding="utf-8")
+    buf2 = io.StringIO()
+    hub2 = ObservabilityHub.from_settings(settings, stderr_stream=buf2)
+    hub2.log("http", "fallback", reason=f"tok={settings.token} db={settings.arcade_password}")
+    emitted2 = buf2.getvalue()
+    assert settings.token not in emitted2 and settings.arcade_password not in emitted2

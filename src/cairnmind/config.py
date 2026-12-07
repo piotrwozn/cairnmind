@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.file_locks import lock_exclusive, open_lock_file
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.private_files import (
     ensure_private_dir,
@@ -370,7 +370,7 @@ class Settings:
         if create:
             _prepare_config_dir(root)
             root = canonical_disk_path(root)
-            with (root / "config.lock").open("a", encoding="utf-8") as lock:
+            with open_lock_file(root / "config.lock") as lock:
                 lock_exclusive(lock)
                 obj = cls.load(data_dir, create=False)
                 changed = False

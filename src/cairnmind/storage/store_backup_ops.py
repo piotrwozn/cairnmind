@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 import json
 from collections.abc import Iterable
 from contextlib import AbstractContextManager
@@ -12,7 +13,10 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from cairnmind.config import BACKUP_FORMATS, BACKUP_SUFFIXES
-from cairnmind.storage.backup_reader import opened_backup
+from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.private_files import is_link
+from cairnmind.pal.system_links import passes_planted_link
+from cairnmind.storage.backup_reader import MAX_WHOLE_BACKUP_BYTES, BoundedGzipReader, opened_backup
 from cairnmind.storage.sql import IDENTIFIER, clean_row, json_text, utc_now
 from cairnmind.storage.storage_query import (
     asc,
@@ -169,7 +173,12 @@ class _StoreBackupMixin:
         started = time.monotonic()
         obs = hub_for(getattr(self, "settings", None), data_dir=getattr(self, "data_dir", None))
         refuse_if_unfinished(self.client)  # a backup of part of a restore would pass for a whole one (#362)
-        destination = Path(destination).expanduser().resolve()
+        raw_dest = Path(destination).expanduser()
+        if is_link(raw_dest) or passes_planted_link(raw_dest):
+            raise ValueError(f"Refusing to write a backup through a symbolic link: {raw_dest}")
+        destination = canonical_disk_path(raw_dest) if raw_dest.is_dir() else (canonical_disk_path(raw_dest.parent) / raw_dest.name)
+        if is_link(destination):
+            raise ValueError(f"Refusing to write a backup through a symbolic link: {destination}")
         if destination.is_dir():
             destination /= f"cairnmind-{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid4().hex[:8]}{BACKUP_SUFFIXES[0]}"
         # Rows are read, hashed and compressed a page at a time inside one transaction; the file is moved
@@ -197,8 +206,10 @@ class _StoreBackupMixin:
     @staticmethod
     def _validated_backup(path: Path | str) -> dict[str, Any]:
         try:
-            with gzip.open(path, "rt", encoding="utf-8") as handle:
-                envelope = json.load(handle)
+            with gzip.GzipFile(filename=path, mode="rb") as compressed:
+                bounded = BoundedGzipReader(compressed, MAX_WHOLE_BACKUP_BYTES)
+                with io.TextIOWrapper(bounded, encoding="utf-8") as handle:
+                    envelope = json.load(handle)
             if not isinstance(envelope, dict) or envelope.get("format") not in BACKUP_FORMATS or envelope.get("version") != 1:
                 raise ValueError("This file is not a supported Cairnmind ArcadeDB backup")
             payload = envelope["payload"]

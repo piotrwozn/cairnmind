@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import unquote, urlparse
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -109,6 +110,83 @@ def resolve_project(ctx: ServiceContext, identifier: str) -> ProjectRecord:
         return cast(ProjectRecord, ctx.store.resolve_project(identifier))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def enforce_external_project_scope(ctx: ServiceContext, pid: str, external_project: str | None) -> None:
+    """Reject cross-project pre-session reads from an external MCP bridge bound to another project."""
+    if not external_project or not external_project.strip():
+        return
+    bound = resolve_project(ctx, unquote(external_project.strip()))
+    if bound["id"] != pid:
+        raise HTTPException(status_code=403, detail="Requested read project differs from session scope")
+
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _parse_host_header(raw: str) -> str | None:
+    text = raw.strip().lower()
+    if not text or any(ch.isspace() or ch in "@/?#\\" for ch in text):
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0:
+            return None
+        host = text[1:end]
+        rest = text[end + 1:]
+        if rest:
+            if not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit():
+                return None
+            port = int(rest[1:])
+            if not 1 <= port <= 65535:
+                return None
+        return host
+    if ":" in text:
+        host, port_str = text.split(":", 1)
+        if ":" in port_str or not port_str.isascii() or not port_str.isdigit():
+            return None
+        port = int(port_str)
+        if not 1 <= port <= 65535:
+            return None
+        return host
+    return text
+
+
+def _is_allowed_service_host(request: Request, configured_host: str) -> bool:
+    hosts = request.headers.getlist("host")
+    if len(hosts) != 1:
+        return False
+    host = _parse_host_header(hosts[0])
+    if not host:
+        return False
+    allowed = set(_LOOPBACK_HOSTS)
+    if configured_host:
+        allowed.add(configured_host)
+    if host in allowed:
+        return True
+    return bool(host == "testserver" and request.client is not None and request.client.host == "testclient")
+
+
+def _is_allowed_service_origin(request: Request, configured_host: str) -> bool:
+    for sec_fetch in request.headers.getlist("sec-fetch-site"):
+        if any(part.strip().lower() == "cross-site" for part in sec_fetch.split(",")):
+            return False
+    origins = request.headers.getlist("origin")
+    if not origins:
+        return True
+    if len(origins) != 1:
+        return False
+    raw = origins[0].strip()
+    if not raw or raw.lower() == "null":
+        return False
+    parsed = urlparse(raw)
+    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return False
+    origin_host = (parsed.hostname or "").strip("[]").lower()
+    allowed = set(_LOOPBACK_HOSTS)
+    if configured_host:
+        allowed.add(configured_host)
+    return origin_host in allowed
 
 
 def write_scoped[T](
@@ -396,6 +474,16 @@ def register_middleware_and_handlers(app: FastAPI, ctx: ServiceContext) -> None:
     @app.exception_handler(ArcadeError)
     async def backend_unavailable(request: Request, exc: ArcadeError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": str(exc), "backend": "arcadedb"})
+
+    configured_host = (ctx.settings.host or "").strip().strip("[]").lower()
+
+    @app.middleware("http")
+    async def loopback_origin_and_host_guard(request: Request, call_next: Callable[[Request], Any]) -> Any:
+        if not _is_allowed_service_host(request, configured_host):
+            return JSONResponse(status_code=403, content={"detail": "Forbidden Host header"})
+        if not _is_allowed_service_origin(request, configured_host):
+            return JSONResponse(status_code=403, content={"detail": "Forbidden cross-origin request"})
+        return await call_next(request)
 
 
 def register_admin_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> None:
@@ -1021,8 +1109,12 @@ def register_plan_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         return result
 
     @app.post("/plans/next", dependencies=auth)
-    async def next_task(body: PlanNextBody) -> dict[str, Any]:
+    async def next_task(
+        body: PlanNextBody,
+        external_project: str | None = Header(default=None, alias="X-Cairnmind-External-Project"),
+    ) -> dict[str, Any]:
         pid = resolve_project(ctx, body.project)["id"]
+        enforce_external_project_scope(ctx, pid, external_project)
         scope = await asyncio.to_thread(read_scope, ctx, pid, body.worktree, body.session_id)
 
         def read() -> dict[str, Any]:
@@ -1251,8 +1343,10 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         project: str,
         worktree: str | None = None,
         session_id: str | None = None,
+        external_project: str | None = Header(default=None, alias="X-Cairnmind-External-Project"),
     ) -> dict[str, Any]:
         pid = resolve_project(ctx, project)["id"]
+        enforce_external_project_scope(ctx, pid, external_project)
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         held = await asyncio.to_thread(_session_held_classes, ctx, session_id)
         if not held:
@@ -1277,11 +1371,13 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         project: str,
         worktree: str | None = None,
         session_id: str | None = None,
+        external_project: str | None = Header(default=None, alias="X-Cairnmind-External-Project"),
     ) -> dict[str, Any]:
         # Built from stored rows and Git only; this route never reaches the model queue.
         from cairnmind.memory.brief import build_brief
 
         pid = resolve_project(ctx, project)["id"]
+        enforce_external_project_scope(ctx, pid, external_project)
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         held = await asyncio.to_thread(_session_held_classes, ctx, session_id)
         return await asyncio.to_thread(build_brief, ctx.store, pid, scope, held_classes=held or None)
@@ -1292,11 +1388,13 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         task_id: str | None = None,
         worktree: str | None = None,
         session_id: str | None = None,
+        external_project: str | None = Header(default=None, alias="X-Cairnmind-External-Project"),
     ) -> dict[str, Any]:
         from cairnmind.memory.memory_egress import Gate, check_run_held
         from cairnmind.memory.verification import recover_interrupted_runs, verification_status
 
         pid = resolve_project(ctx, project)["id"]
+        enforce_external_project_scope(ctx, pid, external_project)
         scope = await asyncio.to_thread(read_scope, ctx, pid, worktree, session_id)
         await asyncio.to_thread(recover_interrupted_runs, ctx.store, ctx.settings)
         check_where: dict[str, Any] = {"project_id": pid}
@@ -1420,7 +1518,11 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         return await asyncio.to_thread(_read_checks)
 
     @app.post("/ask", dependencies=auth)
-    async def ask(body: AskBody, background: BackgroundTasks) -> dict[str, Any]:
+    async def ask(
+        body: AskBody,
+        background: BackgroundTasks,
+        external_project: str | None = Header(default=None, alias="X-Cairnmind-External-Project"),
+    ) -> dict[str, Any]:
         from cairnmind.agents import knowledge_mode
         from cairnmind.agents.answer_contract import prepare_answer_schema
         from cairnmind.memory.verification import capture_code_state, load_profiles
@@ -1428,6 +1530,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
 
         ask_started = time.monotonic()
         pid = resolve_project(ctx, body.project)["id"]
+        enforce_external_project_scope(ctx, pid, external_project)
         answer_schema = prepare_answer_schema(body.answer_schema)
         contract_key = json.dumps(answer_schema, sort_keys=True, separators=(",", ":"))
         scope = await asyncio.to_thread(read_scope, ctx, pid, body.worktree, body.session_id)
