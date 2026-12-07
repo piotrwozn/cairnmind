@@ -27,43 +27,47 @@ A release needs all seven conditions below on the release commit. Conditions 4 a
 
 In addition to the standard gate above, a major release (`1.0.0` and later `X.0.0` releases) requires a wider manual qualification run on a clean installation from the release candidate:
 
-1. **Full updated checklist:** the manual trial checklist, updated for every feature added since `0.10.0`, run end to end.
+1. **Full updated checklist:** the manual trial checklist in [RELEASE_CHECKLIST_1_0.md](RELEASE_CHECKLIST_1_0.md), updated for every feature added since `0.10.0`, run end to end.
 2. **Unscripted exploratory round with ten isolated testers:** ten independent testers run concurrently on isolated instances (each with its own data directory, database engine, service ports, tmux sessions and project, never touching the owner's data), given only the release candidate and its documentation, covering ten distinct areas:
-   1. installation and first run;
-   2. workspace panels and keyboard handling;
-   3. sessions and resume;
-   4. plans and stages;
-   5. the built-in agent and MCP tools;
-   6. memory (`ask`, `remember`, review, `impact`);
-   7. an external client over MCP;
-   8. the command line from the documentation (every documented command and option);
-   9. Polish locale and narrow terminals;
-   10. a hostile user (invalid input, interrupted operations, killed processes).
+   1. installation, `cairnmind try`, embedded SQLite (`--backend sqlite`), ArcadeDB (native and Docker), and lossless migration (`cairnmind migrate`);
+   2. terminal workspace panels, keyboard handling, and the local Web Cockpit (`cairnmind ui`, `--read-only`, `--mock`, loopback session auth and CSRF protection);
+   3. sessions, resume packets, and hand-off;
+   4. plans, stages, task verification gates, and serverless `cairnmind scan`;
+   5. the built-in agent, MCP tools, and `memory_remote_classes` sensitivity boundaries;
+   6. memory (`ask`, `remember`, review, `impact`, portable snapshots, and the opt-in CPU NLI verifier `cairnmind ask --verifier nli`, #585);
+   7. external clients over MCP (`cairnmind mcp --client external`, `cairnmind mcp generate`, `cairnmind mcp test-connection`, anchored vs. degraded external evidence #624, and `cairnmind-recorder`);
+   8. the command line from the documentation (every documented command and option) and observability (#810: [OBSERVABILITY.md](OBSERVABILITY.md), structured `text`/`json` logging, Prometheus `/metrics`, OTLP export, and `audit.jsonl`);
+   9. Polish locale (`pl`), narrow terminals, and Web Cockpit responsive layout;
+   10. a hostile user (invalid input, interrupted operations, killed processes, forged person acts, and read-only/CSRF mutation probes).
 3. **Every documented command and option** executed once and compared against the documentation.
 4. **Every supported platform** (Linux, Windows via WSL2 and native Windows 10/11, and macOS on Apple silicon) exercised in a real terminal by a person.
-5. **Reproduce and resolve:** a finding counts only after an independent second run reproduces it (testers also check the kernel log before reporting an OOM/crash under load). Every confirmed blocker or major finding must be fixed before tagging `1.0.0`; any deferred minor finding requires an issue and written rationale. Attach the full report (steps run, findings, fixed, deferred and why) to the release pull request.
+5. **Reproduce and resolve:** a finding counts only after an independent second run reproduces it (testers also check the kernel log before reporting an OOM/crash under load). Under the 21 November 2026 rule (#250), **every confirmed defect blocks `1.0.0`**: no confirmed defect may be deferred across `1.0.0`, and every confirmed defect must be fixed, tagged as the next release candidate (`rc2`, `rc3`, ...), and reset the 7-day freeze clock. Attach the completed [RELEASE_CHECKLIST_1_0.md](RELEASE_CHECKLIST_1_0.md) sign-off and full report (steps run, findings, reproduction evidence, and fixes) to the release pull request.
 
 ## Release candidate and freeze (1.0.0, #250)
 
-Before tagging `1.0.0-rc1`, observe a **consolidation freeze** on new product surfaces (storage backends, UI surfaces, agent providers, and code-graph indexers) until live model evaluations, the Codex → Claude Code → Codex hand-off pilot, and clean wheel installations with bundled `cairnmind/ui_dist/` (`CAIRNMIND_BUILD_UI=1`) complete cleanly on the consolidated baseline.
+Before tagging `1.0.0-rc1`, complete two pre-RC prerequisites:
+
+- **Consolidation freeze:** freeze new product surfaces (storage backends, UI surfaces, agent providers, and code-graph indexers) until live model evaluations, the Codex -> Claude Code -> Codex hand-off pilot, and clean wheel installations with bundled `cairnmind/ui_dist/` (`CAIRNMIND_BUILD_UI=1`) complete cleanly on the consolidated baseline.
+- **ArcadeDB `26.12.1` pin bump (#590, 6 December 2026 decision):** bump the pinned ArcadeDB version from `26.11.1` to `26.12.1` (upstream HTTP fix `ArcadeData/arcadedb#14568` closing `#14296`) in `deploy/arcadedb/Dockerfile` and `src/cairnmind/config.py`, rebuild and re-pin `ghcr.io/piotrwozn/cairnmind-arcadedb` by digest, and verify under full CI before cutting `1.0.0-rc1` and `1.0.0`.
 
 A major release is never published straight from a passing build. It goes through a release candidate and a freeze:
 
-1. **Publish `X.0.0-rc1`** as a GitHub pre-release, installable via the documented installation steps.
+1. **Publish `X.0.0-rc1`** as a GitHub pre-release (`--prerelease`), installable via [Pre-releases (release candidates)](INSTALL.md#pre-releases-release-candidates) and upgradeable via [Pre-releases and release candidates](UPGRADING.md#pre-releases-and-release-candidates).
 2. **Freeze rules:** from `rc1` onward, **only defect fixes** are merged, with no new features and no refactoring.
-3. **Qualification during the freeze:** the major release gate (#159: ten-tester exploratory round, upgrade trial, newcomer trial) runs on the candidate while the owner uses it daily.
+3. **Qualification during the freeze:** the major release gate (#159: [RELEASE_CHECKLIST_1_0.md](RELEASE_CHECKLIST_1_0.md), ten-tester exploratory round, upgrade trial from `0.13.0`, newcomer trial) runs on the candidate while the owner uses it daily.
 4. **7-day zero-defect rule:** the freeze ends only after **7 consecutive days with zero confirmed blocking defects**. Blocking means **any confirmed defect** (any finding reproduced a second time). Every confirmed defect is fixed, tagged as the next candidate (`rc2`, `rc3`, ...), and **resets the 7-day clock**.
 5. **Final tag and owner sign-off:** the owner decides when the freeze has passed. Final `X.0.0` is built and published from the **exact commit of the last release candidate, unchanged**.
 
 ## Steps
 
-As done for 0.9.0 (#66, which changed `pyproject.toml`, `src/cairnmind/__init__.py`, `uv.lock`, `CHANGELOG.md` and the docs).
+As done for 0.9.0 (#66, which changed `pyproject.toml`, `src/cairnmind/__init__.py`, `uv.lock`, `CHANGELOG.md` and the docs). For release candidates, use PEP 440 versioning in `pyproject.toml`, `src/cairnmind/__init__.py` and `uv.lock` (for example `1.0.0rc1` alongside Git tag `v1.0.0-rc1`, which produces `cairnmind-1.0.0rc1-py3-none-any.whl` and `cairnmind-1.0.0rc1.tar.gz`).
 
-1. **Release pull request.** Set the version in `pyproject.toml`, `src/cairnmind/__init__.py` and the `cairnmind` entry of `uv.lock`. Turn the `Unreleased` heading of `CHANGELOG.md` into the version heading. Update the docs that name the version (README, INSTALL, UPGRADING), and the supported versions in `SECURITY.md`: the new minor version `Yes`, the one before it `Security fixes only`, older `No`. Check the gate on the pull request. The owner merges it.
-2. **Build from the merge commit.** Only tracked files go into the artifacts, so build from an archive, not from the working directory. Node.js 22+ is used at build time (`CAIRNMIND_BUILD_UI=1`) so the wheel bundles `cairnmind/ui_dist/` and end users never need Node.js. In WSL, in a clone with the merge commit checked out:
+1. **Release pull request.** Set the version in `pyproject.toml`, `src/cairnmind/__init__.py` and the `cairnmind` entry of `uv.lock`. Turn the `Unreleased` heading of `CHANGELOG.md` into the version heading. Update the docs that name the version (README, INSTALL, UPGRADING), and the supported versions in `SECURITY.md`: the new minor or major version `Yes`, the one before it `Security fixes only`, older `No`. Check the gate on the pull request. The owner merges it.
+2. **Build from the merge commit.** Only tracked files go into the artifacts, so build from an archive, not from the working directory. Node.js 22+ is used at build time (`CAIRNMIND_BUILD_UI=1`) so the wheel bundles `cairnmind/ui_dist/` and end users never need Node.js. In WSL, in a clone with the merge commit checked out (`VERSION=1.0.0rc1` for `v1.0.0-rc1`, or `VERSION=1.0.0` for final `v1.0.0`):
 
    ```bash
-   VERSION=X.Y.Z
+   VERSION=X.Y.Z          # e.g. 1.0.0rc1 for v1.0.0-rc1, or 1.0.0 for final v1.0.0
+   TAG=v$VERSION          # use v1.0.0-rc1 for release-candidate Git tags
    COMMIT=$(git rev-parse HEAD)
    rm -rf /tmp/cairnmind-$VERSION && mkdir /tmp/cairnmind-$VERSION
    git archive "$COMMIT" | tar -x -C /tmp/cairnmind-$VERSION
@@ -73,10 +77,16 @@ As done for 0.9.0 (#66, which changed `pyproject.toml`, `src/cairnmind/__init__.
    cd dist
    sha256sum cairnmind-$VERSION-py3-none-any.whl cairnmind-$VERSION.tar.gz > SHA256SUMS
    ```
-3. **Publish.** Write the release notes (those of 0.9.0 have Highlights, Install or upgrade, Known limits and a link to the changelog), then:
+3. **Publish.** Write the release notes (those of 0.9.0 have Highlights, Install or upgrade, Known limits and a link to the changelog). Pass `--prerelease` for release candidates (`v1.0.0-rc1`), and omit `--prerelease` when publishing final `v1.0.0` from the last passing candidate's `$COMMIT`:
 
    ```bash
-   gh release create vX.Y.Z --repo piotrwozn/cairnmind --target "$COMMIT" \
+   # Pre-release candidate example (TAG=v1.0.0-rc1, VERSION=1.0.0rc1):
+   gh release create "$TAG" --repo piotrwozn/cairnmind --target "$COMMIT" \
+     --prerelease --title "Cairnmind $VERSION" --notes-file NOTES.md \
+     cairnmind-$VERSION-py3-none-any.whl cairnmind-$VERSION.tar.gz SHA256SUMS
+
+   # Stable release (omit --prerelease; for 1.0.0, use the last passing RC's exact $COMMIT):
+   gh release create "vX.Y.Z" --repo piotrwozn/cairnmind --target "$COMMIT" \
      --title "Cairnmind X.Y.Z" --notes-file NOTES.md \
      cairnmind-$VERSION-py3-none-any.whl cairnmind-$VERSION.tar.gz SHA256SUMS
    ```

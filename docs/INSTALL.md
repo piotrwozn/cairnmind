@@ -135,6 +135,42 @@ git clone https://github.com/piotrwozn/cairnmind.git ~/src/cairnmind
 cd ~/src/cairnmind
 ```
 
+### Pre-releases (release candidates)
+
+Release candidates (such as `v1.0.0-rc1`) are published as GitHub Pre-releases and do not move the `releases/latest` stable URL. Python package tools normalize `-rc1` to PEP 440 `rc1` in asset filenames, so the `v1.0.0-rc1` tag attaches `cairnmind-1.0.0rc1-py3-none-any.whl`, `cairnmind-1.0.0rc1.tar.gz`, and `SHA256SUMS`.
+
+Download the checksum file and either the source archive or the pre-built wheel from the pre-release tag you are testing:
+
+```bash
+mkdir -p ~/src/cairnmind-rc && cd ~/src/cairnmind-rc
+curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.0-rc1/SHA256SUMS
+curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.0-rc1/cairnmind-1.0.0rc1.tar.gz
+curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.0-rc1/cairnmind-1.0.0rc1-py3-none-any.whl
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+Choose one installation method:
+
+- **With the platform installer (source archive):**
+
+  ```bash
+  tar -xzf cairnmind-1.0.0rc1.tar.gz
+  cd cairnmind-1.0.0rc1
+  bash scripts/install-wsl.sh
+  ```
+
+- **Directly from the wheel:** pre-release wheels are built with `CAIRNMIND_BUILD_UI=1`, so `cairnmind/ui_dist/` is bundled and Node.js is not required:
+
+  ```bash
+  uv tool install --python 3.12 --force ./cairnmind-1.0.0rc1-py3-none-any.whl
+  cairnmind init
+  cairnmind doctor
+  ```
+
+  To include optional extras (such as `vec` for SQLite vector search, `copilot`, or `nli` for `--verifier nli`), install from the unpacked source archive with `"./cairnmind-1.0.0rc1[all]"`.
+
+To test a release candidate alongside an existing stable installation without touching your daily memory store, export an isolated `CAIRNMIND_DATA_DIR` (and custom `CAIRNMIND_PORT` / `CAIRNMIND_COCKPIT_PORT` if running concurrently). To upgrade an existing installation's data directory to or between candidates, see [UPGRADING.md](UPGRADING.md#pre-releases-and-release-candidates).
+
 ## 4. Run the installer
 
 **Upgrading from DevBrain.** The installer removes the earlier `devbrain` uv tool and keeps your memory in `~/.local/share/devbrain`. Projects set up by DevBrain still point their hooks and MCP entries at the removed Python, so the installer then lists one `cairnmind install <project>` command per registered project; run them before starting Codex or Claude Code in those projects. Since 0.13.0 the package installs only the `cairnmind` command; the `devbrain` alias is gone.
