@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -96,7 +98,7 @@ class FakeBroker:
         if path.endswith("/revisions"):
             return {"items": [{"id": "record-a:1", "version": 1, "snapshot": {"content": "Earlier exact state."}}], "next_cursor": None}
         if path == "/api/memory/status":
-            return {"path": "/projects/a/.memory/devbrain/manifest.json", "latest": None, "auto": {"enabled": False, "interval_minutes": 15}}
+            return {"path": str(Path(os.path.abspath(os.sep)) / "projects" / "a" / ".memory" / "devbrain" / "manifest.json"), "latest": None, "auto": {"enabled": False, "interval_minutes": 15}}
         if path == "/api/memory/import":
             if self.corrupt_import:
                 raise ValueError("Corrupt memory source snapshot")
@@ -184,7 +186,8 @@ async def test_sidebar_initial_restore_and_inspection_never_start_clients(tmp_pa
 @pytest.mark.asyncio
 async def test_manual_clone_preflight_preserves_snapshot_identity_and_reports_corruption(tmp_path, monkeypatch):
     settings, broker, workspace = setup(tmp_path, monkeypatch)
-    broker.inspect_memory = "/projects/clone/.memory/devbrain"
+    root_clone = Path(os.path.abspath(os.sep)) / "projects" / "clone"
+    broker.inspect_memory = str(root_clone / ".memory" / "devbrain")
     broker.corrupt_import = True
     app = SidebarApp(settings, broker=broker, workspace=workspace)
     async with app.run_test(size=(90, 42)) as pilot:
@@ -192,7 +195,7 @@ async def test_manual_clone_preflight_preserves_snapshot_identity_and_reports_co
         app.add_project()
         await pilot.pause()
         app.screen.query_one("#field-name", Input).value = "Clone"
-        app.screen.query_one("#field-root", Input).value = "/projects/clone"
+        app.screen.query_one("#field-root", Input).value = str(root_clone)
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
         await pilot.pause()
@@ -287,8 +290,9 @@ async def test_import_requires_dry_run_then_separate_apply_and_never_starts_clie
         await settle(app, pilot)
         await pilot.click("#memory-import")
         await pilot.pause()
-        app.screen.query_one("#field-path", Input).value = "/projects/a/.memory/devbrain"
-        app.screen.query_one("#field-root", Input).value = "/projects/a"
+        root_a = Path(os.path.abspath(os.sep)) / "projects" / "a"
+        app.screen.query_one("#field-path", Input).value = str(root_a / ".memory" / "devbrain")
+        app.screen.query_one("#field-root", Input).value = str(root_a)
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
         await settle(app, pilot)
@@ -355,7 +359,7 @@ async def test_review_cancels_when_project_changes_while_modal_is_open(tmp_path,
         await settle(app, pilot)
         await pilot.click("#entity-confirm")
         await pilot.pause()
-        workspace.update({"project_id": "project-b", "project_name": "B", "worktree": "/projects/b"})
+        workspace.update({"project_id": "project-b", "project_name": "B", "worktree": str(Path(os.path.abspath(os.sep)) / "projects" / "b")})
         await app._poll_workspace()
         await form_ready(app, pilot)
         await pilot.click("#form-submit")

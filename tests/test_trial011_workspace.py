@@ -1,7 +1,9 @@
 """Findings of the 0.11.0 release trial in the workspace panels (#243), driven as a person would."""
 from __future__ import annotations
 
+import os
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from consent_steps import consent_drawn
@@ -173,8 +175,9 @@ async def test_a_language_switch_keeps_an_import_check_on_screen_with_apply(tmp_
         await settle(app, pilot)
         app.memory_operation("import")
         await wait_until(pilot, lambda: isinstance(app.screen, FormModal) and app.screen.is_mounted)
-        app.screen.query_one("#field-path", Input).value = "/projects/a/.memory/devbrain"
-        app.screen.query_one("#field-root", Input).value = "/projects/a"
+        root_a = Path(os.path.abspath(os.sep)) / "projects" / "a"
+        app.screen.query_one("#field-path", Input).value = str(root_a / ".memory" / "devbrain")
+        app.screen.query_one("#field-root", Input).value = str(root_a)
         await pilot.press("ctrl+s")
         await settle(app, pilot)
         assert body_of(app).startswith("Import checked. Review the details, then choose Apply.")
