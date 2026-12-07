@@ -38,6 +38,15 @@ if sys.platform != "win32":
 
     def _unlock_fd(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
+
+    def _probe_exclusive_lock_fd(fd: int) -> bool:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        with suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
 else:
     import ctypes
     import msvcrt
@@ -130,6 +139,18 @@ else:
         for overlapped in (_overlapped(), _own_byte(handle, True), _own_byte(handle, False)):
             _drop(handle, overlapped)
 
+    def _probe_exclusive_lock_fd(fd: int) -> bool:
+        handle = msvcrt.get_osfhandle(fd)
+        overlapped = _overlapped()
+        if _kernel32.LockFileEx(handle, _LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, ctypes.byref(overlapped)):
+            with suppress(OSError):
+                _drop(handle, overlapped)
+            return False
+        error = ctypes.get_last_error()
+        if error == _ERROR_LOCK_VIOLATION:
+            return True
+        raise ctypes.WinError(error)
+
 
 def _fileno(file_or_fd: int | _HasFileno) -> int:
     return file_or_fd if isinstance(file_or_fd, int) else file_or_fd.fileno()
@@ -154,6 +175,23 @@ def lock_shared(file_or_fd: int | _HasFileno, *, blocking: bool = True) -> None:
 def unlock(file_or_fd: int | _HasFileno) -> None:
     """Release an exclusive or shared lock on an open file object or file descriptor."""
     _unlock_fd(_fileno(file_or_fd))
+
+
+def is_exclusively_locked(path: Path | str) -> bool:
+    """Return True when an existing file currently has an exclusive lock held on it.
+
+    Read-only probe: never creates or modifies ``path`` and refuses to follow symlinks on POSIX.
+    Returns False if ``path`` does not exist.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(os.fspath(path), flags)
+    except FileNotFoundError:
+        return False
+    try:
+        return _probe_exclusive_lock_fd(fd)
+    finally:
+        os.close(fd)
 
 
 @contextmanager
