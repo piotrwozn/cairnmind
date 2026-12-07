@@ -7,6 +7,7 @@ New installations follow [INSTALL.md](INSTALL.md). This guide is for an existing
 - [From 0.10.0 to 0.11.0](#from-0100-to-0110)
 - [From 0.11.0 to 0.12.0](#from-0110-to-0120)
 - [From 0.12.0 to 0.13.0](#from-0120-to-0130)
+- [Pre-releases and release candidates](#pre-releases-and-release-candidates)
 - [From 0.7.2 to 0.8.0](#from-072-to-080)
 
 A direct upgrade from 0.7.2 to 0.9.0 was not tested. Upgrade a 0.7.2 installation to 0.8.0 first.
@@ -408,6 +409,52 @@ Close the workspace before the upgrade (step 2) and open it again afterwards: a 
 ### Going back to 0.12.0
 
 Going back was not tried on a real installation. From the code: the schema and the backup format are the same, so the store needs no restore, and 0.12.0 ignores the three new settings in `config.json`. 0.12.0 does not know a container, so if you moved the engine to Docker, run `cairnmind stop`, `cairnmind engine stop` and `cairnmind engine start --native` with 0.13.0 first. Then close the workspace and coding sessions as in step 2, run `bash scripts/install-wsl.sh` from the unpacked 0.12.0 release archive, and run `cairnmind install <project>` for each project.
+
+## Pre-releases and release candidates
+
+Release candidates (such as `v1.0.0-rc1`) are pre-releases built for qualification before the final release tag ([RELEASING.md](RELEASING.md#release-candidate-and-freeze-100-250)). Unless you isolate the trial under a separate `CAIRNMIND_DATA_DIR`, back up your existing data before switching an active installation.
+
+### 1. Make a backup and stop running processes
+
+```bash
+cairnmind backup ~/cairnmind-backup-0.13.0.devbrain.json.gz
+cairnmind workspace stop
+cairnmind cockpit stop
+cairnmind stop
+```
+
+Also stop any running `cairnmind ui` process and close any external editor running `cairnmind mcp --client external` so no process holds the earlier package version or database lock.
+
+### 2. Install or advance the release candidate (`0.13.0 -> 1.0.0-rc1 -> 1.0.0-rc2`)
+
+Download `SHA256SUMS` and the release-candidate assets (`cairnmind-1.0.0rc1.tar.gz` or `cairnmind-1.0.0rc1-py3-none-any.whl`) from the GitHub pre-release, verify checksums, and install using [INSTALL.md](INSTALL.md#pre-releases-release-candidates):
+
+```bash
+# Example using the source archive installer:
+cd ~/src/cairnmind-rc/cairnmind-1.0.0rc1
+bash scripts/install-wsl.sh
+
+# Or force-reinstall directly from the verified pre-release wheel:
+uv tool install --python 3.12 --force ~/src/cairnmind-rc/cairnmind-1.0.0rc1-py3-none-any.whl
+cairnmind init
+```
+
+Then refresh hooks and MCP config for each registered project and verify the installation:
+
+```bash
+cairnmind install <project>
+cairnmind doctor
+```
+
+Repeat step 1 and step 2 whenever advancing to the next candidate (`rc2`, `rc3`, ...).
+
+### 3. Moving from the final release candidate to `1.0.0`
+
+Final `1.0.0` is built and tagged from the exact commit of the last passing release candidate ([RELEASING.md](RELEASING.md#release-candidate-and-freeze-100-250)), so moving from that final candidate to `1.0.0` changes no schema, data directory layout, or configuration format. Back up first as usual, stop running Cairnmind processes, install the final `1.0.0` release, and run `cairnmind doctor`.
+
+### 4. Going back to `0.13.0`
+
+Stop all Cairnmind processes (`workspace stop`, `cockpit stop`, `stop`, and any `ui` or external MCP server), reinstall `0.13.0` from the `v0.13.0` archive (`bash scripts/install-wsl.sh` or `uv tool install --python 3.12 --force`), and restore the pre-upgrade `0.13.0` backup (`cairnmind restore ~/cairnmind-backup-0.13.0.devbrain.json.gz`; leave the workspace open during restore if you want person confirmations kept directly, or review restored claims in the inspector afterwards). Re-run `cairnmind install <project>` for each registered project.
 
 ## From 0.7.2 to 0.8.0
 
