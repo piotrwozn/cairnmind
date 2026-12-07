@@ -412,7 +412,7 @@ Going back was not tried on a real installation. From the code: the schema and t
 
 ## Pre-releases and release candidates
 
-Release candidates (such as `v1.0.0-rc1`) are pre-releases built for qualification before the final release tag ([RELEASING.md](RELEASING.md#release-candidate-and-freeze-100-250)). Unless you isolate the trial under a separate `CAIRNMIND_DATA_DIR`, back up your existing data before switching an active installation.
+Release candidates (such as `v1.0.0-rc1`) are pre-releases built for qualification before the final release tag ([RELEASING.md](RELEASING.md#release-candidate-and-freeze-100-250)). Unless you isolate the trial under a separate `CAIRNMIND_HOME` (or `--data-dir PATH`), back up your existing data before switching an active installation.
 
 ### 1. Make a backup and stop running processes
 
