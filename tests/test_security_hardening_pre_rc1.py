@@ -185,6 +185,7 @@ def test_sec02_safe_git_blocks_config_attributes_and_env_execution(
     monkeypatch.setenv("GIT_CONFIG", str(repo / ".git" / "config"))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(repo / ".git" / "config"))
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(repo / ".git" / "config"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.fsmonitor")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", evil_cmd)
@@ -193,7 +194,9 @@ def test_sec02_safe_git_blocks_config_attributes_and_env_execution(
     env = safe_git_env()
     for bad in (
         "GIT_CONFIG",
+        "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_NOSYSTEM",
         "GIT_EXTERNAL_DIFF",
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_KEY_0",
@@ -201,7 +204,6 @@ def test_sec02_safe_git_blocks_config_attributes_and_env_execution(
         "GIT_EXEC_PATH",
     ):
         assert bad not in env
-    assert env["GIT_CONFIG_NOSYSTEM"] == "1" and env["GIT_CONFIG_GLOBAL"] == os.devnull
     assert "-c" in safe_git_argv(repo, "status") and "core.fsmonitor=false" in safe_git_argv(repo, "status")
     assert "filter.evil.clean=" in safe_git_argv(repo, "status")
 
@@ -215,6 +217,79 @@ def test_sec02_safe_git_blocks_config_attributes_and_env_execution(
     assert quote_healing_git.git_read_file(repo, c1, "app.py")
     assert impact._old_text(repo, c1, "app.py")
     assert not marker.exists()
+
+
+def test_sec02_safe_git_preserves_global_autocrlf_while_blocking_global_filters(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
+    marker = tmp_path / "global_filter_pwned.txt"
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    exe = Path(sys.executable).as_posix()
+    evil_cmd = f'"{exe}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    (fake_home / ".gitconfig").write_text(
+        "[core]\n"
+        "\tautocrlf = true\n"
+        "[user]\n"
+        "\temail = t@example.com\n"
+        "\tname = Tester\n"
+        '[filter "global_evil"]\n'
+        f"\tclean = {evil_cmd} #\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+    repo = tmp_path / "crlf_repo"
+    repo.mkdir()
+    setup_env = safe_git_env()
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, env=setup_env, capture_output=True)
+    (repo / ".gitattributes").write_text("*.txt filter=global_evil\n", encoding="utf-8")
+    (repo / "note.py").write_bytes(b"X = 1\r\n")
+    (repo / "item.txt").write_bytes(b"hello\r\n")
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "filter.global_evil.clean=", "add", ".gitattributes", "note.py", "item.txt"],
+        check=True,
+        env=setup_env,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "crlf init"],
+        check=True,
+        env=setup_env,
+        capture_output=True,
+    )
+    assert not marker.exists()
+
+    # Touch note.py with CRLF bytes and advance mtime so git re-hashes against the LF blob.
+    note = repo / "note.py"
+    note.write_bytes(b"X = 1\r\n")
+    st = note.stat()
+    os.utime(note, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+
+    diff_res = subprocess.run(
+        safe_git_argv(repo, "diff", "--name-status", "HEAD"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    status_res = subprocess.run(
+        safe_git_argv(repo, "status", "--porcelain"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert not marker.exists()
+    assert diff_res.stdout.strip() == ""
+    assert status_res.stdout.strip() == ""
 
 
 # --- SEC-03: External MCP pre-session cross-project read enforcement ---

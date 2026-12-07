@@ -1,6 +1,7 @@
 """Hardened Git command construction and environment scrubbing for operational calls."""
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
@@ -8,6 +9,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from cairnmind.pal.private_files import is_link, open_no_follow
+
+_REAL_SUBPROCESS_RUN = subprocess.run
 
 SAFE_GIT_CONFIG_ARGS: tuple[str, ...] = (
     "-c", "core.fsmonitor=false",
@@ -58,23 +61,11 @@ def _read_config_safely(path: Path) -> str:
         return ""
 
 
-def _git_config_driver_keys(root: Path) -> tuple[set[str], set[str]]:
-    """Query `git config --includes` for filter/diff drivers across includes and worktreeConfig."""
+def _parse_null_driver_entries(raw: bytes) -> tuple[set[str], set[str]]:
+    """Extract filter and diff driver names from NUL-delimited `git config -z` output."""
     filters: set[str] = set()
     diffs: set[str] = set()
-    try:
-        res = subprocess.run(
-            ["git", *SAFE_GIT_CONFIG_ARGS, "-C", str(root), "config", "--includes", "-z", "--get-regexp",
-             r"^(filter|diff)\."],
-            env=safe_git_env(),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return filters, diffs
-    for entry in res.stdout.split(b"\0"):
+    for entry in raw.split(b"\0"):
         if not entry:
             continue
         key = entry.split(b"\n", 1)[0].decode("utf-8", "surrogateescape")
@@ -84,6 +75,8 @@ def _git_config_driver_keys(root: Path) -> tuple[set[str], set[str]]:
             continue
         kind = key[:first_dot].lower()
         driver = key[first_dot + 1:last_dot]
+        if not driver or any(ch in driver for ch in ("\r", "\n", "\x00")):
+            continue
         if kind == "filter":
             filters.add(driver)
         elif kind == "diff":
@@ -91,66 +84,131 @@ def _git_config_driver_keys(root: Path) -> tuple[set[str], set[str]]:
     return filters, diffs
 
 
-def _repo_driver_override_args(root: Path | str | None) -> list[str]:
-    """Return `-c` overrides disabling every filter/diff driver declared in the repository git config."""
-    if root is None:
-        return []
-    start = Path(root)
-    config_paths: list[Path] = []
-    cur = start
-    for _ in range(32):
-        dot_git = cur / ".git"
+@functools.lru_cache(maxsize=16)
+def _ambient_driver_keys(
+    home: str | None,
+    userprofile: str | None,
+    xdg_config_home: str | None,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Query system and global git configs for filter/diff drivers so `.gitattributes` cannot trigger them."""
+    _ = (home, userprofile, xdg_config_home)
+    filters: set[str] = set()
+    diffs: set[str] = set()
+    env = safe_git_env()
+    for scope_flag in ("--system", "--global"):
         try:
-            exists = dot_git.exists()
-        except OSError:
-            break
-        if exists and not is_link(dot_git):
-            if dot_git.is_dir():
-                config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
-                break
-            if dot_git.is_file():
-                pointer_text = _read_config_safely(dot_git)
-                for line in pointer_text.splitlines():
-                    if line.lower().startswith("gitdir:"):
-                        gitdir_raw = line.split(":", 1)[1].strip()
-                        gitdir = (cur / gitdir_raw) if not Path(gitdir_raw).is_absolute() else Path(gitdir_raw)
-                        config_paths.extend([gitdir / "config", gitdir / "config.worktree"])
-                        commondir_file = gitdir / "commondir"
-                        common_raw = _read_config_safely(commondir_file).strip()
-                        if common_raw:
-                            commondir = (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
-                            config_paths.extend([commondir / "config", commondir / "config.worktree"])
-                break
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-
-    seen_filters: set[str] = set()
-    seen_diffs: set[str] = set()
-    needs_git_config = False
-    for cfg in config_paths:
-        if cfg.name == "config.worktree" and cfg.exists() and not is_link(cfg):
-            needs_git_config = True
-        text = _read_config_safely(cfg)
-        if not text:
+            res = _REAL_SUBPROCESS_RUN(
+                [
+                    "git",
+                    *SAFE_GIT_CONFIG_ARGS,
+                    "config",
+                    scope_flag,
+                    "--includes",
+                    "-z",
+                    "--get-regexp",
+                    r"^(filter|diff)\.",
+                ],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
             continue
-        folded = text.replace("\\\r\n", "").replace("\\\n", "").lower()
-        if any(kw in folded for kw in ("filter", "diff", "include", "worktreeconfig")):
-            needs_git_config = True
-        for match in _DRIVER_SECTION_RE.finditer(text):
-            kind = match.group(1).lower()
-            driver = match.group(2) or match.group(3)
-            if not driver:
-                continue
-            if kind == "filter":
-                seen_filters.add(driver)
-            elif kind == "diff":
-                seen_diffs.add(driver)
+        if isinstance(res.stdout, bytes) and res.stdout:
+            scope_filters, scope_diffs = _parse_null_driver_entries(res.stdout)
+            filters.update(scope_filters)
+            diffs.update(scope_diffs)
+    return frozenset(filters), frozenset(diffs)
 
-    if needs_git_config:
-        git_filters, git_diffs = _git_config_driver_keys(start)
-        seen_filters.update(git_filters)
-        seen_diffs.update(git_diffs)
+
+def _git_config_driver_keys(root: Path) -> tuple[set[str], set[str]]:
+    """Query `git config --includes` for filter/diff drivers across includes and worktreeConfig."""
+    try:
+        res = _REAL_SUBPROCESS_RUN(
+            ["git", *SAFE_GIT_CONFIG_ARGS, "-C", str(root), "config", "--includes", "-z", "--get-regexp",
+             r"^(filter|diff)\."],
+            env=safe_git_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set(), set()
+    if not isinstance(res.stdout, bytes) or not res.stdout:
+        return set(), set()
+    return _parse_null_driver_entries(res.stdout)
+
+
+def _repo_driver_override_args(root: Path | str | None) -> list[str]:
+    """Return `-c` overrides disabling every filter/diff driver declared in system/global/repo git config."""
+    ambient_filters, ambient_diffs = _ambient_driver_keys(
+        os.environ.get("HOME"),
+        os.environ.get("USERPROFILE"),
+        os.environ.get("XDG_CONFIG_HOME"),
+    )
+    seen_filters: set[str] = set(ambient_filters)
+    seen_diffs: set[str] = set(ambient_diffs)
+
+    if root is not None:
+        start = Path(root)
+        config_paths: list[Path] = []
+        cur = start
+        for _ in range(32):
+            dot_git = cur / ".git"
+            try:
+                exists = dot_git.exists()
+            except OSError:
+                break
+            if exists and not is_link(dot_git):
+                if dot_git.is_dir():
+                    config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
+                    break
+                if dot_git.is_file():
+                    pointer_text = _read_config_safely(dot_git)
+                    for line in pointer_text.splitlines():
+                        if line.lower().startswith("gitdir:"):
+                            gitdir_raw = line.split(":", 1)[1].strip()
+                            gitdir = (cur / gitdir_raw) if not Path(gitdir_raw).is_absolute() else Path(gitdir_raw)
+                            config_paths.extend([gitdir / "config", gitdir / "config.worktree"])
+                            commondir_file = gitdir / "commondir"
+                            common_raw = _read_config_safely(commondir_file).strip()
+                            if common_raw:
+                                commondir = (
+                                    (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
+                                )
+                                config_paths.extend([commondir / "config", commondir / "config.worktree"])
+                    break
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+
+        needs_git_config = False
+        for cfg in config_paths:
+            if cfg.name == "config.worktree" and cfg.exists() and not is_link(cfg):
+                needs_git_config = True
+            text = _read_config_safely(cfg)
+            if not text:
+                continue
+            folded = text.replace("\\\r\n", "").replace("\\\n", "").lower()
+            if any(kw in folded for kw in ("filter", "diff", "include", "worktreeconfig")):
+                needs_git_config = True
+            for match in _DRIVER_SECTION_RE.finditer(text):
+                kind = match.group(1).lower()
+                driver = match.group(2) or match.group(3)
+                if not driver or any(ch in driver for ch in ("\r", "\n", "\x00")):
+                    continue
+                if kind == "filter":
+                    seen_filters.add(driver)
+                elif kind == "diff":
+                    seen_diffs.add(driver)
+
+        if needs_git_config:
+            git_filters, git_diffs = _git_config_driver_keys(start)
+            seen_filters.update(git_filters)
+            seen_diffs.update(git_diffs)
 
     overrides: list[str] = []
     for driver in sorted(seen_filters):
@@ -199,8 +257,6 @@ def safe_git_env(
         and not k.startswith(_STRIPPED_GIT_ENV_PREFIXES)
         and (allow_ssh or k not in {"GIT_SSH", "GIT_SSH_COMMAND"})
     }
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
     if not optional_locks:
         env["GIT_OPTIONAL_LOCKS"] = "0"
     if not interactive:
