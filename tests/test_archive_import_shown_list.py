@@ -6,6 +6,7 @@ with bounded waits. Nothing here depends on the platform: macOS runs all of it a
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -154,8 +155,9 @@ async def test_the_memory_view_shows_every_replaced_verdict_and_sends_that_list(
         await settle(app, pilot)
         await pilot.click("#memory-import")
         await pilot.pause()
-        app.screen.query_one("#field-path", Input).value = "/projects/a/.memory/archive"
-        app.screen.query_one("#field-root", Input).value = "/projects/a"
+        root_a = Path(os.path.abspath(os.sep)) / "projects" / "a"
+        app.screen.query_one("#field-path", Input).value = str(root_a / ".memory" / "archive")
+        app.screen.query_one("#field-root", Input).value = str(root_a)
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
         await settle(app, pilot)
@@ -185,8 +187,9 @@ async def test_the_sidebar_dialog_shows_every_replaced_verdict_and_sends_that_li
         await settle(app, pilot)
         app.import_memory()
         await pilot.pause(.2)
-        app.screen.query_one("#field-path", Input).value = "/projects/a/.memory/archive"
-        app.screen.query_one("#field-root", Input).value = "/projects/a"
+        root_a = Path(os.path.abspath(os.sep)) / "projects" / "a"
+        app.screen.query_one("#field-path", Input).value = str(root_a / ".memory" / "archive")
+        app.screen.query_one("#field-root", Input).value = str(root_a)
         await form_ready(app, pilot)
         await pilot.click("#form-submit")
         await consent_drawn(app, pilot)

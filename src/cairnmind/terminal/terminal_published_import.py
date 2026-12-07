@@ -84,7 +84,7 @@ def folder_error(value: str) -> str | None:
     resolved = full_path(value).strip()
     if not resolved or "\x00" in resolved:
         return FULL_PATH
-    if Path(resolved).is_absolute() or os.path.isabs(resolved) or resolved.startswith("/"):
+    if Path(resolved).is_absolute():
         return None
     return FULL_PATH
 

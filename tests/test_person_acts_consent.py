@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -136,14 +137,17 @@ def make_apply(tmp_path, monkeypatch, language):
     return InspectorApp(settings, broker=broker, workspace=workspace), workspace, posts_of(broker, "/api/memory/import")
 
 
+_PROJ_A = Path(os.path.abspath(os.sep)) / "projects" / "a"
+
+
 async def reach_apply(app, pilot, text):
     await settle(app, pilot)
     app.action_snapshot()
     await settle(app, pilot)
     app.memory_operation("import")
     await form_ready(app, pilot)
-    await type_into(app, pilot, "path", "/projects/a/.memory/devbrain")
-    await type_into(app, pilot, "root", "/projects/a")
+    await type_into(app, pilot, "path", str(_PROJ_A / ".memory" / "devbrain"))
+    await type_into(app, pilot, "root", str(_PROJ_A))
     await pilot.press("ctrl+s")
     await wait_until(pilot, lambda: app.pending_import)
     await settle(app, pilot)
@@ -274,8 +278,8 @@ async def reach_sidebar_import(app, pilot, text):
     await settle(app, pilot)
     app.import_memory()
     await form_ready(app, pilot)
-    await type_into(app, pilot, "path", "/projects/a/.memory/devbrain")
-    await type_into(app, pilot, "root", "/projects/a")
+    await type_into(app, pilot, "path", str(_PROJ_A / ".memory" / "devbrain"))
+    await type_into(app, pilot, "root", str(_PROJ_A))
     await pilot.press("ctrl+s")
 
 
@@ -326,7 +330,7 @@ ACTS = [
             "keep": "new-1", "expected_version": 3, "other_expected_version": 5, "reason": REASON,
             "worktree": w.value["worktree"]})], REASON),
     Act("apply", make_apply, reach_apply, "Import this project memory?", (),
-        lambda w: [(IMPORT, {"path": "/projects/a/.memory/devbrain", "root": "/projects/a", "dry_run": False,
+        lambda w: [(IMPORT, {"path": str(_PROJ_A / ".memory" / "devbrain"), "root": str(_PROJ_A), "dry_run": False,
                              "replace_confirmed": False, "expected_replaced": []})]),
     Act("plan", make_plan, reach_plan, "Confirm this plan?", ("Managed plan",),
         lambda w: [("/api/inspector/plans/plan-a/confirm", {
@@ -358,11 +362,11 @@ ACTS = [
     Act("forget-project", make_forget, reach_forget, "Delete this project's memory?", ("Keyboard project",),
         lambda w: [("/api/inspector/projects/forget", {"project": "project-keyboard"})]),
     Act("sidebar-import", make_sidebar_import, reach_sidebar_import, "Import this project memory?", (),
-        lambda w: [(IMPORT, {"path": "/projects/a/.memory/devbrain", "root": "/projects/a", "dry_run": False,
+        lambda w: [(IMPORT, {"path": str(_PROJ_A / ".memory" / "devbrain"), "root": str(_PROJ_A), "dry_run": False,
                              "replace_confirmed": False, "expected_replaced": []})]),
     Act("team-memory", make_team, reach_team, "Import this team memory?", (),
         lambda w: [("/api/memory/import-published", {
-            "path": "/projects/a/.memory/cairnmind-published", "project": "project-a", "take_published": [],
+            "path": str(_PROJ_A / ".memory" / "cairnmind-published"), "project": "project-a", "take_published": [],
             "dry_run": False, "replace_confirmed": False, "expected_replaced": []})]),
 ]
 EVERY_ACT = pytest.mark.parametrize("act", ACTS, ids=[act.id for act in ACTS])
