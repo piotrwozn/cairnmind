@@ -169,7 +169,7 @@ Choose one installation method:
 
   To include optional extras (such as `vec` for SQLite vector search, `copilot`, or `nli` for `--verifier nli`), install from the unpacked source archive with `"./cairnmind-1.0.0rc1[all]"`.
 
-To test a release candidate alongside an existing stable installation without touching your daily memory store, export an isolated `CAIRNMIND_DATA_DIR` (and custom `CAIRNMIND_PORT` / `CAIRNMIND_COCKPIT_PORT` if running concurrently). To upgrade an existing installation's data directory to or between candidates, see [UPGRADING.md](UPGRADING.md#pre-releases-and-release-candidates).
+To test a release candidate alongside an existing stable installation without touching your daily memory store, export an isolated `CAIRNMIND_HOME` (or pass `--data-dir PATH`) and set custom `CAIRNMIND_PORT` / `CAIRNMIND_COCKPIT_PORT` if running concurrently. To upgrade an existing installation's data directory to or between candidates, see [UPGRADING.md](UPGRADING.md#pre-releases-and-release-candidates).
 
 ## 4. Run the installer
 
