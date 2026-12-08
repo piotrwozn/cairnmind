@@ -157,6 +157,14 @@ Fine-tuned **1.0.0** defaults (`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K
 
 Optional CPU NLI verifier (`cairnmind ask --verifier nli`, `704 MB` FP32 ONNX): **99.33%** contradictions caught (`149/150`) with **0.00%** false refusals (`0/300`) on unseen contrastive stress pairs (`30.5 ms` p50 CPU, `2.3x` faster than baseline `DeBERTa-v3-base`), catching real code-comment traps such as `journal-events` (`0.9918` vs baseline `0.035`). Historical `0.13.0` / `0.12.0` / `0.11.0` `qwen3.5:9b` release-gate measurements are preserved in [docs/EVALUATION.md](docs/EVALUATION.md).
 
+### On an ordinary laptop
+
+Measured on an ordinary laptop without a discrete GPU (**Apple M3 Pro, 12-core CPU, 18 GB unified memory**, see [docs/EVALUATION.md](docs/EVALUATION.md#ordinary-laptop-experience-issue-35)):
+
+- **Without a local LLM (deterministic mode: embedded SQLite or native ArcadeDB):** indexing a mid-sized 308-file Python package (`5.97 MB`) finishes in **`12.1 s` on SQLite** (`249 MB` service RSS, zero Java/Ollama) or **`19.1 s` on ArcadeDB** (`600 MB` Java + `375 MB` Python RSS), and `pulse` / `brief` / `impact` respond in **`0.26–0.41 s`**. Recommended for 8 GB laptops or whenever you skip local models.
+- **With the `1.0.0` default local model (`4B LoRA v3 :Q4_K_M`, `2.7 GB` + `qwen3-embedding:0.6b`, `num_ctx = 16,384`):** **`4.9 GB` smaller on disk** than `9B` (`~2.8x` less), running `eval repository .` Q&A at **`5,190 MB` (`~5.1 GB`) peak Ollama process RSS** (under half of `9B`'s `~12–13 GiB` unified GPU allocation and **`1.63 GB` less** than `:Q8_0`), while passing `eval run` **`20/20`** in **`425 s`** (`1.57x` faster), `eval memory` in **`99 s`** (`2.47x` faster), and 20-question `eval repository .` Q&A in **`435.5 s`** (`~21.8 s` avg/Q, **`17/20`** right).
+- **Compared with `0.13.0` `qwen3.5:9b` (`7.6 GB`):** full vector indexing took **`546 s`** (308 files) / **`1,774 s`** (1,179 files, same embedder), `ask` median latency was **`32.8–34.9 s`** (`90.7 s` cold first call), and `eval run` took **`668 s`** while allocating **`~12–13 GiB`** in unified GPU memory. An entry-level discrete-GPU laptop was not measured directly.
+
 ## Documentation
 
 Version 0.13.0 is the current release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), the [pre-release installation guide](docs/INSTALL.md#pre-releases-release-candidates) and [upgrade notes](docs/UPGRADING.md#pre-releases-and-release-candidates) for `1.0.0-rc1`, and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
