@@ -99,7 +99,7 @@
       "destination": "this computer",
       "held_back": [],
       "identity": "<MODEL_ID>",
-      "model": "qwen3.5:9b",
+      "model": "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M",
       "model_available": false,
       "provider": "ollama",
       "reachable": false,

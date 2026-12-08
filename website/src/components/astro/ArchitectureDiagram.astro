@@ -23,7 +23,7 @@
     >
       <title id="arch-diagram-title">Cairnmind Local Architecture Diagram</title>
       <desc id="arch-diagram-desc">
-        Top row: Terminal Workspace (tmux + Textual or native Windows standalone, holding the person confirmation key) and Local Web Cockpit (Preview, proposals only) beside Coding Assistants (Codex CLI, Claude Code, Copilot SDK, API agents, and Direct MCP Mode for Cursor, VS Code, Windsurf, Zed, Cline, and Gemini CLI). Middle layer: Local Cairnmind Service enforcing Resume/ACK gate, OCC versioned plans, verbatim quote and subject/support/names checks, person confirmation key, secrets gate, and priority queue. Bottom layer: Optional Local or HTTPS Models (Ollama qwen3.5:9b and qwen3-embedding:0.6b, or deterministic-only mode) beside Multi-Language Code Graph (Tree-sitter + 9 opt-in SCIP indexers) and ArcadeDB 26.11.1 hybrid storage (or SQLite preview).
+        Top row: Terminal Workspace (tmux + Textual or native Windows standalone, holding the person confirmation key) and Local Web Cockpit (Preview, proposals only) beside Coding Assistants (Codex CLI, Claude Code, Copilot SDK, API agents, and Direct MCP Mode for Cursor, VS Code, Windsurf, Zed, Cline, and Gemini CLI). Middle layer: Local Cairnmind Service enforcing Resume/ACK gate, OCC versioned plans, verbatim quote and subject/support/names checks, person confirmation key, secrets gate, and priority queue. Bottom layer: Optional Local or HTTPS Models (Ollama 4B LoRA v3 Q4_K_M / Q8_0 or qwen3.5:9b, qwen3-embedding:0.6b, optional CPU ONNX NLI v3, or deterministic-only mode) beside Multi-Language Code Graph (Tree-sitter + 9 opt-in SCIP indexers) and ArcadeDB 26.11.1 hybrid storage (or SQLite preview).
       </desc>
 
       <defs>
@@ -91,7 +91,7 @@
       <rect x="16" y="322" width="390" height="104" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--glass-border-hi)" stroke-width="1.2" />
       <text x="32" y="347" fill="var(--accent)" font-family="var(--font-mono)" font-size="12" font-weight="600">KNOWLEDGE MODELS (OPTIONAL)</text>
       <text x="32" y="371" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">Ollama Local or HTTPS OpenAI-Compatible</text>
-      <text x="32" y="392" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">qwen3.5:9b (16k ctx) + qwen3-embedding:0.6b</text>
+      <text x="32" y="392" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">4B LoRA v3 Q4_K_M (2.7 GB) + embed:0.6b</text>
       <text x="32" y="412" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">No models? Deterministic-only works (0 GPU)</text>
 
       <!-- Tier 3 Right: Code Graph & Storage -->

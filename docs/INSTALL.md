@@ -10,7 +10,7 @@ Cairnmind runs on Linux, native Windows 10/11, Windows WSL2 Ubuntu and macOS wit
 | --- | --- | --- |
 | Cairnmind | this repository, installed as an isolated `uv` tool | a few MB |
 | ArcadeDB 26.11.1 | downloaded by the installer from the official release, verified with SHA-256 | about 86 MB |
-| `qwen3.5:9b` knowledge model | Ollama, on request | about 6.6 GB |
+| `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` knowledge model | Ollama (Hugging Face Hub), on request | about 2.7 GB (`:Q8_0` optional at 4.5 GB) |
 | `qwen3-embedding:0.6b` embeddings | Ollama, on request | about 640 MB |
 
 The installer never changes your Codex or Claude Code configuration, never downloads models unless you ask, and never downloads the GitHub Copilot runtime.
@@ -25,7 +25,7 @@ The installer never changes your Codex or Claude Code configuration, never downl
 | tmux | 3.4 or newer, optional (POSIX only) | Only for the POSIX terminal workspace (`cairnmind`); native Windows uses the standalone Textual workspace without tmux |
 | uv | current | Installs Cairnmind with Python 3.12 |
 | Ollama | current, optional | Runs the knowledge agent's local models; without models Cairnmind works in deterministic-only mode |
-| GPU | optional | The 9B model needs roughly 7 GB of GPU memory; on CPU it works, but answers are slow; on an Apple M3 Pro, in one measured run, an extraction call took up to 52 s ([measurement](evaluation/RESULTS.md#extraction-on-apple-silicon-266)) |
+| GPU | optional | Default 4B LoRA v3 (`Q4_K_M`) + `qwen3-embedding:0.6b` need roughly 3.3 GB on disk (~5.2 GB peak RAM on large repo Q&A; optional `qwen3.5:9b` needs ~7 GB); on CPU it works, but answers are slower; on an Apple M3 Pro, in one measured 9B run, an extraction call took up to 52 s ([measurement](evaluation/RESULTS.md#extraction-on-apple-silicon-266)) |
 | Terminal | 80 × 24 or larger | The multi-pane Cockpit layout needs 140 × 42 |
 
 ## 1. Prepare Windows (skip on Linux and macOS)
@@ -255,7 +255,7 @@ Each check shows the line of client output that proved it. A client that fails a
 
 `cairnmind doctor --contract --format text` prints the client compatibility checks as one line per client and check, with the output line that confirmed each one or, for a failed check, what was needed and what was found. A check that needs no output shows its requirement in parentheses. Each installed client ends with a `verified_resume` line; the command exits with 1 only when that line is `failed`. A client that is not installed gets a single `installed  missing` line and does not change the exit code. JSON stays the default.
 
-API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall ".[copilot]"`, run in the folder of the unpacked release (or of the source checkout). The other `v0.13.0` extra is `".[vec]"` (vectors for the SQLite store), or `".[all]"` to install both (`copilot` and `vec` in `v0.13.0`, or all three including `nli` on `main` checkouts; `cairnmind[copilot]` / `cairnmind[vec]` are not yet published on PyPI as `0.13.0`, so install from the unpacked release or source checkout with `".[...]"`). On `main` ahead of `1.0.0`, `".[nli]"` adds the Preview extras (`onnxruntime` and `tokenizers`) for the opt-in refuse-only local CPU NLI verifier (`cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, such as a DeBERTa-v3 base NLI ONNX export; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
+API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall ".[copilot]"`, run in the folder of the unpacked release (or of the source checkout). The other `v0.13.0` extra is `".[vec]"` (vectors for the SQLite store), or `".[all]"` to install both (`copilot` and `vec` in `v0.13.0`, or all three including `nli` on `main` checkouts; `cairnmind[copilot]` / `cairnmind[vec]` are not yet published on PyPI as `0.13.0`, so install from the unpacked release or source checkout with `".[...]"`). On `main` ahead of `1.0.0`, `".[nli]"` adds the Preview extras (`onnxruntime` and `tokenizers`) for the opt-in refuse-only local CPU NLI verifier (`cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, fine-tuned export `cairnmind/cairnmind-nli-deberta-v3-base-v3` [704 MB FP32 ONNX]; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
 
 ## 7. Open your first project
 

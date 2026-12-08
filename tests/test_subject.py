@@ -768,7 +768,7 @@ def _repository_source(path, quote_pattern):
     ("Which ArcadeDB version does Cairnmind use by default?", "src/cairnmind/config.py", r"arcade_version: str", "ArcadeDB 26.11.1"),
     ("Which ArcadeDB version does Cairnmind use by default?", "src/cairnmind/config.py", r"arcade_version: str", "arcadedb"),
     ("What is the default context size num_ctx of the chat model?", "src/cairnmind/config.py", r"num_ctx: int", "num_ctx"),
-    ("What is the default context size num_ctx of the chat model?", "src/cairnmind/config.py", r"num_ctx: int", "qwen3.5:9b"),
+    ("What is the default context size num_ctx of the chat model?", "src/cairnmind/config.py", r"num_ctx: int", "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M"),
     ("What is the default chat model in the settings?", "src/cairnmind/config.py", r"chat_model: str", "Settings.chat_model"),
     ("What is the default chat model in the settings?", "src/cairnmind/config.py", r"chat_model: str", "chat_model"),
     ("Which Java version does Cairnmind need?", "docs/INSTALL.md", r"^\| Java \|", "Java"),

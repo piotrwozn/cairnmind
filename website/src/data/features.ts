@@ -278,7 +278,7 @@ export const SUPPORTED_MATRIX = [
   },
   {
     component: 'Local / Remote Models',
-    supported: 'Optional: Ollama (qwen3.5:9b + qwen3-embedding:0.6b) or HTTPS OpenAI-compatible server',
+    supported: 'Optional: Ollama (4B LoRA v3 Q4_K_M default 2.7 GB / Q8_0 / qwen3.5:9b + qwen3-embedding:0.6b) or HTTPS OpenAI-compatible server',
     notes: 'Deterministic-only mode works with zero models and zero GPU.',
   },
   {

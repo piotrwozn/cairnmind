@@ -24,7 +24,7 @@ USAGE
 if [ "${1:-}" = "--help" ] || [ $# -lt 3 ]; then usage; exit 2; fi
 # No realpath: macOS has none with -m. The paths stay relative to here; the check below resolves DATA_DIR itself.
 DATA_DIR=$1; REPORT_DIR=$2; V1_URL=$3; REPOSITORY=${4:-.}
-MODEL=qwen3.5:9b
+MODEL=hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M
 CAIRNMIND=(python3 -m cairnmind --data-dir "$DATA_DIR")
 
 # Refuse before any model call, failing closed: the installation's data directory (either name), any CAIRNMIND_ or

@@ -27,7 +27,7 @@ from typing import Any, Literal
 from cairnmind.agents.support import support_citations
 from cairnmind.config import env_value
 
-RECOMMENDED_NLI_MODEL = "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
+RECOMMENDED_NLI_MODEL = "cairnmind/cairnmind-nli-deberta-v3-base-v3"
 DEFAULT_VERIFIER = "llm"
 VERIFIER_MODES = ("llm", "nli")
 CONTRADICTION_THRESHOLD = 0.75
