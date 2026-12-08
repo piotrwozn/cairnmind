@@ -406,7 +406,10 @@ class _KnowledgeValidationMixin:
         reports as unstated that a cited source has (not the question) is dropped, and both lists
         are kept in the diagnostics as names_reported and names_found.
         2 and 3 read a plain question only and run only for an answer the judge accepted, so the
-        names call is one more call per complete answer (#245). What retrieval may read for a
+        names call is one more call per complete answer (#245). When ``verifier="nli"`` (#585),
+        refuse-only CPU NLI likewise evaluates only ``plain`` natural-language answers; callers passing
+        ``answer_schema`` (``plain=False``, compact JSON outputs) skip NLI (``nli_check="skipped_schema"``)
+        and proceed directly to the LLM support judge. What retrieval may read for a
         hosted run is gated before any of them (memory_egress.ASK, #183).
 
         Anything else (not complete, so no call) passes unchanged. The subject check (subject.py)
@@ -430,7 +433,9 @@ class _KnowledgeValidationMixin:
                                 started, result["sources"], code="answer_unsupported")
         from cairnmind.agents.verdict_cache import VerdictCache, prompt_fingerprint, verdict_cache_key
         vcache = VerdictCache(self.settings.data_dir) if getattr(self.settings, "data_dir", None) else None
-        if verifier == "nli":
+        if verifier == "nli" and not plain:
+            diagnostics["nli_check"] = "skipped_schema"
+        elif verifier == "nli":
             from cairnmind.agents.nli_verifier import (
                 CONTRADICTION_THRESHOLD,
                 NLI_PROMPT_VERSION,

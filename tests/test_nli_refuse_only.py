@@ -364,3 +364,46 @@ def test_cli_ask_verifier_flag_payload_and_validation(tmp_path: Path, monkeypatc
 
     r_bad = runner.invoke(cli.app, ["--data-dir", str(data_dir), "ask", "demo", "q?", "--verifier", "bogus"])
     assert r_bad.exit_code == 2
+
+
+@pytest.mark.asyncio
+async def test_nli_skips_structured_answer_schema_payloads(sqlite_workspace):
+    store, project, settings, _repo = sqlite_workspace
+    sources = store.find("sources", {"project_id": project["id"]})
+    app_src = next(s for s in sources if str(s["uri"]).endswith("app.py"))
+    schema = {
+        "type": "object",
+        "properties": {"port": {"type": "string"}},
+        "required": ["port"],
+        "additionalProperties": False,
+    }
+    schema_payload = json.dumps({
+        "answer": json.dumps({"port": "8080"}),
+        "citations": [{"source_id": app_src["id"], "quote": "DEFAULT_PORT = 8080"}],
+        "unknowns": [],
+    })
+    ollama = _DummyEmbeddingOllama([{"message": {"content": schema_payload, "tool_calls": []}, "done_reason": "stop"}])
+    agent = KnowledgeAgent(store, settings, ollama=ollama, retriever=Retriever(store, settings, ollama))
+
+    class RejectIfCalledScorer:
+        model_id = "stub-nli"
+        model_digest = "deadbeefcafebabe"
+        max_length = 512
+        calls = 0
+
+        def score_detailed(self, _p: str, _h: str):
+            RejectIfCalledScorer.calls += 1
+            return nli.NliScores(entailment=0.01, neutral=0.02, contradiction=0.97), False
+
+    res = await agent.ask(
+        project["id"],
+        "Return DEFAULT_PORT in schema.",
+        answer_schema=schema,
+        verifier="nli",
+        nli_scorer=RejectIfCalledScorer(),
+    )
+    assert RejectIfCalledScorer.calls == 0
+    assert res["status"] == "complete"
+    assert res["diagnostics"]["nli_check"] == "skipped_schema"
+    assert len(ollama.support_calls) == 1
+
