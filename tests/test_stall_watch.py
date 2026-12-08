@@ -1,11 +1,13 @@
 """A request of the test engine that has no answer for a while is recorded while it is still pending (#221)."""
 import contextlib
+import gc
 import http.server
 import json
 import re
 import socket
 import threading
 import time
+import warnings
 from pathlib import Path
 
 import httpx
@@ -75,16 +77,38 @@ def test_macos_says_that_sockets_are_not_captured(monkeypatch):
     assert "not captured" in stall_watch.sockets(2480)
 
 
+def _unexpected_stall_warnings(recorded: list[warnings.WarningMessage]) -> list[str]:
+    """Return non-ResourceWarning warnings; asynchronous GC on shared xdist workers emits unrelated ResourceWarnings."""
+    return [
+        f"{item.category.__name__}: {item.message}"
+        for item in recorded
+        if not issubclass(item.category, ResourceWarning)
+    ]
+
+
 def test_a_fast_request_records_nothing_and_leaves_no_thread(tmp_path, capsys, recwarn):
+    gc.collect()
+    recwarn.clear()
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"result": []}))
     settings, client = make_client(tmp_path, transport=transport)
-    request = stall_watch.watch(settings, ArcadeClient._request, after=0.5)
-    threads = threading.active_count()
-    assert request(client, "GET", "/api/v1/databases").status_code == 200
-    assert threading.active_count() == threads
-    time.sleep(0.8)  # past the stall time: a cancelled watch must not fire
-    assert capsys.readouterr().err == ""
-    assert not recwarn.list
+    try:
+        request = stall_watch.watch(settings, ArcadeClient._request, after=0.5)
+        threads = threading.active_count()
+        assert request(client, "GET", "/api/v1/databases").status_code == 200
+        assert threading.active_count() == threads
+        time.sleep(0.8)  # past the stall time: a cancelled watch must not fire
+        assert capsys.readouterr().err == ""
+        assert not _unexpected_stall_warnings(recwarn.list)
+    finally:
+        client.close()
+
+
+def test_fast_request_warning_filter_ignores_gc_resource_warnings(recwarn):
+    warnings.warn("unclosed socket from unrelated worker test", ResourceWarning, stacklevel=1)
+    assert not _unexpected_stall_warnings(recwarn.list)
+    warnings.warn("SLOW REQUEST, answered after 1s", UserWarning, stacklevel=1)
+    unexpected = _unexpected_stall_warnings(recwarn.list)
+    assert len(unexpected) == 1 and "SLOW REQUEST" in unexpected[0]
 
 
 def answers_after_the_capture(monkeypatch):
@@ -103,11 +127,14 @@ def test_a_late_answer_is_marked_as_a_slow_request(tmp_path, capsys, monkeypatch
     slow = answers_after_the_capture(monkeypatch)
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(slow))
-    request = stall_watch.watch(settings, ArcadeClient._request, after=0.3)
-    with pytest.warns(UserWarning, match="SLOW REQUEST, answered after") as seen:
-        assert request(client, "GET", "/api/v1/databases").status_code == 200
-    assert "GET /api/v1/databases" in str(seen[0].message)
-    assert "ENGINE REQUEST PENDING" in capsys.readouterr().err
+    try:
+        request = stall_watch.watch(settings, ArcadeClient._request, after=0.3)
+        with pytest.warns(UserWarning, match="SLOW REQUEST, answered after") as seen:
+            assert request(client, "GET", "/api/v1/databases").status_code == 200
+        assert "GET /api/v1/databases" in str(seen[0].message)
+        assert "ENGINE REQUEST PENDING" in capsys.readouterr().err
+    finally:
+        client.close()
 
 
 def test_one_thread_dump_for_requests_that_stall_together(tmp_path, monkeypatch):
@@ -126,18 +153,21 @@ def test_late_answer_inside_clirunner_does_not_corrupt_json_output(tmp_path, mon
     slow = answers_after_the_capture(monkeypatch)
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(slow))
-    request = stall_watch.watch(settings, ArcadeClient._request, after=0.1)
-    app = typer.Typer()
+    try:
+        request = stall_watch.watch(settings, ArcadeClient._request, after=0.1)
+        app = typer.Typer()
 
-    @app.command()
-    def cmd():
-        request(client, "GET", "/api/v1/databases")
-        print(json.dumps({"ok": True}))
+        @app.command()
+        def cmd():
+            request(client, "GET", "/api/v1/databases")
+            print(json.dumps({"ok": True}))
 
-    with pytest.warns(UserWarning, match="SLOW REQUEST"):
-        result = CliRunner().invoke(app)
-    assert result.exit_code == 0
-    assert json.loads(result.output) == {"ok": True}
+        with pytest.warns(UserWarning, match="SLOW REQUEST"):
+            result = CliRunner().invoke(app)
+        assert result.exit_code == 0
+        assert json.loads(result.output) == {"ok": True}
+    finally:
+        client.close()
 
 
 def test_a_request_over_the_limit_is_named_in_the_summary_answered_or_not(tmp_path, monkeypatch):
@@ -152,19 +182,22 @@ def test_a_request_over_the_limit_is_named_in_the_summary_answered_or_not(tmp_pa
         return httpx.Response(200, json={"result": []})
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
-    slow_log = tmp_path / "slow-requests.jsonl"
-    request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=slow_log)
-    sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
-    assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200  # slow, answered
-    assert request(client, "GET", "/api/v1/databases").status_code == 200  # fast: not named
-    with pytest.raises(ArcadeError):
-        request(client, "POST", "/api/v1/command/broken", **sql)  # slow, failed
-    lines = stall_watch.slow_summary(slow_log)
-    assert len(lines) == 2
-    assert "answered: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in "\n".join(lines)
-    assert "failed: POST /api/v1/command/broken" in "\n".join(lines)
-    assert "SECRET-VALUE" not in "\n".join(lines)
-    assert stall_watch.slow_summary(tmp_path / "none.jsonl") == []  # a run without a slow request prints nothing
+    try:
+        slow_log = tmp_path / "slow-requests.jsonl"
+        request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=slow_log)
+        sql = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-VALUE'"}}
+        assert request(client, "POST", "/api/v1/query/stall_test", **sql).status_code == 200  # slow, answered
+        assert request(client, "GET", "/api/v1/databases").status_code == 200  # fast: not named
+        with pytest.raises(ArcadeError):
+            request(client, "POST", "/api/v1/command/broken", **sql)  # slow, failed
+        lines = stall_watch.slow_summary(slow_log)
+        assert len(lines) == 2
+        assert "answered: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in "\n".join(lines)
+        assert "failed: POST /api/v1/command/broken" in "\n".join(lines)
+        assert "SECRET-VALUE" not in "\n".join(lines)
+        assert stall_watch.slow_summary(tmp_path / "none.jsonl") == []  # a run without a slow request prints nothing
+    finally:
+        client.close()
 
 
 def test_the_controller_prints_the_slow_requests_of_the_run(tmp_path):
@@ -207,8 +240,11 @@ def test_one_bad_line_or_a_failing_log_changes_neither_the_summary_nor_the_reque
     assert lines[0].startswith("12.0s answered: GET /x") and "2 unreadable" in lines[1]
     monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.0)
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"result": []})))
-    request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=tmp_path)  # a directory: appending fails
-    assert request(client, "GET", "/api/v1/databases").status_code == 200
+    try:
+        request = stall_watch.watch(settings, RAW_REQUEST, after=60, slow_log=tmp_path)  # a directory: appending fails
+        assert request(client, "GET", "/api/v1/databases").status_code == 200
+    finally:
+        client.close()
 
 
 
@@ -252,8 +288,11 @@ SQL = {"json": {"language": "sql", "command": "SELECT FROM t WHERE a = 'SECRET-V
 def test_a_read_timeout_with_a_live_engine_names_the_known_stall_and_saves_what_it_saw(tmp_path, monkeypatch):
     with answering_engine() as port:
         client, request = timing_out_request(tmp_path, port, monkeypatch, session_id="AS-1")
-        with pytest.raises(ArcadeError, match="ReadTimeout"):
-            request(client, "POST", "/api/v1/query/stall_test", timeout=0.5, **SQL)
+        try:
+            with pytest.raises(ArcadeError, match="ReadTimeout"):
+                request(client, "POST", "/api/v1/query/stall_test", timeout=0.5, **SQL)
+        finally:
+            client.close()
         text = "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
     assert "read timeout: POST /api/v1/query/stall_test 'SELECT FROM t WHERE a = ?'" in text
     assert "the known engine stall of issue 558" in text and "answered in" in text and "inside an HTTP transaction" in text
@@ -270,14 +309,20 @@ def test_a_read_timeout_that_does_not_fit_the_known_stall_says_so_and_does_not_a
         closed.bind(("127.0.0.1", 0))
         dead = closed.getsockname()[1]
     client, request = timing_out_request(tmp_path, dead, monkeypatch)
-    with pytest.raises(ArcadeError):
-        request(client, "GET", "/api/v1/databases", timeout=0.5)
+    try:
+        with pytest.raises(ArcadeError):
+            request(client, "GET", "/api/v1/databases", timeout=0.5)
+    finally:
+        client.close()
     with answering_engine() as port:
         client, request = timing_out_request(tmp_path, port, monkeypatch)
-        with pytest.raises(ArcadeError):
-            request(client, "POST", "/api/v1/command/stall_test", timeout=0.5, **SQL)  # a write
-        with pytest.raises(ArcadeError):
-            request(client, "GET", "/api/v1/databases", timeout=30)  # gave up long before its limit
+        try:
+            with pytest.raises(ArcadeError):
+                request(client, "POST", "/api/v1/command/stall_test", timeout=0.5, **SQL)  # a write
+            with pytest.raises(ArcadeError):
+                request(client, "GET", "/api/v1/databases", timeout=30)  # gave up long before its limit
+        finally:
+            client.close()
     lines = [line for line in stall_watch.slow_summary(tmp_path / "slow.jsonl") if "NOT the signature of the known engine stall" in line]
     assert len(lines) == 3 and not any("Rerun" in line for line in lines)
     assert any("did not answer a new connection either" in line for line in lines)
@@ -287,9 +332,12 @@ def test_a_read_timeout_that_does_not_fit_the_known_stall_says_so_and_does_not_a
 def test_at_most_a_few_captures_are_saved_in_a_run(tmp_path, monkeypatch):
     with answering_engine() as port:
         client, request = timing_out_request(tmp_path, port, monkeypatch)
-        for _ in range(stall_watch.MAX_CAPTURES + 2):
-            with pytest.raises(ArcadeError):
-                request(client, "GET", "/api/v1/databases", timeout=0.5)
+        try:
+            for _ in range(stall_watch.MAX_CAPTURES + 2):
+                with pytest.raises(ArcadeError):
+                    request(client, "GET", "/api/v1/databases", timeout=0.5)
+        finally:
+            client.close()
     assert len(list((tmp_path / "captures").glob("read-timeout-*.txt"))) == stall_watch.MAX_CAPTURES
     assert "no capture saved" in "\n".join(stall_watch.slow_summary(tmp_path / "slow.jsonl"))
 
@@ -304,9 +352,12 @@ def test_a_read_nobody_answered_is_raised_and_never_sent_again(tmp_path):
         raise httpx.ReadTimeout("no answer")
 
     settings, client = make_client(tmp_path, transport=httpx.MockTransport(handler))
-    request = conftest.explained_when_unavailable(settings, RAW_REQUEST)
-    with pytest.raises(ArcadeError, match="ReadTimeout"):
-        request(client, "GET", "/api/v1/databases")
+    try:
+        request = conftest.explained_when_unavailable(settings, RAW_REQUEST)
+        with pytest.raises(ArcadeError, match="ReadTimeout"):
+            request(client, "GET", "/api/v1/databases")
+    finally:
+        client.close()
     assert calls == ["/api/v1/databases"]  # the product waits its 30 s and says so; the tests' client does the same
 
 def test_no_thread_dump_of_a_process_that_only_mentions_arcadedb(tmp_path):
@@ -333,7 +384,8 @@ def test_private_engine_registered_by_url_is_captured_instead_of_shared_engine(t
     shared_arcade = shared_dir / "arcade"
     shared_arcade.mkdir(parents=True)
     (shared_arcade / "engine.log").write_text("SHARED_ENGINE_MARKER\n", encoding="utf-8")
-    shared_settings, _ = make_client(shared_dir, dead_shared_port)
+    shared_settings, shared_client = make_client(shared_dir, dead_shared_port)
+    shared_client.close()
 
     monkeypatch.setattr(stall_watch, "SLOW_AFTER", 0.2)
     monkeypatch.setenv(stall_watch.STALL_DIR, str(tmp_path / "captures"))
