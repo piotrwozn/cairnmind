@@ -267,7 +267,7 @@ class Settings:
     port: int = 8765
     cockpit_port: int = 8766
     ollama_url: str = "http://127.0.0.1:11434"
-    chat_model: str = "qwen3.5:9b"
+    chat_model: str = "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M"
     embedding_model: str = "qwen3-embedding:0.6b"
     num_ctx: int = 16384
     # The knowledge agent's model server for each role; None is the local Ollama at ollama_url.

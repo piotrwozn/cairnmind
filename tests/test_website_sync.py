@@ -59,6 +59,10 @@ def test_website_benchmarks_trace_to_evaluation_docs():
         "29%",
         "20 of 21",
         "24",
+        "cairnmind-qwen35-4b-v3",
+        "cairnmind-nli-deberta-v3-base-v3",
+        "99.33%",
+        "0.9918",
     ):
         assert token in combined, f"Expected evaluation token {token!r} in docs/EVALUATION.md or RESULTS.md"
 
@@ -67,6 +71,8 @@ def test_website_benchmarks_trace_to_evaluation_docs():
         assert base_cmd in eval_doc, f"Benchmark command {base_cmd!r} not documented in docs/EVALUATION.md"
 
     assert _normalize_ws(bench["environment"]["chatModel"]).startswith("qwen3.5:9b")
+    assert len(bench["fineTunedModels100"]["comparisonTable"]) >= 4
+    assert len(bench["nliVerifier100"]["comparisonTable"]) >= 4
 
 
 def test_website_contract_fixtures_exist():

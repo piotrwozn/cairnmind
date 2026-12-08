@@ -197,7 +197,7 @@ def test_the_ask_panel_lists_matches_under_their_own_heading_and_never_as_source
 # --- init, `models pull` and `models set` -----------------------------------------------------------------------
 
 REAL_ASYNC_CLIENT = httpx.AsyncClient  # a test that patches the client twice must not wrap its own first patch
-CHAT, EMBEDDING ="qwen3.5:9b", "qwen3-embedding:0.6b"
+CHAT, EMBEDDING = "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M", "qwen3-embedding:0.6b"
 TAGS = {"models": [{"name": CHAT, "digest": "a" * 64}, {"name": EMBEDDING, "digest": "b" * 64}]}
 
 

@@ -47,6 +47,42 @@ The evaluations of the release gate ran once each on 6 December 2026 on `fix/eva
 | `cairnmind eval extraction --runs 3` | passed: three identical runs, 23 proposals, 18 kept, 3 rejected, 2 duplicate (21.7% rejected share), 15 of 15 kept records found, 0 lost | 241 s |
 | `cairnmind eval repository .` | passed: 16 of 20 complete and right (16 required), 1 complete and wrong, 3 partial (1,179 files, 6,335 chunks, 0 indexing errors) | 2,467 s |
 
+## Fine-tuned 1.0.0 models: 4B LoRA v3 and CPU NLI v3 (#868, #585)
+
+Cairnmind adopts fine-tuned **Qwen3.5-4B LoRA v3** (`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M`, `2.7 GB` default; optional `:Q8_0` at `4.5 GB`) for the default local knowledge-agent `chat` role, alongside fine-tuned **DeBERTa-v3-base NLI v3** (`cairnmind/cairnmind-nli-deberta-v3-base-v3`, `704.43 MB` FP32 ONNX) as `RECOMMENDED_NLI_MODEL` for opt-in CPU refuse-only verification (`cairnmind ask --verifier nli`).
+
+Measured on **7 December 2026** against `cairnmind-main` (`0.13.0`, `82a4698`) on **Apple M3 Pro (18 GB unified memory, macOS)** using local Ollama (`num_ctx = 16384`, `temperature = 0`, `ask_timeout = 120 s`), `qwen3-embedding:0.6b`, and an isolated ArcadeDB `26.11.1` instance per command. Every training and validation example (4,400 LoRA pairs and 3,839 NLI pairs) was constructed from domain-disjoint synthetic repositories with zero overlap against Cairnmind or the holdout repositories.
+
+### Compact chat model head-to-head (`#868`)
+
+| Model | On-disk size | `eval extraction --runs 3` | Dups / Noise | `eval run` (20) | `eval memory` | `eval repository .` (20) | Holdout 3× (`py`/`ts`/`go`, 24) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `qwen3.5:4b` *(off-the-shelf)* | 4.0 GB | failed (`13/15`, schema errs) | 48.7% | failed `84.2%` | failed (`184.1 s`) | — *(failed funnel)* | failed `16/24` |
+| `qwen3.5:9b` *(0.13.0 baseline)* | 7.6 GB | passed `15/15` (`241.4 s`) | 21.7% | passed `20/20` (`668.1 s`) | passed (`245.3 s`) | passed `16/20` (`1` wrong, `2,467 s`) | passed `24/24` (`616.2 s`) |
+| `cairnmind-4b-lora:q8_0` *(v1)* | 4.5 GB | failed `13/15` (`207.3 s`) | **0.0%** | passed `20/20` (`467.2 s`) | failed *(abstention)* | failed `15/20` (`3` wrong) | passed `24/24` (`361.0 s`) |
+| `cairnmind-4b-lora-v2:q8_0` *(v2)* | 4.5 GB | failed `14/15` (`217.6 s`) | 12.5% (`1` dup) | passed `20/20` (`454.9 s`) | passed (`111.7 s`) | passed `17/20` (`0` wrong) | passed `23/24` (`357.1 s`) |
+| `cairnmind-4b-lora-v2:q4_k_m` *(v2)* | 2.7 GB | failed `14/15` (`216.2 s`) | 12.5% (`1` dup) | passed `20/20` (`431.9 s`) | passed (`102.5 s`) | failed `15/20` (`0` wrong) | passed `23/24` (`333.6 s`) |
+| `v3:q8_0` (`hf.co/...:Q8_0`) | 4.5 GB | **passed `15/15`** (`218.3 s`) | **`0` dups (11.8% rej)** | **passed `20/20`** (`429.9 s`) | **passed** (`106.6 s`) | **passed `17/20`** (`1` wrong, Q&A `464.0 s`) | **passed `24/24`** (`325.2 s`) |
+| **`v3:q4_k_m` (`1.0.0` default)** | **2.7 GB** | **passed `15/15`** (`213.5 s`) | **`0` dups (11.8% rej)** | **passed `20/20`** (`425.0 s`) | **passed** (`99.3 s`) | **passed `17/20`** (`1` wrong, Q&A `435.5 s`) | **passed `24/24`** (`301.2 s`) |
+
+### Opt-in CPU ONNX NLI verifier head-to-head (`#585`, threshold `0.75`)
+
+| Benchmark (unseen by training) | Baseline (`MoritzLaurer/DeBERTa-v3-base`) | Fine-tuned `v3` (`cairnmind/cairnmind-nli-deberta-v3-base-v3`) |
+| --- | --- | --- |
+| Contrastive stress holdout `v3` (450 pairs) | 63 / 150 caught (42.0%) · 7 / 300 FP (2.33%) · `p50 65.08 ms` | **149 / 150 caught (99.33%)** · **0 / 300 FP (0.00%)** · **`p50 30.51 ms`** |
+| Synthetic holdout `v2` (420 pairs, 3 repos) | 45 / 140 caught (32.14%) · 8 / 280 FP (2.86%) · `p50 65.46 ms` | **134 / 140 caught (95.71%)** · **2 / 280 FP (0.71%)** · **`p50 31.16 ms`** |
+| Track 1 repository & holdout traps (108 calls) | 3 / 9 caught · 0 / 99 FP `@0.75` (`1` `@0.65`) · `p50 58.06 ms` | **3 / 9 caught** · **0 / 99 FP `@0.65–0.85`** · **`p50 25.00 ms`** |
+| Real 4B LoRA errors (`journal-events` trap) | 0 / 3 caught (`0.035` contra) · 0 / 51 FP · `p50 59.26 ms` | **1 / 3 caught (`0.9918` contra)** · **0 / 51 FP** · **`p50 25.25 ms`** |
+| Full Track 2 corpus (8 local LLMs, 240 answers) | 0 / 3 caught · 0 / 237 FP · `p50 62.85 ms` | **1 / 3 caught (`0.9918`)** · 1 / 237 FP (0.42%) · **`p50 27.99 ms`** |
+
+### Why Cairnmind chose `4B LoRA v3` (`Q4_K_M` / `Q8_0`) and `NLI v3` for `1.0.0`
+
+1. **Off-the-shelf 4B fails; `v3` is the only evaluated model passing all 7 gates:** Unmodified `qwen3.5:4b` failed extraction schema validation (48.7% noise), truncated/errored on `eval run`, failed cross-project memory isolation, and scored `16/24` on unseen holdouts. Both `v3:Q4_K_M` and `v3:Q8_0` cleared every gate, beating `qwen3.5:9b` on Cairnmind's own 1,228-file codebase (`17/20` vs `16/20`), eliminating `eval extraction` duplicate paraphrases (**`0` duplicates** vs `12.5%` in `v2` and `21.7%` on `9B`), and scoring **`24/24`** (`0` wrong) across unseen Python, TypeScript, and Go holdouts.
+2. **Why `Q4_K_M` (`2.7 GB`) is default alongside `Q8_0` (`4.5 GB`):** Earlier `v2:q4_k_m` lost verbatim citation precision on `ubuntu-version`, `engine-heap`, and `go-concurrency` (`15/20` failed on `eval repository .`), whereas Iteration v3 fixed tab-aligned Go `const (...)` blocks and README disambiguation so **`v3:Q4_K_M` matched `v3:Q8_0` identically on every suite** while cutting peak Ollama + embedding RAM during repository Q&A by `1.63 GB` (`5,190 MB` vs `6,821 MB`) and cutting disk footprint from `7.6 GB` (`9B`) to `2.7 GB` (`~3.3 GB` total with `qwen3-embedding:0.6b`). Users with plenty of VRAM can still switch to `:Q8_0` or `qwen3.5:9b` via `cairnmind models set`.
+3. **Why `1.5x–2.5x` speedup matters locally:** On Apple M3 Pro CPU/GPU unified memory, `v3:Q4_K_M` finished `eval memory` in `99.3 s` vs `245.3 s` (`2.47x` faster than `9B`), `eval run` in `425.0 s` vs `668.1 s` (`1.57x` faster), and 3-language holdouts in `301.2 s` vs `616.2 s` (`2.05x` faster).
+4. **Why FP32 ONNX for CPU NLI v3:** Generic DeBERTa-v3 caught only `42.0%` of contrastive code/comment contradictions (missing `journal-events` at `0.035`), whereas `NLI v3` caught `99.33%` on contrastive stress tests (`0.00%` stress FP) and caught `journal-events` at `0.9918`. Dynamic INT8 quantization was tested and rejected because it degraded DeBERTa-v3 disentangled attention (`max_prob_diff_vs_fp32 = 0.8336`), while clean FP32 ONNX ops already cut p50 CPU latency `2.3x` (`25–31 ms` vs `58–65 ms`).
+5. **Honest caveats:** Both `v3:Q4_K_M` and `v3:Q8_0` had `1` `complete_and_wrong` answer on `eval repository .` (`ask-timeout` citing a verbatim `timeout=120` distractor in `importers.py` when retrieval omitted `config.py`'s `60.0` — matching `qwen3.5:9b`'s `1` wrong, whereas `v2:q8_0` abstained at `0` wrong with `14/15` extraction and `23/24` holdout). NLI v3 had `1` false refusal across 237 right Track 2 answers (`0.42%`, on compact JSON + hex ID). End-to-end live pairing of `v3` LoRA with `--verifier nli` remains to be measured together.
+
 ## Results for 0.12.0
 
 The evaluations of the release gate, run once each on 18 November 2026 on the code of the release (b20a79f, with the version set to 0.12.0), with `qwen3.5:9b` (digest 56671c2a…) and `qwen3-embedding:0.6b` (digest ac6da0df…), the same models as 0.11.0, on an NVIDIA RTX 4080 Super under WSL2 with Python 3.12.3 and the ArcadeDB 26.11.1 engine of the distribution, default settings (`ask_timeout` 60). Each command had its own temporary data directory and engine, never an installation. The hand-off with real clients (`eval run --clients`) was not run. `eval repository` indexed a clone of b20a79f. Unlike the 0.11.0 runs, the GPU was shared with a running Cairnmind service.
@@ -142,7 +178,7 @@ To measure another chat model, choose it, run the evaluation and choose the earl
 ollama pull MODEL_TAG
 cairnmind models set --role chat --provider ollama --model MODEL_TAG --context-window 32768
 cairnmind eval repository .
-cairnmind models set --role chat --provider ollama --model qwen3.5:9b
+cairnmind models set --role chat --provider ollama --model hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M
 ```
 
 `--context-window` is optional; without it the model runs with the context size of the settings. One run is one sample: an unchanged tree gives figures up to two or three questions apart from run to run, so compare models by the worst of three runs, and count the complete and wrong answers as well as the right ones. The local models that were tried on this repository, with their time per question and graphics memory, are listed on the results page.
@@ -173,4 +209,4 @@ The log is `answer-log/PROJECT_ID/answers.jsonl` in the data directory, readable
 
 ## Limits
 
-These are synthetic fixtures with explicit facts. They show that the local 9B model can carry structured knowledge between sessions and clients; they do not prove recall quality on every real project. An acknowledgement proves that a model received and read back specific versions, not that it understood them.
+These are synthetic fixtures with explicit facts. They show that the configured local knowledge model (`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` / `:Q8_0`, or `qwen3.5:9b`) can carry structured knowledge between sessions and clients; they do not prove recall quality on every real project. An acknowledgement proves that a model received and read back specific versions, not that it understood them.

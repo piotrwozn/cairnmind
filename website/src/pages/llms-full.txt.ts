@@ -53,9 +53,11 @@ cairnmind mcp test-connection
 cairnmind doctor --check-mcp
 \`\`\`
 
-## Measured Evaluation Figures (qwen3.5:9b + qwen3-embedding:0.6b, isolated ArcadeDB 26.11.1 per run)
+## Measured Evaluation Figures (1.0.0 LoRA v3 & NLI v3 + 0.13.0 9B baseline, isolated ArcadeDB 26.11.1)
 
-Release ${RELEASE.version} gate (6 Dec 2026, Apple M3 Pro). Earlier gates ran on an RTX 4080 Super under WSL2, so timings across releases are not comparable.
+Fine-tuned 1.0.0 models (7 Dec 2026, Apple M3 Pro): \`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M\` (2.7 GB default, 5.19 GB peak RAM) and \`:Q8_0\` (4.5 GB) both cleared 7/7 evaluation suites: \`eval extraction --runs 3\` 15/15 with 0 duplicates (213.5 s / 218.3 s vs 21.7% noise on 9B), \`eval run\` 20/20 (425.0 s / 429.9 s vs 668.1 s on 9B), \`eval memory\` passed (99.3 s / 106.6 s vs 245.3 s on 9B), \`eval repository .\` 17/20 with 1 wrong (Q&A 435.5 s / 464.0 s vs 16/20 1 wrong on 9B), and 3-language holdouts 24/24 (301.2 s / 325.2 s vs 616.2 s on 9B). Opt-in CPU FP32 ONNX \`cairnmind/cairnmind-nli-deberta-v3-base-v3\` (704.43 MB) caught 149/150 (99.33%) unseen contrastive contradictions with 0/300 false refusals (30.5 ms p50 CPU, 2.3x faster than baseline DeBERTa-v3-base) and caught the \`journal-events\` comment trap at 0.9918 vs baseline 0.035.
+
+Historical ${RELEASE.version} 9B gate (6 Dec 2026, Apple M3 Pro, \`qwen3.5:9b\` + \`qwen3-embedding:0.6b\`):
 
 - \`cairnmind eval run\` (20 golden recall questions, threshold 0.9): 20 of 20, factual accuracy 1.0 on 0.13.0 (668 s), 0.12.0 and 0.11.0. 100% in 6 of 6 runs on 0.8.0.
 - \`cairnmind eval memory\`: passed on 0.13.0 with all 14 deterministic checks (extraction, portable transfer across isolated DBs, cited recall, cross-project abstention).

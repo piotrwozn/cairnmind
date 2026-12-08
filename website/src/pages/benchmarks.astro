@@ -110,6 +110,100 @@ const jsonLd = [
       </div>
     </section>
 
+    <section class="mt-10" aria-labelledby="lora-v3-heading">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div>
+          <p class="eyebrow">Release 1.0.0 · {benchmarks.fineTunedModels100.issueRef}</p>
+          <h2 id="lora-v3-heading" class="mt-1 text-2xl font-semibold">
+            Fine-tuned 4B LoRA v3 vs. off-the-shelf 4B and 9B
+          </h2>
+        </div>
+        <span class="glass-pill font-mono text-xs px-2.5 py-1">Default: Q4_K_M (2.7 GB) · Companion: Q8_0 (4.5 GB)</span>
+      </div>
+      <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
+        {benchmarks.fineTunedModels100.environment}. Training and validation sets used domain-disjoint synthetic repositories with zero Cairnmind or holdout files.
+      </p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="lora-v3-heading">
+        <table class="cm-table">
+          <thead>
+            <tr>
+              <th scope="col">Model</th>
+              <th scope="col">Size</th>
+              <th scope="col"><code class="code-inline text-xs">eval extraction</code></th>
+              <th scope="col"><code class="code-inline text-xs">eval run</code></th>
+              <th scope="col"><code class="code-inline text-xs">eval memory</code></th>
+              <th scope="col"><code class="code-inline text-xs">eval repository .</code></th>
+              <th scope="col">Holdout 3× (24)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {benchmarks.fineTunedModels100.comparisonTable.map((row) => (
+              <tr class={row.highlight ? 'bg-[var(--accent-surface)]' : ''}>
+                <th scope="row" class="font-mono text-xs text-[var(--text-strong)]">{row.model}</th>
+                <td class="font-mono text-xs tabular whitespace-nowrap">{row.size}</td>
+                <td class="text-xs">{row.extraction}</td>
+                <td class="text-xs">{row.goldenRun}</td>
+                <td class="text-xs">{row.memory}</td>
+                <td class="text-xs">{row.repository}</td>
+                <td class="text-xs">{row.holdout}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+        {benchmarks.fineTunedModels100.whyWeChose.map((reason) => (
+          <div class="glass-surface p-4">
+            <h3 class="text-sm font-semibold text-[var(--text-strong)]">{reason.title}</h3>
+            <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{reason.detail}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <section class="mt-10" aria-labelledby="nli-v3-heading">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div>
+          <p class="eyebrow">Opt-in CPU Screen · {benchmarks.nliVerifier100.issueRef}</p>
+          <h2 id="nli-v3-heading" class="mt-1 text-2xl font-semibold">
+            Fine-tuned CPU ONNX NLI v3 vs. baseline DeBERTa-v3-base
+          </h2>
+        </div>
+        <span class="glass-pill font-mono text-xs px-2.5 py-1">Refuse-only @ 0.75 · 704 MB FP32 ONNX</span>
+      </div>
+      <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
+        Compares <code class="code-inline text-xs">{benchmarks.nliVerifier100.modelId}</code> against <code class="code-inline text-xs">{benchmarks.nliVerifier100.baselineId}</code> through the production <code class="code-inline text-xs">cairnmind ask --verifier nli</code> path on Apple M3 Pro CPU.
+      </p>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="nli-v3-heading">
+        <table class="cm-table">
+          <thead>
+            <tr>
+              <th scope="col">Benchmark (unseen by training)</th>
+              <th scope="col">Baseline DeBERTa-v3-base</th>
+              <th scope="col" class="cm-col-highlight">Fine-tuned NLI v3</th>
+            </tr>
+          </thead>
+          <tbody>
+            {benchmarks.nliVerifier100.comparisonTable.map((row) => (
+              <tr>
+                <th scope="row" class="text-xs font-semibold text-[var(--text-strong)]">{row.suite}</th>
+                <td class="font-mono text-xs">{row.baseline}</td>
+                <td class="font-mono text-xs text-[var(--text-strong)]">{row.finetunedV3}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+        {benchmarks.nliVerifier100.whyWeChose.map((reason) => (
+          <div class="glass-surface p-4">
+            <h3 class="text-sm font-semibold text-[var(--text-strong)]">{reason.title}</h3>
+            <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{reason.detail}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+
     <section class="mt-10" aria-labelledby="perf-heading">
       <p class="eyebrow">Release 0.13.0</p>
       <h2 id="perf-heading" class="mt-2 text-2xl font-semibold mb-4">
