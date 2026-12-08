@@ -681,7 +681,7 @@ Not measured: a run with the new budget on the Mac, on this or another repositor
 
 | Model | `eval extraction` (3×) | `eval run` (20) | `eval memory` (14 checks) | `eval repository .` (1,228 files) | Holdout 3× (`py_billing` / `ts_gateway` / `go_scheduler`, 24) |
 | --- | --- | --- | --- | --- | --- |
-| `qwen3.5:4b` *(off-the-shelf, 4.0 GB)* | failed `13/15`, schema errs (`268.0 s`, `3,573 MB`) | failed `16/19` HTTP 500 (`838.9 s`, `4,639 MB`) | failed (`184.1 s`, `4,625 MB`) | — *(failed funnel)* | failed `16/24` (`10/15`, `6/9`; `377.7 s`, `3,390 MB`) |
+| `qwen3.5:4b` *(off-the-shelf, 4.0 GB)* | failed `13/15`, schema errs (`268.0 s`, `3,573 MB`) | failed `16/19` HTTP 500 (`838.9 s`, `4,639 MB`) | failed (`184.1 s`, `4,625 MB`) | n/a *(failed funnel)* | failed `16/24` (`10/15`, `6/9`; `377.7 s`, `3,390 MB`) |
 | `qwen3.5:9b` *(0.13.0 baseline, 7.6 GB)* | passed `15/15`, 21.7% noise (`241.4 s`) | passed `20/20` (`668.1 s`) | passed (`245.3 s`) | passed `16/20`, `1` wrong (`2,467 s`) | passed `24/24` (`616.2 s`) |
 | `cairnmind-4b-lora:q8_0` *(v1, 4.5 GB)* | failed `13/15`, 0% noise (`207.3 s`, `5,596 MB`) | passed `20/20` (`467.2 s`, `7,351 MB`) | failed abstention (`104.8 s`, `8,502 MB`) | failed `15/20`, `3` wrong (Q&A `447.3 s`, `6,953 MB`) | passed `24/24` (`361.0 s`, `7,966 MB`) |
 | `cairnmind-4b-lora-v2:q8_0` *(v2, 4.5 GB)* | failed `14/15`, 12.5% / `1` dup (`217.6 s`, `5,474 MB`) | passed `20/20`, `0` wrong (`454.9 s`, `6,694 MB`) | passed (`111.7 s`, `8,550 MB`) | passed `17/20`, `0` wrong (Q&A `480.8 s`, `6,810 MB`) | passed `23/24` [`14/15`, `9/9`] (`357.1 s`, `7,904 MB`) |
