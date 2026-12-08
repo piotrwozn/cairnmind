@@ -664,3 +664,40 @@ Not measured: a run with the new budget on the Mac, on this or another repositor
 - `MemoryManager.tick()` fast path skips full capture and object verification when neither the journal cursor nor `manifest.json` changed; `measure_snapshot.py` calls `MemoryManager.snapshot()` directly, which keeps full integrity verification on every manual snapshot.
 - Runs were executed on the local Linux filesystem in WSL 2 (`/tmp`); slower disks, network mounts or `/mnt/c` cross-OS I/O will take longer.
 
+
+
+# Fine-tuned 4B LoRA v3 and CPU NLI v3 (#868, #585)
+
+**Measured on 7 December 2026** against `cairnmind-main` (`0.13.0`, `82a4698`) on **Apple M3 Pro (18 GB unified memory, macOS)** using local Ollama (`llamacpp` runner, `num_ctx = 16384`, `temperature = 0`, `ask_timeout = 120 s`), `qwen3-embedding:0.6b` (`ac6da0df…`), and an isolated ArcadeDB `26.11.1` instance per command. Zero user installations, live data directories, or production workspaces were touched.
+
+## Artifacts & Checksums
+
+- **Compact 4B LoRA v3 (`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf`):** fine-tuned from `Qwen/Qwen3.5-4B` over **3,960** training and **440** validation examples from domain-disjoint synthetic repositories (`440/440` `100.0%` JSON, `100.0%` schema, `100.0%` semantic on validation split, `sample_errors: []`):
+  - `:Q4_K_M` (`cairnmind-qwen35-4b-v3-q4_k_m.gguf`, `2,708,804,352` bytes / `2.7 GB`, default): `sha256: 30e24d9acd48b2ffa16c612738b08f03ebafa6b38b56e98cf2b6d7317e77ea35`
+  - `:Q8_0` (`cairnmind-qwen35-4b-v3-q8_0.gguf`, `4,482,403,072` bytes / `4.5 GB`, near-lossless companion): `sha256: e1b845ad907f454b6d57850282b599f0dfd4bec3ff6a4a8b88b1b37aff3b98ae`
+- **CPU ONNX NLI v3 (`cairnmind/cairnmind-nli-deberta-v3-base-v3`):** fine-tuned from `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` over **3,839** domain-disjoint pairs (`LLRD 0.90`, `EMA 0.995`, calibrated `T = 1.0`), exported to FP32 ONNX (`model.onnx`, `738,644,115` bytes / `704.43 MB`): `sha256: c8c044809a97a85c7995abb62947dd947b900aec46a9303f90e205085c47517a`.
+
+## Compact Chat Model Suite Timings & Memory (`#868`)
+
+| Model | `eval extraction` (3×) | `eval run` (20) | `eval memory` (14 checks) | `eval repository .` (1,228 files) | Holdout 3× (`py_billing` / `ts_gateway` / `go_scheduler`, 24) |
+| --- | --- | --- | --- | --- | --- |
+| `qwen3.5:4b` *(off-the-shelf, 4.0 GB)* | failed `13/15`, schema errs (`268.0 s`, `3,573 MB`) | failed `16/19` HTTP 500 (`838.9 s`, `4,639 MB`) | failed (`184.1 s`, `4,625 MB`) | n/a *(failed funnel)* | failed `16/24` (`10/15`, `6/9`; `377.7 s`, `3,390 MB`) |
+| `qwen3.5:9b` *(0.13.0 baseline, 7.6 GB)* | passed `15/15`, 21.7% noise (`241.4 s`) | passed `20/20` (`668.1 s`) | passed (`245.3 s`) | passed `16/20`, `1` wrong (`2,467 s`) | passed `24/24` (`616.2 s`) |
+| `cairnmind-4b-lora:q8_0` *(v1, 4.5 GB)* | failed `13/15`, 0% noise (`207.3 s`, `5,596 MB`) | passed `20/20` (`467.2 s`, `7,351 MB`) | failed abstention (`104.8 s`, `8,502 MB`) | failed `15/20`, `3` wrong (Q&A `447.3 s`, `6,953 MB`) | passed `24/24` (`361.0 s`, `7,966 MB`) |
+| `cairnmind-4b-lora-v2:q8_0` *(v2, 4.5 GB)* | failed `14/15`, 12.5% / `1` dup (`217.6 s`, `5,474 MB`) | passed `20/20`, `0` wrong (`454.9 s`, `6,694 MB`) | passed (`111.7 s`, `8,550 MB`) | passed `17/20`, `0` wrong (Q&A `480.8 s`, `6,810 MB`) | passed `23/24` [`14/15`, `9/9`] (`357.1 s`, `7,904 MB`) |
+| `cairnmind-4b-lora-v2:q4_k_m` *(v2, 2.7 GB)* | failed `14/15`, 12.5% / `1` dup (`216.2 s`, `3,981 MB`) | passed `20/20`, `0` wrong (`431.9 s`, `7,020 MB`) | passed (`102.5 s`, `6,700 MB`) | failed `15/20`, `0` wrong (Q&A `482.6 s`, `5,241 MB`) | passed `23/24` [`14/15`, `9/9`] (`333.6 s`, `5,876 MB`) |
+| `v3:q8_0` *(4.5 GB)* | **passed `15/15`**, **`0` dups** / `11.8%` rej (`218.3 s`, `5,309 MB`) | **passed `20/20`**, `0` wrong (`429.9 s`, `6,694 MB`) | **passed** (`106.6 s`, `8,338 MB`) | **passed `17/20`**, `1` wrong (`2,231.9 s`; Q&A `464.0 s`, `6,821 MB`) | **passed `24/24`** [`15/15`, `9/9`, `0` wrong] (`325.2 s`, `8,069 MB`) |
+| **`v3:q4_k_m`** *(2.7 GB, 1.0.0 default)* | **passed `15/15`**, **`0` dups** / `11.8%` rej (**`213.5 s`**, **`3,494 MB`**) | **passed `20/20`**, `0` wrong (**`425.0 s`**, `7,512 MB`) | **passed** (**`99.3 s`**, **`6,680 MB`**) | **passed `17/20`**, `1` wrong (`2,204.9 s`; Q&A **`435.5 s`**, **`5,190 MB`**) | **passed `24/24`** [`15/15`, `9/9`, `0` wrong] (**`301.2 s`**, **`5,606 MB`**) |
+
+**Per-question `v3` diagnostics:**
+- Solved over `v2`: `scheduler-local-time` inline root-cause extraction alongside a tool call (`15/15` across all 3 runs, `0` kept lost, `0` paraphrase duplicates), `go-lease-seconds` and `go-concurrency` tab-aligned Go `const ( ... )` block citations (`5/5` in `holdout_go_scheduler`), `sample-memory` README/example citation disambiguation on both quants, and `ubuntu-version` on `Q4_K_M` (`15/20 -> 17/20` passed).
+- Remaining repository misses on both `v3:Q4_K_M` and `v3:Q8_0`: `ask-timeout` (`complete_and_wrong`, citing `src/cairnmind/memory/importers.py`'s `timeout=120` when retrieval omitted `src/cairnmind/config.py`'s `60.0`), `journal-events` (`partial`, retrieved `src/cairnmind/scip/ingest.py` `# far below ...` and withheld safely), and `engine-heap` (`partial`, `citations: []`, withheld safely).
+
+## CPU ONNX NLI Verifier Benchmarks (`#585`, threshold `0.75`)
+
+Measured via exact production `OnnxNliScorer` and `evaluate_nli_refuse_only` code paths on Apple M3 Pro CPU (`onnxruntime 1.32.0`, `CPUExecutionProvider`):
+- **Contrastive Stress Holdout `v3` (450 pairs: 150 contra, 300 entail/neutral across code, JSON, CLI flags, comment traps, Polish Q+A):** `149/150` (`99.33%`) caught with `0/300` (`0.00%`) false refusals at `p50 30.51 ms` / `p95 41.43 ms` (vs baseline `DeBERTa-v3-base` `63/150` [42.0%], `7/300` FP [2.33%], `p50 65.08 ms`).
+- **Holdout Stress Suite `v2` (420 pairs, 3 disjoint synthetic repos):** `134/140` (`95.71%`) caught, `2/280` (`0.71%`) FP, `p50 31.16 ms` (vs baseline `45/140` [32.14%], `8/280` FP [2.86%], `p50 65.46 ms`).
+- **Track 1 (50-case repo + holdout + adversarial traps, 108 calls):** `3/9` caught, `0/99` FP across `0.65–0.85`, `p50 25.00 ms` (vs baseline `3/9`, `1/99` FP at `0.65`, `p50 58.06 ms`).
+- **Real 4B LoRA errors (`journal-events` comment trap):** `v3` scored `0.9918` contradiction on `EVENTS_PER_TRANSACTION = 200  # far below ...` and rejected it (`p50 25.25 ms`, `0/51` FP), whereas baseline scored `0.035` (`0/3` caught).
+- **Full Track 2 corpus (8 local LLMs, 240 complete answers):** `1/3` wrong-complete caught (`journal-events`: `0.9918`), `1/237` FP (`0.42%`, compact JSON + hex record ID `eval_memory:fact`), `p50 27.99 ms` (vs baseline `0/3`, `0/237`, `p50 62.85 ms`). Dynamic INT8 quantization was excluded because it degraded DeBERTa-v3 disentangled attention (`max_prob_diff_vs_fp32 = 0.8336`).

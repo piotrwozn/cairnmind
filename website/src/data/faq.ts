@@ -33,7 +33,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'Do I need a GPU, Ollama, or local LLMs to use Cairnmind?',
     answer:
-      'No. Models are completely optional. Without Ollama or a configured model server, Cairnmind runs in deterministic-only mode: plans, versioned tasks, fingerprint-bound test checks, code graph indexing, blast-radius impact, brief, pulse, and full-text passage search all work normally, while ask returns status: unavailable with matching passages instead of fabricating answers. You can add local Ollama models (qwen3.5:9b + qwen3-embedding:0.6b, ~7 GB) or an HTTPS OpenAI-compatible server whenever you want cited synthesis and background extraction.',
+      'No. Models are completely optional. Without Ollama or a configured model server, Cairnmind runs in deterministic-only mode: plans, versioned tasks, fingerprint-bound test checks, code graph indexing, blast-radius impact, brief, pulse, and full-text passage search all work normally, while ask returns status: unavailable with matching passages instead of fabricating answers. You can add local Ollama models (the fine-tuned 4B LoRA v3 default hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M + qwen3-embedding:0.6b, ~3.3 GB total, or optional :Q8_0 / qwen3.5:9b) or an HTTPS OpenAI-compatible server whenever you want cited synthesis and background extraction.',
     docHref: '/docs/install/#5-download-the-models-optional',
     docLabel: 'Deterministic-only mode in INSTALL.md',
   },

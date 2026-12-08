@@ -102,7 +102,7 @@ Cursor, Cline, Zed and other MCP clients connect via `cairnmind mcp --client ext
 With [Ollama](https://ollama.com) running ([installation, step 2](docs/INSTALL.md#2-install-system-tools)):
 
 ```bash
-cairnmind models pull            # downloads qwen3.5:9b and qwen3-embedding:0.6b into Ollama (about 7 GB)
+cairnmind models pull            # downloads fine-tuned 4B LoRA v3 (Q4_K_M, ~2.7 GB) and qwen3-embedding:0.6b into Ollama (~3.3 GB total)
 cairnmind stop                   # the service reads the choice on next start
 ```
 
@@ -145,15 +145,17 @@ For the complete guarantees-vs-non-guarantees table and known limits, see [docs/
 
 ## Measured results
 
-Measured with `qwen3.5:9b` and `qwen3-embedding:0.6b` in isolated databases (`0.13.0` release gate on Apple M3 Pro, plus `0.11.0` / `0.12.0` release gates on RTX 4080 Super; see [docs/EVALUATION.md](docs/EVALUATION.md) and [docs/evaluation/RESULTS.md](docs/evaluation/RESULTS.md)):
+Fine-tuned **1.0.0** defaults (`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` [2.7 GB] / `:Q8_0` [4.5 GB] + `qwen3-embedding:0.6b`, measured 7 Dec 2026 on Apple M3 Pro in isolated databases alongside CPU ONNX `cairnmind/cairnmind-nli-deberta-v3-base-v3`; see [docs/EVALUATION.md](docs/EVALUATION.md#fine-tuned-100-models-4b-lora-v3-and-cpu-nli-v3-868-585) and [docs/evaluation/RESULTS.md](docs/evaluation/RESULTS.md)):
 
-| Evaluation | Result |
-|---|---|
-| Recall: 20 golden questions (threshold 0.9) | 1.0 (20/20) on 0.13.0, 0.12.0 and 0.11.0 · 1.0 in 6 of 6 runs on 0.8.0 |
-| Portable memory: extraction, transfer, cited recall, project isolation | 14/14 checks passed on 0.13.0 · passed on 0.11.0 and 0.12.0 · 3 of 3 runs on 0.8.0 |
-| Extraction from conversations | 15/15 kept in 3/3 runs on 0.13.0 (21.7% rejected share of 23 proposals) · 29% of 28 proposals on 0.12.0 |
-| Questions about Cairnmind's own repository (complete and right) | 16 of 20 (1 wrong, 3 partial; 1,179 files, 6,335 chunks) on 0.13.0 · 19–20 of 20 (none wrong) on 0.11.0 / 0.12.0 |
-| Questions about absent features, refused | 20 of 21 (24 of 24 after subject/names checks, see [RESULTS.md](docs/evaluation/RESULTS.md)) |
+| Evaluation | `qwen3.5:9b` *(0.13.0 gate, 7.6 GB)* | `4B LoRA v3 :Q4_K_M` *(1.0.0 default, 2.7 GB)* | `4B LoRA v3 :Q8_0` *(4.5 GB)* |
+|---|---|---|---|
+| Recall: 20 golden questions (`eval run`) | 20/20 (668 s) | **20/20** (`0` wrong, **425 s**) | **20/20** (`0` wrong, 430 s) |
+| Portable memory (`eval memory`) | 14/14 checks (245 s) | **14/14 checks** (**99 s**) | **14/14 checks** (107 s) |
+| Extraction (`eval extraction --runs 3`) | 15/15 (21.7% noise/dup, 241 s) | **15/15 (`0` dups**, **214 s**) | **15/15 (`0` dups**, 218 s) |
+| Real repository (`eval repository .`) | 16/20 (`1` wrong, 2,467 s) | **17/20** (`1` wrong, Q&A **436 s**) | **17/20** (`1` wrong, Q&A 464 s) |
+| Unseen 3-language holdout (`py`/`ts`/`go`, 24) | 24/24 (616 s) | **24/24** (`0` wrong, **301 s**) | **24/24** (`0` wrong, 325 s) |
+
+Optional CPU NLI verifier (`cairnmind ask --verifier nli`, `704 MB` FP32 ONNX): **99.33%** contradictions caught (`149/150`) with **0.00%** false refusals (`0/300`) on unseen contrastive stress pairs (`30.5 ms` p50 CPU, `2.3x` faster than baseline `DeBERTa-v3-base`), catching real code-comment traps such as `journal-events` (`0.9918` vs baseline `0.035`). Historical `0.13.0` / `0.12.0` / `0.11.0` `qwen3.5:9b` release-gate measurements are preserved in [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## Documentation
 

@@ -96,7 +96,7 @@ def test_everything_local_reads_as_three_lines(tmp_path, offline):
     assert place["lines"] == [
         "Storage: ArcadeDB on this machine at http://127.0.0.1:2480, started and stopped by Cairnmind "
         "(native engine, Java 21 or newer). This installation is the one that writes to the store.",
-        "Memory models: chat qwen3.5:9b and embedding qwen3-embedding:0.6b, both on this machine "
+        "Memory models: chat hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M and embedding qwen3-embedding:0.6b, both on this machine "
         "(Ollama at http://127.0.0.1:11434). These are the release's models, evaluated for this release.",
         "On this machine: the knowledge service at http://127.0.0.1:8765; the ArcadeDB engine (native, Java 21 or newer); "
         "Ollama at http://127.0.0.1:11434 for chat and embedding."]
@@ -214,7 +214,8 @@ def test_remote_models_say_which_classes_leave_this_computer(tmp_path, offline):
 
 def test_split_roles_are_shown_each_on_its_server(tmp_path, offline):
     place = topology(make(tmp_path, memory_chat=REMOTE))
-    assert place["lines"][1].startswith("Memory models: chat qwen3.5:9b on models.example, another computer")
+    assert place["lines"][1].startswith(
+        "Memory models: chat hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M on models.example, another computer")
     assert "; embedding qwen3-embedding:0.6b on this machine (Ollama at http://127.0.0.1:11434)." in place["lines"][1]
     assert ITEM_MODELS_EMBEDDING.format(provider="Ollama", url="http://127.0.0.1:11434") in place["lines"][2]
     assert status_words(place)[1] == ("mixed", False)

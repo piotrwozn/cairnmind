@@ -5,9 +5,9 @@
     "hardware013": "Apple M3 Pro, macOS, Python 3.12, local Ollama (ask_timeout 120 s)",
     "hardware012": "NVIDIA RTX 4080 Super (16 GB), WSL2 Ubuntu, Python 3.12.3 (ask_timeout 60 s)",
     "engine": "ArcadeDB 26.11.1 (isolated throwaway database per run)",
-    "chatModel": "qwen3.5:9b (16,384 context · digest d63f830f… on 0.13.0, 56671c2a… on 0.12.0)",
+    "chatModel": "qwen3.5:9b (0.13.0 gate · digest d63f830f…) · hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M (1.0.0 default, 2.7 GB)",
     "embeddingModel": "qwen3-embedding:0.6b (digest ac6da0df…)",
-    "releaseMeasured": "v0.13.0 release gate (6 Dec 2026) · v0.12.0 release gate (18 Nov 2026) · absent-set series #452"
+    "releaseMeasured": "LoRA v3 & NLI v3 (7 Dec 2026) · v0.13.0 gate (6 Dec 2026) · v0.12.0 gate (18 Nov 2026)"
   },
   "headlineMetrics": [
     {
@@ -130,10 +130,133 @@
       "command": "cairnmind index my-app"
     }
   ],
+  "fineTunedModels100": {
+    "issueRef": "#868",
+    "defaultModel": "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M",
+    "companionModel": "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q8_0",
+    "environment": "7 Dec 2026 · Apple M3 Pro (18 GB, macOS) · Cairnmind 0.13.0 (82a4698) · isolated ArcadeDB 26.11.1 · 16,384 context",
+    "comparisonTable": [
+      {
+        "model": "qwen3.5:4b (off-the-shelf, 4.0 GB)",
+        "size": "4.0 GB",
+        "extraction": "failed 13/15 (48.7% noise, 268.0 s)",
+        "goldenRun": "failed 84.2% (16/19, HTTP 500, 838.9 s)",
+        "memory": "failed (184.1 s)",
+        "repository": "not run (failed funnel)",
+        "holdout": "failed 16/24 (10/15 pos, 6/9 abs, 377.7 s)",
+        "highlight": false
+      },
+      {
+        "model": "qwen3.5:9b (0.13.0 baseline, 7.6 GB)",
+        "size": "7.6 GB",
+        "extraction": "passed 15/15 (21.7% noise/dup, 241.4 s)",
+        "goldenRun": "passed 20/20 (668.1 s)",
+        "memory": "passed (245.3 s)",
+        "repository": "passed 16/20 (1 wrong, 2,467 s)",
+        "holdout": "passed 24/24 (616.2 s)",
+        "highlight": false
+      },
+      {
+        "model": "4B LoRA v2 :Q8_0 (4.5 GB)",
+        "size": "4.5 GB",
+        "extraction": "failed 14/15 (12.5% / 1 dup, 217.6 s)",
+        "goldenRun": "passed 20/20 (0 wrong, 454.9 s)",
+        "memory": "passed (111.7 s)",
+        "repository": "passed 17/20 (0 wrong, Q&A 480.8 s, 6.81 GB RAM)",
+        "holdout": "passed 23/24 (14/15, 9/9, 357.1 s)",
+        "highlight": false
+      },
+      {
+        "model": "4B LoRA v3 :Q8_0 (hf.co/...:Q8_0)",
+        "size": "4.5 GB",
+        "extraction": "passed 15/15 (0 dups, 218.3 s)",
+        "goldenRun": "passed 20/20 (0 wrong, 429.9 s)",
+        "memory": "passed (106.6 s)",
+        "repository": "passed 17/20 (1 wrong, Q&A 464.0 s, 6.82 GB RAM)",
+        "holdout": "passed 24/24 (0 wrong, 325.2 s)",
+        "highlight": false
+      },
+      {
+        "model": "4B LoRA v3 :Q4_K_M (1.0.0 default)",
+        "size": "2.7 GB",
+        "extraction": "passed 15/15 (0 dups, 213.5 s)",
+        "goldenRun": "passed 20/20 (0 wrong, 425.0 s)",
+        "memory": "passed (99.3 s)",
+        "repository": "passed 17/20 (1 wrong, Q&A 435.5 s, 5.19 GB RAM)",
+        "holdout": "passed 24/24 (0 wrong, 301.2 s)",
+        "highlight": true
+      }
+    ],
+    "whyWeChose": [
+      {
+        "title": "Only evaluated model clearing 7 / 7 suites",
+        "detail": "Off-the-shelf qwen3.5:4b failed extraction schema checks (48.7% noise), hit HTTP 500 on eval run, failed memory isolation, and dropped to 16/24 on holdouts. Iteration v3 cleared every gate on both Q4_K_M and Q8_0, beating 9B on Cairnmind's 1,228-file codebase (17/20 vs 16/20)."
+      },
+      {
+        "title": "0 extraction paraphrase duplicates",
+        "detail": "eval extraction hit 15/15 across all 3 deterministic runs with 0 duplicates (11.8% intentional rejections), down from 21.7% noise/dups on qwen3.5:9b and 12.5% in v2."
+      },
+      {
+        "title": "Why Q4_K_M (2.7 GB) is the 1.0.0 default",
+        "detail": "In v2, Q4_K_M lost quote fidelity on Go const blocks and Ubuntu version text (15/20 failed). In v3, Q4_K_M matched Q8_0 identically across every suite while using 1.63 GB less peak RAM (5.19 GB vs 6.82 GB) and keeping the download at ~3.3 GB with qwen3-embedding:0.6b."
+      },
+      {
+        "title": "1.5x–2.5x faster than 9B on local hardware",
+        "detail": "On Apple M3 Pro, v3:Q4_K_M finished eval memory 2.47x faster (99.3 s vs 245.3 s), holdouts 2.05x faster (301.2 s vs 616.2 s), and golden recall 1.57x faster (425.0 s vs 668.1 s)."
+      }
+    ]
+  },
+  "nliVerifier100": {
+    "issueRef": "#585",
+    "modelId": "cairnmind/cairnmind-nli-deberta-v3-base-v3",
+    "baselineId": "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli",
+    "comparisonTable": [
+      {
+        "suite": "Contrastive stress holdout v3 (450 pairs)",
+        "baseline": "63 / 150 caught (42.0%) · 7 / 300 FP (2.33%) · p50 65.1 ms",
+        "finetunedV3": "149 / 150 caught (99.33%) · 0 / 300 FP (0.00%) · p50 30.5 ms"
+      },
+      {
+        "suite": "Synthetic holdout v2 (420 pairs, 3 repos)",
+        "baseline": "45 / 140 caught (32.14%) · 8 / 280 FP (2.86%) · p50 65.5 ms",
+        "finetunedV3": "134 / 140 caught (95.71%) · 2 / 280 FP (0.71%) · p50 31.2 ms"
+      },
+      {
+        "suite": "Track 1 repository & holdout traps (108 calls)",
+        "baseline": "3 / 9 caught · 0 / 99 FP @0.75 (1 @0.65) · p50 58.1 ms",
+        "finetunedV3": "3 / 9 caught · 0 / 99 FP @0.65–0.85 · p50 25.0 ms"
+      },
+      {
+        "suite": "Real 4B LoRA errors (journal-events comment trap)",
+        "baseline": "0 / 3 caught (0.035 contra) · 0 / 51 FP · p50 59.3 ms",
+        "finetunedV3": "1 / 3 caught (0.9918 contra) · 0 / 51 FP · p50 25.3 ms"
+      },
+      {
+        "suite": "Full Track 2 corpus (8 local LLMs, 240 answers)",
+        "baseline": "0 / 3 caught · 0 / 237 FP · p50 62.9 ms",
+        "finetunedV3": "1 / 3 caught (0.9918) · 1 / 237 FP (0.42%) · p50 28.0 ms"
+      }
+    ],
+    "whyWeChose": [
+      {
+        "title": "Catches real code-comment qualifiers (0.9918 vs 0.035)",
+        "detail": "Off-the-shelf DeBERTa-v3 trusted `# far below ...` snippets at 0.775 entailment. NLI v3 rejected the same journal-events contradiction at 0.9918 before reaching the Tier-2 judge."
+      },
+      {
+        "title": "99.33% unseen stress detection with 0% false refusals",
+        "detail": "Trained over 3,839 domain-disjoint pairs (zero Cairnmind/holdout overlap), jumping from 42.0% to 99.33% contradiction recall while dropping stress false positives from 2.33% to 0.00%."
+      },
+      {
+        "title": "2.3x faster CPU inference in FP32 ONNX (why not INT8)",
+        "detail": "Dynamic INT8 quantization broke DeBERTa-v3 disentangled attention (max prob diff 0.8336), so we keep clean FP32 ONNX (704.43 MB) which already cuts M3 Pro CPU latency to 25–31 ms p50."
+      }
+    ]
+  },
   "honestCaveats": [
-    "Zero-GPU / zero-model mode runs test gates, code-fingerprint stale detection, OCC handoffs, 12-language code graph, pulse, and exact full-text passage search with no GPU at all. The evaluation numbers above measure only the optional local 9B LLM synthesis & extraction layer (qwen3.5:9b).",
-    "Timings from different hardware are not comparable: the 0.13.0 gate ran on an Apple M3 Pro (ask_timeout 120 s), the 0.12.0 gate on an RTX 4080 Super (ask_timeout 60 s). Longer 0.13.0 times are not a regression measurement.",
-    "Repository Q&A on 0.13.0 gave 16 of 20 with 1 complete-and-wrong answer, on a repository almost 3× larger than on 0.12.0 (1,179 files and 6,335 chunks vs 440 files and 2,383 chunks). Run `cairnmind eval repository /path/to/any-repo` to reproduce it on your own codebase.",
+    "Zero-GPU / zero-model mode runs test gates, code-fingerprint stale detection, OCC handoffs, 12-language code graph, pulse, and exact full-text passage search with no GPU at all. The 0.13.0 and 1.0.0 LLM tables measure the optional local synthesis & extraction layer.",
+    "Timings from different hardware are not comparable: the 0.13.0 gate and 1.0.0 v3 runs executed on an Apple M3 Pro (ask_timeout 120 s), the 0.12.0 gate on an RTX 4080 Super (ask_timeout 60 s). Compare results, not seconds.",
+    "On eval repository ., both v3:Q4_K_M and v3:Q8_0 scored 17/20 with 1 complete_and_wrong answer on ask-timeout (citing a verbatim timeout=120 distractor in importers.py when retrieval omitted config.py 60.0), matching qwen3.5:9b's 1 wrong (16/20), whereas v2:q8_0 abstained at 0 wrong with 14/15 extraction and 23/24 holdout.",
+    "CPU ONNX NLI v3 runs strictly in refuse-only mode (threshold 0.75, never skipping Tier-2 judge or names_check). Across 237 right Track 2 answers it had 1 false refusal (0.42%) on compact JSON paired with a hex ID, and live combined timing with LoRA v3 remains to be measured.",
     "The absent-feature and prompt-injection sets were not re-run in the 0.13.0 release gate. Their figures come from the #452 series and the 22 Nov 2026 measurement (`docs/evaluation/RESULTS.md`). Absent-feature evaluations exclude files that explicitly name the absent products from the test copy.",
     "In prompt-injection testing (22 Nov 2026, main 3ea6aa1), answers (0/12) and the built-in agent (0/9) ignored every planted instruction, while automatic extraction restated canaries planted in a README and code comment (6/12). That is why extracted records always stay proposed until a person confirms them.",
     "Read-before-write ACK proves a session received and echoed the exact plan and task versions, not that the underlying LLM understood them."
