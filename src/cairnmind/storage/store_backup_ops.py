@@ -23,6 +23,7 @@ from cairnmind.storage.storage_query import (
     db_delete_where,
     db_find,
     db_find_one,
+    db_find_paged,
     db_update_where,
     eq,
     gt,
@@ -362,9 +363,9 @@ class _StoreBackupMixin:
         if db_find_one(tx, "embeddings", columns=("id",)):
             return None
         from cairnmind.agents.retrieval import json_value  # retrieval imports this module
-        current = {row["id"] for row in db_find(tx, "chunks", {"is_current": True}, columns=("id",))}
+        current = {row["id"] for row in db_find_paged(tx, "chunks", {"is_current": True}, columns=("id",))}
         first: dict[Any, Any] = {}  # one job per chunk: a retry can leave two completed jobs of the same chunk
-        for row in db_find(tx, "jobs", {"kind": "embed", "state": "completed"}, columns=("id", "payload")):
+        for row in db_find_paged(tx, "jobs", {"kind": "embed", "state": "completed"}, columns=("id", "payload")):
             chunk = (json_value(row.get("payload"), {}) or {}).get("chunk_id")
             if chunk in current:
                 first.setdefault(chunk, row["id"])

@@ -169,6 +169,8 @@ TRUST_NOTE = ("Each client asks you to trust this project's MCP server and hooks
               "Cairnmind answers no trust question for you.")
 SERVICE_STARTED = ("Started the Cairnmind service at {url} for {data_dir}. It keeps running in the background and "
                    "starts the database engine when that is not running; cairnmind stop stops it.")
+SERVICE_STARTED_NO_ENGINE = ("Started the Cairnmind service at {url} for {data_dir}. It keeps running in the background; "
+                             "cairnmind stop stops it.")
 ENGINE_STARTING = "Starting the database engine ({mode}) for {data_dir}."
 ENGINE_STARTED = ("The database engine ({mode}) answers and keeps running in the background (cairnmind engine stop "
                   "stops it, after cairnmind stop).")
@@ -382,6 +384,8 @@ MESSAGES = {
                  "projektu; Cairnmind nie odpowiada za Ciebie na takie pytania."),
     SERVICE_STARTED: ("Uruchomiono usługę Cairnmind pod {url} dla {data_dir}. Działa w tle i uruchamia silnik "
                       "bazy danych, gdy ten nie działa; cairnmind stop ją zatrzymuje."),
+    SERVICE_STARTED_NO_ENGINE: ("Uruchomiono usługę Cairnmind pod {url} dla {data_dir}. Działa w tle; "
+                                "cairnmind stop ją zatrzymuje."),
     ENGINE_STARTING: "Uruchamianie silnika bazy danych ({mode}) dla {data_dir}.",
     ENGINE_STARTED: ("Silnik bazy danych ({mode}) odpowiada i działa w tle (cairnmind engine stop go zatrzymuje, po "
                      "cairnmind stop)."),

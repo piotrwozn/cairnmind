@@ -39,7 +39,7 @@ from cairnmind.pal.path_spelling import (
 from cairnmind.storage.arcade import ArcadeError  # noqa: F401 - kept for callers importing ArcadeError from retrieval
 from cairnmind.storage.arcade_backend import ArcadeBackend, vector_type_name
 from cairnmind.storage.sql import unregistered_root
-from cairnmind.storage.storage_query import any_of, asc, col, db_find, eq, is_in, is_null, ne
+from cairnmind.storage.storage_query import any_of, asc, col, db_find, db_find_paged, eq, is_in, is_null, ne
 
 # The two warnings of a search whose vectors are missing (#187); Polish in terminal_i18n_messages.
 VECTORS_NOT_READY = ("Vectors for the current embedding model are not ready (being built or rebuilt, or models are "
@@ -763,7 +763,7 @@ class Retriever:
         )
         global_kinds = {"decision", "task", "fact", "constraint", "question", "preference", "checkpoint", "plan"}
         imp_records = self._imported_record_ids(project_id, imp, has_local_bindings=all_b != for_b)
-        rows = db_find(
+        rows = db_find_paged(
             self.store,
             "nodes",
             [
@@ -792,7 +792,7 @@ class Retriever:
                 roots,
             ):
                 nodes.add(row["id"])
-        rows = db_find(
+        rows = db_find_paged(
             self.store,
             "edges",
             [eq("project_id", project_id), eq("is_current", True), ne("status", "superseded")],

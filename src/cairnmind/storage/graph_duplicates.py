@@ -104,11 +104,26 @@ def _position(rid: str) -> tuple[int, int]:
     return int(bucket), int(position)
 
 
-def _copies(tx, table: str, project_id: str) -> dict[str, list[str]]:
-    """The record ids of each id of the project that is stored more than once, the first stored first. Read by the project's index."""
+def _copies(tx, table: str, project_id: str, page_size: int = 5000) -> dict[str, list[str]]:
+    """The record ids of each id of the project that is stored more than once, paged by @rid so large projects fit under HTTP response budgets."""
+    safe_table = quote_name(table)
+    step = max(1, int(page_size))
     copies: dict[str, list[str]] = {}
-    for row in tx.query(f"SELECT @rid AS rid,id FROM {table} WHERE project_id=:project", {"project": project_id}):
-        copies.setdefault(row["id"], []).append(str(row["rid"]))
+    last_rid: str | None = None
+    while True:
+        where = "WHERE project_id=:project AND @rid > :rid" if last_rid is not None else "WHERE project_id=:project"
+        params = {"project": project_id, **({"rid": last_rid} if last_rid is not None else {})}
+        rows = tx.query(f"SELECT @rid AS rid,id FROM {safe_table} {where} ORDER BY @rid LIMIT {step}", params)
+        if not rows:
+            break
+        for row in rows:
+            copies.setdefault(row["id"], []).append(str(row["rid"]))
+        if len(rows) < step:
+            break
+        next_rid = rows[-1].get("rid")
+        if not isinstance(next_rid, str) or next_rid == last_rid:
+            break
+        last_rid = next_rid
     return {identifier: sorted(rids, key=_position) for identifier, rids in copies.items() if len(rids) > 1}
 
 
