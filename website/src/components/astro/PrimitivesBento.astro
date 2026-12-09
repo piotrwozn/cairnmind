@@ -1,0 +1,116 @@
+---
+import CaptureShowcase from '@/components/astro/CaptureShowcase.astro';
+
+const PRIMITIVES = [
+  {
+    id: 'try-sandbox',
+    title: 'Run a 15-second ephemeral sandbox',
+    detail: 'Executes in a temporary folder with zero Git files, zero accounts, and zero external DBs or GPUs.',
+    command: 'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try',
+    defaultOpen: true,
+  },
+  {
+    id: 'test-gates',
+    title: 'Bind Done to live code-fingerprint tests',
+    detail: 'If any tracked file changes after checks ran, Cairnmind flags checks stale and rejects done until tests re-pass.',
+    command: 'cairnmind check run my-app unit --task checkout-tax && cairnmind scan',
+    defaultOpen: false,
+  },
+  {
+    id: 'cross-agent',
+    title: 'Carry plans across Claude, Codex & Cursor',
+    detail: 'Every writing session must acknowledge the exact plan version before saving, eliminating silent overwrites.',
+    command: 'cairnmind mcp generate --client cursor --write && cairnmind doctor --check-mcp',
+    defaultOpen: false,
+  },
+  {
+    id: 'code-graph',
+    title: 'Trace callers and decisions across 12 languages',
+    detail: 'Combines 3 built-in Tree-sitter parsers with 9 SCIP indexers to trace downstream tests and ADRs locally.',
+    command: 'cairnmind impact my-app src/checkout.py',
+    defaultOpen: false,
+  },
+  {
+    id: 'human-key',
+    title: 'Keep final confirmation strictly human-only',
+    detail: 'Agents can only propose rules. Only your workspace key confirms decisions or publishes secret-scanned team memory.',
+    command: 'cairnmind publish --dry-run',
+    defaultOpen: false,
+  },
+] as const;
+---
+
+<section
+  id="demo"
+  class="grid grid-cols-1 lg:grid-cols-12 gap-[var(--pane-gap)]"
+  aria-labelledby="primitives-heading"
+>
+  <!-- Left Bento Pane: Interactive CLI/MCP Primitives Accordion -->
+  <div class="lg:col-span-5 bento-pane flex flex-col justify-between gap-6">
+    <div>
+      <h2 id="primitives-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+        Five local primitives.
+        <span class="two-tone-muted"> Enforced outside the prompt against live files on disk.</span>
+      </h2>
+
+      <div class="mt-6 divide-y divide-[var(--rule-subtle)] border-y border-[var(--rule-subtle)]">
+        {PRIMITIVES.map((item) => (
+          <details
+            name="cm-primitives"
+            open={item.defaultOpen}
+            class="cm-acc-item py-1.5"
+          >
+            <summary class="cm-acc-summary text-sm sm:text-[0.95rem] font-normal text-[var(--text-strong)] hover:text-white transition-colors">
+              <svg class="cm-acc-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 6 8 10 12 6" />
+              </svg>
+              <span>{item.title}</span>
+            </summary>
+            <div class="pl-6 pb-3.5 pt-1 space-y-2.5">
+              <p class="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">{item.detail}</p>
+              <div class="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-code)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
+                <code class="min-w-0 flex-1 text-xs text-[var(--text-strong)] overflow-x-auto whitespace-nowrap">{item.command}</code>
+                <button
+                  type="button"
+                  data-cm-copy={item.command}
+                  aria-label={`Copy command ${item.command}`}
+                  class="min-h-[36px] px-2.5 rounded-full text-[11px] font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
+                >
+                  <span data-cm-copy-label>Copy</span>
+                </button>
+              </div>
+            </div>
+          </details>
+        ))}
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5 pt-1">
+      <a href="/install/" class="btn-secondary">Install &amp; MCP presets →</a>
+      <a href="/features/" class="btn-secondary">All capabilities →</a>
+    </div>
+  </div>
+
+  <!-- Right Bento Pane: 18px Dot-Grid Architectural Stage with 4-Tab Captures -->
+  <div class="lg:col-span-7 dot-stage p-5 sm:p-7 lg:p-8 flex flex-col justify-center">
+    <CaptureShowcase />
+  </div>
+</section>
+
+<script>
+  // Progressive fallback for browsers without exclusive <details name="..."> support
+  if (!Object.hasOwn(HTMLDetailsElement.prototype, 'name')) {
+    document.addEventListener(
+      'toggle',
+      (event) => {
+        const details = event.target;
+        if (!(details instanceof HTMLDetailsElement) || !details.open || !details.hasAttribute('name')) return;
+        const name = CSS.escape(details.getAttribute('name') || '');
+        for (const other of document.querySelectorAll<HTMLDetailsElement>(`details[name="${name}"]`)) {
+          if (other !== details) other.open = false;
+        }
+      },
+      { capture: true }
+    );
+  }
+</script>

@@ -24,7 +24,6 @@ const {
   ogType = 'website',
   jsonLd = [],
   noindex = false,
-  showHeroGraphNote = false,
 } = Astro.props;
 
 const canonical = buildCanonical(pathname);
@@ -32,6 +31,7 @@ const siteUrl = getSiteUrl();
 const ogImage = `${siteUrl}${SITE.ogImagePath}`;
 const shouldNoIndex = noindex || !isProductionSite();
 const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
+const isHome = pathname === '/';
 ---
 
 <!doctype html>
@@ -39,12 +39,12 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     {!noindex && <link rel="canonical" href={canonical} />}
     {shouldNoIndex && <meta name="robots" content="noindex, nofollow" />}
-    <meta id="cm-theme-color" name="theme-color" content="#0a0c10" />
+    <meta name="theme-color" content="#060709" />
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -70,68 +70,23 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
     <meta name="twitter:image" content={ogImage} />
     <meta name="twitter:image:alt" content="Your coding agent says “Done”. Cairnmind makes it prove it." />
 
-    <!-- No-flash theme hydration before paint -->
-    <script is:inline>
-      (() => {
-        try {
-          const saved = localStorage.getItem('cm-theme');
-          if (saved === 'obsidian' || saved === 'mineral') {
-            document.documentElement.setAttribute('data-theme', saved);
-          }
-          const isLight =
-            saved === 'mineral' ||
-            (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
-          document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
-          const themeMeta = document.getElementById('cm-theme-color');
-          if (themeMeta) themeMeta.setAttribute('content', isLight ? '#f2f5f9' : '#0a0c10');
-        } catch {}
-      })();
-    </script>
-
     {jsonLd.map((schema) => (
       <script type="application/ld+json" set:html={JSON.stringify(schema).replace(/</g, '\\u003c')} />
     ))}
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
-    <div class="ambient-base" aria-hidden="true"></div>
     <div id="cm-live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <Header currentPath={pathname} />
+    <Header currentPath={pathname} floatOnScroll={isHome} />
 
     <main id="main-content">
       <slot />
     </main>
 
-    <Footer showHeroGraphNote={showHeroGraphNote} />
+    <Footer />
 
-    <!-- Zero-React pointer refraction glint + global clipboard copy handler -->
     <script>
-      if (
-        !window.matchMedia('(prefers-reduced-motion: reduce)').matches &&
-        !window.matchMedia('(pointer: coarse)').matches
-      ) {
-        let rafId = 0;
-        let lastEvt: PointerEvent | null = null;
-        const paint = () => {
-          rafId = 0;
-          if (!lastEvt) return;
-          const card = (lastEvt.target as HTMLElement | null)?.closest?.('.glass-interactive') as HTMLElement | null;
-          if (!card) return;
-          const r = card.getBoundingClientRect();
-          card.style.setProperty('--mx', `${Math.round(lastEvt.clientX - r.left)}px`);
-          card.style.setProperty('--my', `${Math.round(lastEvt.clientY - r.top)}px`);
-        };
-        document.addEventListener(
-          'pointermove',
-          (e) => {
-            lastEvt = e;
-            if (!rafId) rafId = window.requestAnimationFrame(paint);
-          },
-          { passive: true }
-        );
-      }
-
       const copyTimers = new WeakMap<HTMLButtonElement, number>();
       document.addEventListener('click', async (e) => {
         const btn = (e.target as HTMLElement | null)?.closest?.<HTMLButtonElement>('[data-cm-copy]');
@@ -145,7 +100,7 @@ const fullTitle = title.includes(SITE.name) ? title : `${title} | ${SITE.name}`;
             if (!btn.dataset.cmOrigLabel && lbl.textContent) {
               btn.dataset.cmOrigLabel = lbl.textContent;
             }
-            lbl.textContent = 'Copied ✓';
+            lbl.textContent = btn.dataset.cmCopyDone || 'Copied ✓';
             const prev = copyTimers.get(btn);
             if (prev) window.clearTimeout(prev);
             copyTimers.set(

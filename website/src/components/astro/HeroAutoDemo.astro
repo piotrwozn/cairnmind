@@ -2,76 +2,79 @@
 ---
 
 <!--
-  Single focused auto-playing Hero Terminal Gate (no 4-tab cognitive clutter!).
-  Plays through the real Stale "Done" -> BLOCKED -> Fresh Check -> Verified Done loop automatically,
-  with Pause toggle and static full view under prefers-reduced-motion: reduce and <noscript>.
+  Live MCP Gate terminal window inside the Hero steel-navy stage.
+  Auto-cycles: 1. Edit -> 2. Claim -> 3. Blocked -> 4. Verified (starts at Blocked state).
 -->
-<div class="glass-elevated p-4 sm:p-5 space-y-3.5" data-auto-demo>
-  <div class="flex items-center justify-between gap-2 pb-3 border-b border-[var(--glass-border)]">
-    <div class="flex items-center gap-2">
-      <span class="h-2.5 w-2.5 rounded-full bg-[var(--danger)] opacity-85" aria-hidden="true"></span>
-      <span class="h-2.5 w-2.5 rounded-full bg-[var(--warn)] opacity-85" aria-hidden="true"></span>
-      <span class="h-2.5 w-2.5 rounded-full bg-[var(--ok)] opacity-85" aria-hidden="true"></span>
-      <span class="ml-1 font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold">
-        Live MCP Gate · Claude Code
+<div class="app-window w-full font-mono text-xs" data-auto-demo>
+  <!-- macOS-style window title bar -->
+  <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[rgba(241,245,249,0.09)] bg-[rgba(241,245,249,0.02)]">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="h-2.5 w-2.5 rounded-full bg-[#f47067]/80 shrink-0" aria-hidden="true"></span>
+      <span class="h-2.5 w-2.5 rounded-full bg-[#f0cf87]/80 shrink-0" aria-hidden="true"></span>
+      <span class="h-2.5 w-2.5 rounded-full bg-[#8fd08a]/80 shrink-0" aria-hidden="true"></span>
+      <span class="ml-2 text-[11px] sm:text-xs text-[var(--text-strong)] truncate">Claude Code</span>
+      <span class="text-[11px] text-[var(--text-dim)] hidden sm:inline">~/code/billing</span>
+      <span class="px-2 py-0.5 rounded-full bg-[rgba(135,175,215,0.16)] text-[var(--accent)] text-[11px] shrink-0">
+        mcp: stdio
       </span>
     </div>
     <button
       type="button"
       data-demo-pause
-      class="min-h-[44px] px-3 rounded-lg font-mono text-xs border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer transition-colors"
+      class="min-h-[36px] min-w-[56px] px-2.5 rounded-full text-[11px] bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] hover:bg-[rgba(241,245,249,0.12)] hover:text-[var(--text-strong)] cursor-pointer transition-colors shrink-0 border-0"
     >
       Pause
     </button>
   </div>
 
-  <!-- Step indicator pills -->
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-xs" aria-hidden="true">
-    <span data-demo-pill="0" class="text-center py-1 rounded-md border border-[var(--warn-border)] bg-[var(--warn-surface)] text-[var(--warn)] font-semibold">1. Edit</span>
-    <span data-demo-pill="1" class="text-center py-1 rounded-md border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-dim)]">2. Claim</span>
-    <span data-demo-pill="2" class="text-center py-1 rounded-md border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-dim)]">3. Blocked</span>
-    <span data-demo-pill="3" class="text-center py-1 rounded-md border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-dim)]">4. Verified</span>
+  <!-- Stage pills -->
+  <div class="grid grid-cols-4 gap-1 px-4 pt-3 pb-2 border-b border-[rgba(241,245,249,0.06)] text-[11px]" aria-hidden="true">
+    <span data-demo-pill="0" class="text-center py-1 rounded-full bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]">1. Edit</span>
+    <span data-demo-pill="1" class="text-center py-1 rounded-full bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]">2. Claim</span>
+    <span data-demo-pill="2" class="text-center py-1 rounded-full bg-[rgba(244,112,103,0.14)] text-[var(--danger)] font-medium">3. Blocked</span>
+    <span data-demo-pill="3" class="text-center py-1 rounded-full bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]">4. Verified</span>
   </div>
 
-  <!-- Live terminal stream -->
-  <div class="obsidian-well p-4 font-mono text-xs leading-relaxed space-y-2.5 min-h-[228px]">
-    <div data-demo-step="0" class="transition-opacity duration-300">
-      <span class="text-[var(--text-dim)]">14:12 ·</span>
-      <span class="text-[var(--text-primary)]"> Agent edits </span>
-      <code class="text-[var(--warn)]">src/checkout.py</code>
-      <span class="text-[var(--text-dim)]"> (12m after last test run)</span>
+  <!-- Terminal stream -->
+  <div class="p-4 sm:p-5 space-y-3 min-h-[310px] leading-relaxed">
+    <div data-demo-step="0" class="space-y-1.5 transition-opacity duration-300">
+      <div class="text-[var(--text-dim)]">
+        14:12 <span class="text-[var(--text-primary)]">Update</span> <code class="text-[var(--warn)]">src/checkout.py</code>
+        <span class="text-[var(--text-dim)]">(12m after last unit test run)</span>
+      </div>
+      <div class="rounded-lg bg-black/35 border border-[rgba(241,245,249,0.07)] px-3 py-2 text-[11px] overflow-x-auto">
+        <div class="text-[var(--danger)]">-   return subtotal * tax_rate</div>
+        <div class="text-[var(--ok)]">+   return quantize_even(subtotal * tax_rate)</div>
+      </div>
     </div>
 
     <div data-demo-step="1" class="transition-opacity duration-300">
-      <span class="text-[var(--accent)]">Agent calls →</span>
-      <code class="text-[var(--text-strong)]"> mcp.remember("my-app", &#123;id: "checkout-tax", expected_version: 1, metadata: &#123;state: "done"&#125;&#125;, ["src-1"])</code>
+      <span class="text-[var(--accent)]">mcp.remember →</span>
+      <code class="text-[var(--text-strong)]"> &#123;id: "checkout-tax", expected_version: 1, state: "done"&#125;</code>
     </div>
 
     <div data-demo-step="2" class="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-surface)] p-3 space-y-1 transition-opacity duration-300">
-      <p class="text-[var(--danger)] font-bold">✕ BLOCKED BY CAIRNMIND</p>
-      <p class="text-[var(--text-primary)] text-xs">
-        <code class="text-[var(--warn)]">src/checkout.py</code> changed after the last passing test run.
+      <p class="text-[var(--danger)] font-semibold">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</p>
+      <p class="text-[var(--text-primary)]">
+        <code class="text-[var(--warn)]">src/checkout.py</code> changed on disk after the last passing check.
       </p>
-      <p class="text-[var(--text-muted)] text-xs">
-        Checks stale · Run <code class="text-[var(--text-strong)]">cairnmind check run my-app unit <span class="whitespace-nowrap">--task checkout-tax</span></code> to attach fresh proof.
+      <p class="text-[var(--text-muted)]">
+        Run <code class="text-[var(--text-strong)]">cairnmind check run billing unit --task checkout-tax</code> to attach fresh proof.
       </p>
     </div>
 
     <div data-demo-step="3" class="rounded-lg border border-[var(--ok-border)] bg-[var(--ok-surface)] p-3 space-y-1 transition-opacity duration-300">
-      <p class="text-[var(--text-strong)] text-xs">
-        <span class="text-[var(--text-dim)]">$</span> cairnmind check run my-app unit <span class="whitespace-nowrap">--task checkout-tax</span>
+      <p class="text-[var(--text-strong)]">
+        <span class="text-[var(--text-dim)]">$</span> cairnmind check run billing unit <span class="whitespace-nowrap">--task checkout-tax</span>
       </p>
-      <p class="text-[var(--ok)] font-bold">✓ PASS (sha256 pinned)</p>
-      <p class="text-[var(--text-strong)] text-xs">
-        <span class="text-[var(--text-dim)]">$</span> cairnmind task update my-app <span class="whitespace-nowrap">checkout-tax</span> done
-      </p>
-      <p class="text-[var(--ok)] font-bold">✓ Task marked done</p>
+      <p class="text-[var(--ok)] font-semibold">✓ PASS · sha256 pinned to current tree · task marked done</p>
     </div>
   </div>
 
-  <p class="text-xs text-[var(--text-muted)] leading-snug">
-    <strong class="text-[var(--text-strong)]">Works automatically.</strong> Your agent hits the gate on its own, with nothing to watch in another terminal.
-  </p>
+  <div class="px-4 py-2.5 border-t border-[rgba(241,245,249,0.08)] bg-[rgba(241,245,249,0.02)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-dim)]">
+    <span>Local stdio referee · 0 GPU needed for test gates</span>
+    <span class="text-[var(--ok)]">0 files written to Git</span>
+  </div>
 </div>
 
 <script>
@@ -81,24 +84,24 @@
     const pauseBtn = card.querySelector<HTMLButtonElement>('[data-demo-pause]');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    let stage = 3; // start complete for reduced motion / instant clarity, then cycle gently
+    let stage = 3;
     let paused = reduced;
     let timer: number | null = null;
 
     const pillStyles = [
-      'border-[var(--warn-border)] bg-[var(--warn-surface)] text-[var(--warn)] font-semibold',
-      'border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--accent)] font-semibold',
-      'border-[var(--danger-border)] bg-[var(--danger-surface)] text-[var(--danger)] font-semibold',
-      'border-[var(--ok-border)] bg-[var(--ok-surface)] text-[var(--ok)] font-semibold',
+      'bg-[var(--warn-surface)] text-[var(--warn)] font-medium',
+      'bg-[var(--accent-surface)] text-[var(--accent)] font-medium',
+      'bg-[var(--danger-surface)] text-[var(--danger)] font-medium',
+      'bg-[var(--ok-surface)] text-[var(--ok)] font-medium',
     ];
-    const idlePill = 'border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-[var(--text-dim)]';
+    const idlePill = 'bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]';
 
     const render = (activeStage: number) => {
       steps.forEach((el, idx) => {
         el.style.opacity = idx <= activeStage ? '1' : '0.18';
       });
       pills.forEach((pill, idx) => {
-        pill.className = `text-center py-1 rounded-md border transition-colors ${
+        pill.className = `text-center py-1 rounded-full transition-colors ${
           idx === activeStage ? pillStyles[idx] : idlePill
         }`;
       });
@@ -120,7 +123,7 @@
       pauseBtn.disabled = true;
     }
 
-    render(reduced ? 3 : 2); // Start immediately on the dramatic BLOCKED moment!
+    render(reduced ? 3 : 2);
     stage = reduced ? 3 : 2;
     schedule();
 
