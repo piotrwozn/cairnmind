@@ -186,7 +186,10 @@ def note_task_mutation(
         task_meta = task.get("metadata") or {}
         task_origin = {k: task_meta[k] for k in ORIGIN_METADATA if k in task_meta}
         stamped_origin = dict(task_origin or current_origin)
-        if plan.get("origin_evidence") == ORIGIN_EVIDENCE_DEGRADED:
+        if str(plan.get("origin_client", "")).startswith("mcp:"):
+            stamped_origin.update({k: plan[k] for k in ORIGIN_METADATA if k in plan})
+            stamped_origin["origin_evidence"] = ORIGIN_EVIDENCE_DEGRADED
+        elif plan.get("origin_evidence") == ORIGIN_EVIDENCE_DEGRADED:
             stamped_origin["origin_evidence"] = ORIGIN_EVIDENCE_DEGRADED
     else:
         stamped_origin = {}
@@ -514,7 +517,9 @@ class PlanManager:
             kept = {key: old[key] for key in ORIGIN_METADATA if old and key in old}
             current_orig = self.store.current_origin()
             if plan_changed and current_orig:
-                if (
+                if str(kept.get("origin_client", "")).startswith("mcp:"):
+                    resolved_plan_origin = {**kept, "origin_evidence": ORIGIN_EVIDENCE_DEGRADED}
+                elif (
                     current_orig.get("origin_client") == "external"
                     and current_orig.get("origin_history") == "unarchived"
                 ):

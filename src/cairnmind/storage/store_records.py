@@ -33,6 +33,7 @@ from cairnmind.storage.store_validation import (
     EXTRACTOR_STAMP,
     KINDS,
     MANAGED_DEFINITION_METADATA_FIELDS,
+    ORIGIN_EVIDENCE_DEGRADED,
     ORIGIN_METADATA,
     STATUSES,
     KeyTaken,
@@ -751,6 +752,15 @@ class _StoreRecordsMixin:
             # A plan save rewrites every step; one it leaves as it was keeps its own mark, or none. The same
             # for a record a person confirmed: a write that stores nothing new does not stamp its origin on it.
             origin = None
+        if origin and not replace_origin:
+            if str(old_meta.get("origin_client", "")).startswith("mcp:"):
+                origin = {
+                    **origin,
+                    **{k: old_meta[k] for k in ORIGIN_METADATA if k in old_meta},
+                    "origin_evidence": ORIGIN_EVIDENCE_DEGRADED,
+                }
+            elif kept and degraded_origin(old_meta):
+                origin = {**origin, "origin_evidence": ORIGIN_EVIDENCE_DEGRADED}
         metadata.update(origin or {})
         metadata.pop(EXTRACTION_MARK, None)
         if extracted_from is not None:

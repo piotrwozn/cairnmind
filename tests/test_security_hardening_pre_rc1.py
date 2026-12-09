@@ -1402,3 +1402,121 @@ def test_sec18_private_key_block_linear_time_under_unclosed_headers_and_trailing
         assert "BEGIN PRIVATE KEY" not in red_out and counts
     elapsed = time.monotonic() - start
     assert elapsed < 2.0, f"PEM scanning/redaction regressed to non-linear timing ({elapsed:.3f}s)"
+
+
+def test_sec19_wildmatch_redos_truncated_pgp_pem_and_combining_marks(tmp_path: Path) -> None:
+    import time
+
+    from cairnmind.memory import scope as scope_mod
+    from cairnmind.memory.memory_published_secrets import Rules, redact_text, scan_text
+    from cairnmind.memory.secret_mask import MASK, Masker
+    from cairnmind.scip import ignore_rules, ingest_walk
+    from cairnmind.storage.store_validation import validate_scope
+    from cairnmind.ui.schemas import scan_and_redact_payload
+
+    # 1. Pathspec wildmatch linear-time compilation across ignore_rules, ingest_walk, validate_scope, and scope._compare
+    evil_ignore = "\n".join([
+        "a" + "*a" * 18 + "b",
+        "a/" + "**/a/" * 25 + "b",
+        "**/a*a*a*a*a*b/**/a*a*a*a*a*b/**/z",
+    ]) + "\n"
+    repo = tmp_path / "redos_repo"
+    repo.mkdir()
+    clean_env = safe_git_env()
+    for args in (("init", "-q"), ("config", "user.email", "t@example.com"), ("config", "user.name", "Tester")):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=clean_env, capture_output=True)
+    (repo / ".cairnmindignore").write_text(evil_ignore, encoding="utf-8")
+    evil_leaf = "a" * 150 + "c.py"
+    (repo / evil_leaf).write_text("x = 1\n", encoding="utf-8")
+    nested = repo / "a"
+    for _ in range(15):
+        nested = nested / "a"
+    nested.mkdir(parents=True, exist_ok=True)
+    (nested / "c.py").write_text("y = 2\n", encoding="utf-8")
+    (repo / ("a" * 20 + "b")).write_text("ignored\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=clean_env, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=clean_env, capture_output=True)
+
+    t0 = time.monotonic()
+    matcher = ignore_rules.IgnoreMatcher(repo)
+    assert not matcher.is_ignored(evil_leaf)
+    assert matcher.is_ignored("a" * 20 + "b")
+    rel_deep = "/".join(["a"] * 16) + "/c.py"
+    assert not matcher.is_ignored(rel_deep)
+    walked = {p.relative_to(repo).as_posix() for p in ingest_walk._files(repo)}
+    assert evil_leaf in walked and rel_deep in walked and ("a" * 20 + "b") not in walked
+
+    evil_scope = ["a" + "*a" * 18 + "b", "a/" + "**/a/" * 25 + "b"]
+    validate_scope(evil_scope)
+    store = Store(tmp_path / "scope_store")
+    proj = store.add_project("redos-proj", repo)
+    fake_note = {"paths": {evil_leaf: [0, 0, 0o644, "d1", 0, 1], rel_deep: [0, 0, 0o644, "d2", 0, 2]}}
+    res = scope_mod._compare(
+        store,
+        {"id": "t1", "project_id": proj["id"]},
+        evil_scope,
+        repo,
+        fake_note,
+        refresh=False,
+    )
+    assert res["status"] == "out_of_scope" and set(res["out_of_scope"]) >= {evil_leaf, rel_deep}
+    store.close()
+    assert time.monotonic() - t0 < 2.0
+
+    # 2. Truncated OpenPGP and encrypted PEM blocks redact secret bodies completely
+    pgp_hdr = (
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n"
+        "Version: GnuPG v2\n"
+        "Comment: Test key\n\n"
+        "lQO+BF4AAAAAAAABCAC0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg\n"
+        "hijklmnopqrstuvwxyz0123456789+/ABCDEFGHIJKLMNOP=\n"
+        "=AbCd"
+    )
+    pgp_blank = (
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n"
+        "lQO+BF4AAAAAAAABCAC0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg\n"
+        "=EfGh"
+    )
+    enc_pem = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "Proc-Type: 4,ENCRYPTED\n"
+        "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n"
+        "MIIEpAIBAAKCAQEA0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij\n"
+        "klmnopqrstuvwxyz0123456789+/==\n"
+    )
+    masker = Masker()
+    rules = Rules()
+    for secret_block, marker_str in (
+        (pgp_hdr, "lQO+BF4AAAAAAA"),
+        (pgp_blank, "lQO+BF4AAAAAAA"),
+        (enc_pem, "MIIEpAIBAAKCAQEA"),
+    ):
+        ui_out, gate = scan_and_redact_payload({"text": secret_block})
+        assert marker_str not in ui_out["text"] and gate["status"] == "REDACTED"
+        masked, kinds = masker.mask(secret_block)
+        assert MASK in masked and marker_str not in masked and "private_key" in kinds
+        lines_out = masker.mask_lines(secret_block.splitlines(), start=0, end=len(secret_block.splitlines()))
+        assert all(marker_str not in line for line in lines_out)
+        assert any(k == "private_key" for k, _ in scan_text(secret_block, rules))
+        red_out, _ = redact_text(secret_block, rules)
+        assert marker_str not in red_out
+
+    # 3. Non-kana U+3099, enclosing Me (U+20DD), and spacing Mc (U+0903) marks stripped without hurting kana dakuten
+    for obfuscated in (
+        "ghp_1234567890\u3099abcdefghijklmnopqrstuvwxyz",
+        "ghp_1234567890\u20ddabcdefghijklmnopqrstuvwxyz",
+        "ghp_1234567890\u0903abcdefghijklmnopqrstuvwxyz",
+    ):
+        masked, kinds = masker.mask(obfuscated)
+        assert masked == MASK and kinds == ["github_token"]
+        assert [k for k, _ in scan_text(obfuscated, rules)] == ["github_token"]
+        ui_out, gate = scan_and_redact_payload({"text": obfuscated})
+        assert gate["status"] == "REDACTED" and "abcdefghijklmnopqrstuvwxyz" not in ui_out["text"]
+
+    from cairnmind.memory.memory_published_secrets import _visible
+
+    kana_text = "\u304b\u3099 hello"
+    assert _visible(kana_text) == "\u304c hello"
+    assert masker.mask(kana_text) == (kana_text, [])
+    assert Masker(["\u304c_secret_token_123"]).mask("key=\u304b\u3099_secret_token_123") == (f"key={MASK}", ["registered_secret"])
+    assert Masker(["\u304b_secret_token_123"]).mask("key=\u304b\u3099_secret_token_123") == ("key=\u304b\u3099_secret_token_123", [])

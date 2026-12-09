@@ -428,11 +428,12 @@ class Publisher:
                     degraded_origin(v.get("metadata")) and v.get("status") != "proposed"
                     for v in versions.get(record["id"], [])
                 )
+                if has_prior_confirmed_degraded:
+                    raise Held(_degraded(record))
                 if any(
                     degraded_origin(sources[s].get("metadata"))
                     and not (
-                        not has_prior_confirmed_degraded
-                        and anchored_external_origin(record.get("metadata"))
+                        anchored_external_origin(record.get("metadata"))
                         and is_synthetic_external_wrapper(sources[s])
                     )
                     for r in history

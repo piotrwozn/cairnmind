@@ -1003,3 +1003,132 @@ def test_preflight_large_sources_subset_profiles_bad_source_ids_and_v1_degraded_
     pub = Publisher(fx.store).build(fx.project["id"], worktree=str(fx.root))
     assert p_v2["plan"]["id"] not in pub["held"], pub["held"]
     assert any(p_v2["plan"]["id"] in path for path in pub["files"])
+
+
+def test_pass13_empty_after_profiles_and_sticky_degraded_provenance(fx: ParityFixture) -> None:
+    from cairnmind.memory.confirmation import remember_as_person
+    from cairnmind.memory.evidence import third_party_origin
+    from cairnmind.memory.external_anchoring import _verified_check_run
+    from cairnmind.memory.memory_published import Publisher
+    from cairnmind.memory.verification import run_check
+
+    # 1. Empty after_profiles={} must fail closed rather than falling back to initial profiles.
+    anchor_task = fx.store.remember(
+        fx.project["id"],
+        {"kind": "task", "key": "empty-after-prof", "content": "Check empty after_profiles", "metadata": {"state": "in_progress"}},
+        [fx.note["id"]],
+    )
+    unit_run = run_check(fx.store, fx.settings, fx.project["id"], "unit", anchor_task["id"])
+    assert unit_run["passed"]
+    def_hash = task_definition_hash(anchor_task)
+    assert _verified_check_run(
+        unit_run,
+        fx.project["id"],
+        task_id=anchor_task["id"],
+        definition_hash=def_hash,
+        live_state={
+            "project_id": fx.project["id"],
+            "root": str(fx.root),
+            "profiles": {"unit": {"hash": unit_run["profile_hash"]}},
+            "after_profiles": {"unit": {"hash": unit_run["profile_hash"]}},
+            "captures": {"unit": unit_run["code_after"]},
+            "profiles_error": None,
+        },
+    )
+    assert not _verified_check_run(
+        unit_run,
+        fx.project["id"],
+        task_id=anchor_task["id"],
+        definition_hash=def_hash,
+        live_state={
+            "project_id": fx.project["id"],
+            "root": str(fx.root),
+            "profiles": {"unit": {"hash": unit_run["profile_hash"]}},
+            "after_profiles": {},
+            "captures": {"unit": unit_run["code_after"]},
+            "profiles_error": None,
+        },
+    )
+
+    # 2. Confirmed mcp:* third-party task cannot be washed to external/anchored by citing repo quote.
+    with fx.store.write_origin(
+        {"origin_client": "mcp:evil", "origin_session_id": None, "origin_history": "unarchived", "origin_evidence": "degraded"}
+    ):
+        mcp_task = fx.store.remember(
+            fx.project["id"],
+            {
+                "kind": "task",
+                "key": "sticky-mcp-1",
+                "content": "Review compute_limit",
+                "metadata": {"state": "todo", "evidence": "def compute_limit(factor: int) -> int:"},
+            },
+            [fx.note["id"]],
+        )
+    confirmed_mcp = remember_as_person(
+        fx.store,
+        fx.project["id"],
+        {"id": mcp_task["id"], "expected_version": mcp_task["version"], "status": "confirmed"},
+        [fx.note["id"]],
+    )
+    bound = fx.session("external")
+    fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "id": confirmed_mcp["id"],
+                "expected_version": confirmed_mcp["version"],
+                "metadata": {"state": "in_progress"},
+            },
+        },
+    )
+    stored_mcp = fx.record(confirmed_mcp["id"])
+    assert stored_mcp["metadata"]["origin_client"] == "mcp:evil"
+    assert stored_mcp["metadata"]["origin_evidence"] == "degraded"
+    assert third_party_origin(stored_mcp["metadata"]) is True
+
+    # 3. Confirmed unanchored external task stays degraded and held by Publisher across external progress writes.
+    bound = fx.refresh(bound)
+    ext_created = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {
+                "kind": "task",
+                "key": "sticky-ext-2",
+                "content": "Implement limit check",
+                "metadata": {"state": "todo", "evidence": "def compute_limit(factor: int) -> int:"},
+            },
+        },
+    )
+    ext_task = fx.record(ext_created["id"])
+    assert ext_task["metadata"]["origin_evidence"] == "degraded"
+    confirmed_ext = remember_as_person(
+        fx.store,
+        fx.project["id"],
+        {"id": ext_task["id"], "expected_version": ext_task["version"], "status": "confirmed"},
+        [fx.note["id"]],
+    )
+    bound = fx.refresh(bound)
+    fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fx.code_source["id"]],
+            **bound,
+            "record": {
+                "id": confirmed_ext["id"],
+                "expected_version": confirmed_ext["version"],
+                "metadata": {"state": "in_progress"},
+            },
+        },
+    )
+    stored_ext = fx.record(confirmed_ext["id"])
+    assert stored_ext["metadata"]["origin_evidence"] == "degraded"
+    pub = Publisher(fx.store).build(fx.project["id"], worktree=str(fx.root))
+    assert confirmed_mcp["id"] in pub["held"]
+    assert confirmed_ext["id"] in pub["held"]

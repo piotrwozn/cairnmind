@@ -163,12 +163,15 @@ def _verified_check_run(
     run_wt = run.get("worktree")
     if not isinstance(ctx_root, str) or not isinstance(run_wt, str) or not same_path(run_wt, ctx_root):
         return False
-    profiles = state_ctx.get("profiles") or {}
-    after_profiles = state_ctx.get("after_profiles") or profiles
+    raw_profiles = state_ctx.get("profiles")
+    profiles = raw_profiles if isinstance(raw_profiles, Mapping) else {}
+    raw_after = state_ctx.get("after_profiles")
+    after_profiles = raw_after if isinstance(raw_after, Mapping) else profiles
     profile_id = run.get("profile_id")
     if not isinstance(profile_id, str) or profile_id not in profiles:
         return False
-    if after_profiles.get(profile_id, {}).get("hash") != run.get("profile_hash"):
+    after_entry = after_profiles.get(profile_id)
+    if not isinstance(after_entry, Mapping) or after_entry.get("hash") != run.get("profile_hash"):
         return False
     cap = (state_ctx.get("captures") or {}).get(profile_id)
     return isinstance(cap, Mapping) and cap.get("status") == "fresh" and cap.get("fingerprint") == after_fp

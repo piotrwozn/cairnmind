@@ -59,13 +59,14 @@ _SHAPES = (
 )
 _KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----")
 _KEY_END = re.compile(r"-----END (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----")
-# Single PEM header or base64 line after BEGIN, using possessive quantifiers so malformed trailing characters
-# fail in O(1) without backtracking across spaces/tabs.
-_KEY_BODY_LINE = re.compile(
-    r"(?:\r?\n|\\n)[ \t]*+(?:"
-    r"(?:Proc-Type|DEK-Info|Comment): [^\r\n\\]*+"
-    r"|(?:[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2})[ \t]*+"
-    r")(?=\r?\n|\\n|$)"
+# Single PEM/OpenPGP header, optional blank header separator, or base64/CRC24 body line after BEGIN,
+# using possessive quantifiers so malformed trailing characters fail in O(1) without backtracking.
+_KEY_HEADER_LINE = re.compile(
+    r"(?:\r?\n|\\n)[ \t]*+(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t]*+[^\r\n\\]*+(?=\r?\n|\\n|$)"
+)
+_KEY_BLANK_LINE = re.compile(r"(?:\r?\n|\\n)[ \t]*+(?=\r?\n|\\n)")
+_KEY_B64_LINE = re.compile(
+    r"(?:\r?\n|\\n)[ \t]*+(?:[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2}|=[A-Za-z0-9+/]{4})[ \t]*+(?=\r?\n|\\n|$)"
 )
 _URL_PASSWORD = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{1,30}://[^\s/:@'\"<>]{1,256}:([^\s/@'\"<>]{1,256})@[^\s/'\"<>]+")
 _PAIR_PASSWORD = re.compile(r"(?i)(?:^|[;\s\"'])(?:password|pwd)\s*=\s*([^;\s\"']{4,})")
@@ -484,15 +485,33 @@ def _overlaps(span, taken):
     return any(span[0] < end and start < span[1] for start, end in taken)
 
 
-def _is_invisible_mark(ch: str) -> bool:
+_FILLER_CODES = frozenset((0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0))
+
+
+def _is_kana_base(ch: str) -> bool:
+    if not ch:
+        return False
+    code = ord(ch)
+    return (0x3040 <= code <= 0x30FF) or (0x31F0 <= code <= 0x31FF) or (0xFF65 <= code <= 0xFF9F)
+
+
+def _should_strip_mark(ch: str, *, base_ch: str = "") -> bool:
     cat = unicodedata.category(ch)
-    if cat == "Cf":
+    if cat in ("Cf", "Me"):
         return True
     code = ord(ch)
     if cat == "Mn":
-        # Preserve kana voicing marks (dakuten/handakuten); strip all other nonspacing combining marks.
-        return not (0x3099 <= code <= 0x309A)
-    return code in (0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0)
+        # Preserve kana voicing marks (dakuten/handakuten) on kana bases; strip all other Mn marks.
+        if 0x3099 <= code <= 0x309A:
+            return not _is_kana_base(base_ch)
+        return True
+    if cat == "Mc":
+        return not base_ch or ord(base_ch) < 0x0250 or unicodedata.normalize("NFKC", base_ch).isascii()
+    return code in _FILLER_CODES
+
+
+def _is_invisible_mark(ch: str) -> bool:
+    return _should_strip_mark(ch)
 
 
 def _visible_with_map(text: str) -> tuple[str, list[tuple[int, int]] | None]:
@@ -505,19 +524,27 @@ def _visible_with_map(text: str) -> tuple[str, list[tuple[int, int]] | None]:
         return text, None
     clusters: list[tuple[list[str], int, int]] = []
     for idx, character in enumerate(text):
-        if clusters and (unicodedata.combining(character) != 0 or unicodedata.category(character) == "Mn"):
+        if clusters and (unicodedata.combining(character) != 0 or unicodedata.category(character) in ("Mn", "Me", "Mc")):
             prev_chars, start_idx, _ = clusters[-1]
             prev_chars.append(character)
             clusters[-1] = (prev_chars, start_idx, idx + 1)
             continue
-        if _is_invisible_mark(character):
+        if _should_strip_mark(character):
             continue
         clusters.append(([character], idx, idx + 1))
     out_chars: list[str] = []
     span_map: list[tuple[int, int]] = []
     for cluster_chars, start_idx, end_idx in clusters:
         decomposed = unicodedata.normalize("NFKD", "".join(cluster_chars))
-        stripped = "".join(ch for ch in decomposed if not _is_invisible_mark(ch))
+        base_ch = next(
+            (
+                c
+                for c in decomposed
+                if unicodedata.category(c) not in ("Mn", "Me", "Mc", "Cf") and ord(c) not in _FILLER_CODES
+            ),
+            "",
+        )
+        stripped = "".join(ch for ch in decomposed if not _should_strip_mark(ch, base_ch=base_ch))
         if not stripped:
             continue
         norm = unicodedata.normalize("NFKC", stripped)
@@ -540,10 +567,12 @@ def _visible(text: str) -> str:
 
 
 def _key_body_end(text: str, pos: int) -> int:
-    while (match := _KEY_BODY_LINE.match(text, pos)) is not None:
-        if match.end() <= pos:
-            break
-        pos = match.end()
+    while (hdr := _KEY_HEADER_LINE.match(text, pos)) is not None and hdr.end() > pos:
+        pos = hdr.end()
+    if (blank := _KEY_BLANK_LINE.match(text, pos)) is not None and _KEY_B64_LINE.match(text, blank.end()) is not None:
+        pos = blank.end()
+    while (b64 := _KEY_B64_LINE.match(text, pos)) is not None and b64.end() > pos:
+        pos = b64.end()
     return pos
 
 

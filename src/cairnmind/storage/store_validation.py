@@ -111,8 +111,8 @@ def validate_scope(scope: Any) -> None:
         ):
             raise ValueError("scope patterns must stay inside the worktree, cannot negate and cannot start with # or ./")
     try:
-        import pathspec
-        pathspec.GitIgnoreSpec.from_lines(scope)
+        from cairnmind.scip.ignore_rules import compile_safe_gitwildmatch_spec
+        compile_safe_gitwildmatch_spec(scope)
     except Exception as exc:  # noqa: BLE001 - the library raises more than one kind of error for a bad pattern
         raise ValueError(f"a scope pattern cannot be read: {str(exc)[:200]}") from None
 
