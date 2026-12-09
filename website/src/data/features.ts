@@ -139,7 +139,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         command: 'cairnmind index my-app',
       },
       {
-        name: 'Pinned ArcadeDB 26.11.1 + lossless SQLite preview',
+        name: 'Pinned ArcadeDB 26.12.1 + lossless SQLite preview',
         detail:
           'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency SQLite WAL+FTS5 (Preview) with lossless upgrade (cairnmind engine install, then cairnmind migrate --to server).',
         command: 'cairnmind engine install && cairnmind migrate --to server',
@@ -273,7 +273,7 @@ export const SUPPORTED_MATRIX = [
   },
   {
     component: 'Database Backends',
-    supported: 'Pinned ArcadeDB 26.11.1 (Java 21 native, Docker image, or remote/K8s connect-only) · SQLite WAL+FTS5 (Preview)',
+    supported: 'Pinned ArcadeDB 26.12.1 (Java 21 native, Docker image, or remote/K8s connect-only) · SQLite WAL+FTS5 (Preview)',
     notes: 'Lossless upgrade from SQLite preview via cairnmind migrate --to server.',
   },
   {

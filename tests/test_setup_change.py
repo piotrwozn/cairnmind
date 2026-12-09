@@ -705,7 +705,7 @@ def test_the_plan_of_the_dry_run_names_what_the_administrators_file_will_create_
                           ({"database_exists": True, "sign_in": 401}, setup_profiles.CREATE_USER),
                           ({"database_exists": False, "sign_in": 404}, setup_profiles.CREATE_DB),
                           ({"database_exists": True, "sign_in": 403}, setup_profiles.NO_RIGHTS)):
-        rig.world.plan = {"version": "26.11.1", **found}
+        rig.world.plan = {"version": "26.12.1", **found}
         result = run(Settings.load(rig.data), rig.request(admin_password_file=admin), yes=False, say=lambda text: None)
         assert create in [item[0] for item in result["tests"]] and setup_profiles.TEST_ADMIN_OK in [
             item[0] for item in result["tests"]]

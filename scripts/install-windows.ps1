@@ -3,7 +3,7 @@
 Install this checkout of Cairnmind as an isolated uv tool on native Windows.
 
 .DESCRIPTION
-Installs Cairnmind as a uv tool together with ArcadeDB 26.11.1 (about 86 MB,
+Installs Cairnmind as a uv tool together with ArcadeDB 26.12.1 (about 86 MB,
 archive verified with SHA-256), starts the engine and initialises local memory.
 Requires Java 21+ (or Docker Desktop, which then runs the engine).
 Does not change Codex or Claude Code configuration.
@@ -34,7 +34,7 @@ if ($Help) {
 Usage: pwsh -File scripts/install-windows.ps1 [-PullModels]
    or: powershell -ExecutionPolicy Bypass -File scripts/install-windows.ps1 [-PullModels]
 
-Installs Cairnmind as a uv tool together with ArcadeDB 26.11.1 (about 86 MB,
+Installs Cairnmind as a uv tool together with ArcadeDB 26.12.1 (about 86 MB,
 archive verified with SHA-256), starts the engine and initialises local memory.
 Requires Java 21+ (or Docker Desktop, which then runs the engine).
 Does not change Codex or Claude Code configuration.

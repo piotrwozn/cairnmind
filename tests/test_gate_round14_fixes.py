@@ -121,7 +121,7 @@ def test_migration_preflight_refusal_and_abort_preserve_preexisting_target_and_w
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(migration, "_check_arcade_server", lambda _s: {"version": "26.11.1", "_database_exists": True})
+    monkeypatch.setattr(migration, "_check_arcade_server", lambda _s: {"version": "26.12.1", "_database_exists": True})
 
     def fake_open(settings: Settings, *, backend: str, database: str | None = None, db_path: str | None = None):
         if backend == "arcade":

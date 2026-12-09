@@ -990,9 +990,9 @@ def test_eval_suites_support_sqlite_without_arcade(tmp_path: Path, monkeypatch) 
 
 def test_connect_only_and_clear_fields_edge_cases_and_top_level_backend_init(tmp_path: Path, monkeypatch) -> None:
     # 1. Lightweight SimpleNamespace without data_dir must never raise AttributeError.
-    ns = SimpleNamespace(arcade_version="26.11.1", arcade_url="http://127.0.0.1:2480", arcade_connect_url="")
+    ns = SimpleNamespace(arcade_version="26.12.1", arcade_url="http://127.0.0.1:2480", arcade_connect_url="")
     assert database_mode.connect_only(ns) is False
-    ns_remote = SimpleNamespace(arcade_version="26.11.1", arcade_url="http://127.0.0.1:2480", arcade_connect_url="https://db.example:2490")
+    ns_remote = SimpleNamespace(arcade_version="26.12.1", arcade_url="http://127.0.0.1:2480", arcade_connect_url="https://db.example:2490")
     assert database_mode.connect_only(ns_remote) is True
     assert resolved_backend(ns_remote) == "arcade"
 

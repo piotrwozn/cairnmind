@@ -86,7 +86,7 @@ class FakeDocker:
     def server_info(self, *_):
         if not self.answers:
             raise ArcadeError("Local ArcadeDB is unavailable (ConnectError); start it")
-        return {"version": "26.11.1 (build)"}
+        return {"version": "26.12.1 (build)"}
 
     def __call__(self, arguments, *, timeout=15, show=False):
         arguments = list(arguments)
@@ -539,7 +539,7 @@ def test_ensure_engine_never_downloads_an_image_and_starts_the_container_of_the_
 
     def answers_once_started(*_):
         if docker.verbs("run"):
-            return {"version": "26.11.1"}
+            return {"version": "26.12.1"}
         raise ArcadeError("Local ArcadeDB is unavailable (ConnectError); start it")
 
     monkeypatch.setattr(ArcadeClient, "server_info", answers_once_started)
@@ -721,7 +721,7 @@ def test_engine_start_docker_through_a_docker_stand_in_on_path(tmp_path, monkeyp
 
     def server_info(self):
         if (work / "ran").exists():
-            return {"version": "26.11.1"}
+            return {"version": "26.12.1"}
         raise ArcadeError("Local ArcadeDB is unavailable (ConnectError); start it")
 
     monkeypatch.setattr(ArcadeClient, "server_info", server_info)

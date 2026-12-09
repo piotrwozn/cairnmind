@@ -4,10 +4,10 @@ Backend contracts below remain in force. DevBrain 0.3 adds the workflow contract
 [V03_CONTRACTS.md](V03_CONTRACTS.md): schema 2, portable payload 3 and unchanged
 checksummed backup envelope 1.
 
-ArcadeDB 26.11.1 (Apache 2.0), native Java 21 server, is the 1.x engine (SQLite remains available as the Preview lightweight/try backend).
+ArcadeDB 26.12.1 (Apache 2.0), native Java 21 server, is the 1.x engine (SQLite remains available as the Preview lightweight/try backend).
 Settings fields exist: `arcade_url` (loopback http default 2480), `arcade_user`,
 `arcade_password` (secret in 0600 config), `arcade_database` (derived per-data-dir hash),
-`arcade_version` 26.11.1. Test fixture root sets `CAIRNMIND_ARCADE_URL`/`PASSWORD` with an
+`arcade_version` 26.12.1. Test fixture root sets `CAIRNMIND_ARCADE_URL`/`PASSWORD` with an
 actual shared test engine; each temporary data-dir derives its own isolated DB.
 
 Access rules (#72, `database_credentials.py`, checked by `ArcadeClient.__init__`): http only on
@@ -17,7 +17,7 @@ SSL_CERT_DIR replace when set; there is no switch to turn it off). On a host
 that is not loopback the user root and an empty password are refused. Only plain http on loopback is
 started by Cairnmind (engine.is_managed_url): for any other address ensure_engine reports why the
 server cannot be reached and never writes a password under data_dir/arcade. The release pin applies
-to a server on another host too: Store refuses a server that is not 26.11.1. The password comes from
+to a server on another host too: Store refuses a server that is not 26.12.1. The password comes from
 CAIRNMIND_ARCADE_PASSWORD (the first spelling that is not empty), then the file `arcade_password_file` (absolute path, regular file of the
 user, mode 0600, not a link; or a mounted Kubernetes secret, followed only in the kubelet's layout
 NAME -> ..data/NAME, ..data -> ..<time>, to a regular file of the user that group and others cannot
@@ -151,7 +151,7 @@ database names the one installation that writes it; no database leases are kept.
   `cairnmind store writer`, `doctor --json` (`store_writer`) and `status` (`writer`) report the role:
   writer, reader, lost, none or unknown.
 - Two claims or takeovers at once: each is one transaction that reads the head, then the writer row,
-  writes the row and names itself in the head. ArcadeDB 26.11.1 finds a conflict per record, at
+  writes the row and names itself in the head. ArcadeDB 26.12.1 finds a conflict per record, at
   commit, and only for a record the transaction really changed: an UPDATE that sets the values the
   record already has in the transaction's view is dropped (it reports count 1, writes nothing and
   never conflicts), and a WHERE clause is evaluated on that view, so a compare-and-set does not
