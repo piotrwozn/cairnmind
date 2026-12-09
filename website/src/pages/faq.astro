@@ -24,10 +24,11 @@ const categories = Array.from(new Set(FAQ_ITEMS.map((item) => item.category)));
 
     <header class="mt-5 max-w-3xl">
       <p class="eyebrow">Frequently Asked Questions</p>
-      <h1 class="mt-2 text-3xl sm:text-5xl font-semibold">
-        Concrete technical answers
+      <h1 class="mt-2 text-3xl sm:text-5xl font-normal tracking-[-0.035em]">
+        Concrete technical answers.
+        <span class="two-tone-muted"> Grounded in repository contracts and test gates.</span>
       </h1>
-      <p class="mt-4 text-lg text-[var(--text-muted)] leading-relaxed">
+      <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
         Short, verifiable answers grounded in the repository’s code, test gates, and stability contracts.
       </p>
     </header>

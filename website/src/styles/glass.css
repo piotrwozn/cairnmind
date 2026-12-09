@@ -1,206 +1,213 @@
 /*
- * Cairnmind Liquid Glass Surface System (v4 — Hero-Scoped Memory Graph & Solid Mobile Drawer)
- * Living Cairnmind-inside-Cairnmind graph lives cleanly inside Hero only; lower sections sit on
- * calm solid obsidian/mineral canvas so zero background artifacts ever collide with copy.
+ * Cairnmind Matte Bento Surface System
+ * Flat matte architectural slabs on #060709 gutters; visual depth & glass reserved
+ * strictly for floating navigation chrome and framed product windows.
  */
 
-.ambient-base {
-  position: fixed;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-  background-color: var(--bg-void);
-  background-image:
-    radial-gradient(ellipse 75% 44% at 18% -6%, var(--ambient-2), transparent 66%),
-    radial-gradient(ellipse 58% 38% at 86% 4%, var(--ambient-1), transparent 64%);
+.bento-shell {
+  width: 100%;
+  max-width: 1680px;
+  margin-inline: auto;
+  padding: var(--pane-gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
 }
 
-/* Hero-scoped living Cairnmind-inside-Cairnmind Memory Graph */
-.cm-hero-graph-wrap {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
+.bento-pane,
+.bento-pane-deep {
+  position: relative;
+  border-radius: var(--pane-radius);
+  padding: var(--pane-inset);
   overflow: hidden;
 }
 
-.cm-hero-graph-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
+.bento-pane {
+  background-color: var(--pane-bg);
 }
 
-.cm-hero-graph-fade {
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 140px;
-  background: linear-gradient(to bottom, transparent, var(--bg-void));
-  pointer-events: none;
+.bento-pane-deep {
+  background-color: var(--pane-deep);
 }
 
-/* Subtle diagonal optical light caustic behind the hero */
-.hero-caustic {
-  position: absolute;
-  inset: -40px -40px auto -40px;
-  height: 520px;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(46% 60% at 74% 36%, rgba(135, 175, 215, 0.14), transparent 72%),
-    radial-gradient(36% 52% at 22% 24%, rgba(30, 74, 120, 0.19), transparent 74%);
-  filter: blur(28px);
-}
-
-:root[data-theme="mineral"] .hero-caustic {
-  background:
-    radial-gradient(46% 60% at 74% 36%, rgba(27, 75, 124, 0.11), transparent 72%),
-    radial-gradient(36% 52% at 22% 24%, rgba(135, 175, 215, 0.22), transparent 74%);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="obsidian"]) .hero-caustic {
-    background:
-      radial-gradient(46% 60% at 74% 36%, rgba(27, 75, 124, 0.11), transparent 72%),
-      radial-gradient(36% 52% at 22% 24%, rgba(135, 175, 215, 0.22), transparent 74%);
-  }
-}
-
-/* Calm monochrome optical light strata behind lower showcase bands */
-.band-refract,
-.band-refract-cta {
+/* Cairnmind steel-navy stage canvases for Hero product mockups */
+.hero-stage-steel {
   position: relative;
+  border-radius: var(--pane-radius);
+  overflow: hidden;
+  background:
+    radial-gradient(95% 90% at 30% 18%, rgba(135, 175, 215, 0.24), transparent 62%),
+    radial-gradient(82% 80% at 84% 86%, rgba(30, 74, 120, 0.56), transparent 70%),
+    linear-gradient(155deg, #0d1b2c 0%, #132b47 52%, #09111c 100%);
+  transition: box-shadow 0.45s ease;
 }
 
-.band-refract::before,
-.band-refract-cta::before {
+.hero-stage-steel::before {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease, background 0.45s ease;
   z-index: 0;
 }
 
-.band-refract::before {
-  background:
-    radial-gradient(48% 58% at 15% 40%, rgba(30, 74, 120, 0.13), transparent 72%),
-    radial-gradient(40% 52% at 86% 62%, rgba(135, 175, 215, 0.08), transparent 74%);
+.hero-stage-steel[data-stage-alert="blocked"]::before {
+  opacity: 1;
+  background: radial-gradient(70% 60% at 50% 56%, rgba(244, 112, 103, 0.16), transparent 70%);
 }
 
-.band-refract-cta::before {
-  background:
-    radial-gradient(54% 68% at 50% 45%, rgba(30, 74, 120, 0.18), transparent 70%),
-    radial-gradient(36% 50% at 50% 62%, rgba(135, 175, 215, 0.10), transparent 74%);
+.hero-stage-steel[data-stage-alert="verified"]::before {
+  opacity: 1;
+  background: radial-gradient(70% 60% at 50% 56%, rgba(143, 208, 138, 0.14), transparent 70%);
 }
 
-:root[data-theme="mineral"] .band-refract::before {
-  background:
-    radial-gradient(48% 58% at 15% 40%, rgba(135, 175, 215, 0.18), transparent 72%),
-    radial-gradient(40% 52% at 86% 62%, rgba(27, 75, 124, 0.07), transparent 74%);
-}
-
-:root[data-theme="mineral"] .band-refract-cta::before {
-  background:
-    radial-gradient(54% 68% at 50% 45%, rgba(135, 175, 215, 0.22), transparent 70%),
-    radial-gradient(36% 50% at 50% 62%, rgba(27, 75, 124, 0.07), transparent 74%);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="obsidian"]) .band-refract::before {
-    background:
-      radial-gradient(48% 58% at 15% 40%, rgba(135, 175, 215, 0.18), transparent 72%),
-      radial-gradient(40% 52% at 86% 62%, rgba(27, 75, 124, 0.07), transparent 74%);
-  }
-  :root:not([data-theme="obsidian"]) .band-refract-cta::before {
-    background:
-      radial-gradient(54% 68% at 50% 45%, rgba(135, 175, 215, 0.22), transparent 70%),
-      radial-gradient(36% 50% at 50% 62%, rgba(27, 75, 124, 0.07), transparent 74%);
-  }
-}
-
-.band-refract > *,
-.band-refract-cta > * {
+.hero-stage-steel > * {
   position: relative;
   z-index: 1;
 }
 
+.hero-stage-slate {
+  position: relative;
+  border-radius: var(--pane-radius);
+  overflow: hidden;
+  background:
+    radial-gradient(88% 76% at 72% 16%, rgba(30, 74, 120, 0.38), transparent 64%),
+    radial-gradient(65% 55% at 22% 90%, rgba(135, 175, 215, 0.12), transparent 72%),
+    linear-gradient(168deg, #0c1420 0%, #080b10 100%);
+}
+
+/* 18px architectural dot grid stage for CLI / UI previews */
+.dot-stage {
+  position: relative;
+  border-radius: var(--pane-radius);
+  overflow: hidden;
+  background-color: #0b0e13;
+  background-image: radial-gradient(circle, rgba(241, 245, 249, 0.11) 1px, transparent 1.3px);
+  background-size: 18px 18px;
+}
+
+/* Crisp framed product window inside hero or dot-grid stages */
+.app-window {
+  border-radius: 12px;
+  border: 1px solid rgba(241, 245, 249, 0.14);
+  background-color: rgba(9, 12, 17, 0.94);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .app-window {
+    background-color: rgba(9, 12, 17, 0.86);
+    -webkit-backdrop-filter: blur(28px) saturate(1.18);
+    backdrop-filter: blur(28px) saturate(1.18);
+  }
+}
+
+/* Flat matte surface classes used across subpages & islands */
 .glass-surface,
 .glass-elevated,
 .glass-floating {
   position: relative;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--glass-border);
-  background-color: var(--glass-solid);
-  box-shadow: var(--glass-shadow);
-  transition:
-    border-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: var(--pane-radius);
+  border: 1px solid rgba(241, 245, 249, 0.06);
+  background-color: var(--pane-bg);
+  transition: background-color 180ms ease, border-color 180ms ease;
   overflow: hidden;
 }
 
 .glass-elevated {
-  border-radius: var(--radius-lg);
-  border-color: var(--glass-border-hi);
-  background-color: var(--glass-solid-elevated);
-  box-shadow:
-    var(--glass-shadow-elevated),
-    inset 0 1px 0 0 var(--glass-specular-top),
-    inset 0 -1px 0 0 var(--glass-specular-bottom);
+  background-color: #12161d;
+  border-color: rgba(241, 245, 249, 0.09);
 }
 
 .glass-floating {
+  background-color: #131820;
   border-color: var(--glass-border-hi);
-  background-color: var(--glass-solid-elevated);
   box-shadow: var(--glass-shadow-elevated);
 }
 
-/* 100% Opaque Mobile Drawer + Dimmed Backdrop (zero text bleed-through!) */
+.glass-interactive:hover {
+  background-color: #141820;
+  border-color: rgba(241, 245, 249, 0.15);
+}
+
+.obsidian-well {
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-code);
+}
+
+/* Sticky / floating header bar */
+.glass-header {
+  background-color: rgba(6, 7, 9, 0.9);
+  box-shadow: 0 0.5px 0 rgba(241, 245, 249, 0.11);
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .glass-header {
+    background-color: rgba(6, 7, 9, 0.82);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
+  }
+}
+
+/* Scroll-triggered floating nav on homepage */
+.cm-float-nav {
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.cm-float-nav[data-float-hidden="true"] {
+  opacity: 0;
+  transform: translateY(-100%);
+  pointer-events: none;
+}
+
+.cm-float-nav:focus-within,
+.cm-float-nav[data-float-hidden="false"] {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+/* 100% Opaque Mobile Drawer + Dimmed Backdrop */
 .mobile-nav-backdrop {
   position: fixed;
   inset: 0;
   top: var(--header-h);
   z-index: 55;
-  background-color: rgba(4, 6, 10, 0.72);
+  background-color: rgba(4, 6, 10, 0.78);
 }
 
 .mobile-nav-panel {
   position: fixed;
   top: calc(var(--header-h) + 0.5rem);
-  right: 1rem;
-  left: 1rem;
+  right: 0.75rem;
+  left: 0.75rem;
   max-width: 360px;
   margin-left: auto;
   z-index: 60;
-  border-radius: var(--radius-md);
+  border-radius: 16px;
   border: 1px solid var(--glass-border-hi);
-  background-color: #0d1017;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background-color: #0d1016;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
   padding: 0.75rem;
   max-height: calc(100dvh - var(--header-h) - 1.25rem);
   overflow-y: auto;
 }
 
-:root[data-theme="mineral"] .mobile-nav-backdrop {
-  background-color: rgba(15, 23, 42, 0.42);
-}
-
-:root[data-theme="mineral"] .mobile-nav-panel {
-  background-color: #ffffff;
-  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.22);
-}
-
-/* 100% Opaque Native <dialog> Search Modal + Backdrop */
+/* 100% Opaque Native <dialog> Search Modal */
 .cm-search-dialog {
   margin: 10vh auto auto;
   width: calc(100% - 2rem);
   max-width: 38rem;
-  border-radius: var(--radius-lg);
+  border-radius: 16px;
   border: 1px solid var(--glass-border-hi);
-  background-color: #0d1017;
+  background-color: #0d1016;
   color: var(--text-strong);
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.88);
   padding: 0;
   overflow: hidden;
 }
@@ -216,172 +223,7 @@
 }
 
 .cm-search-dialog::backdrop {
-  background-color: rgba(4, 6, 10, 0.8);
-}
-
-:root[data-theme="mineral"] .cm-search-dialog {
-  background-color: #ffffff;
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
-}
-
-:root[data-theme="mineral"] .cm-search-dialog::backdrop {
-  background-color: rgba(15, 23, 42, 0.52);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="obsidian"]) .mobile-nav-backdrop {
-    background-color: rgba(15, 23, 42, 0.42);
-  }
-  :root:not([data-theme="obsidian"]) .mobile-nav-panel {
-    background-color: #ffffff;
-    box-shadow: 0 20px 56px rgba(15, 23, 42, 0.22);
-  }
-  :root:not([data-theme="obsidian"]) .cm-search-dialog::backdrop {
-    background-color: rgba(15, 23, 42, 0.52);
-  }
-  :root:not([data-theme="obsidian"]) .cm-search-dialog {
-    background-color: #ffffff;
-    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
-  }
-}
-
-/* Machined optical bevel rim */
-.glass-surface::before,
-.glass-elevated::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(
-    138deg,
-    var(--glass-specular-top) 0%,
-    rgba(255, 255, 255, 0.04) 30%,
-    transparent 56%,
-    var(--glass-specular-bottom) 100%
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  z-index: 3;
-}
-
-.glass-interactive::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    460px circle at var(--mx, 50%) var(--my, 0%),
-    var(--glass-pointer-glint),
-    transparent 62%
-  );
-  transition: opacity 260ms ease;
-  z-index: 1;
-}
-
-.glass-interactive:hover {
-  border-color: var(--glass-border-hi);
-  transform: translateY(-2px);
-  box-shadow:
-    var(--glass-shadow-elevated),
-    0 0 0 1px rgba(135, 175, 215, 0.14);
-}
-
-.glass-interactive:hover::after {
-  opacity: 1;
-}
-
-.glass-surface > :not(dialog),
-.glass-elevated > :not(dialog),
-.glass-floating > :not(dialog) {
-  position: relative;
-  z-index: 2;
-}
-
-.obsidian-well {
-  border-radius: 12px;
-  border: 1px solid var(--glass-border);
-  background: var(--bg-code);
-  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.28);
-}
-
-:root[data-theme="mineral"] .obsidian-well {
-  box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.06);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="obsidian"]) .obsidian-well {
-    box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.06);
-  }
-}
-
-.hero-headline-accent {
-  background: linear-gradient(125deg, #f8fafc 10%, #a9cbe9 62%, #87afd7 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-:root[data-theme="mineral"] .hero-headline-accent {
-  background: linear-gradient(125deg, #0c121b 10%, #1b4b7c 68%, #255a91 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="obsidian"]) .hero-headline-accent {
-    background: linear-gradient(125deg, #0c121b 10%, #1b4b7c 68%, #255a91 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-}
-
-@media (forced-colors: active) {
-  .hero-headline-accent {
-    background: none;
-    color: CanvasText;
-    -webkit-text-fill-color: CanvasText;
-  }
-}
-
-.glass-header {
-  background-color: var(--glass-solid);
-  border-bottom: 1px solid var(--glass-border);
-  box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
-}
-
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .glass-surface {
-    background-color: var(--glass-bg);
-    -webkit-backdrop-filter: blur(18px) saturate(148%);
-    backdrop-filter: blur(18px) saturate(148%);
-  }
-
-  .glass-elevated {
-    background-color: var(--glass-bg-elevated);
-    -webkit-backdrop-filter: blur(26px) saturate(168%);
-    backdrop-filter: blur(26px) saturate(168%);
-  }
-
-  .glass-floating {
-    background-color: var(--glass-bg-floating);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
-    backdrop-filter: blur(24px) saturate(160%);
-  }
-
-  .glass-header {
-    background-color: var(--glass-bg-floating);
-    -webkit-backdrop-filter: blur(22px) saturate(155%);
-    backdrop-filter: blur(22px) saturate(155%);
-  }
+  background-color: rgba(4, 6, 10, 0.82);
 }
 
 .glass-pill {
@@ -392,12 +234,11 @@
   border-radius: var(--radius-pill);
   font-family: var(--font-mono);
   font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.01em;
+  font-weight: 450;
+  letter-spacing: 0;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg-subtle);
   color: var(--text-primary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .glass-pill-accent {
@@ -425,7 +266,7 @@
 }
 
 .cm-col-highlight {
-  background: var(--accent-surface);
+  background: rgba(30, 74, 120, 0.16);
   border-left: 1px solid var(--accent-border);
   border-right: 1px solid var(--accent-border);
 }
@@ -434,14 +275,7 @@
   .glass-surface,
   .glass-elevated,
   .glass-floating,
-  .glass-interactive:hover,
-  .glass-interactive::after {
+  .cm-float-nav {
     transition: none !important;
-    animation: none !important;
-    transform: none !important;
-  }
-
-  .glass-interactive::after {
-    display: none;
   }
 }
