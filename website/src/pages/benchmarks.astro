@@ -2,6 +2,7 @@
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import Breadcrumbs from '@/components/astro/Breadcrumbs.astro';
 import MetricStrip from '@/components/astro/MetricStrip.astro';
+import AbBenchmarkCard from '@/components/astro/AbBenchmarkCard.astro';
 import benchmarks from '@/data/benchmarks.json';
 import { RELEASE } from '@/data/release';
 import { renderInlineCode } from '@/data/faq';
@@ -72,6 +73,8 @@ const jsonLd = [
         </div>
       </dl>
     </section>
+
+    <AbBenchmarkCard compact={false} />
 
     <section class="mt-10" aria-labelledby="suite-table-heading">
       <h2 id="suite-table-heading" class="text-2xl font-semibold mb-2">

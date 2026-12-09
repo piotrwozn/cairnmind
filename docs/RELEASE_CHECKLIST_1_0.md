@@ -6,18 +6,18 @@ Under the 21 November 2026 rule (#250), **every confirmed defect (reproduced a s
 
 ## 1. Pre-RC prerequisites
 
-Complete these before cutting `v1.0.0-rc1`:
+Complete these before cutting `v1.0.0-rc2`:
 
 - [x] **Consolidation freeze active:** no unapproved new storage backends, UI surfaces, agent providers, or code-graph indexers remain open for `1.0.0`.
 - [x] **ArcadeDB `26.12.1` pin bump merged (#590):** `deploy/arcadedb/Dockerfile` and `src/cairnmind/config.py` updated from `26.11.1` to `26.12.1` (upstream fix `ArcadeData/arcadedb#14568` for `#14296`), container image rebuilt and re-pinned by digest (`ghcr.io/piotrwozn/cairnmind-arcadedb@sha256:b8f1876a6f68818b974039a33cef2ac9352128b90f3db4dbcc48746b34909df0`), and verified under full CI.
-- [ ] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass.
+- [x] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass. (Verified on `main` commit `fe3e0e4` in CI run `48324275562`, 37/37 checks passing.)
 - [x] **Built wheel verified (`CAIRNMIND_BUILD_UI=1`):** `cairnmind-<version>-py3-none-any.whl` bundles `cairnmind/ui_dist/index.html`, excludes `website/`, and installs cleanly with no Node.js runtime on the target machine.
 - [x] **Live local-model evaluations pass ([EVALUATION.md](EVALUATION.md)):**
   - `cairnmind eval run --report-dir DIR` (exit `0`)
   - `cairnmind eval memory --report-dir DIR` (exit `0`)
   - `cairnmind eval extraction --report-dir DIR` (exit `0`)
   - `cairnmind eval repository . --report-dir DIR` (exit `0`)
-- [ ] **Hand-off pilot passes ([../pilot/README.md](../pilot/README.md)):** Codex -> Claude Code -> fresh Codex hand-off completes with consistent state, verified proof, and expected compaction/restart/stale behavior.
+- [ ] **Hand-off pilot passes ([../pilot/README.md](../pilot/README.md)):** Codex -> Claude Code -> fresh Codex hand-off completes with consistent state, verified proof, and expected compaction/restart/stale behavior. (Local `fe3e0e4` pre-check verified 3 fresh stdio MCP sessions with `save_plan`, `check run unit`, review checkpoint, compaction `full_packet`, stop/restart continuity, `stale` detection/recovery, and 3 `cairnmind benchmark` queries on Ollama `4B LoRA v3`, while signed-in external `codex` and `claude` CLIs remain for the two-machine run.)
 - [x] **Stable contract fixtures up to date ([STABLE_CONTRACT.md](STABLE_CONTRACT.md)):** `tests/fixtures/contracts/` and release fixtures match the release-candidate commit.
 
 ## 2. Pre-release installation, upgrade, and rollback (#250)
@@ -52,13 +52,13 @@ Assign Areas 1 through 10 to isolated testers using separate data directories, d
 ### Area 3: Sessions, resume packets, and hand-off
 
 - [ ] **Native launcher sessions (`cairnmind run`):** Codex CLI and Claude Code sessions prepare, acknowledge (`ack_resume`), checkpoint, and resume cleanly across `stale` transitions.
-- [ ] **Compaction & restart recovery:** session restart/compaction returns fresh packet or `unchanged` short response accurately (`full_packet: true` restores full payload).
+- [x] **Compaction & restart recovery:** session restart/compaction returns fresh packet or `unchanged` short response accurately (`full_packet: true` restores full payload). (Verified in #159 isolated `pilot/` run on `fe3e0e4`.)
 - [ ] **Transcript & source linkage:** archived session records carry traceable transcript sources, and partial/unarchived transcripts surface accurate warnings.
 
 ### Area 4: Plans, stages, verification gates, and `cairnmind scan`
 
 - [ ] **Plan lifecycle:** `save_plan`, stage transitions, task acceptance/criteria checks, and workspace confirmation of plans and steps.
-- [ ] **Code fingerprints & check profiles ([WORKFLOW.md](WORKFLOW.md)):** `cairnmind check run` binds passing check runs to the exact code fingerprint; dirty or modified files mark proof stale and block task completion.
+- [x] **Code fingerprints & check profiles ([WORKFLOW.md](WORKFLOW.md)):** `cairnmind check run` binds passing check runs to the exact code fingerprint, and dirty or modified files mark proof stale and block task completion. (Verified `fresh -> stale -> fresh` roundtrip in #159 isolated `pilot/` run on `fe3e0e4`.)
 - [ ] **Serverless CI scan (`cairnmind scan`):** runs offline without starting the background service, verifies architectural contracts/ADR annotations/decisions, and exits with documented status codes.
 
 ### Area 5: Built-in agent, MCP tools, and sensitivity boundaries
@@ -133,4 +133,5 @@ The `1.0.0` tag may be created only after **7 consecutive days with zero confirm
 
 | Candidate | Commit SHA | Freeze Start (UTC) | Day 1 | Day 2 | Day 3 | Day 4 | Day 5 | Day 6 | Day 7 | Confirmed Defects | Clock Reset? | Owner Sign-Off |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `1.0.0-rc1` | | | | | | | | | | | | |
+| `1.0.0-rc1` | `1b2db1f` | 2026-12-09 | - | - | - | - | - | - | - | Superseded by PR #901 | Yes | - |
+| `1.0.0-rc2` | Pending merge | | | | | | | | | | | |

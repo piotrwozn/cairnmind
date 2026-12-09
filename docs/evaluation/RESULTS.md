@@ -10,6 +10,22 @@
 
 This page is kept out of the copy that the evaluation indexes (see [../EVALUATION.md](../EVALUATION.md)), so that a run cannot read the results of earlier runs. It reports the questions that failed by topic, not by their answers.
 
+## Controlled 3-session A/B handoff benchmark (issue #22)
+
+Measured on `main` (`fe3e0e4`) using local Ollama `qwen3.5:9b`, `qwen3-embedding:0.6b`, and an isolated `SQLiteBackend` store on macOS. Because `claude` and `codex` CLIs are not installed on this host, both arms drove `qwen3.5:9b` through identical file, shell, and `unittest` tools, adding live Cairnmind MCP context and `cairnmind check run unit` in Arm B across a three-session financial ledger handoff (`money.py` regression injected between Session 1 and Session 2 from `ROUND_HALF_EVEN` to `ROUND_HALF_UP`).
+
+| Metric | Arm A (`CLAUDE.md` baseline) | Arm B (Cairnmind MCP + checks) | Delta (B vs A) |
+| --- | --- | --- | --- |
+| Final correctness score | `7 / 10` (`70%`) | `10 / 10` (`100%`) | `+30 pp` |
+| Repo `unittest` suite (`11` tests) | Failed (`8/11` failures) | Passed (`11/11`) | Fixed |
+| Stale prior proof detected (Session 2) | Missed (`unknown`) | Detected (`stale`) | Fixed |
+| Wrong assumptions (S2 + S3) | `2` (`1` S2, `1` S3) | `1` (`0` S2, `1` S3) | `-50%` |
+| Total tokens (S2 + S3) | `66,188` (`35,133` S2, `31,055` S3) | `79,162` (`44,628` S2, `34,534` S3) | `+19.6%` |
+| Turns and file edits | `18` turns, `3` edits | `18` turns, `5` edits | `+2` edits |
+| Wall-clock time (S1 to S3) | `150.22 s` | `224.09 s` | `+73.87 s` |
+
+Arm B spent `+19.6%` more tokens (`79,162` vs `66,188`) and `+73.87 s` more wall-clock time because it retrieved grounded MCP context and performed the extra `money.py`, `refunds.py`, and test fixes that Arm A skipped when reporting `prior_proof_status: "unknown"`.
+
 ## The default chat model through the native path and through Ollama's `/v1` (issue #217)
 
 **Through Ollama's `/v1`, `qwen3.5:9b` gave the same results as through the native path, within the spread from run to run: `eval run` 20, 20 and 20 of 20 against 20, 19 and 20, and `eval repository .` 14, 15 and 16 of 20 against 13, 15 and 13, with no complete and wrong answer and no call of `eval run` cut at the length limit on either path.** Measured on 22 November 2026 with `scripts/compare_model_paths.sh` on the code of main at 58a6c7b, three runs of each evaluation per path, both paths against one second `ollama serve` with a context of 16,384 (port 11435), from 20:44 to 22:01 local time, while the #245 series below ran on the same GPU against the machine's own Ollama (port 11434). The closing condition of issue #217 is met: both paths with three runs each and what differed are below, and the model check that ends at the length limit says so and names `--reasoning-effort none` (measured again on the same commit, last paragraph).

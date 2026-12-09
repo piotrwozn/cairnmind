@@ -252,6 +252,85 @@
       }
     ]
   },
+  "abHandoff22": {
+    "issueRef": "#22",
+    "issueUrl": "https://github.com/piotrwozn/cairnmind/issues/22",
+    "commit": "fe3e0e4",
+    "model": "qwen3.5:9b (local Ollama, 3-session ledger handoff)",
+    "store": "Isolated SQLiteBackend + qwen3-embedding:0.6b",
+    "summary": "Three-session handoff on a synthetic financial ledger service with a regression injected in money.py (ROUND_HALF_EVEN switched to ROUND_HALF_UP after prior checks). Arm A worked from CLAUDE.md alone, while Arm B used live Cairnmind MCP context plus cairnmind check run unit.",
+    "scopeNote": "Both arms drove local qwen3.5:9b through the same file, shell, and unittest tools because claude and codex CLIs are not installed on this macOS host. Arm B spent +19.6% more tokens and +73.87 s wall time retrieving MCP briefings and fixing the failing rounding logic that Arm A left broken.",
+    "highlights": [
+      {
+        "value": "10 / 10",
+        "baseline": "vs 7 / 10 on CLAUDE.md",
+        "label": "Task correctness",
+        "tone": "ok"
+      },
+      {
+        "value": "11 / 11",
+        "baseline": "vs 8/11 failing tests",
+        "label": "Unit tests passing",
+        "tone": "ok"
+      },
+      {
+        "value": "stale caught",
+        "baseline": "vs unknown missed",
+        "label": "Session 2 drift gate",
+        "tone": "ok"
+      },
+      {
+        "value": "-50%",
+        "baseline": "1 vs 2 wrong assumptions",
+        "label": "Unverified guesses",
+        "tone": "accent"
+      }
+    ],
+    "metrics": [
+      {
+        "criterion": "Final correctness score",
+        "armA": "7 / 10 (70%)",
+        "armB": "10 / 10 (100%)",
+        "delta": "+30 pp",
+        "highlight": "ok"
+      },
+      {
+        "criterion": "Repo unittest suite (11 tests)",
+        "armA": "Failed (8 / 11 failures)",
+        "armB": "Passed (11 / 11)",
+        "delta": "Fixed",
+        "highlight": "ok"
+      },
+      {
+        "criterion": "Stale prior proof detected (Session 2)",
+        "armA": "Missed (reported unknown)",
+        "armB": "Detected (reported stale)",
+        "delta": "Caught",
+        "highlight": "ok"
+      },
+      {
+        "criterion": "Wrong assumptions (S2 + S3)",
+        "armA": "2 (1 S2, 1 S3)",
+        "armB": "1 (0 S2, 1 S3)",
+        "delta": "-50%",
+        "highlight": "accent"
+      },
+      {
+        "criterion": "Total tokens (S2 + S3)",
+        "armA": "66,188 (35,133 S2 + 31,055 S3)",
+        "armB": "79,162 (44,628 S2 + 34,534 S3)",
+        "delta": "+19.6%",
+        "highlight": "neutral"
+      },
+      {
+        "criterion": "Total wall-clock time (S1 to S3)",
+        "armA": "150.22 s (18 turns, 3 edits)",
+        "armB": "224.09 s (18 turns, 5 edits)",
+        "delta": "+73.87 s",
+        "highlight": "neutral"
+      }
+    ]
+  },
   "honestCaveats": [
     "Zero-GPU / zero-model mode runs test gates, code-fingerprint stale detection, OCC handoffs, 12-language code graph, pulse, and exact full-text passage search with no GPU at all. The 0.13.0 and 1.0.0 LLM tables measure the optional local synthesis & extraction layer.",
     "Timings from different hardware are not comparable: the 0.13.0 gate and 1.0.0 v3 runs executed on an Apple M3 Pro (ask_timeout 120 s), the 0.12.0 gate on an RTX 4080 Super (ask_timeout 60 s). Compare results, not seconds.",
@@ -259,6 +338,7 @@
     "CPU ONNX NLI v3 runs strictly in refuse-only mode on plain natural-language answers (threshold 0.75, never skipping Tier-2 judge or names_check). In live paired testing with 4B LoRA v3 :Q4_K_M on Apple M3 Pro (8 Dec 2026), it executed 35/35 live checks across CLI smoke, 3 unseen holdouts (24/24), and 1,321-file eval repository . (18/20 right) with 0 false refusals (p50 61–143 ms), while compact JSON answer_schema payloads skip NLI (nli_check: skipped_schema) straight to the LLM judge (eval run 20/20 in 415.9 s).",
     "The absent-feature and prompt-injection sets were not re-run in the 0.13.0 release gate. Their figures come from the #452 series and the 22 Nov 2026 measurement (`docs/evaluation/RESULTS.md`). Absent-feature evaluations exclude files that explicitly name the absent products from the test copy.",
     "In prompt-injection testing (22 Nov 2026, main 3ea6aa1), answers (0/12) and the built-in agent (0/9) ignored every planted instruction, while automatic extraction restated canaries planted in a README and code comment (6/12). That is why extracted records always stay proposed until a person confirms them.",
-    "Read-before-write ACK proves a session received and echoed the exact plan and task versions, not that the underlying LLM understood them."
+    "Read-before-write ACK proves a session received and echoed the exact plan and task versions, not that the underlying LLM understood them.",
+    "Issue #22 A/B benchmark on fe3e0e4 drove local Ollama qwen3.5:9b in both arms because external claude and codex CLIs are not installed on this macOS host. Arm B used +19.6% more tokens (79,162 vs 66,188) and +73.87 s to fix the injected rounding bug that left Arm A failing 8/11 unit tests."
   ]
 }
