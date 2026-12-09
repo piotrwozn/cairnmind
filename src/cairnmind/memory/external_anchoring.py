@@ -15,6 +15,7 @@ from cairnmind.storage.store_validation import (
     ORIGIN_EVIDENCE_ANCHORED,
     ORIGIN_EVIDENCE_DEGRADED,
     degraded_origin,
+    is_synthetic_external_wrapper,
 )
 
 _REPO_SOURCE_KINDS = frozenset({"code", "document", "file"})
@@ -107,6 +108,9 @@ def _verified_check_run(
     task_id: str | None = None,
     definition_hash: str | None = None,
     source_id: str | None = None,
+    live_state: Mapping[str, Any] | None = None,
+    tx: Any = None,
+    bound_tasks: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> bool:
     """Return True when ``run`` is a passed ``local_runner`` check run with matching fresh fingerprints."""
     if not run or run.get("project_id") != project_id:
@@ -119,6 +123,19 @@ def _verified_check_run(
         return False
     if definition_hash is not None and run.get("task_definition_hash") != definition_hash:
         return False
+    if task_id is None and definition_hash is None:
+        run_tid = run.get("task_id")
+        if not isinstance(run_tid, str) or not run_tid:
+            return False
+        bound_task = bound_tasks.get(run_tid) if bound_tasks is not None else (
+            db_find_one(tx, "records", {"id": run_tid, "project_id": project_id}) if tx is not None else None
+        )
+        if not bound_task or bound_task.get("status") == "superseded":
+            return False
+        from cairnmind.memory.verification import task_definition_hash
+
+        if task_definition_hash(dict(bound_task)) != run.get("task_definition_hash"):
+            return False
     if source_id is not None:
         run_sources = run.get("source_ids")
         if not isinstance(run_sources, Mapping) or source_id not in run_sources.values():
@@ -135,15 +152,26 @@ def _verified_check_run(
 
     from cairnmind.memory.verification import _COMPLETION_PREFLIGHT
 
-    preflight = _COMPLETION_PREFLIGHT.get()
-    if isinstance(preflight, Mapping) and preflight.get("project_id") == project_id:
-        captures = preflight.get("captures") or {}
-        profile_id = run.get("profile_id")
-        if isinstance(profile_id, str) and profile_id in captures:
-            cap = captures[profile_id]
-            if not isinstance(cap, Mapping) or cap.get("status") != "fresh" or cap.get("fingerprint") != after_fp:
-                return False
-    return True
+    state_ctx = live_state if live_state is not None else _COMPLETION_PREFLIGHT.get()
+    if (
+        not isinstance(state_ctx, Mapping)
+        or state_ctx.get("project_id") != project_id
+        or state_ctx.get("profiles_error") is not None
+    ):
+        return False
+    ctx_root = state_ctx.get("root")
+    run_wt = run.get("worktree")
+    if not isinstance(ctx_root, str) or not isinstance(run_wt, str) or not same_path(run_wt, ctx_root):
+        return False
+    profiles = state_ctx.get("profiles") or {}
+    after_profiles = state_ctx.get("after_profiles") or profiles
+    profile_id = run.get("profile_id")
+    if not isinstance(profile_id, str) or profile_id not in profiles:
+        return False
+    if after_profiles.get(profile_id, {}).get("hash") != run.get("profile_hash"):
+        return False
+    cap = (state_ctx.get("captures") or {}).get(profile_id)
+    return isinstance(cap, Mapping) and cap.get("status") == "fresh" and cap.get("fingerprint") == after_fp
 
 
 def external_evidence_anchored(
@@ -161,6 +189,11 @@ def external_evidence_anchored(
 ) -> bool:
     """Return True if an external MCP write is anchored in live indexed repo sources or verified check runs."""
     del store  # reserved for future extensions; all reads stay inside tx
+    for sid in sources:
+        src = source_rows.get(sid)
+        if src is not None and degraded_origin(_source_meta(src)) and not is_synthetic_external_wrapper(src):
+            return False
+
     quote = metadata.get("evidence")
     for sid in sources:
         src = source_rows.get(sid)
@@ -169,12 +202,13 @@ def external_evidence_anchored(
         if _live_indexed_file_fresh(tx, project_id, src) and _quote_matches_source(quote, src):
             return True
 
+    def_hash: str | None = None
     if kind == "task":
+        from cairnmind.memory.verification import task_definition_hash
+
+        def_hash = task_definition_hash({"content": content, "key": key, "metadata": metadata})
         run_ids = metadata.get("check_run_ids")
         if isinstance(run_ids, list) and any(isinstance(rid, str) and rid for rid in run_ids):
-            from cairnmind.memory.verification import task_definition_hash
-
-            def_hash = task_definition_hash({"content": content, "key": key, "metadata": metadata})
             for rid in run_ids:
                 if not isinstance(rid, str) or not rid:
                     continue
@@ -195,9 +229,11 @@ def external_evidence_anchored(
         if not str(src.get("uri", "")).startswith(f"check://{run_id}/"):
             continue
         run = db_find_one(tx, "check_runs", {"id": run_id, "project_id": project_id})
-        if not _verified_check_run(run, project_id, source_id=sid):
+        if not _verified_check_run(run, project_id, source_id=sid, tx=tx):
             continue
-        if quote is None or _quote_matches_source(quote, src):
+        if def_hash is not None and run is not None and run.get("task_id") == record_id and run.get("task_definition_hash") != def_hash:
+            continue
+        if _quote_matches_source(quote, src):
             return True
 
     return False

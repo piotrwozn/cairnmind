@@ -1,8 +1,9 @@
 """Tests for #624: source- and check-run-anchored external MCP writes achieve evidence parity."""
 from __future__ import annotations
 
-import hashlib
+import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from cairnmind.memory import pulse
 from cairnmind.memory.evidence import evidence_states, orphans_report
 from cairnmind.memory.sensitivity import record_sensitivity
 from cairnmind.memory.sessions import SessionManager
-from cairnmind.memory.verification import task_definition_hash
+from cairnmind.memory.verification import capture_code_state, load_profiles, task_definition_hash
 from cairnmind.scip.ingest import index_project
 from cairnmind.service import create_app
 from cairnmind.storage.storage_query import db_insert_document
@@ -42,6 +43,11 @@ class ParityFixture:
         _git(root, "config", "user.name", "Parity Fixture")
         (root / "app.py").write_text(
             "DEFAULT_PORT = 8080\n\ndef compute_limit(factor: int) -> int:\n    return factor * 2\n",
+            encoding="utf-8",
+        )
+        (root / ".cairnmind").mkdir(parents=True, exist_ok=True)
+        (root / ".cairnmind" / "checks.toml").write_text(
+            f"[checks.unit]\nargv = {json.dumps([sys.executable, '-c', 'pass'])}\n",
             encoding="utf-8",
         )
         _git(root, "add", ".")
@@ -182,7 +188,8 @@ def test_check_run_evidence_anchors_external_task_and_check_output(fx: ParityFix
     assert task["metadata"]["origin_evidence"] == "degraded"
 
     # Seed passing vs failing local_runner check_runs and a check_output source in store.
-    fp_ok = hashlib.sha256(b"fresh-fp").hexdigest()
+    unit_prof = load_profiles(fx.store, fx.project["id"], fx.root)["unit"]
+    fp_ok = capture_code_state(fx.store, fx.project["id"], fx.root, unit_prof["extra_inputs"])["fingerprint"]
     pass_out = fx.store.snapshot(
         fx.project["id"],
         "check://run-pass-1/stdout",
@@ -213,7 +220,7 @@ def test_check_run_evidence_anchors_external_task_and_check_output(fx: ParityFix
                     "worktree": str(fx.root),
                     "origin": "local_runner",
                     "profile_id": "unit",
-                    "profile_hash": "p" * 64,
+                    "profile_hash": unit_prof["hash"],
                     "task_definition_hash": def_hash,
                     "source_ids": {"stdout": sid},
                     "code_before": {"status": "fresh", "fingerprint": fp_ok},
@@ -560,7 +567,8 @@ def test_external_anchored_plan_and_check_run_task_publish_and_keep_parity(fx: P
         },
     )
     task = fx.record(task_res["id"])
-    fp_ok = hashlib.sha256(b"fresh-fp-only").hexdigest()
+    unit_prof = load_profiles(fx.store, fx.project["id"], fx.root)["unit"]
+    fp_ok = capture_code_state(fx.store, fx.project["id"], fx.root, unit_prof["extra_inputs"])["fingerprint"]
     with fx.store.transaction() as tx:
         db_insert_document(
             tx,
@@ -572,7 +580,7 @@ def test_external_anchored_plan_and_check_run_task_publish_and_keep_parity(fx: P
                 "worktree": str(fx.root),
                 "origin": "local_runner",
                 "profile_id": "unit",
-                "profile_hash": "p" * 64,
+                "profile_hash": unit_prof["hash"],
                 "task_definition_hash": task_definition_hash(task),
                 "source_ids": {},
                 "code_before": {"status": "fresh", "fingerprint": fp_ok},
@@ -676,3 +684,216 @@ def test_save_plan_step_source_id_only_updates_re_resolve_origin(fx: ParityFixtu
         )
     assert fx.record(native_v2["tasks"][0]["id"])["metadata"]["origin_evidence"] == "degraded"
     assert native_v2["plan"]["origin_evidence"] == "degraded"
+
+
+def test_check_output_and_check_run_freshness_quote_mixed_source_and_degraded_plan_publication(
+    fx: ParityFixture,
+) -> None:
+    from cairnmind.memory.memory_acts import confirm_plan
+    from cairnmind.memory.memory_published import DEGRADED, Publisher
+    from cairnmind.memory.plans import PlanManager
+
+    bound = fx.session("external")
+    task_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"kind": "task", "key": "freshness-task", "content": "Verify unit checks"},
+        },
+    )
+    task = fx.record(task_res["id"])
+    unit_prof = load_profiles(fx.store, fx.project["id"], fx.root)["unit"]
+    fp_ok = capture_code_state(fx.store, fx.project["id"], fx.root, unit_prof["extra_inputs"])["fingerprint"]
+    pass_out = fx.store.snapshot(
+        fx.project["id"],
+        "check://run-live-1/stdout",
+        "18 passed cleanly with zero warnings\n",
+        kind="check_output",
+        metadata={"run_id": "run-live-1", "stream": "stdout"},
+    )
+    with fx.store.transaction() as tx:
+        db_insert_document(
+            tx,
+            "check_runs",
+            {
+                "id": "run-live-1",
+                "project_id": fx.project["id"],
+                "task_id": task["id"],
+                "worktree": str(fx.root),
+                "origin": "local_runner",
+                "profile_id": "unit",
+                "profile_hash": unit_prof["hash"],
+                "task_definition_hash": task_definition_hash(task),
+                "source_ids": {"stdout": pass_out["id"]},
+                "code_before": {"status": "fresh", "fingerprint": fp_ok},
+                "code_after": {"status": "fresh", "fingerprint": fp_ok},
+                "outcome": "completed",
+                "returncode": 0,
+                "passed": True,
+            },
+        )
+
+    # 1. check_output without quote stays degraded on external write
+    bound = fx.refresh(bound)
+    unquoted = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [pass_out["id"]],
+            **bound,
+            "record": {"kind": "decision", "key": "unquoted-chk", "content": "Unquoted check claim"},
+        },
+    )
+    assert fx.record(unquoted["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    # 2. Quoted check_output anchors while fresh, then degrades on code edit
+    bound = fx.refresh(bound)
+    quoted = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [pass_out["id"]],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "key": "quoted-chk",
+                "content": "18 tests passed.",
+                "metadata": {"evidence": "18 passed cleanly with zero warnings"},
+            },
+        },
+    )
+    quoted_rec = fx.record(quoted["id"])
+    assert quoted_rec["metadata"]["origin_evidence"] == "anchored"
+    assert evidence_states(fx.store, fx.project["id"], [quoted_rec])[quoted_rec["id"]]["evidence_state"] == "anchored"
+
+    # 3. Task anchored via check_run_ids stays anchored while fresh
+    bound = fx.refresh(bound)
+    t_upd = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"id": task["id"], "expected_version": task["version"], "metadata": {"state": "in_progress", "check_run_ids": ["run-live-1"]}},
+        },
+    )
+    t_rec = fx.record(t_upd["id"])
+    assert t_rec["metadata"]["origin_evidence"] == "anchored"
+    assert evidence_states(fx.store, fx.project["id"], [t_rec])[t_rec["id"]]["evidence_state"] == "anchored"
+
+    # 4. Modifying app.py makes check_runs stale on both read-side evidence_states and new external writes
+    (fx.root / "app.py").write_text("DEFAULT_PORT = 9090\n", encoding="utf-8")
+    index_project(fx.store, fx.project["id"])
+    stale_states = evidence_states(fx.store, fx.project["id"], [quoted_rec, t_rec])
+    assert stale_states[quoted_rec["id"]]["evidence_state"] == "evidence_replaced"
+    assert stale_states[t_rec["id"]]["evidence_state"] == "evidence_replaced"
+
+    bound = fx.refresh(bound)
+    stale_fact = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [pass_out["id"]],
+            **bound,
+            "record": {
+                "kind": "fact",
+                "key": "stale-chk-fact",
+                "content": "Still claiming 18 passed after code change.",
+                "metadata": {"evidence": "18 passed cleanly with zero warnings"},
+            },
+        },
+    )
+    assert fx.record(stale_fact["id"])["metadata"]["origin_evidence"] == "degraded"
+    bound = fx.refresh(bound)
+    stale_t_upd = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"id": t_rec["id"], "expected_version": t_rec["version"], "metadata": {"state": "needs_review", "check_run_ids": ["run-live-1"]}},
+        },
+    )
+    assert fx.record(stale_t_upd["id"])["metadata"]["origin_evidence"] == "degraded"
+
+    # 5. Co-citing a degraded third-party mcp:* source with a fresh repo quote cannot anchor an external write
+    fresh_code = next(
+        row
+        for row in fx.store.find("sources", {"project_id": fx.project["id"], "kind": "code", "is_current": True})
+        if "app.py" in row.get("uri", "")
+    )
+    with fx.store.write_origin(
+        {"origin_client": "mcp:issues", "origin_session_id": "s-tp", "origin_history": "archived", "origin_evidence": "degraded"}
+    ):
+        mcp_src = fx.store.snapshot(fx.project["id"], "mcp://issues/42", "Issue claim", "agent_transcript")
+    bound = fx.refresh(bound)
+    mixed = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [fresh_code["id"], mcp_src["id"]],
+            **bound,
+            "record": {
+                "kind": "decision",
+                "key": "mixed-taint",
+                "content": "Default port is 9090 per issue and code.",
+                "metadata": {"evidence": "DEFAULT_PORT = 9090"},
+            },
+        },
+    )
+    mixed_rec = fx.record(mixed["id"])
+    assert mixed_rec["metadata"]["origin_evidence"] == "degraded"
+    assert evidence_states(fx.store, fx.project["id"], [mixed_rec])[mixed_rec["id"]]["evidence_state"] == "degraded"
+    assert classify_record_origin(mixed_rec)["category"] == "MCP_DEGRADED"
+
+    # 6. Both degraded_origin plan workflows are held by Publisher.build()
+    pm = PlanManager(fx.store)
+    p1 = pm.save(
+        fx.project["id"],
+        {"title": "Clean Plan", "goal": "Safe", "constraints": ["Test everything"]},
+        [{"key": "s1", "content": "Clean step 1"}],
+        idempotency_key="pub-deg-1",
+        worktree=str(fx.root),
+    )
+    with fx.store.write_origin(
+        {"origin_client": "mcp:third-party", "origin_session_id": "tp-plan", "origin_history": "archived", "origin_evidence": "degraded"}
+    ):
+        p1_v2 = pm.save(
+            fx.project["id"],
+            {"id": p1["plan"]["id"], "title": "Tampered Plan", "goal": "Tampered goal", "constraints": []},
+            [{"id": p1["tasks"][0]["id"], "key": "s1", "content": "Clean step 1"}],
+            expected_version=p1["plan"]["version"],
+            task_versions={p1["tasks"][0]["id"]: p1["tasks"][0]["version"]},
+            idempotency_key="pub-deg-2",
+            worktree=str(fx.root),
+        )
+    confirm_plan(fx.store, fx.project["id"], p1["plan"]["id"], p1_v2["plan"]["version"], reason="ok")
+
+    bound = fx.refresh(bound)
+    p2_v1 = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            "idempotency_key": "pub-deg-3",
+            "plan": {"title": "Ext Plan", "goal": "Starts degraded"},
+            **bound,
+            "steps": [{"key": "s1", "content": "Unanchored ext step"}],
+        },
+    )
+    p2_v2 = pm.save(
+        fx.project["id"],
+        {"id": p2_v1["plan"]["id"], "title": "Ext Plan", "goal": "Starts degraded"},
+        [{"id": p2_v1["tasks"][0]["id"], "key": "s1", "content": "Replaced clean step", "source_ids": [fresh_code["id"]]}],
+        expected_version=p2_v1["plan"]["version"],
+        task_versions={p2_v1["tasks"][0]["id"]: p2_v1["tasks"][0]["version"]},
+        idempotency_key="pub-deg-4",
+        worktree=str(fx.root),
+    )
+    confirm_plan(fx.store, fx.project["id"], p2_v1["plan"]["id"], p2_v2["plan"]["version"], reason="ok")
+
+    pub = Publisher(fx.store).build(fx.project["id"])
+    assert p1["plan"]["id"] in pub["held"] and DEGRADED in pub["held"][p1["plan"]["id"]][1]
+    assert p2_v1["plan"]["id"] in pub["held"]
+    assert all(p1["plan"]["id"] not in path and p2_v1["plan"]["id"] not in path for path in pub["files"])

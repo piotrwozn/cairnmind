@@ -927,6 +927,16 @@ def _symbol_and_comment_states(store, project_id, records, cited_sources, verdic
     return derived
 
 
+def _live_state_for_run(
+    live_check_states: dict[str, dict[str, Any] | None],
+    run: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if not isinstance(run, dict):
+        return None
+    run_wt = run.get("worktree")
+    return live_check_states.get(run_wt) if isinstance(run_wt, str) else None
+
+
 def evidence_states(store, project_id, records, *, quotes=True):
     """Return ``{record_id: state}``; reads sources in bulk and writes nothing.
 
@@ -950,21 +960,52 @@ def evidence_states(store, project_id, records, *, quotes=True):
         columns=("id", "project_id", "uri", "kind", "sha256", "is_current", "created_at", "metadata"),
     ) if source_ids else []
     sources = {row["id"]: row for row in rows if row.get("project_id") == project_id}
-    task_run_ids: set[str] = set()
+    ext_run_ids: set[str] = set()
     for record in records:
         own_meta = _metadata(record)
-        if record.get("kind") == "task" and not degraded_origin(own_meta) and anchored_external_origin(own_meta):
-            raw_rids = own_meta.get("check_run_ids")
-            if isinstance(raw_rids, list):
-                task_run_ids.update(rid for rid in raw_rids if isinstance(rid, str) and rid)
+        if not degraded_origin(own_meta) and anchored_external_origin(own_meta):
+            if record.get("kind") == "task":
+                raw_rids = own_meta.get("check_run_ids")
+                if isinstance(raw_rids, list):
+                    ext_run_ids.update(rid for rid in raw_rids if isinstance(rid, str) and rid)
+            for sid in record.get("source_ids") or ():
+                if isinstance(sid, str):
+                    src = sources.get(sid)
+                    if src is not None and src.get("kind") == "check_output":
+                        run_id = _metadata(src).get("run_id")
+                        if isinstance(run_id, str) and run_id:
+                            ext_run_ids.add(run_id)
     check_runs: dict[str, dict[str, Any]] = {}
-    if task_run_ids:
+    bound_tasks: dict[str, dict[str, Any]] = {}
+    live_check_states: dict[str, dict[str, Any] | None] = {}
+    if ext_run_ids:
+        from cairnmind.memory.external_anchoring import _verified_check_run
+        from cairnmind.memory.verification import preflight_completion, task_definition_hash
+
         for row in db_find(
             store,
             "check_runs",
-            [is_in("id", sorted(task_run_ids)), eq("project_id", project_id)],
+            [is_in("id", sorted(ext_run_ids)), eq("project_id", project_id)],
         ):
             check_runs[row["id"]] = row
+        bound_ids = sorted(
+            {
+                r["task_id"]
+                for r in check_runs.values()
+                if isinstance(r.get("task_id"), str) and r["task_id"]
+            }
+        )
+        if bound_ids:
+            for row in db_find(store, "records", [is_in("id", bound_ids), eq("project_id", project_id)]):
+                if row.get("status") != "superseded":
+                    bound_tasks[row["id"]] = row
+        for run_row in check_runs.values():
+            run_wt = run_row.get("worktree")
+            if isinstance(run_wt, str) and run_wt and run_wt not in live_check_states:
+                try:
+                    live_check_states[run_wt] = preflight_completion(store, project_id, worktree=run_wt)
+                except ValueError:
+                    live_check_states[run_wt] = None
     binding_cache: dict[str, Any] = {}
     has_imported_rec = any(record_is_imported(record, frozenset()) for record in records)
     has_file_sources = any(s.get("kind") in _FILE_KINDS for s in sources.values())
@@ -994,7 +1035,9 @@ def evidence_states(store, project_id, records, *, quotes=True):
     def survival(quote, replaced, squash=None):
         # A client can store any text as "evidence". Only a quote that really occurs in
         # the cited version can be said to have survived or to be gone.
-        verified = [replacement for original, replacement in replaced if quote in body(original)]
+        verified = [
+            replacement for original, replacement in replaced if replacement is not None and quote in body(original)
+        ]
         if not verified:
             return None
         if squash is None:
@@ -1010,6 +1053,8 @@ def evidence_states(store, project_id, records, *, quotes=True):
 
     result = {}
     for record in records:
+        own_meta = _metadata(record)
+        is_ext_anchored = not degraded_origin(own_meta) and anchored_external_origin(own_meta)
         cited = [source_id for source_id in dict.fromkeys(record.get("source_ids") or []) if isinstance(source_id, str)]
         counts = {"current": 0, "replaced": 0, "gone": 0, "pending": 0}
         replaced, external, non_synthetic_external, third_party, published, compared, statements = [], 0, 0, 0, 0, 0, 0
@@ -1025,7 +1070,24 @@ def evidence_states(store, project_id, records, *, quotes=True):
                 if not is_synthetic_external_wrapper(source):
                     non_synthetic_external += 1
                 continue
-            if source is not None and source.get("kind") == "published":
+            if is_ext_anchored and source is not None and source.get("kind") == "check_output":
+                from cairnmind.memory.external_anchoring import _verified_check_run
+
+                run_id = _metadata(source).get("run_id")
+                run = check_runs.get(run_id) if isinstance(run_id, str) else None
+                if _verified_check_run(
+                    run,
+                    project_id,
+                    source_id=source_id,
+                    live_state=_live_state_for_run(live_check_states, run),
+                    bound_tasks=bound_tasks,
+                ):
+                    verdict, replacement = ("current", None)
+                elif run is not None:
+                    verdict, replacement = ("replaced", None)
+                else:
+                    verdict, replacement = ("gone", None)
+            elif source is not None and source.get("kind") == "published":
                 # A source imported from a published directory (#170) was seen elsewhere, not here: only a
                 # re-check against the code of an imported commit (#172) can anchor it.
                 verdict, replacement = published_verdict(_metadata(source), _metadata(record).get("evidence")), None
@@ -1040,14 +1102,13 @@ def evidence_states(store, project_id, records, *, quotes=True):
         # A statement seen elsewhere (a conversation, a note) can never be compared; once an imported file
         # source was compared with a commit's code (#172), such statements no longer hold the record back.
         pending = counts["pending"] - (statements if compared else 0)
-        state = ("degraded" if degraded_origin(_metadata(record))
+        state = ("degraded" if degraded_origin(own_meta) or (is_ext_anchored and non_synthetic_external > 0)
                  else "anchored" if counts["current"] else "evidence_replaced" if counts["replaced"]
                  else "unverified" if pending else "degraded" if external else "orphaned")
-        own_meta = _metadata(record)
         if (
             state in ("degraded", "orphaned")
             and not degraded_origin(own_meta)
-            and anchored_external_origin(own_meta)
+            and is_ext_anchored
             and non_synthetic_external == 0
             and record.get("kind") == "task"
             and check_runs
@@ -1060,15 +1121,18 @@ def evidence_states(store, project_id, records, *, quotes=True):
                 def_hash = task_definition_hash(record)
                 if any(
                     _verified_check_run(
-                        check_runs.get(rid),
+                        (r := check_runs.get(rid)),
                         project_id,
                         task_id=record["id"],
                         definition_hash=def_hash,
+                        live_state=_live_state_for_run(live_check_states, r),
                     )
                     for rid in raw_rids
                     if isinstance(rid, str) and rid
                 ):
                     state = "anchored"
+                elif any(isinstance(rid, str) and rid in check_runs for rid in raw_rids):
+                    state = "evidence_replaced"
         quote = _metadata(record).get("evidence")
         quote = quote.replace("\r\n", "\n").replace("\r", "\n") if isinstance(quote, str) and quote.strip() else None
 

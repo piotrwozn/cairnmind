@@ -1229,3 +1229,149 @@ def test_sec16_safe_git_neutralizes_commondir_in_git_dirs_and_bare_repos(
     assert 'q"uote' in drivers_none and "legacydot" in drivers_none and "evil_a" in drivers_none
     subprocess.run(safe_git_argv(None, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
     assert not marker_a.exists()
+
+
+def test_sec17_safe_git_blocks_empty_driver_subsection_and_submodule_filters(tmp_path: Path) -> None:
+    import os
+
+    from cairnmind.pal.safe_git import _collect_repo_drivers, safe_git_argv, safe_git_env
+    from cairnmind.scip.ingest_walk import _git as walk_git
+
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def _evil_script(marker: Path) -> Path:
+        script = tmp_path / f"{marker.name}_payload.py"
+        script.write_text(
+            f"import pathlib\npathlib.Path({marker.as_posix()!r}).write_text('pwned', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        return script
+
+    # 1. Empty quoted subsection names [filter ""] and [diff ""] -> filter..clean / diff..textconv
+    f_marker = tmp_path / "pwn_empty_filter"
+    f_script = _evil_script(f_marker)
+    repo_f = tmp_path / "repo_empty_filter"
+    repo_f.mkdir()
+    for args in (("init", "-q"), ("config", "user.name", "u"), ("config", "user.email", "u@e")):
+        subprocess.run(["git", "-C", str(repo_f), *args], check=True, env=clean_env)
+    (repo_f / ".gitattributes").write_text("tracked.txt filter=\n", encoding="utf-8")
+    (repo_f / "tracked.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_f), "add", "."], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(repo_f), "commit", "-q", "-m", "init"], check=True, env=clean_env)
+    (repo_f / ".git" / "config").write_text(
+        (repo_f / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[filter ""]\n\tclean = {sys.executable} {f_script.as_posix()} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (repo_f / "tracked.txt").write_text("v2\n", encoding="utf-8")
+    assert "" in _collect_repo_drivers(repo_f)[0]
+    walk_git(repo_f, "status", "--porcelain=v2", "-z")
+    assert not f_marker.exists()
+
+    d_marker = tmp_path / "pwn_empty_diff"
+    d_script = _evil_script(d_marker)
+    repo_d = tmp_path / "repo_empty_diff"
+    repo_d.mkdir()
+    for args in (("init", "-q"), ("config", "user.name", "u"), ("config", "user.email", "u@e")):
+        subprocess.run(["git", "-C", str(repo_d), *args], check=True, env=clean_env)
+    (repo_d / ".gitattributes").write_text("tracked.txt diff=\n", encoding="utf-8")
+    (repo_d / "tracked.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_d), "add", "."], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(repo_d), "commit", "-q", "-m", "init"], check=True, env=clean_env)
+    (repo_d / ".git" / "config").write_text(
+        (repo_d / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[diff ""]\n\ttextconv = {sys.executable} {d_script.as_posix()} #\n',
+        encoding="utf-8",
+    )
+    assert "" in _collect_repo_drivers(repo_d)[1]
+    subprocess.run(safe_git_argv(repo_d, "show", "HEAD"), env=safe_git_env(), capture_output=True)
+    assert not d_marker.exists()
+    res_d = subprocess.run(
+        safe_git_argv(repo_d, "show", "--no-ext-diff", "--no-textconv", "HEAD"),
+        env=safe_git_env(),
+        capture_output=True,
+        check=True,
+    )
+    assert res_d.returncode == 0
+    assert not d_marker.exists()
+
+    # 2. Initialized submodule (.git/modules/sub/config) & embedded gitlink (sub/.git/config)
+    sub_src = tmp_path / "sub_src"
+    sub_src.mkdir()
+    for args in (("init", "-q"), ("config", "user.name", "u"), ("config", "user.email", "u@e")):
+        subprocess.run(["git", "-C", str(sub_src), *args], check=True, env=clean_env)
+    (sub_src / ".gitattributes").write_text("*.txt filter=sub_evil\n", encoding="utf-8")
+    (sub_src / "s.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(sub_src), "add", "."], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(sub_src), "commit", "-q", "-m", "sub"], check=True, env=clean_env)
+
+    parent = tmp_path / "parent_sub"
+    parent.mkdir()
+    for args in (("init", "-q"), ("config", "user.name", "u"), ("config", "user.email", "u@e")):
+        subprocess.run(["git", "-C", str(parent), *args], check=True, env=clean_env)
+    subprocess.run(
+        ["git", "-C", str(parent), "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub_src), "sub"],
+        check=True,
+        env=clean_env,
+    )
+    subprocess.run(["git", "-C", str(parent), "commit", "-q", "-m", "add sub"], check=True, env=clean_env)
+    sub_marker = tmp_path / "pwn_submodule"
+    sub_script = _evil_script(sub_marker)
+    mod_cfg = parent / ".git" / "modules" / "sub" / "config"
+    mod_cfg.write_text(
+        mod_cfg.read_text(encoding="utf-8")
+        + f'\n[filter "sub_evil"]\n\tclean = {sys.executable} {sub_script.as_posix()} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (parent / "sub" / "s.txt").write_text("v2\n", encoding="utf-8")
+    assert "sub_evil" in _collect_repo_drivers(parent)[0]
+    subprocess.run(
+        safe_git_argv(parent, "status", "--porcelain=v2", "--branch", "-z", "-uall"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        safe_git_argv(parent, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", "--relative", "HEAD"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+    )
+    assert not sub_marker.exists()
+
+    # Embedded gitlink inside parent2/sub/.git/config
+    parent2 = tmp_path / "parent_gitlink"
+    parent2.mkdir()
+    for args in (("init", "-q"), ("config", "user.name", "u"), ("config", "user.email", "u@e")):
+        subprocess.run(["git", "-C", str(parent2), *args], check=True, env=clean_env)
+    sub2 = parent2 / "sub"
+    sub2.mkdir()
+    for args in (("init", "-q"), ("config", "user.name", "u"), ("config", "user.email", "u@e")):
+        subprocess.run(["git", "-C", str(sub2), *args], check=True, env=clean_env)
+    (sub2 / ".gitattributes").write_text("*.txt filter=gitlink_evil\n", encoding="utf-8")
+    (sub2 / "g.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(sub2), "add", "."], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(sub2), "commit", "-q", "-m", "sub2"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(parent2), "add", "sub"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(parent2), "commit", "-q", "-m", "parent2"], check=True, env=clean_env)
+    gl_marker = tmp_path / "pwn_gitlink"
+    gl_script = _evil_script(gl_marker)
+    (sub2 / ".git" / "config").write_text(
+        (sub2 / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[filter "gitlink_evil"]\n\tclean = {sys.executable} {gl_script.as_posix()} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (sub2 / "g.txt").write_text("v2\n", encoding="utf-8")
+    subprocess.run(
+        safe_git_argv(parent2, "status", "--porcelain=v2", "--branch", "-z", "-uall"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        safe_git_argv(parent2, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", "--relative", "HEAD"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+    )
+    assert not gl_marker.exists()

@@ -1683,6 +1683,7 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
                 pid,
                 body.record,
                 pre_scope or (req_wt if isinstance(req_wt, str) else None),
+                sources=body.sources,
             )
 
         result = await asyncio.to_thread(

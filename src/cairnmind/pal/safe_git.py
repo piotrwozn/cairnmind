@@ -22,6 +22,8 @@ SAFE_GIT_CONFIG_ARGS: tuple[str, ...] = (
     "-c", "gpg.x509.program=",
     "-c", "gpg.ssh.program=",
     "-c", "protocol.ext.allow=never",
+    "-c", "diff.ignoreSubmodules=all",
+    "-c", "submodule.recurse=false",
 )
 
 _STRIPPED_GIT_ENV_KEYS = frozenset({
@@ -50,7 +52,7 @@ _STRIPPED_GIT_ENV_KEYS = frozenset({
 
 _STRIPPED_GIT_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
 _DRIVER_SECTION_RE = re.compile(
-    r'(?im)^\s*\[\s*(filter|diff)(?:\s+"((?:\\.|[^"\\\r\n])+)"|\.([^\]\r\n\s]+))\s*\]'
+    r'(?im)^\s*\[\s*(filter|diff)(?:\s+"((?:\\.|[^"\\\r\n])*)"|\.([^\]\r\n\s]+))\s*\]'
 )
 _MAX_GIT_CONFIG_BYTES = 512 * 1024
 
@@ -91,7 +93,7 @@ def _parse_null_driver_entries(raw: bytes) -> tuple[set[str], set[str]]:
             continue
         kind = key[:first_dot].lower()
         driver = key[first_dot + 1:last_dot]
-        if not driver or any(ch in driver for ch in ("\r", "\n", "\x00")):
+        if any(ch in driver for ch in ("\r", "\n", "\x00")):
             continue
         if kind == "filter":
             filters.add(driver)
@@ -179,11 +181,26 @@ def _resolve_commondir(git_dir: Path) -> Path | None:
 
 
 def _collect_gitdir_configs(git_dir: Path, config_paths: list[Path]) -> None:
-    """Append local, worktree, and commondir config candidates for ``git_dir``."""
+    """Append local, worktree, commondir, and submodule config candidates for ``git_dir``."""
     config_paths.extend([git_dir / "config", git_dir / "config.worktree"])
+    bases = [git_dir]
     commondir = _resolve_commondir(git_dir)
     if commondir is not None:
         config_paths.extend([commondir / "config", commondir / "config.worktree"])
+        bases.append(commondir)
+    for base in bases:
+        modules_dir = base / "modules"
+        try:
+            if not modules_dir.is_dir() or is_link(modules_dir):
+                continue
+            for walked, (dirpath, dirnames, _) in enumerate(os.walk(modules_dir, followlinks=False), start=1):
+                if walked > 64:
+                    dirnames.clear()
+                    break
+                mdir = Path(dirpath)
+                config_paths.extend([mdir / "config", mdir / "config.worktree"])
+        except OSError:
+            continue
 
 
 def _is_valid_git_head(head_path: Path) -> bool:
@@ -292,7 +309,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                 driver = dot_driver.lower()
             else:
                 continue
-            if not driver or any(ch in driver for ch in ("\r", "\n", "\x00")):
+            if any(ch in driver for ch in ("\r", "\n", "\x00")):
                 continue
             if kind == "filter":
                 seen_filters.add(driver)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -469,3 +470,51 @@ def test_cockpit_ws_closes_attachment_if_accept_raises(
     except Exception:
         pass
     assert closed["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_inference_queue_survives_operation_cancelled_error_and_cancels_inflight_on_shutdown() -> None:
+    from cairnmind.mcp.service_workers import InferenceQueue
+
+    q = InferenceQueue()
+    worker = asyncio.create_task(q.run())
+    try:
+        async def _self_cancelling_op() -> None:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await q.submit(_self_cancelling_op, priority=1)
+
+        await asyncio.sleep(0)
+        assert not worker.done()
+
+        async def _ok_op() -> str:
+            return "healthy"
+
+        result = await asyncio.wait_for(q.submit(_ok_op, priority=1), timeout=1.0)
+        assert result == "healthy"
+
+        started = asyncio.Event()
+        cancelled_child = asyncio.Event()
+
+        async def _inflight_op() -> str:
+            started.set()
+            try:
+                await asyncio.sleep(60)
+                return "never"
+            except asyncio.CancelledError:
+                cancelled_child.set()
+                raise
+
+        inflight_future = asyncio.create_task(q.submit(_inflight_op, priority=1))
+        await started.wait()
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+        assert cancelled_child.is_set()
+        assert inflight_future.cancelled() or inflight_future.done()
+    finally:
+        if not worker.done():
+            worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker

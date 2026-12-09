@@ -283,6 +283,8 @@ def plan_definitions(plan, revisions, sources, refs, audit_ids):
                    if audit.get("plan_sha256") == plan_hash(core) and (after is None or _when(audit, s) > after)]
         if not matches:
             continue
+        if degraded_origin(snapshot["plan"]):
+            raise Held(DEGRADED)
         chosen = min(matches)[1]
         definition = {"at": audits[chosen].get("at"), "covered": None, **core,
                       "sources": sorted(set((previous["sources"] if previous else []) + [plan_sources[0], chosen]))}
@@ -434,11 +436,23 @@ class Publisher:
         definitions, held_plans = {}, {}
         for plan in plans:
             try:
+                if not canonical_uuid(plan["id"]):
+                    raise Held("its ID is not a canonical UUID")
+                if degraded_origin(plan):
+                    raise Held(DEGRADED)
                 found = plan_definitions(plan, plan_revisions.get(plan["id"], []), sources, refs, audits.get(plan["id"], []))
                 if not found:
                     raise Held("no confirm_plan act covers it")
-                if not canonical_uuid(plan["id"]):
-                    raise Held("its ID is not a canonical UUID")
+                if any(
+                    degraded_origin(sources[s].get("metadata"))
+                    and not (
+                        anchored_external_origin(plan)
+                        and is_synthetic_external_wrapper(sources[s])
+                    )
+                    for d in found
+                    for s in d["sources"]
+                ):
+                    raise Held("it cites a source of degraded origin")
                 _writable(model_of("plan", plan["id"], plan["created_at"], "definitions", found))
                 definitions[plan["id"]] = found
             except Held as exc:
