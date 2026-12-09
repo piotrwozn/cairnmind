@@ -354,7 +354,6 @@ def test_torn_read_seeing_new_head_before_writer_row_fences_and_opens_as_reader(
     assert agreed_writer(first) == one.installation.id
 
 
-@pytest.mark.no_schema_template
 def test_devbrain_meta_name_is_unique_in_new_arcade_store(tmp_path):
     first = Store(tmp_path / "first")
     with pytest.raises(ArcadeError) as exc_info:
