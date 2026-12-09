@@ -67,6 +67,8 @@ def _read_config_safely(path: Path) -> tuple[str, bool]:
     if is_link(path):
         return "", True
     try:
+        if not path.is_file():
+            return "", False
         fd = open_no_follow(path, os.O_RDONLY, private_on_create=False)
     except OSError:
         return "", False
@@ -225,6 +227,8 @@ def _is_valid_git_head(head_path: Path) -> bool:
 
 def _is_valid_git_dir(git_dir: Path) -> bool:
     """Return True if ``git_dir`` passes Git's repository directory validation."""
+    if not _is_valid_git_head(git_dir / "HEAD"):
+        return False
     commondir = _resolve_commondir(git_dir)
     bases = [git_dir, commondir] if commondir is not None else [git_dir]
     has_objects = any((base / "objects").is_dir() or is_link(base / "objects") for base in bases)
@@ -234,7 +238,7 @@ def _is_valid_git_dir(git_dir: Path) -> bool:
         or ((base / "refs").is_file() and ((base / "reftable").is_dir() or is_link(base / "reftable")))
         for base in bases
     )
-    return has_objects and has_refs and _is_valid_git_head(git_dir / "HEAD")
+    return has_objects and has_refs
 
 
 @functools.lru_cache(maxsize=128)

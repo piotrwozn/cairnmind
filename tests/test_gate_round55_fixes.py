@@ -518,3 +518,47 @@ async def test_inference_queue_survives_operation_cancelled_error_and_cancels_in
             worker.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await worker
+
+
+def test_store_writer_stamp_detects_evicted_page_head_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cairnmind.storage import store_writer
+    from cairnmind.storage.arcade import ArcadeError
+    from cairnmind.storage.storage_query import db_find_one, db_update_where
+    from cairnmind.store import Store
+
+    data_dir = tmp_path / "sw_drift"
+    shared_db = tmp_path / "sw_shared.db"
+    s = Settings.load(data_dir, create=True, backend="sqlite")
+    store = Store(data_dir, settings=s, backend="sqlite", db_path=shared_db)
+    try:
+        with store.backend.transaction() as tx:
+            head_before = db_find_one(tx, "journal_state", {"id": "current"})
+            assert head_before is not None
+            store_writer.stamp(tx, store.installation.id, store_writer._head_signature(head_before))
+            with pytest.raises(ArcadeError) as exc_info:
+                store_writer.stamp(tx, store.installation.id, ("stale-epoch", 0, "other", "stale-nonce"))
+            assert exc_info.value.status_code == 503
+            assert "ConcurrentModificationException" in exc_info.value.exception_name
+    finally:
+        store.close()
+
+    other_dir = tmp_path / "sw_drift_other"
+    Settings.load(other_dir, create=True, backend="sqlite")
+
+    real_stamp = store_writer.stamp
+
+    def _drifting_stamp(tx: Any, installation_id: str, expected_head: Any = store_writer._UNSET_HEAD) -> None:
+        db_update_where(
+            tx,
+            "journal_state",
+            set_fields={"writer": "concurrent-winner", "writer_change": "concurrent-nonce"},
+            where={"id": "current"},
+        )
+        real_stamp(tx, installation_id, expected_head)
+
+    monkeypatch.setattr(store_writer, "stamp", _drifting_stamp)
+    with pytest.raises(store_writer.StoreNotWriter) as takeover_exc:
+        store_writer.take_over_at(other_dir, backend="sqlite", db_path=shared_db)
+    assert str(takeover_exc.value) == store_writer.REFUSED_TAKEOVER
