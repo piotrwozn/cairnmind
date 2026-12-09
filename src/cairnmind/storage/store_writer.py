@@ -22,7 +22,7 @@ changes data already reads that row and updates it in the same commit (journal.J
 .flush), so the check costs no extra round trip, and the database fences it: a transaction whose
 read of the head is older than a takeover fails on commit with a conflict instead of writing.
 
-The engine (ArcadeDB 26.11.1) decides a conflict per record and at commit, and only for a record the
+The engine (ArcadeDB 26.12.1) decides a conflict per record and at commit, and only for a record the
 transaction really changed: an UPDATE that sets the values a record already has in the transaction's
 view is dropped, so it neither writes nor conflicts, and a WHERE clause is evaluated on that view
 too. A takeover that read the head, then lost a race, then wrote the writer row and "stamped" the
@@ -463,7 +463,12 @@ def claimed_meanwhile(client, me: Installation, error, *, wait: float = CLAIM_WA
     """
     import time
     # The exception name is in the body in every server mode; the detail text is only in development mode.
-    if getattr(error, "status_code", None) != 503 or "ConcurrentModification" not in getattr(error, "exception_name", ""):
+    # Concurrent first claims trigger 503 ConcurrentModificationException or, on 26.12.1+, 409 DuplicatedKeyException
+    # on unique journal_state/meta inserts.
+    status = getattr(error, "status_code", None)
+    exception = getattr(error, "exception_name", "")
+    if not ((status == 503 and "ConcurrentModification" in exception)
+            or (status == 409 and "DuplicatedKey" in exception)):
         return None
     deadline = time.monotonic() + wait
     while True:

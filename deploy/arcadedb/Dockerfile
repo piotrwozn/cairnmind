@@ -5,7 +5,7 @@
 #
 #   docker build -t cairnmind-arcadedb:local deploy/arcadedb
 
-ARG ARCADEDB_VERSION=26.11.1
+ARG ARCADEDB_VERSION=26.12.1
 
 FROM eclipse-temurin:21-jre-noble AS download
 ARG ARCADEDB_VERSION

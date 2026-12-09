@@ -79,7 +79,7 @@ Cairnmind's release gate and CI test the following matrix ([INSTALL.md](INSTALL.
 | --- | --- | --- |
 | Operating systems | Linux (Ubuntu 24.04 tested), native Windows 10/11 (PowerShell / Windows Terminal), Windows WSL2 Ubuntu, macOS on Apple silicon | CI runs `fast-tests` + `full-tests` on Linux, `macos-fast-tests` on Apple silicon, and `windows-fast-tests` + `windows-arcade-tests` on `windows-latest`. |
 | Python | `3.12` or newer | Installed in an isolated `uv` environment. |
-| Database engine | Pinned **ArcadeDB `26.11.1`** | Managed locally via Java `21+` or Docker (`ghcr.io/piotrwozn/cairnmind-arcadedb` pinned by digest), or remote connect-only. |
+| Database engine | Pinned **ArcadeDB `26.12.1`** | Managed locally via Java `21+` or Docker (`ghcr.io/piotrwozn/cairnmind-arcadedb` pinned by digest), or remote connect-only. |
 | Java / Docker | Java `21` or newer (native engine) **or** Docker Engine / Docker Desktop | At least one is required for the ArcadeDB stack. |
 | Terminal multiplexer | `tmux 3.4` or newer (POSIX only, optional) | Required only for the POSIX multi-pane workspace; native Windows uses the standalone Textual workspace; all other CLI commands work without `tmux`. |
 | Local models (optional) | Ollama (default `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` [2.7 GB, optional `:Q8_0` 4.5 GB or general-purpose `qwen3.5:9b`] at 16,384 context and `qwen3-embedding:0.6b`) or OpenAI-compatible HTTPS server; opt-in CPU ONNX NLI verifier (`cairnmind/cairnmind-nli-deberta-v3-base-v3`, Preview) | Optional; Cairnmind runs in deterministic-only mode without models. |

@@ -309,6 +309,12 @@ def test_a_refused_second_commit_is_recognised_by_the_exception_name_that_produc
     production = ArcadeError("ArcadeDB HTTP 503: Cannot execute command", status_code=503,
                              exception_name="com.arcadedb.exception.ConcurrentModificationException")
     assert store_writer.claimed_meanwhile(None, me, production, wait=0) == other
+    duplicate_key = ArcadeError("ArcadeDB HTTP 409: Found duplicate key in index", status_code=409,
+                                exception_name="com.arcadedb.exception.DuplicatedKeyException")
+    assert store_writer.claimed_meanwhile(None, me, duplicate_key, wait=0) == other
     unrelated = ArcadeError("ArcadeDB HTTP 503: Cannot execute command", status_code=503,
                             exception_name="com.arcadedb.exception.DatabaseIsReopening")
     assert store_writer.claimed_meanwhile(None, me, unrelated, wait=0) is None
+    unrelated_409 = ArcadeError("ArcadeDB HTTP 409: Other conflict", status_code=409,
+                                exception_name="com.arcadedb.exception.CommandExecutionException")
+    assert store_writer.claimed_meanwhile(None, me, unrelated_409, wait=0) is None

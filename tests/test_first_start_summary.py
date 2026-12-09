@@ -173,10 +173,10 @@ def test_a_stopped_engine_that_cannot_start_names_what_stops_it_once():
 def test_an_engine_of_another_release_is_not_present_and_names_both_releases():
     arcade = {"mode": "managed", "engine": "native", "available": True, "database_available": True,
               "url": "http://127.0.0.1:2480", "database": "cairnmind", "version": "25.9.1",
-              "configured_version": "26.11.1", "version_matches": False}
+              "configured_version": "26.12.1", "version_matches": False}
     lines = SUMMARY(healthy(arcadedb=arcade))
     assert not any(line.startswith("  - Database engine: answers") for line in lines)
-    assert any("runs release 25.9.1, not the pinned 26.11.1" in line and "cairnmind engine start" in line
+    assert any("runs release 25.9.1, not the pinned 26.12.1" in line and "cairnmind engine start" in line
                for line in lines)
     assert lines[-1] == first_start.NEXT_FIX
     assert any("answers" in line for line in SUMMARY(healthy(arcadedb={**arcade, "version_matches": True})))

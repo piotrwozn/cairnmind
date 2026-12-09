@@ -22,7 +22,7 @@
       "id": "linux-wsl",
       "label": "Linux & WSL2",
       "badge": "Ubuntu 24.04 tested",
-      "summary": "Full local stack with Java 21 (or Docker), pinned ArcadeDB 26.11.1, tmux 3.4+ terminal workspace, and optional local Ollama models.",
+      "summary": "Full local stack with Java 21 (or Docker), pinned ArcadeDB 26.12.1, tmux 3.4+ terminal workspace, and optional local Ollama models.",
       "prereqLabel": "1. System prerequisites (Ubuntu / WSL2 · Ollama optional)",
       "prereqCommands": [
         "sudo apt update",

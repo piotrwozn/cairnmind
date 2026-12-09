@@ -305,8 +305,23 @@ jobs:
       - run: uv sync --locked --extra dev
       - name: Replay extraction evaluation cassette
         run: |
+          image=$(uv run python -c "from cairnmind import config; print(f'{config.ARCADE_IMAGE}@{config.ARCADE_IMAGE_DIGEST}')")
+          pinned_version=$(uv run python -c "from pathlib import Path; from cairnmind.config import Settings; print(Settings(data_dir=Path('.')).arcade_version)")
+          image_version=""
+          if docker pull "$image"; then
+            image_version=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+          fi
+          if [ "$image_version" != "$pinned_version" ]; then
+            echo "Pinned digest holds '${image_version:-unpulled}', not '$pinned_version' (database-image.yml publishes from main after merge); building deploy/arcadedb locally."
+            local_tag=$(uv run python -c "from cairnmind.storage.engine_docker import local_image_tag; print(local_image_tag())")
+            docker build -t "$local_tag" deploy/arcadedb
+            uv run python -c "import sys; from pathlib import Path; from cairnmind.config import Settings; from cairnmind.storage.engine_docker import store_engine_mode; store_engine_mode(Settings.load(Path(sys.argv[1]), create=True), 'docker', build=True)" "$RUNNER_TEMP/eval-replay"
+          fi
           uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" init
           uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" eval extraction --runs 1 --replay tests/cassettes/eval_extraction.json
+      - name: Stop replay engine
+        if: ${{ always() }}
+        run: uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" engine stop || true
 
   macos-fast-tests:
     # The same fast tier on an Apple silicon runner (macos-15 is arm64). macOS is supported since 0.12.0
@@ -803,6 +818,16 @@ jobs:
       - name: Start the pinned image
         run: |
           image=$(uv run python -c "from cairnmind import config; print(f'{config.ARCADE_IMAGE}@{config.ARCADE_IMAGE_DIGEST}')")
+          pinned_version=$(uv run python -c "from pathlib import Path; from cairnmind.config import Settings; print(Settings(data_dir=Path('.')).arcade_version)")
+          image_version=""
+          if docker pull "$image"; then
+            image_version=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+          fi
+          if [ "$image_version" != "$pinned_version" ]; then
+            echo "Pinned digest holds '${image_version:-unpulled}', not '$pinned_version' (database-image.yml publishes from main after merge); building deploy/arcadedb locally."
+            docker build -t cairnmind-arcadedb:local deploy/arcadedb
+            image=cairnmind-arcadedb:local
+          fi
           port=$(uv run python -c "import socket; s = socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1])")
           (umask 077; openssl rand -hex 24 > "$RUNNER_TEMP/root-password")
           docker run -d --name cairnmind-server-tests -p "127.0.0.1:$port:2480" \
