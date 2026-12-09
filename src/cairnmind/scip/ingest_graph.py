@@ -20,6 +20,7 @@ from cairnmind.storage.storage_query import (
     db_count,
     db_find,
     db_find_one,
+    db_find_paged,
     db_update_where,
     eq,
     is_in,
@@ -431,7 +432,7 @@ def _stored_graph_is(store, project_id: str, nodes: dict[str, dict], edges: dict
     while symlinks are resolved dynamically outside it, so a computed graph is remembered as the stored
     one only after it was compared with what is stored.
     """
-    stored_edges = db_find(
+    stored_edges = db_find_paged(
         store,
         "edges",
         [eq("project_id", project_id), is_in("kind", GRAPH_EDGE_KINDS)],
@@ -445,7 +446,7 @@ def _stored_graph_is(store, project_id: str, nodes: dict[str, dict], edges: dict
         return False
     stored_nodes = {
         row["id"]: row
-        for row in db_find(
+        for row in db_find_paged(
             store,
             "nodes",
             [eq("project_id", project_id), is_in("kind", (*GRAPH_NODE_KINDS, "source"))],
@@ -557,7 +558,7 @@ def _build_graph(
             # full replace gives it is that edge, and it stays. Deleting every edge and writing the same ids again
             # left the engine's unique index holding entries of the deleted ones from about 40,000 edges on, and
             # the write failed (#385). Only the stored edges that are not in the computed graph are deleted.
-            stored = db_find(
+            stored = db_find_paged(
                 tx,
                 "edges",
                 [eq("project_id", project_id), is_in("kind", GRAPH_EDGE_KINDS)],
@@ -608,7 +609,7 @@ def _build_graph(
         if hasattr(tx, "known"):
             tx.known = None
         if doomed is None:
-            previous_nodes = db_find(
+            previous_nodes = db_find_paged(
                 tx,
                 "nodes",
                 [eq("project_id", project_id), is_in("kind", GRAPH_NODE_KINDS)],

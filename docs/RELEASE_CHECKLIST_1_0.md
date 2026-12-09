@@ -107,9 +107,9 @@ Every supported platform must be exercised in a real terminal by a person on the
 | Platform | Tester | Candidate & Commit | Clean Install Pass? | Upgrade from `0.13.0` Pass? | Notes / Issues |
 |---|---|---|---|---|---|
 | Linux (native) | | | | | |
-| Windows via WSL2 | | | | | |
+| Windows via WSL2 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc2` (`191ec32`) | Partial (`#225` LAN client OK) | | Connect-only TLS client (`#225`), `backup`/`restore` (`36.02 MiB`, `99.77 s`), reader/writer race OK. Caught `512 MB` `HeapLimitExceededException` (`#225` pagination fix applied) |
 | Native Windows 10/11 | | | | | |
-| macOS (Apple silicon) | | | | | |
+| macOS (Apple silicon) | `piotrwozn` (`Mac` M3 Pro) | `1.0.0-rc2` (`191ec32` + `#225` fix) | Partial (`#225` server + reader) | | Hosted `kind` TLS ArcadeDB `26.12.1` (`1 GB` heap) + second connect-only client (`#371`, `#373`, takeover race, live-verified `db_find_paged` on `182k` edges) |
 
 ## 5. Two consecutive dry core attack rounds (#454)
 

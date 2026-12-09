@@ -568,6 +568,9 @@ def _build_arcade_select(
     return " ".join(clauses), params
 
 
+DEFAULT_PAGE_SIZE = 5000
+
+
 def db_find(
     target: Any,
     collection: str,
@@ -604,6 +607,57 @@ def db_find(
         collection, where, columns=columns, order_by=order_by, limit=limit, distinct=distinct
     )
     return list(target.query(sql, params))
+
+
+def db_find_paged(
+    target: Any,
+    collection: str,
+    where: WhereInput = (),
+    *,
+    columns: Sequence[str | tuple[str, str] | ColumnSpec] | None = None,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    key: str = "id",
+) -> list[dict[str, Any]]:
+    """Read all matching rows across keyset-paged slices bounded below server query heap limits."""
+    validate_field_path(key)
+    step = max(1, int(page_size))
+    base_where = normalize_where(where)
+    col_specs = normalize_columns(columns)
+    strip_key = False
+    cursor_attr = key
+    query_columns: Sequence[ColumnSpec] | None = col_specs
+    if col_specs is not None:
+        existing = next((spec for spec in col_specs if spec.field == key), None)
+        if existing is not None:
+            cursor_attr = existing.alias or existing.field
+        else:
+            query_columns = (*col_specs, ColumnSpec(key))
+            strip_key = True
+    results: list[dict[str, Any]] = []
+    after: Any = None
+    while True:
+        page_where = (*base_where, gt(key, after)) if after is not None else base_where
+        rows = db_find(
+            target,
+            collection,
+            page_where,
+            columns=query_columns,
+            order_by=(asc(key),),
+            limit=step,
+        )
+        if not rows:
+            break
+        if strip_key:
+            results.extend({k: v for k, v in row.items() if k != key} for row in rows)
+        else:
+            results.extend(rows)
+        if len(rows) < step:
+            break
+        next_after = rows[-1].get(cursor_attr)
+        if next_after is None or next_after == after:
+            break
+        after = next_after
+    return results
 
 
 def db_find_one(
