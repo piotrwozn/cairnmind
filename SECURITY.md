@@ -4,6 +4,7 @@
 
 | Version | Supported |
 |---|---|
+| 1.0.0-rc1 | Yes (release candidate) |
 | 0.13.x | Yes |
 | 0.12.x | Security fixes only |
 | Older | No |

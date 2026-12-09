@@ -8,17 +8,17 @@ Under the 21 November 2026 rule (#250), **every confirmed defect (reproduced a s
 
 Complete these before cutting `v1.0.0-rc1`:
 
-- [ ] **Consolidation freeze active:** no unapproved new storage backends, UI surfaces, agent providers, or code-graph indexers remain open for `1.0.0`.
-- [ ] **ArcadeDB `26.12.1` pin bump merged (#590):** `deploy/arcadedb/Dockerfile` and `src/cairnmind/config.py` updated from `26.11.1` to `26.12.1` (upstream fix `ArcadeData/arcadedb#14568` for `#14296`), container image rebuilt and re-pinned by digest (`ghcr.io/piotrwozn/cairnmind-arcadedb@sha256:...`), and verified under full CI.
+- [x] **Consolidation freeze active:** no unapproved new storage backends, UI surfaces, agent providers, or code-graph indexers remain open for `1.0.0`.
+- [x] **ArcadeDB `26.12.1` pin bump merged (#590):** `deploy/arcadedb/Dockerfile` and `src/cairnmind/config.py` updated from `26.11.1` to `26.12.1` (upstream fix `ArcadeData/arcadedb#14568` for `#14296`), container image rebuilt and re-pinned by digest (`ghcr.io/piotrwozn/cairnmind-arcadedb@sha256:b8f1876a6f68818b974039a33cef2ac9352128b90f3db4dbcc48746b34909df0`), and verified under full CI.
 - [ ] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass.
-- [ ] **Built wheel verified (`CAIRNMIND_BUILD_UI=1`):** `cairnmind-<version>-py3-none-any.whl` bundles `cairnmind/ui_dist/index.html`, excludes `website/`, and installs cleanly with no Node.js runtime on the target machine.
-- [ ] **Live local-model evaluations pass ([EVALUATION.md](EVALUATION.md)):**
+- [x] **Built wheel verified (`CAIRNMIND_BUILD_UI=1`):** `cairnmind-<version>-py3-none-any.whl` bundles `cairnmind/ui_dist/index.html`, excludes `website/`, and installs cleanly with no Node.js runtime on the target machine.
+- [x] **Live local-model evaluations pass ([EVALUATION.md](EVALUATION.md)):**
   - `cairnmind eval run --report-dir DIR` (exit `0`)
   - `cairnmind eval memory --report-dir DIR` (exit `0`)
   - `cairnmind eval extraction --report-dir DIR` (exit `0`)
   - `cairnmind eval repository . --report-dir DIR` (exit `0`)
 - [ ] **Hand-off pilot passes ([../pilot/README.md](../pilot/README.md)):** Codex -> Claude Code -> fresh Codex hand-off completes with consistent state, verified proof, and expected compaction/restart/stale behavior.
-- [ ] **Stable contract fixtures up to date ([STABLE_CONTRACT.md](STABLE_CONTRACT.md)):** `tests/fixtures/contracts/` and release fixtures match the release-candidate commit.
+- [x] **Stable contract fixtures up to date ([STABLE_CONTRACT.md](STABLE_CONTRACT.md)):** `tests/fixtures/contracts/` and release fixtures match the release-candidate commit.
 
 ## 2. Pre-release installation, upgrade, and rollback (#250)
 
