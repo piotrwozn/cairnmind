@@ -19,6 +19,7 @@ const { columns = 4 } = Astro.props;
       <div class="space-y-1.5">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
           <span
+            data-count-spec
             class:list={[
               'font-mono text-xl sm:text-2xl font-medium tabular whitespace-nowrap',
               m.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',

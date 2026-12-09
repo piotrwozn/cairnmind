@@ -39,6 +39,32 @@
     radial-gradient(95% 90% at 30% 18%, rgba(135, 175, 215, 0.24), transparent 62%),
     radial-gradient(82% 80% at 84% 86%, rgba(30, 74, 120, 0.56), transparent 70%),
     linear-gradient(155deg, #0d1b2c 0%, #132b47 52%, #09111c 100%);
+  transition: box-shadow 0.45s ease;
+}
+
+.hero-stage-steel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease, background 0.45s ease;
+  z-index: 0;
+}
+
+.hero-stage-steel[data-stage-alert="blocked"]::before {
+  opacity: 1;
+  background: radial-gradient(70% 60% at 50% 56%, rgba(244, 112, 103, 0.16), transparent 70%);
+}
+
+.hero-stage-steel[data-stage-alert="verified"]::before {
+  opacity: 1;
+  background: radial-gradient(70% 60% at 50% 56%, rgba(143, 208, 138, 0.14), transparent 70%);
+}
+
+.hero-stage-steel > * {
+  position: relative;
+  z-index: 1;
 }
 
 .hero-stage-slate {

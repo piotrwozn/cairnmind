@@ -14,7 +14,7 @@ const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
 
 <section
   id={compact ? undefined : 'ab-handoff-benchmark'}
-  class={compact ? 'bento-pane h-full w-full flex flex-col justify-between gap-5' : 'mt-6 bento-pane flex flex-col gap-5'}
+  class={compact ? 'bento-pane cm-reveal no-scroll-anchor h-full w-full flex flex-col justify-between gap-5' : 'mt-6 bento-pane cm-reveal no-scroll-anchor flex flex-col gap-5'}
   aria-labelledby={headingId}
 >
   <div class="space-y-4">
@@ -37,6 +37,7 @@ const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
       {ab.highlights.map((item) => (
         <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-3 flex flex-col justify-between gap-1">
           <span
+            data-count-spec
             class:list={[
               'font-mono text-base sm:text-lg font-medium tabular',
               item.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',
@@ -67,7 +68,7 @@ const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
               <th scope="row" class="text-xs font-medium text-[var(--text-strong)]">
                 {row.criterion}
               </th>
-              <td class="font-mono text-xs text-[var(--text-muted)]">{row.armA}</td>
+              <td class:list={['font-mono text-xs', row.highlight === 'ok' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]']}>{row.armA}</td>
               <td class="cm-col-highlight font-mono text-xs font-medium text-[var(--text-strong)]">
                 {row.armB}
               </td>
