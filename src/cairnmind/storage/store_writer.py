@@ -463,7 +463,12 @@ def claimed_meanwhile(client, me: Installation, error, *, wait: float = CLAIM_WA
     """
     import time
     # The exception name is in the body in every server mode; the detail text is only in development mode.
-    if getattr(error, "status_code", None) != 503 or "ConcurrentModification" not in getattr(error, "exception_name", ""):
+    # Concurrent first claims trigger 503 ConcurrentModificationException or, on 26.12.1+, 409 DuplicatedKeyException
+    # on unique journal_state/meta inserts.
+    status = getattr(error, "status_code", None)
+    exception = getattr(error, "exception_name", "")
+    if not ((status == 503 and "ConcurrentModification" in exception)
+            or (status == 409 and "DuplicatedKey" in exception)):
         return None
     deadline = time.monotonic() + wait
     while True:

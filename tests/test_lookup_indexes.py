@@ -12,7 +12,8 @@ def indexed(store):
     rows = store.query("SELECT FROM schema:indexes")
     def flat(value):
         return tuple(part for item in value for part in flat(item)) if isinstance(value, (list, tuple)) else (value,)
-    return {(flat(row.get("typeName"))[0], flat(row.get("properties") or ())): row for row in rows}
+    return {(flat(row.get("typeName"))[0], flat(row.get("properties") or ())): row
+            for row in rows if row.get("associatedBucketId") is None}
 
 
 def marker(store):

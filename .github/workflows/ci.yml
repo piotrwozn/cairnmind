@@ -312,8 +312,10 @@ jobs:
             image_version=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
           fi
           if [ "$image_version" != "$pinned_version" ]; then
-            echo "Pinned digest holds '${image_version:-unpulled}', not '$pinned_version' (database-image.yml publishes from main after merge); starting local --docker --build engine."
-            uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" engine start --docker --build
+            echo "Pinned digest holds '${image_version:-unpulled}', not '$pinned_version' (database-image.yml publishes from main after merge); building deploy/arcadedb locally."
+            local_tag=$(uv run python -c "from cairnmind.storage.engine_docker import local_image_tag; print(local_image_tag())")
+            docker build -t "$local_tag" deploy/arcadedb
+            uv run python -c "import sys; from pathlib import Path; from cairnmind.config import Settings; from cairnmind.storage.engine_docker import store_engine_mode; store_engine_mode(Settings.load(Path(sys.argv[1]), create=True), 'docker', build=True)" "$RUNNER_TEMP/eval-replay"
           fi
           uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" init
           uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" eval extraction --runs 1 --replay tests/cassettes/eval_extraction.json
