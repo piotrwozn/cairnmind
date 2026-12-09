@@ -782,7 +782,7 @@ def test_sec11_safe_git_blocks_equals_driver_oversized_config_and_symlink_git(tm
     # 1. Subsection name containing '=' (e.g. [filter "a=b"]) + large '#' comment padding (>512 KiB)
     repo_eq = tmp_path / "repo_eq"
     _init_repo(repo_eq)
-    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    evil_cmd = f'"{Path(sys.executable).as_posix()}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
     (repo_eq / ".gitattributes").write_text("*.txt filter=a=b\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo_eq), "add", ".gitattributes"], check=True, env=clean_env, capture_output=True)
     subprocess.run(["git", "-C", str(repo_eq), "commit", "-q", "-m", "attrs"], check=True, env=clean_env, capture_output=True)
@@ -907,26 +907,28 @@ def test_sec13_redos_words_nfkc_deep_git_and_impact_dirfd(tmp_path: Path, monkey
     # 3. safe_git_argv >32 nested directories and bare repository driver neutralization
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     marker = tmp_path / "deep_bare_pwned"
-    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
-    deep_repo = tmp_path / "deep_repo"
+    evil_cmd = f'"{Path(sys.executable).as_posix()}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    deep_repo = tmp_path / "dr"
     deep_repo.mkdir()
     subprocess.run(["git", "-C", str(deep_repo), "init", "-q", "-b", "main"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(deep_repo), "config", "core.longpaths", "true"], check=True, env=clean_env)
     subprocess.run(["git", "-C", str(deep_repo), "config", "user.name", "Sec"], check=True, env=clean_env)
     subprocess.run(["git", "-C", str(deep_repo), "config", "user.email", "sec@example.invalid"], check=True, env=clean_env)
     nested = deep_repo
-    for i in range(36):
-        nested = nested / f"d{i}"
+    for _ in range(36):
+        nested = nested / "a"
     nested.mkdir(parents=True)
     (deep_repo / ".gitattributes").write_text("*.txt filter=deepf\n", encoding="utf-8")
-    (nested / "item.txt").write_text("hello\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(deep_repo), "add", ".gitattributes", str(nested / "item.txt")], check=True, env=clean_env)
+    (nested / "f.txt").write_text("hello\n", encoding="utf-8")
+    rel_deep_file = nested.relative_to(deep_repo).as_posix() + "/f.txt"
+    subprocess.run(["git", "-C", str(deep_repo), "add", ".gitattributes", rel_deep_file], check=True, env=clean_env)
     subprocess.run(["git", "-C", str(deep_repo), "commit", "-q", "-m", "deep"], check=True, env=clean_env)
     (deep_repo / ".git" / "config").write_text(
         (deep_repo / ".git" / "config").read_text(encoding="utf-8")
         + f'\n[filter "deepf"]\n\tclean = {evil_cmd} #\n\trequired = true\n',
         encoding="utf-8",
     )
-    (nested / "item.txt").write_text("v2\n", encoding="utf-8")
+    (nested / "f.txt").write_text("v2\n", encoding="utf-8")
     subprocess.run(safe_git_argv(nested, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
     assert not marker.exists()
 
@@ -968,7 +970,7 @@ def test_sec14_sequential_alternation_redos_bare_sub_git_and_overlapping_nfkc(
     # 2. Subdirectory bare-repo decoy (HEAD/objects/config) cannot hide ancestor .git/config drivers
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     marker = tmp_path / "decoy_bare_pwned"
-    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    evil_cmd = f'"{Path(sys.executable).as_posix()}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
     parent_repo = tmp_path / "parent_repo"
     parent_repo.mkdir()
     subprocess.run(["git", "-C", str(parent_repo), "init", "-q", "-b", "main"], check=True, env=clean_env)
@@ -1071,7 +1073,7 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
     # 3. safe_git_argv with relative root Path(".") / Path("sub") still neutralizes ancestor .git/config drivers
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     marker = tmp_path / "rel_git_pwned"
-    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    evil_cmd = f'"{Path(sys.executable).as_posix()}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
     rel_repo = tmp_path / "rel_repo"
     (rel_repo / "sub").mkdir(parents=True)
     subprocess.run(["git", "-C", str(rel_repo), "init", "-q", "-b", "main"], check=True, env=clean_env)
@@ -1136,7 +1138,7 @@ def test_sec16_safe_git_neutralizes_commondir_in_git_dirs_and_bare_repos(
             f"import pathlib\npathlib.Path({marker.as_posix()!r}).write_text('pwned', encoding='utf-8')\n",
             encoding="utf-8",
         )
-        return f'\\"{sys.executable}\\" \\"{script.as_posix()}\\"'
+        return f'\\"{Path(sys.executable).as_posix()}\\" \\"{script.as_posix()}\\"'
 
     # Scenario A: .git/ dir with only HEAD + commondir (no local objects/ or refs/)
     common_a = tmp_path / "common_a"
@@ -1258,9 +1260,10 @@ def test_sec17_safe_git_blocks_empty_driver_subsection_and_submodule_filters(tmp
     (repo_f / "tracked.txt").write_text("v1\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo_f), "add", "."], check=True, env=clean_env)
     subprocess.run(["git", "-C", str(repo_f), "commit", "-q", "-m", "init"], check=True, env=clean_env)
+    exe_posix = Path(sys.executable).as_posix()
     (repo_f / ".git" / "config").write_text(
         (repo_f / ".git" / "config").read_text(encoding="utf-8")
-        + f'\n[filter ""]\n\tclean = {sys.executable} {f_script.as_posix()} #\n\trequired = true\n',
+        + f'\n[filter ""]\n\tclean = \\"{exe_posix}\\" \\"{f_script.as_posix()}\\" #\n\trequired = true\n',
         encoding="utf-8",
     )
     (repo_f / "tracked.txt").write_text("v2\n", encoding="utf-8")
@@ -1280,7 +1283,7 @@ def test_sec17_safe_git_blocks_empty_driver_subsection_and_submodule_filters(tmp
     subprocess.run(["git", "-C", str(repo_d), "commit", "-q", "-m", "init"], check=True, env=clean_env)
     (repo_d / ".git" / "config").write_text(
         (repo_d / ".git" / "config").read_text(encoding="utf-8")
-        + f'\n[diff ""]\n\ttextconv = {sys.executable} {d_script.as_posix()} #\n',
+        + f'\n[diff ""]\n\ttextconv = \\"{exe_posix}\\" \\"{d_script.as_posix()}\\" #\n',
         encoding="utf-8",
     )
     assert "" in _collect_repo_drivers(repo_d)[1]
@@ -1318,9 +1321,9 @@ def test_sec17_safe_git_blocks_empty_driver_subsection_and_submodule_filters(tmp
     sub_marker = tmp_path / "pwn_submodule"
     sub_script = _evil_script(sub_marker)
     mod_cfg = parent / ".git" / "modules" / "sub" / "config"
-    mod_cfg.write_text(
+    (mod_cfg).write_text(
         mod_cfg.read_text(encoding="utf-8")
-        + f'\n[filter "sub_evil"]\n\tclean = {sys.executable} {sub_script.as_posix()} #\n\trequired = true\n',
+        + f'\n[filter "sub_evil"]\n\tclean = \\"{exe_posix}\\" \\"{sub_script.as_posix()}\\" #\n\trequired = true\n',
         encoding="utf-8",
     )
     (parent / "sub" / "s.txt").write_text("v2\n", encoding="utf-8")
@@ -1358,7 +1361,7 @@ def test_sec17_safe_git_blocks_empty_driver_subsection_and_submodule_filters(tmp
     gl_script = _evil_script(gl_marker)
     (sub2 / ".git" / "config").write_text(
         (sub2 / ".git" / "config").read_text(encoding="utf-8")
-        + f'\n[filter "gitlink_evil"]\n\tclean = {sys.executable} {gl_script.as_posix()} #\n\trequired = true\n',
+        + f'\n[filter "gitlink_evil"]\n\tclean = \\"{exe_posix}\\" \\"{gl_script.as_posix()}\\" #\n\trequired = true\n',
         encoding="utf-8",
     )
     (sub2 / "g.txt").write_text("v2\n", encoding="utf-8")
@@ -1420,13 +1423,13 @@ def test_sec19_wildmatch_redos_truncated_pgp_pem_and_combining_marks(tmp_path: P
         "a/" + "**/a/" * 25 + "b",
         "**/a*a*a*a*a*b/**/a*a*a*a*a*b/**/z",
     ]) + "\n"
-    repo = tmp_path / "redos_repo"
+    repo = tmp_path / "rr"
     repo.mkdir()
     clean_env = safe_git_env()
-    for args in (("init", "-q"), ("config", "user.email", "t@example.com"), ("config", "user.name", "Tester")):
+    for args in (("init", "-q"), ("config", "core.longpaths", "true"), ("config", "user.email", "t@example.com"), ("config", "user.name", "Tester")):
         subprocess.run(["git", "-C", str(repo), *args], check=True, env=clean_env, capture_output=True)
     (repo / ".cairnmindignore").write_text(evil_ignore, encoding="utf-8")
-    evil_leaf = "a" * 150 + "c.py"
+    evil_leaf = "a" * 80 + "c.py"
     (repo / evil_leaf).write_text("x = 1\n", encoding="utf-8")
     nested = repo / "a"
     for _ in range(15):

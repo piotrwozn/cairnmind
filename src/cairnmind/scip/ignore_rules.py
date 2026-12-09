@@ -454,6 +454,10 @@ def find_ignore_entry(
     return None
 
 
+def _open_ignore_no_follow(file: str | os.PathLike[str], flags: int) -> int:
+    return os.open(file, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+
+
 def load_spec_file(
     path: Path,
     *,
@@ -464,22 +468,13 @@ def load_spec_file(
     try:
         if is_link(path) or is_reparse_point(path):
             return None
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-        fd = os.open(path, flags)
-        try:
-            st = os.fstat(fd)
+        with open(path, "rb", opener=_open_ignore_no_follow) as handle:
+            st = os.fstat(handle.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_IGNORE_FILE_BYTES:
                 return None
-            raw_bytes = bytearray()
-            while len(raw_bytes) <= MAX_IGNORE_FILE_BYTES:
-                chunk = os.read(fd, 65536)
-                if not chunk:
-                    break
-                raw_bytes.extend(chunk)
+            raw_bytes = handle.read(MAX_IGNORE_FILE_BYTES + 1)
             if len(raw_bytes) > MAX_IGNORE_FILE_BYTES:
                 return None
-        finally:
-            os.close(fd)
         lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
     except OSError:
         return None
