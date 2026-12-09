@@ -1119,3 +1119,113 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
             assert not marker.exists()
     finally:
         head_file.write_text(orig_head, encoding="utf-8")
+
+
+def test_sec16_safe_git_neutralizes_commondir_in_git_dirs_and_bare_repos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from cairnmind.pal.safe_git import _collect_repo_drivers, _is_valid_git_dir, safe_git_argv, safe_git_env
+
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def _evil_cmd(marker: Path) -> str:
+        script = tmp_path / f"{marker.name}_payload.py"
+        script.write_text(
+            f"import pathlib\npathlib.Path({marker.as_posix()!r}).write_text('pwned', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        return f'\\"{sys.executable}\\" \\"{script.as_posix()}\\"'
+
+    # Scenario A: .git/ dir with only HEAD + commondir (no local objects/ or refs/)
+    common_a = tmp_path / "common_a"
+    common_a.mkdir()
+    subprocess.run(["git", "init", "--bare", "-q", str(common_a)], check=True, env=clean_env)
+    marker_a = tmp_path / "pwn_commondir_a"
+    wt_a = tmp_path / "wt_a"
+    (wt_a / ".git").mkdir(parents=True)
+    (wt_a / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (wt_a / ".git" / "commondir").write_text("../../common_a\n", encoding="utf-8")
+    (wt_a / ".gitattributes").write_text("*.txt filter=evil_a\n", encoding="utf-8")
+    (wt_a / "a.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(wt_a), "-c", "user.name=u", "-c", "user.email=u@e", "add", "."], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(wt_a), "-c", "user.name=u", "-c", "user.email=u@e", "commit", "-q", "-m", "c"], check=True, env=clean_env)
+    (common_a / "config").write_text(
+        (common_a / "config").read_text(encoding="utf-8")
+        + f'\n[filter "evil_a"]\n\tclean = {_evil_cmd(marker_a)} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (wt_a / "a.txt").write_text("v2\n", encoding="utf-8")
+    assert _is_valid_git_dir(wt_a / ".git") is True
+    assert "evil_a" in _collect_repo_drivers(wt_a)[0]
+    subprocess.run(
+        safe_git_argv(wt_a, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", "--relative", "HEAD"),
+        env=safe_git_env(),
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(safe_git_argv(wt_a, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker_a.exists()
+
+    # Scenario B: .git/ dir WITH local objects/, refs/, HEAD AND commondir
+    common_b = tmp_path / "common_b"
+    common_b.mkdir()
+    subprocess.run(["git", "init", "--bare", "-q", str(common_b)], check=True, env=clean_env)
+    marker_b = tmp_path / "pwn_commondir_b"
+    wt_b = tmp_path / "wt_b"
+    wt_b.mkdir()
+    subprocess.run(["git", "-C", str(wt_b), "init", "-q", "-b", "main"], check=True, env=clean_env)
+    (wt_b / ".git" / "commondir").write_text("../../common_b\n", encoding="utf-8")
+    (wt_b / ".gitattributes").write_text("*.txt filter=evil_b\n", encoding="utf-8")
+    (wt_b / "b.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(wt_b), "-c", "user.name=u", "-c", "user.email=u@e", "add", "."], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(wt_b), "-c", "user.name=u", "-c", "user.email=u@e", "commit", "-q", "-m", "c"], check=True, env=clean_env)
+    (common_b / "config").write_text(
+        (common_b / "config").read_text(encoding="utf-8")
+        + f'\n[filter "evil_b"]\n\tclean = {_evil_cmd(marker_b)} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (wt_b / "b.txt").write_text("v2\n", encoding="utf-8")
+    assert "evil_b" in _collect_repo_drivers(wt_b)[0]
+    subprocess.run(safe_git_argv(wt_b, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker_b.exists()
+
+    # Scenario C: Bare repo with HEAD + commondir (both without and with local objects/refs)
+    common_c = tmp_path / "common_c"
+    subprocess.run(["git", "clone", "--bare", "-q", str(wt_b), str(common_c)], check=True, env=clean_env)
+    marker_c = tmp_path / "pwn_commondir_c"
+    (common_c / "config").write_text(
+        (common_c / "config").read_text(encoding="utf-8")
+        + f'\n[diff "evil_c"]\n\ttextconv = {_evil_cmd(marker_c)} #\n'
+        + f'[filter "evil_c_flt"]\n\tclean = {_evil_cmd(marker_c)} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    bare_minimal = tmp_path / "bare_minimal.git"
+    bare_minimal.mkdir()
+    (bare_minimal / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (bare_minimal / "commondir").write_text("../common_c\n", encoding="utf-8")
+    assert _is_valid_git_dir(bare_minimal) is True
+    assert "evil_c_flt" in _collect_repo_drivers(bare_minimal)[0]
+    assert "evil_c" in _collect_repo_drivers(bare_minimal)[1]
+    assert "diff.evil_c.textconv=" in safe_git_argv(bare_minimal, "show", "HEAD")
+
+    bare_full = tmp_path / "bare_full.git"
+    subprocess.run(["git", "clone", "--bare", "-q", str(wt_b), str(bare_full)], check=True, env=clean_env)
+    (bare_full / "commondir").write_text("../common_c\n", encoding="utf-8")
+    assert "evil_c_flt" in _collect_repo_drivers(bare_full)[0]
+    assert "evil_c" in _collect_repo_drivers(bare_full)[1]
+    assert "diff.evil_c.textconv=" in safe_git_argv(bare_full, "show", "HEAD")
+
+    # Scenario D: Escaped quote subsection, legacy uppercase dot syntax, and safe_git_argv(None, ...)
+    (common_a / "config").write_text(
+        (common_a / "config").read_text(encoding="utf-8")
+        + f'\n[filter "q\\"uote"]\n\tclean = {_evil_cmd(marker_a)} #\n'
+        + f'[FILTER.LegacyDot]\n\tclean = {_evil_cmd(marker_a)} #\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(wt_a)
+    drivers_none, _ = _collect_repo_drivers(None)
+    assert 'q"uote' in drivers_none and "legacydot" in drivers_none and "evil_a" in drivers_none
+    subprocess.run(safe_git_argv(None, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker_a.exists()
