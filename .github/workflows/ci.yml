@@ -305,8 +305,21 @@ jobs:
       - run: uv sync --locked --extra dev
       - name: Replay extraction evaluation cassette
         run: |
+          image=$(uv run python -c "from cairnmind import config; print(f'{config.ARCADE_IMAGE}@{config.ARCADE_IMAGE_DIGEST}')")
+          pinned_version=$(uv run python -c "from pathlib import Path; from cairnmind.config import Settings; print(Settings(data_dir=Path('.')).arcade_version)")
+          image_version=""
+          if docker pull "$image"; then
+            image_version=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+          fi
+          if [ "$image_version" != "$pinned_version" ]; then
+            echo "Pinned digest holds '${image_version:-unpulled}', not '$pinned_version' (database-image.yml publishes from main after merge); starting local --docker --build engine."
+            uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" engine start --docker --build
+          fi
           uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" init
           uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" eval extraction --runs 1 --replay tests/cassettes/eval_extraction.json
+      - name: Stop replay engine
+        if: ${{ always() }}
+        run: uv run cairnmind --data-dir "$RUNNER_TEMP/eval-replay" engine stop || true
 
   macos-fast-tests:
     # The same fast tier on an Apple silicon runner (macos-15 is arm64). macOS is supported since 0.12.0
