@@ -23,7 +23,7 @@
     >
       <title id="arch-diagram-title">Cairnmind Local Architecture Diagram</title>
       <desc id="arch-diagram-desc">
-        Top row: Terminal Workspace (tmux + Textual or native Windows standalone, holding the person confirmation key) and Local Web Cockpit (Preview, proposals only) beside Coding Assistants (Codex CLI, Claude Code, Copilot SDK, API agents, and Direct MCP Mode for Cursor, VS Code, Windsurf, Zed, Cline, and Gemini CLI). Middle layer: Local Cairnmind Service enforcing Resume/ACK gate, OCC versioned plans, verbatim quote and subject/support/names checks, person confirmation key, secrets gate, and priority queue. Bottom layer: Optional Local or HTTPS Models (Ollama 4B LoRA v3 Q4_K_M / Q8_0 or qwen3.5:9b, qwen3-embedding:0.6b, optional CPU ONNX NLI v3, or deterministic-only mode) beside Multi-Language Code Graph (Tree-sitter + 9 opt-in SCIP indexers) and ArcadeDB 26.11.1 hybrid storage (or SQLite preview).
+        Top row: Terminal Workspace (tmux + Textual or native Windows standalone, holding the person confirmation key) and Local Web Cockpit (Preview, proposals only) beside Coding Assistants (Codex CLI, Claude Code, Copilot SDK, API agents, and Direct MCP Mode for Cursor, VS Code, Windsurf, Zed, Cline, and Gemini CLI). Middle layer: Local Cairnmind Service enforcing Resume/ACK gate, OCC versioned plans, verbatim quote and subject/support/names checks, person confirmation key, secrets gate, and priority queue. Bottom layer: Optional Local or HTTPS Models (Ollama 4B LoRA v3 Q4_K_M / Q8_0 or qwen3.5:9b, qwen3-embedding:0.6b, optional CPU ONNX NLI v3, or deterministic-only mode) beside Multi-Language Code Graph (Tree-sitter + 9 opt-in SCIP indexers) and ArcadeDB 26.12.1 hybrid storage (or SQLite preview).
       </desc>
 
       <defs>
@@ -97,7 +97,7 @@
       <!-- Tier 3 Right: Code Graph & Storage -->
       <rect x="424" y="322" width="540" height="104" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--ok-border)" stroke-width="1.25" />
       <text x="440" y="347" fill="var(--ok)" font-family="var(--font-mono)" font-size="12" font-weight="600">CODE GRAPH &amp; HYBRID STORAGE (SINGLE-WRITER LOCK)</text>
-      <text x="440" y="371" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">ArcadeDB 26.11.1 (Java 21 / Docker / Remote) · SQLite Preview</text>
+      <text x="440" y="371" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">ArcadeDB 26.12.1 (Java 21 / Docker / Remote) · SQLite Preview</text>
       <text x="440" y="392" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Tree-sitter (Py/JS/TS) + 9 SCIP (Go/Rust/Java/Kotlin/C/C++/C#/PHP/Ruby)</text>
       <text x="440" y="412" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Hybrid BM25 + HNSW Vectors + GraphRAG · .cairnmind.json.gz</text>
     </svg>

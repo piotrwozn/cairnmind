@@ -2,7 +2,7 @@
   "accepted_record_kinds": [],
   "arcadedb": {
     "available": true,
-    "configured_version": "26.11.1",
+    "configured_version": "26.12.1",
     "database": "<ARCADE_DB>",
     "database_available": true,
     "engine": "native",

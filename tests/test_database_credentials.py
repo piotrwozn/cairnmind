@@ -451,7 +451,7 @@ def tls_endpoint(tmp_path):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the name http.server calls
-            body = json.dumps({"version": "26.11.1", "serverName": "tls-test"}).encode()
+            body = json.dumps({"version": "26.12.1", "serverName": "tls-test"}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))

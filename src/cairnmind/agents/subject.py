@@ -437,7 +437,7 @@ def name_in(name: str, text: str) -> bool:
     nothing where the name has a space ("Java 21" in "java-21"). Case-insensitive, no endings, no
     model. A name of several words, or a dotted one (``Settings.chat_model``), that does not stand as
     written is found when each of its words stands on its own in ``text``; the version of
-    "ArcadeDB 26.11.1" and its name need not be written together."""
+    "ArcadeDB 26.12.1" and its name need not be written together."""
     name = " ".join(unicodedata.normalize("NFC", str(name)).casefold().split())
     text = unicodedata.normalize("NFC", str(text)).casefold()
     if not name:

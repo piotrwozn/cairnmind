@@ -373,7 +373,7 @@ async def test_the_consent_dialog_shows_what_the_administrators_file_will_create
         modal = await consent_drawn(app, pilot)
         shown = " ".join(modal.value.split())
         for sentence in (setup_profiles.TEST_ADMIN_OK, setup_profiles.CREATE_BOTH):
-            assert " ".join(tr(sentence, language, url=DB, version="26.11.1", user="cairnmind",
+            assert " ".join(tr(sentence, language, url=DB, version="26.12.1", user="cairnmind",
                                database="cairnmind").split()) in shown
         assert "PRIVATE_ADMIN_MARKER" not in modal.value
         await pilot.click("#confirm-no")

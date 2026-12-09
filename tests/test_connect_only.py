@@ -472,7 +472,7 @@ def test_evaluations_that_create_databases_are_refused_in_one_sentence(tmp_path,
     data = data_directory(tmp_path)
     connect(monkeypatch, "http://127.0.0.1:2999", "Some-password-1234")
     seen = []
-    answering(monkeypatch, "26.11.1", seen)
+    answering(monkeypatch, "26.12.1", seen)
     for command in (["eval", "run"], ["eval", "memory"], ["eval", "repository", str(tmp_path)]):
         result = cli(data, *command)
         assert result.exit_code == 2, (command, result.output, result.exception)

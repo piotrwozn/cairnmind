@@ -19,7 +19,7 @@
     {"id": "f08-admin-user", "question": "Which ADMIN user does the engine connection use by default?",
      "file": "src/cairnmind/config.py", "answer": {"accepted": ["root"]}},
     {"id": "f09-target-version", "question": "Which TARGET version of ArcadeDB is pinned in the settings?",
-     "file": "src/cairnmind/config.py", "answer": {"accepted": ["26.11.1"]}},
+     "file": "src/cairnmind/config.py", "answer": {"accepted": ["26.12.1"]}},
     {"id": "f10-history-limit", "question": "What is the job HISTORY limit in days by default?",
      "file": "src/cairnmind/config.py", "answer": {"accepted": ["30"]}},
     {"id": "f11-chosen-model", "question": "What is the CHOSEN model for chat by default?",

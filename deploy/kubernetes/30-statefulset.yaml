@@ -2,7 +2,7 @@
 # published: build it and load or push it where the cluster can pull it, then change `image`).
 # What to change is listed in docs/DEPLOYMENT.md, "Kubernetes".
 #
-# TLS ends at the server itself: ArcadeDB 26.11.1 has its own HTTPS listener (arcadedb.ssl.*), so
+# TLS ends at the server itself: ArcadeDB 26.12.1 has its own HTTPS listener (arcadedb.ssl.*), so
 # no proxy is needed. It listens on 2490 with the key and certificate of the Secret arcadedb-tls.
 # The plain HTTP listener cannot be turned off and listens on the same addresses; it is used only by
 # the probes, from inside the pod, and neither the Service nor the NetworkPolicy lets anything else

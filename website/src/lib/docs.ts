@@ -172,7 +172,7 @@ const DOC_REGISTRY: DocMeta[] = [
     slug: 'arcade-contracts',
     sourceRelPath: 'docs/ARCADE_CONTRACTS.md',
     title: 'ArcadeDB Storage Contracts',
-    description: 'Formal ArcadeDB 26.11.1 storage contract: schema ownership, named-parameter HTTP DAL transactions, graph identity, and single-writer enforcement.',
+    description: 'Formal ArcadeDB 26.12.1 storage contract: schema ownership, named-parameter HTTP DAL transactions, graph identity, and single-writer enforcement.',
     group: 'Contracts & Evaluations',
     order: 150,
   },

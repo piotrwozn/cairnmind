@@ -9,7 +9,7 @@ Cairnmind runs on Linux, native Windows 10/11, Windows WSL2 Ubuntu and macOS wit
 | Component | Where it comes from | Size |
 | --- | --- | --- |
 | Cairnmind | this repository, installed as an isolated `uv` tool | a few MB |
-| ArcadeDB 26.11.1 | downloaded by the installer from the official release, verified with SHA-256 | about 86 MB |
+| ArcadeDB 26.12.1 | downloaded by the installer from the official release, verified with SHA-256 | about 86 MB |
 | `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` knowledge model | Ollama (Hugging Face Hub), on request | about 2.7 GB (`:Q8_0` optional at 4.5 GB) |
 | `qwen3-embedding:0.6b` embeddings | Ollama, on request | about 640 MB |
 

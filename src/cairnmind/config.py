@@ -291,7 +291,7 @@ class Settings:
     arcade_user: str = "root"
     arcade_password: str = field(default="", repr=False)
     arcade_database: str = ""
-    arcade_version: str = "26.11.1"
+    arcade_version: str = "26.12.1"
     java_executable: str = ""
     # Where the managed engine runs (#272): "native" (Java 21 on this machine) or "docker" (Cairnmind's image).
     # "" until `cairnmind init` chooses: every config.json before 0.13.0 has none, and those engines are native.

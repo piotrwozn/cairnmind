@@ -765,7 +765,7 @@ def _repository_source(path, quote_pattern):
 @pytest.mark.parametrize("question, path, pattern, name", [
     # The right answers the names call withheld in the measurement, the real question, the real file, the name as listed.
     ("Which ArcadeDB version does Cairnmind use by default?", "src/cairnmind/config.py", r"arcade_version: str", "ArcadeDB"),
-    ("Which ArcadeDB version does Cairnmind use by default?", "src/cairnmind/config.py", r"arcade_version: str", "ArcadeDB 26.11.1"),
+    ("Which ArcadeDB version does Cairnmind use by default?", "src/cairnmind/config.py", r"arcade_version: str", "ArcadeDB 26.12.1"),
     ("Which ArcadeDB version does Cairnmind use by default?", "src/cairnmind/config.py", r"arcade_version: str", "arcadedb"),
     ("What is the default context size num_ctx of the chat model?", "src/cairnmind/config.py", r"num_ctx: int", "num_ctx"),
     ("What is the default context size num_ctx of the chat model?", "src/cairnmind/config.py", r"num_ctx: int", "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M"),

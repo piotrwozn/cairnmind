@@ -420,7 +420,7 @@ def test_migrate_refuses_foreign_writer_and_unopenable_target_cleanly(tmp_path: 
         src_settings.save()
         src_store.close()
 
-        monkeypatch.setattr(migration, "_check_arcade_server", lambda _s: {"version": "26.11.1"})
+        monkeypatch.setattr(migration, "_check_arcade_server", lambda _s: {"version": "26.12.1"})
         real_open = migration._open_store_for_backend
 
         def _raise_on_arcade_target(*args, **kwargs):

@@ -6,7 +6,7 @@ usage() {
     cat <<'USAGE'
 Usage: bash scripts/install-wsl.sh [--pull-models]
 
-Installs Cairnmind as a uv tool together with ArcadeDB 26.11.1 (about 86 MB,
+Installs Cairnmind as a uv tool together with ArcadeDB 26.12.1 (about 86 MB,
 archive verified with SHA-256), starts the engine and initialises local memory.
 Requires Java 21+ (or Docker, which then runs the engine). tmux 3.4+ is needed only for the terminal workspace. Does not change Codex or Claude Code configuration.
 

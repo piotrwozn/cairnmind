@@ -55,9 +55,9 @@ class World:
     def __init__(self, monkeypatch, config_path):
         self.log = []
         self.config_path = config_path
-        self.block = {"available": True, "database_available": True, "version": "26.11.1"}
+        self.block = {"available": True, "database_available": True, "version": "26.12.1"}
         self.writer = {"role": "none"}
-        self.plan = {"version": "26.11.1", "database_exists": False, "sign_in": 401}  # what the administrator finds
+        self.plan = {"version": "26.12.1", "database_exists": False, "sign_in": 401}  # what the administrator finds
         self.model_errors = {}
         self.second_check_errors = {}  # role -> raised from its second check: the one configure_role makes
         self.checked = {}
@@ -287,7 +287,7 @@ def test_remote_db_without_yes_is_tested_and_shown_and_changes_nothing(tmp_path,
     before = config_bytes(tmp_path)
     result = invoke(tmp_path, "setup", "remote-db", *db_options(tmp_path))
     assert result.exit_code == 1, result.output
-    for words in (f"Tested: ArcadeDB at {DB} answers with version 26.11.1, and the user cairnmind signs in",
+    for words in (f"Tested: ArcadeDB at {DB} answers with version 26.12.1, and the user cairnmind signs in",
                   f"Storage: from the engine on this machine to ArcadeDB at {DB}, which this installation only connects to",
                   f"Writer: no installation writes the store at {DB} yet",
                   "Left as it is: the store on this machine, in", "Nothing was changed. To make these changes"):
@@ -381,7 +381,7 @@ def test_the_admin_password_file_creates_the_user_only_with_yes(tmp_path, world)
     assert world.calls("create_user") == [] and config_bytes(tmp_path) == before
     assert world.calls("plan_user") == [("cairnmind", "cairnmind", "PRIVATE_ADMIN_MARKER")]
     assert "PRIVATE_ADMIN_MARKER" not in preview.output
-    world.block = {"available": True, "database_available": True, "version": "26.11.1"}
+    world.block = {"available": True, "database_available": True, "version": "26.12.1"}
     applied = invoke(tmp_path, "setup", "remote-db", *db_options(tmp_path), "--admin-password-file", admin, "--yes")
     assert applied.exit_code == 0, applied.output
     assert world.calls("create_user") == [("cairnmind", "cairnmind", "PRIVATE_ADMIN_MARKER")]
