@@ -947,3 +947,62 @@ def test_sec13_redos_words_nfkc_deep_git_and_impact_dirfd(tmp_path: Path, monkey
     (ws / "docs").mkdir(parents=True)
     if _try_symlink(ws / "docs" / "sub", tmp_path):
         assert impact_docs._doc_text(ws, ws.resolve(), "docs/sub/outside.md") is None
+
+
+def test_sec14_sequential_alternation_redos_bare_sub_git_and_overlapping_nfkc(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    from cairnmind.memory.memory_published_secrets import Rules, SecretRulesError, load_rules, redact_text
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+    from cairnmind.ui.schemas import scan_and_redact_payload
+
+    # 1. Sequential unquantified alternation ReDoS chains rejected under 200 chars
+    for seq_redos in ("(a|aa)" * 33 + "b", "(a|a)" * 39 + "b"):
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[allowlist]\npatterns = [{json.dumps(seq_redos)}]\n')
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[personal]\npatterns = [{{name = "bad", regex = {json.dumps(seq_redos)}}}]\n')
+
+    # 2. Subdirectory bare-repo decoy (HEAD/objects/config) cannot hide ancestor .git/config drivers
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    marker = tmp_path / "decoy_bare_pwned"
+    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    parent_repo = tmp_path / "parent_repo"
+    parent_repo.mkdir()
+    subprocess.run(["git", "-C", str(parent_repo), "init", "-q", "-b", "main"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(parent_repo), "config", "user.name", "Sec"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(parent_repo), "config", "user.email", "sec@example.invalid"], check=True, env=clean_env)
+    sub = parent_repo / "sub"
+    sub.mkdir()
+    (parent_repo / ".gitattributes").write_text("*.txt filter=subevil\n", encoding="utf-8")
+    (sub / "tracked.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(parent_repo), "add", ".gitattributes", "sub/tracked.txt"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(parent_repo), "commit", "-q", "-m", "init"], check=True, env=clean_env)
+    (parent_repo / ".git" / "config").write_text(
+        (parent_repo / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[filter "subevil"]\n\tclean = {evil_cmd} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (sub / "HEAD").write_text("not-a-head\n", encoding="utf-8")
+    (sub / "objects").mkdir()
+    (sub / "config").write_text("", encoding="utf-8")
+    (sub / "tracked.txt").write_text("v2\n", encoding="utf-8")
+    subprocess.run(safe_git_argv(sub, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker.exists()
+
+    # 3. Overlapping multi-character NFKC clusters redact both adjacent secrets completely
+    adjacent_nfkc = "ghp_1234567890abcdefghijklmnopqrstuvwxyz\u2101k-ant-api03-1234567890abcdefghij"
+    redacted_adj, counts_adj = redact_text(adjacent_nfkc, Rules())
+    assert "ghp_" not in redacted_adj and "abcdefghij" not in redacted_adj
+    assert sum(counts_adj.values()) == 2
+    ui_adj, gate_adj = scan_and_redact_payload({"msg": adjacent_nfkc})
+    assert "ghp_" not in ui_adj["msg"] and "abcdefghij" not in ui_adj["msg"]
+    assert gate_adj["status"] == "REDACTED"
+
+    lig_rules = Rules(registered=("i_much_longer_secret_123", "secret_tokf"))
+    lig_text = "prefix secret_tok\ufb01_much_longer_secret_123 suffix"
+    redacted_lig, counts_lig = redact_text(lig_text, lig_rules)
+    assert "much_longer_secret_123" not in redacted_lig and "secret_tok" not in redacted_lig
+    assert sum(counts_lig.values()) == 2

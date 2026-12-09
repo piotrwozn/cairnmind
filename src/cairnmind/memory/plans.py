@@ -480,8 +480,13 @@ class PlanManager:
                     # A step a person confirmed is changed only by a person (#177): the step is named.
                     raise ConfirmationRefused(kept_step_refusal(key, refusal, bool(adoption),
                                                                 (existing or {}).get("content"))) from None
+                step_sources_added = bool(existing) and any(
+                    sid not in (existing.get("source_ids") or []) for sid in definition["source_ids"]
+                )
                 changed_steps |= outcome_changed(existing, saved[key]["content"], saved[key]["key"],
-                                                 saved[key]["metadata"])
+                                                 saved[key]["metadata"]) or (
+                    bool(existing) and not self.store._kept(existing) and step_sources_added
+                )
             for task_id, task in removed.items():
                 # Archiving a step changes nothing it says; its own mark, or none, stays.
                 with self.store.write_origin(None):

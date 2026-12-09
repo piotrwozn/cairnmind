@@ -156,6 +156,21 @@ def _git_config_driver_keys(root: Path) -> tuple[set[str], set[str]]:
     return _parse_null_driver_entries(res.stdout)
 
 
+def _is_valid_git_head(head_path: Path) -> bool:
+    """Return True if ``head_path`` resembles a real Git HEAD file (ref pointer or 40/64-hex OID)."""
+    if is_link(head_path):
+        return True
+    if not head_path.is_file():
+        return False
+    text, force = _read_config_safely(head_path)
+    if force:
+        return True
+    first = text.splitlines()[0].strip() if text.splitlines() else ""
+    if first.startswith("ref: "):
+        return len(first) > 5
+    return len(first) in (40, 64) and all(ch in "0123456789abcdefABCDEF" for ch in first)
+
+
 def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
     """Collect filter and diff driver names declared across system, global, and repository configs."""
     ambient_filters, ambient_diffs = _ambient_driver_keys(
@@ -206,13 +221,16 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                     break
             else:
                 bare_cfg = cur / "config"
+                objects_dir = cur / "objects"
+                refs_dir = cur / "refs"
                 if (
-                    (cur / "HEAD").is_file()
-                    and (cur / "objects").is_dir()
+                    objects_dir.is_dir()
+                    and not is_link(objects_dir)
+                    and (refs_dir.is_dir() or is_link(refs_dir))
+                    and _is_valid_git_head(cur / "HEAD")
                     and (is_link(bare_cfg) or bare_cfg.is_file())
                 ):
                     config_paths.extend([bare_cfg, cur / "config.worktree"])
-                    break
             if cur.parent == cur:
                 break
             cur = cur.parent

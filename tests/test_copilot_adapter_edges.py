@@ -286,3 +286,43 @@ async def test_run_turn_does_not_deadlock_when_consumer_fails_and_queue_fills(tm
     with pytest.raises(CopilotError, match="copilot_output_limit|copilot_failed"):
         await asyncio.wait_for(adapter.run_turn("hello", [], lambda n, a: {}, on_delta=_boom), timeout=3.0)
     assert adapter._events is None and adapter._callbacks == []
+
+
+@pytest.mark.asyncio
+async def test_run_turn_cancellation_during_full_queue_wait_cleans_put_task(tmp_path):
+    settings = Settings(data_dir=tmp_path, storage_backend="sqlite")
+    block_consumer = asyncio.Event()
+
+    class FullQueueSession:
+        session_id = "s-cancel-full"
+        options = None
+
+        async def abort(self):
+            return None
+
+        async def send_and_wait(self, prompt, agent_mode="interactive", timeout=900):
+            for idx in range(1030):
+                self.options["on_event"]({"type": "assistant.message_delta", "data": {"delta_content": f"x{idx}"}})
+            return {"data": {"content": "ok"}}
+
+    adapter = CopilotAdapter({"id": "copilot", "model": "gpt-5"}, settings=settings)
+
+    async def fake_ensure_session(tools, system=""):
+        sess = FullQueueSession()
+        sess.options = {"on_event": adapter._event}
+        adapter._session = sess
+
+    adapter._ensure_session = fake_ensure_session  # type: ignore[method-assign]
+
+    async def slow_delta(_delta: str) -> None:
+        await block_consumer.wait()
+
+    turn = asyncio.create_task(adapter.run_turn("hello", [], lambda n, a: {}, on_delta=slow_delta))
+    await asyncio.sleep(0.05)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    block_consumer.set()
+    await asyncio.sleep(0)
+    assert not any("Queue.put" in repr(t.get_coro()) and not t.done() for t in asyncio.all_tasks())
+    assert adapter._events is None

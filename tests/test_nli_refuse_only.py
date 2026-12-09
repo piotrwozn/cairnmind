@@ -244,6 +244,20 @@ def test_sha256_mismatch_and_mtime_cache_reload_and_digest_change(tmp_path: Path
         dec = nli.evaluate_nli_refuse_only("Port?", "PORT is 8080.", sample_sources, data_dir=tmp_path)
         assert dec.decision == "escalate" and dec.reason.startswith("nli_unavailable:")
 
+    # Corrupt model.onnx / tokenizer.json also fail closed via NliUnavailable across both helpers
+    (mdir / "sha256.txt").unlink(missing_ok=True)
+    nli._SCORER_CACHE.clear()
+
+    def _boom_tok(_path: str):
+        raise ValueError("corrupt tokenizer")
+
+    fake_tok = sys.modules["tokenizers"]
+    monkeypatch.setattr(fake_tok.Tokenizer, "from_file", staticmethod(_boom_tok))
+    scorer_none, ident, _ = nli.resolve_scorer_identity(None, tmp_path)
+    assert scorer_none is None and ident == ""
+    dec = nli.evaluate_nli_refuse_only("Port?", "PORT is 8080.", sample_sources, data_dir=tmp_path)
+    assert dec.decision == "escalate" and dec.reason.startswith("nli_unavailable:")
+
 
 def test_refuse_only_multi_citation_veto_secondary_and_never_accept():
     sources = [

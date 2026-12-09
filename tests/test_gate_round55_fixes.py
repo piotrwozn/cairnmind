@@ -92,6 +92,68 @@ def test_start_engine_closes_log_fd_when_make_private_fd_raises(
         os.fstat(opened_fds[0])
 
 
+def test_pass4_resource_cleanup_on_private_fd_and_sqlite_upgrade_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from cairnmind.storage import sqlite_backend, store_backup
+
+    # 1. engine.write_root_password closes fd if make_private_fd raises
+    s = Settings.load(tmp_path / "pw_leak", create=True)
+    (s.data_dir / "arcade").mkdir(parents=True, exist_ok=True)
+    pw_fds: list[int] = []
+    real_open = engine.open_no_follow
+
+    def _track_pw_open(path: Path, flags: int, mode: int = 0o600) -> int:
+        fd = real_open(path, flags, mode)
+        pw_fds.append(fd)
+        return fd
+
+    monkeypatch.setattr(engine, "open_no_follow", _track_pw_open)
+    monkeypatch.setattr(engine, "make_private_fd", lambda _fd, _p: (_ for _ in ()).throw(OSError("pw fail")))
+    with pytest.raises(OSError, match="pw fail"):
+        engine.write_root_password(s)
+    assert len(pw_fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(pw_fds[0])
+
+    # 2. store_backup.write_temporary closes fd and unlinks temp file if make_private_fd raises
+    dst = tmp_path / "backups" / "out.tar.gz"
+    bak_fds: list[int] = []
+    real_mkstemp = store_backup.tempfile.mkstemp
+
+    def _track_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        bak_fds.append(fd)
+        return fd, name
+
+    monkeypatch.setattr(store_backup.tempfile, "mkstemp", _track_mkstemp)
+    monkeypatch.setattr(store_backup, "make_private_fd", lambda _fd, _p: (_ for _ in ()).throw(OSError("bak fail")))
+    with pytest.raises(OSError, match="bak fail"):
+        store_backup.write_temporary(dst, {"ok": True})
+    assert len(bak_fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(bak_fds[0])
+    assert list((tmp_path / "backups").glob(f"{store_backup.TEMPORARY_PREFIX}*")) == []
+
+    # 3. sqlite_backend._backup_before_schema_upgrade removes temp file if make_private or sqlite3.connect raises
+    db_file = tmp_path / "db_dir" / "state.db"
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+    backend = sqlite_backend.SQLiteBackend(db_file)
+    try:
+        monkeypatch.setattr(sqlite_backend, "make_private", lambda _p: (_ for _ in ()).throw(OSError("acl fail")))
+        with pytest.raises(OSError, match="acl fail"):
+            backend._backup_before_schema_upgrade(3)
+        assert list(db_file.parent.glob("*.pre-v3.bak.*")) == []
+    finally:
+        backend.close()
+
+
 def test_win32_birth_running_uses_wait_and_exit_code_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakeKernel32:
         def __init__(self, *, allow_sync: bool, wait_rc: int, exit_code: int) -> None:

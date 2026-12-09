@@ -234,49 +234,66 @@ def scan_and_redact_payload(
     masker: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run deterministic secret scanning and redaction gate over an export payload."""
-    from cairnmind.memory.memory_published_secrets import _visible_with_map, visible_span
-    from cairnmind.memory.secret_mask import Masker
+    from cairnmind.memory.memory_published_secrets import _overlaps, _visible_with_map, visible_span
+    from cairnmind.memory.secret_mask import MASK, Masker
 
     active_masker = masker if masker is not None else Masker()
     findings: list[dict[str, Any]] = []
 
     def scrub(value: Any, path: str) -> Any:
         if isinstance(value, str):
-            redacted = value
+            visible, pos_map = _visible_with_map(value)
+            taken_vis: list[tuple[int, int]] = []
+            replacements: list[tuple[int, int, str]] = []
             for rule_name, pattern in SECRET_PATTERNS:
-                visible, pos_map = _visible_with_map(redacted)
-                matches = list(pattern.finditer(visible))
-                if matches:
-                    spans = [
-                        visible_span(pos_map, m.start(), m.end())
-                        for m in matches
-                        if m.end() > m.start()
-                    ]
-                    if spans:
-                        findings.append({
-                            "rule": rule_name,
-                            "location": path,
-                            "action": "REDACTED",
-                        })
-                        pieces: list[str] = []
-                        cursor = 0
-                        for start, end in spans:
-                            if start < cursor:
-                                continue
-                            pieces.extend((redacted[cursor:start], f"[REDACTED:{rule_name}]"))
-                            cursor = end
-                        pieces.append(redacted[cursor:])
-                        redacted = "".join(pieces)
-            masked, kinds = active_masker.mask(redacted, fragments=False)
-            if masked != redacted:
-                for kind in kinds or ["secret_mask"]:
+                rule_hit = False
+                for match in pattern.finditer(visible):
+                    vstart, vend = match.start(), match.end()
+                    if vend <= vstart or _overlaps((vstart, vend), taken_vis):
+                        continue
+                    taken_vis.append((vstart, vend))
+                    ostart, oend = visible_span(pos_map, vstart, vend)
+                    replacements.append((ostart, oend, f"[REDACTED:{rule_name}]"))
+                    rule_hit = True
+                if rule_hit:
                     findings.append({
-                        "rule": kind,
+                        "rule": rule_name,
                         "location": path,
                         "action": "REDACTED",
                     })
-                redacted = masked
-            return redacted
+            raw_taken = [(ostart, oend) for ostart, oend, _ in replacements]
+            masker_kinds: set[str] = set()
+            for mstart, mend, kind in sorted(active_masker.spans(value, fragments=False)):
+                if mend <= mstart:
+                    continue
+                if any(s <= mstart and mend <= e for s, e in raw_taken):
+                    continue
+                if kind == "bearer_token" and _overlaps((mstart, mend), raw_taken):
+                    continue
+                replacements.append((mstart, mend, MASK))
+                raw_taken.append((mstart, mend))
+                masker_kinds.add(kind)
+            for kind in sorted(masker_kinds):
+                findings.append({
+                    "rule": kind,
+                    "location": path,
+                    "action": "REDACTED",
+                })
+            if not replacements:
+                return value
+            replacements.sort(key=lambda item: (item[0], item[1]))
+            pieces: list[str] = []
+            cursor = 0
+            for start, end, tag in replacements:
+                if end <= cursor:
+                    continue
+                if start < cursor:
+                    pieces.append(tag)
+                else:
+                    pieces.extend((value[cursor:start], tag))
+                cursor = end
+            pieces.append(value[cursor:])
+            return "".join(pieces)
         if isinstance(value, list):
             return [scrub(item, f"{path}[{idx}]") for idx, item in enumerate(value)]
         if isinstance(value, dict):

@@ -602,3 +602,77 @@ def test_external_anchored_plan_and_check_run_task_publish_and_keep_parity(fx: P
     published2 = Publisher(fx.store).build(fx.project["id"])
     assert stored["id"] not in published2["held"]
     assert PlanManager(fx.store).get(fx.project["id"], saved_plan["plan"]["id"])["plan"]["version"] == confirmed_plan["plan_version"]
+
+
+def test_save_plan_step_source_id_only_updates_re_resolve_origin(fx: ParityFixture):
+    from cairnmind.memory.plans import PlanManager
+
+    # 1. Step with quote but empty source_ids -> degraded; adding code source_id promotes to anchored.
+    bound = fx.session("external")
+    v1 = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            "idempotency_key": "src-only-upg-1",
+            "plan": {"title": "Src Update Plan", "goal": "Promote on source_ids change"},
+            **bound,
+            "steps": [
+                {"key": "s1", "content": "Guard port", "source_ids": [], "metadata": {"evidence": "DEFAULT_PORT = 8080"}},
+                {"key": "s2", "content": "Unchanged native-like check", "source_ids": [fx.code_source["id"]], "metadata": {"evidence": "DEFAULT_PORT = 8080"}},
+            ],
+        },
+    )
+    assert fx.record(v1["tasks"][0]["id"])["metadata"]["origin_evidence"] == "degraded"
+    assert v1["plan"]["origin_evidence"] == "degraded"
+
+    bound = fx.refresh(bound)
+    v2 = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            "expected_version": v1["plan"]["version"],
+            "task_versions": {t["id"]: t["version"] for t in v1["tasks"]},
+            "idempotency_key": "src-only-upg-2",
+            "plan": {"id": v1["plan"]["id"], "title": "Src Update Plan", "goal": "Promote on source_ids change"},
+            **bound,
+            "steps": [
+                {"key": "s1", "content": "Guard port", "source_ids": [fx.code_source["id"]], "metadata": {"evidence": "DEFAULT_PORT = 8080"}},
+                {"key": "s2", "content": "Unchanged native-like check", "source_ids": [fx.code_source["id"]], "metadata": {"evidence": "DEFAULT_PORT = 8080"}},
+            ],
+        },
+    )
+    s1_after = fx.record(v2["tasks"][0]["id"])
+    assert s1_after["metadata"]["origin_evidence"] == "anchored"
+    assert v2["plan"]["origin_evidence"] == "anchored"
+    assert evidence_states(fx.store, fx.project["id"], [s1_after])[s1_after["id"]]["evidence_state"] == "anchored"
+
+    # 2. Native plan step whose source_ids adds an external degraded source receives degraded mark.
+    note = fx.store.snapshot(fx.project["id"], "note://local-src", "Native note.", "manual")
+    ext_session_id = bound["session_id"]
+    with fx.store.write_origin(
+        {"origin_client": "external", "origin_session_id": ext_session_id, "origin_history": "unarchived", "origin_evidence": "degraded"}
+    ):
+        ext_src = fx.store.snapshot(fx.project["id"], "report://ext-report-1", "External claim.", "manual")
+    native_p = PlanManager(fx.store).save(
+        fx.project["id"],
+        {"title": "Native Source Swap", "goal": "Detect degraded source attachment"},
+        [{"key": "n1", "content": "Check config", "source_ids": [note["id"]]}],
+        idempotency_key="native-src-swap-1",
+        worktree=str(fx.root),
+    )
+    n1_task = native_p["tasks"][0]
+    assert "origin_evidence" not in n1_task["metadata"]
+    with fx.store.write_origin(
+        {"origin_client": "external", "origin_session_id": ext_session_id, "origin_history": "unarchived", "origin_evidence": "degraded"}
+    ):
+        native_v2 = PlanManager(fx.store).save(
+            fx.project["id"],
+            {"id": native_p["plan"]["id"], "title": "Native Source Swap", "goal": "Detect degraded source attachment"},
+            [{"key": "n1", "content": "Check config", "source_ids": [ext_src["id"]]}],
+            expected_version=native_p["plan"]["version"],
+            task_versions={n1_task["id"]: n1_task["version"]},
+            idempotency_key="native-src-swap-2",
+            worktree=str(fx.root),
+        )
+    assert fx.record(native_v2["tasks"][0]["id"])["metadata"]["origin_evidence"] == "degraded"
+    assert native_v2["plan"]["origin_evidence"] == "degraded"

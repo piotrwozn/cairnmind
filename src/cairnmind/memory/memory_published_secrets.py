@@ -124,11 +124,12 @@ def _has_redos_risk(pattern: str) -> bool:
     except re.error:
         return False
 
-    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int]:
+    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int, int]:
         has_var_quant = False
         has_branch = False
         seq_unbounded = 0
         seq_var = 0
+        seq_branches = 0
         for op, av in sub:
             if op in (
                 _RE_CONSTANTS.GROUPREF,
@@ -137,70 +138,79 @@ def _has_redos_risk(pattern: str) -> bool:
                 _RE_CONSTANTS.GROUPREF_LOC_IGNORE,
                 _RE_CONSTANTS.GROUPREF_UNI_IGNORE,
             ):
-                return True, True, True, 0, 0
+                return True, True, True, 0, 0, 0
             if op in (_RE_CONSTANTS.MAX_REPEAT, _RE_CONSTANTS.MIN_REPEAT, _RE_CONSTANTS.POSSESSIVE_REPEAT):
                 min_c, max_c, body = av
                 is_multi = max_c == _RE_CONSTANTS.MAXREPEAT or int(max_c) > 1
                 is_var = int(min_c) != int(max_c) or is_multi
                 is_unbounded = max_c == _RE_CONSTANTS.MAXREPEAT or (int(max_c) - int(min_c)) > 4
-                r_found, b_var, b_br, b_unb, b_sv = walk(body, inside_multi_repeat or is_multi)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(body, inside_multi_repeat or is_multi)
                 if r_found or (is_multi and (b_var or b_br)):
-                    return True, True, True, 0, 0
+                    return True, True, True, 0, 0, 0
                 if is_var or b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
                 seq_unbounded += (1 if is_unbounded else b_unb)
                 seq_var += (1 if is_var else b_sv)
+                seq_branches += b_sb
             elif op is _RE_CONSTANTS.ATOMIC_GROUP:
-                r_found, b_var, b_br, b_unb, b_sv = walk(av, inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(av, inside_multi_repeat)
                 if r_found:
-                    return True, True, True, 0, 0
+                    return True, True, True, 0, 0, 0
                 if b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
                 seq_unbounded += b_unb
                 seq_var += b_sv
+                seq_branches += b_sb
             elif op is _RE_CONSTANTS.SUBPATTERN:
-                r_found, b_var, b_br, b_unb, b_sv = walk(av[-1], inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(av[-1], inside_multi_repeat)
                 if r_found:
-                    return True, True, has_branch, 0, 0
+                    return True, True, has_branch, 0, 0, 0
                 if b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
                 seq_unbounded += b_unb
                 seq_var += b_sv
+                seq_branches += b_sb
             elif op is _RE_CONSTANTS.BRANCH:
                 branches = av[1]
-                if len(branches) > 1:
+                is_choice = len(branches) > 1
+                if is_choice:
                     if inside_multi_repeat:
-                        return True, True, True, 0, 0
+                        return True, True, True, 0, 0, 0
                     has_branch = True
                 max_branch_unb = 0
                 max_branch_sv = 0
+                max_branch_sb = 0
                 for br in branches:
-                    r_found, b_var, _, b_unb, b_sv = walk(br, inside_multi_repeat)
+                    r_found, b_var, _, b_unb, b_sv, b_sb = walk(br, inside_multi_repeat)
                     if r_found:
-                        return True, True, True, 0, 0
+                        return True, True, True, 0, 0, 0
                     if b_var:
                         has_var_quant = True
                     if b_unb > max_branch_unb:
                         max_branch_unb = b_unb
                     if b_sv > max_branch_sv:
                         max_branch_sv = b_sv
+                    if b_sb > max_branch_sb:
+                        max_branch_sb = b_sb
                 seq_unbounded += max_branch_unb
                 seq_var += max_branch_sv
+                seq_branches += (1 if is_choice else 0) + max_branch_sb
             elif op in (_RE_CONSTANTS.ASSERT, _RE_CONSTANTS.ASSERT_NOT):
-                r_found, b_var, b_br, b_unb, b_sv = walk(av[1], inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(av[1], inside_multi_repeat)
                 if r_found or (inside_multi_repeat and (b_var or b_br)):
-                    return True, True, True, 0, 0
+                    return True, True, True, 0, 0, 0
                 seq_unbounded += b_unb
                 seq_var += b_sv
-            if seq_unbounded >= 2 or seq_var >= 5:
-                return True, True, has_branch, seq_unbounded, seq_var
-        return False, has_var_quant, has_branch, seq_unbounded, seq_var
+                seq_branches += b_sb
+            if seq_unbounded >= 2 or seq_var >= 5 or seq_branches >= 5:
+                return True, True, has_branch, seq_unbounded, seq_var, seq_branches
+        return False, has_var_quant, has_branch, seq_unbounded, seq_var, seq_branches
 
     return walk(parsed)[0]
 
@@ -571,18 +581,21 @@ def redact_text(text: str, rules: Rules) -> tuple[str, dict[str, int]]:
     Strictly for opt-in `cairnmind memory snapshot --redact`; NEVER used by `memory publish`.
     Returns `(redacted_text, counts_by_tag)`.
     """
-    spans = sorted(_scan_spans(text, rules), key=lambda item: item[1])
+    spans = sorted(_scan_spans(text, rules), key=lambda item: (item[1], item[2]))
     if not spans:
         return text, {}
     parts: list[str] = []
     counts: dict[str, int] = {}
     cursor = 0
     for kind, start, end, _ in spans:
-        if start < cursor:
+        if end <= cursor:
             continue
         tag = redaction_tag(kind)
-        parts.append(text[cursor:start])
-        parts.append(tag)
+        if start < cursor:
+            parts.append(tag)
+        else:
+            parts.append(text[cursor:start])
+            parts.append(tag)
         counts[tag] = counts.get(tag, 0) + 1
         cursor = end
     parts.append(text[cursor:])

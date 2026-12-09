@@ -735,7 +735,19 @@ class _StoreRecordsMixin:
             source_rows=source_rows,
             metadata=metadata,
         )
-        if origin and (mark_only_changes or kept) and not outcome_changed(old, content, key, metadata):
+        non_plan_sources_added = bool(old) and any(
+            sid not in old_sources
+            and not (
+                (source_rows.get(sid) or {}).get("kind") == "plan"
+                and ((source_rows.get(sid) or {}).get("metadata") or {}).get("origin") == "plan_request"
+            )
+            for sid in dedup_sources
+        )
+        text_changed = outcome_changed(old, content, key, metadata)
+        if origin and (
+            (kept and not text_changed)
+            or (mark_only_changes and not kept and not text_changed and not non_plan_sources_added)
+        ):
             # A plan save rewrites every step; one it leaves as it was keeps its own mark, or none. The same
             # for a record a person confirmed: a write that stores nothing new does not stamp its origin on it.
             origin = None
