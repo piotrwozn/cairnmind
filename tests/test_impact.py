@@ -9,7 +9,7 @@ import sys
 import time
 
 import pytest
-from conftest import plain_words, time_budget
+from conftest import own_module, plain_words, time_budget
 from typer.testing import CliRunner
 
 from cairnmind.cli import app
@@ -693,7 +693,7 @@ def test_a_file_that_grew_after_the_size_check_is_read_with_a_cap(workspace, mon
         return SimpleNamespace(st_size=5, st_mode=real.st_mode)
 
     monkeypatch.setattr(impact_docs, "MAX_DOC_BYTES", 40)
-    monkeypatch.setattr(impact_docs.os, "fstat", _tiny_fstat)
+    own_module(monkeypatch, impact_docs, "os", fstat=_tiny_fstat)
     (root / "docs" / "login.md").write_text("refresh_token " * 20)
     assert impact_docs._doc_text(root, root.resolve(), "docs/login.md") == (None, 41)
 

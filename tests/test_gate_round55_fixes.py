@@ -129,7 +129,7 @@ def test_pass4_resource_cleanup_on_private_fd_and_sqlite_upgrade_errors(
         bak_fds.append(fd)
         return fd, name
 
-    monkeypatch.setattr(store_backup.tempfile, "mkstemp", _track_mkstemp)
+    own_module(monkeypatch, store_backup, "tempfile", mkstemp=_track_mkstemp)
     monkeypatch.setattr(store_backup, "make_private_fd", lambda _fd, _p: (_ for _ in ()).throw(OSError("bak fail")))
     with pytest.raises(OSError, match="bak fail"):
         store_backup.write_temporary(dst, {"ok": True})
@@ -190,7 +190,7 @@ def test_pass5_atomic_temp_file_cleanup_on_errors(
         )
         os.chmod(spec_path, 0o600)
         monkeypatch.setattr(sys, "argv", ["native_worker", "--spec", str(spec_path)])
-        monkeypatch.setattr(native_worker.os, "replace", lambda _s, _d: (_ for _ in ()).throw(OSError("worker replace fail")))
+        own_module(monkeypatch, native_worker, "os", replace=lambda _s, _d: (_ for _ in ()).throw(OSError("worker replace fail")))
         with pytest.raises(OSError, match="worker replace fail"):
             native_worker.main()
         assert list(tmp_path.glob(".started-*")) == []
