@@ -232,6 +232,18 @@ def test_sha256_mismatch_and_mtime_cache_reload_and_digest_change(tmp_path: Path
     with pytest.raises(nli.NliUnavailable, match="checksum mismatch"):
         nli.OnnxNliScorer(mdir)
 
+    # Empty or invalid UTF-8 sha256.txt fails closed via NliUnavailable across helpers (#585)
+    sample_sources = [
+        {"id": "s1", "uri": "src/a.py", "quote": "PORT = 8080", "line_start": 1, "line_end": 1, "content": "PORT = 8080"}
+    ]
+    for bad_checksum in (b"   \n", b"\xff\xfe\x00"):
+        (mdir / "sha256.txt").write_bytes(bad_checksum)
+        nli._SCORER_CACHE.clear()
+        scorer_none, ident, _ = nli.resolve_scorer_identity(None, tmp_path)
+        assert scorer_none is None and ident == ""
+        dec = nli.evaluate_nli_refuse_only("Port?", "PORT is 8080.", sample_sources, data_dir=tmp_path)
+        assert dec.decision == "escalate" and dec.reason.startswith("nli_unavailable:")
+
 
 def test_refuse_only_multi_citation_veto_secondary_and_never_accept():
     sources = [

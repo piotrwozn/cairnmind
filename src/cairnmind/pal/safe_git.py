@@ -171,7 +171,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
         config_paths: list[Path] = []
         needs_git_config = False
         cur = start
-        for _ in range(32):
+        while True:
             dot_git = cur / ".git"
             try:
                 exists = dot_git.exists()
@@ -203,6 +203,15 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                                     (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
                                 )
                                 config_paths.extend([commondir / "config", commondir / "config.worktree"])
+                    break
+            else:
+                bare_cfg = cur / "config"
+                if (
+                    (cur / "HEAD").is_file()
+                    and (cur / "objects").is_dir()
+                    and (is_link(bare_cfg) or bare_cfg.is_file())
+                ):
+                    config_paths.extend([bare_cfg, cur / "config.worktree"])
                     break
             if cur.parent == cur:
                 break

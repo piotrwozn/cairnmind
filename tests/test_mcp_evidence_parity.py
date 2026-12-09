@@ -506,3 +506,99 @@ def test_anchored_external_record_becomes_evidence_replaced_when_code_changes(fx
     refreshed = fx.record(saved["id"])
     state = evidence_states(fx.store, fx.project["id"], [refreshed])[saved["id"]]
     assert state["evidence_state"] == "evidence_replaced"
+
+
+def test_external_anchored_plan_and_check_run_task_publish_and_keep_parity(fx: ParityFixture):
+    from cairnmind.memory.memory_acts import confirm_plan
+    from cairnmind.memory.memory_published import Publisher
+    from cairnmind.memory.plans import PlanManager
+    from cairnmind.terminal.inspector import Inspector
+
+    # 1. External save_plan anchored by repo quote publishes cleanly once confirmed.
+    bound = fx.session("external")
+    saved_plan = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            "idempotency_key": "ext-anchored-plan-1",
+            "plan": {
+                "title": "Anchored External Plan",
+                "goal": "Publish once human confirms",
+                "constraints": ["No degraded wrappers blocking anchored steps"],
+            },
+            **bound,
+            "steps": [
+                {
+                    "key": "verify-port",
+                    "content": "Keep DEFAULT_PORT configured cleanly.",
+                    "source_ids": [fx.code_source["id"]],
+                    "metadata": {"evidence": "DEFAULT_PORT = 8080"},
+                }
+            ],
+        },
+    )
+    assert saved_plan["plan"]["origin_evidence"] == "anchored"
+    step_task = saved_plan["tasks"][0]
+    assert step_task["metadata"]["origin_evidence"] == "anchored"
+
+    confirmed_plan = confirm_plan(fx.store, fx.project["id"], saved_plan["plan"]["id"], saved_plan["plan"]["version"])
+    assert confirmed_plan["plan_id"] == saved_plan["plan"]["id"]
+    published = Publisher(fx.store).build(fx.project["id"])
+    assert published["held"] == {}, f"unexpected held items: {published['held']}"
+    assert len(published["files"]) >= 2
+
+    # 2. External /remember task with sources=[] anchored solely via check_run_ids keeps anchored parity & publishes.
+    fx.refresh(bound)
+    bound = fx.session("external")
+    task_res = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"kind": "task", "key": "check-only-task", "content": "Verify unit tests pass"},
+        },
+    )
+    task = fx.record(task_res["id"])
+    fp_ok = hashlib.sha256(b"fresh-fp-only").hexdigest()
+    with fx.store.transaction() as tx:
+        db_insert_document(
+            tx,
+            "check_runs",
+            {
+                "id": "run-pass-empty-src",
+                "project_id": fx.project["id"],
+                "task_id": task["id"],
+                "worktree": str(fx.root),
+                "origin": "local_runner",
+                "profile_id": "unit",
+                "profile_hash": "p" * 64,
+                "task_definition_hash": task_definition_hash(task),
+                "source_ids": {},
+                "code_before": {"status": "fresh", "fingerprint": fp_ok},
+                "code_after": {"status": "fresh", "fingerprint": fp_ok},
+                "outcome": "completed",
+                "returncode": 0,
+                "passed": True,
+            },
+        )
+    bound = fx.refresh(bound)
+    upd = fx.post(
+        "/remember",
+        {
+            "project": fx.project["id"],
+            "sources": [],
+            **bound,
+            "record": {"id": task["id"], "expected_version": task["version"], "metadata": {"check_run_ids": ["run-pass-empty-src"]}},
+        },
+    )
+    stored = fx.record(upd["id"])
+    assert stored["metadata"]["origin_evidence"] == "anchored"
+    assert has_degraded_origin(stored) is False
+    ev = evidence_states(fx.store, fx.project["id"], [stored])[stored["id"]]
+    assert ev["evidence_state"] == "anchored"
+
+    Inspector(fx.store).review(fx.project["id"], stored["id"], "confirm", stored["version"])
+    published2 = Publisher(fx.store).build(fx.project["id"])
+    assert stored["id"] not in published2["held"]
+    assert PlanManager(fx.store).get(fx.project["id"], saved_plan["plan"]["id"])["plan"]["version"] == confirmed_plan["plan_version"]

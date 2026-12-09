@@ -70,7 +70,7 @@ from cairnmind.storage.storage_query import (
     is_not_null,
     is_null,
 )
-from cairnmind.store import degraded_origin
+from cairnmind.store import anchored_external_origin, degraded_origin, is_synthetic_external_wrapper
 
 # Writing stayed behind this switch until the secrets gate of #171 refused registered secrets and private
 # keys. It is no longer read; the name is kept for scripts and tests that still set it.
@@ -412,7 +412,20 @@ class Publisher:
                                          as_source)
                 if not history:
                     raise Held(_uncovered(record))
-                if any(degraded_origin(sources[s].get("metadata")) for r in history for s in r["sources"]):
+                has_prior_confirmed_degraded = any(
+                    degraded_origin(v.get("metadata")) and v.get("status") != "proposed"
+                    for v in versions.get(record["id"], [])
+                )
+                if any(
+                    degraded_origin(sources[s].get("metadata"))
+                    and not (
+                        not has_prior_confirmed_degraded
+                        and anchored_external_origin(record.get("metadata"))
+                        and is_synthetic_external_wrapper(sources[s])
+                    )
+                    for r in history
+                    for s in r["sources"]
+                ):
                     raise Held("it cites a source of degraded origin")
                 _writable(model_of(record["kind"], record["id"], record["created_at"], "revisions", history))
                 histories[record["id"]] = history

@@ -257,3 +257,16 @@ def anchored_external_origin(metadata: Any) -> bool:
         and metadata.get("origin_history") == "unarchived"
         and metadata.get("origin_evidence") == ORIGIN_EVIDENCE_ANCHORED
     )
+
+
+def is_synthetic_external_wrapper(source: Any) -> bool:
+    """Whether ``source`` is an auto-generated plan/external-report carrier without raw prose passage."""
+    if not isinstance(source, dict):
+        return False
+    meta = source.get("metadata")
+    if not isinstance(meta, dict):
+        return False
+    if source.get("kind") == "plan" and meta.get("origin") == "plan_request":
+        return True
+    uri = str(source.get("uri", ""))
+    return uri.startswith("report://") and meta.get("role") == "external_report"

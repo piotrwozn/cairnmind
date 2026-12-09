@@ -50,7 +50,7 @@ from cairnmind.memory.memory_paths import (
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
 from cairnmind.storage.storage_query import db_find, eq, is_in, is_null
-from cairnmind.store import degraded_origin
+from cairnmind.store import anchored_external_origin, degraded_origin, is_synthetic_external_wrapper
 
 STATES = ("anchored", "evidence_replaced", "orphaned", "unverified", "degraded")
 _FILE_KINDS = ("code", "document", "file")
@@ -950,6 +950,21 @@ def evidence_states(store, project_id, records, *, quotes=True):
         columns=("id", "project_id", "uri", "kind", "sha256", "is_current", "created_at", "metadata"),
     ) if source_ids else []
     sources = {row["id"]: row for row in rows if row.get("project_id") == project_id}
+    task_run_ids: set[str] = set()
+    for record in records:
+        own_meta = _metadata(record)
+        if record.get("kind") == "task" and not degraded_origin(own_meta) and anchored_external_origin(own_meta):
+            raw_rids = own_meta.get("check_run_ids")
+            if isinstance(raw_rids, list):
+                task_run_ids.update(rid for rid in raw_rids if isinstance(rid, str) and rid)
+    check_runs: dict[str, dict[str, Any]] = {}
+    if task_run_ids:
+        for row in db_find(
+            store,
+            "check_runs",
+            [is_in("id", sorted(task_run_ids)), eq("project_id", project_id)],
+        ):
+            check_runs[row["id"]] = row
     binding_cache: dict[str, Any] = {}
     has_imported_rec = any(record_is_imported(record, frozenset()) for record in records)
     has_file_sources = any(s.get("kind") in _FILE_KINDS for s in sources.values())
@@ -997,16 +1012,18 @@ def evidence_states(store, project_id, records, *, quotes=True):
     for record in records:
         cited = [source_id for source_id in dict.fromkeys(record.get("source_ids") or []) if isinstance(source_id, str)]
         counts = {"current": 0, "replaced": 0, "gone": 0, "pending": 0}
-        replaced, external, third_party, published, compared, statements = [], 0, 0, 0, 0, 0
+        replaced, external, non_synthetic_external, third_party, published, compared, statements = [], 0, 0, 0, 0, 0, 0
         for source_id in cited:
             source = sources.get(source_id)
             if source is not None and _is_audit(source):
                 continue
             if source is not None and degraded_origin(_metadata(source)):
                 # An external session's own statement cannot keep anything anchored, its own records
-                # or a record another session based on it.
+                # or a record another session based on it (except synthetic wrappers on anchored #624 tasks).
                 external += 1
                 third_party += third_party_origin(_metadata(source))
+                if not is_synthetic_external_wrapper(source):
+                    non_synthetic_external += 1
                 continue
             if source is not None and source.get("kind") == "published":
                 # A source imported from a published directory (#170) was seen elsewhere, not here: only a
@@ -1026,6 +1043,32 @@ def evidence_states(store, project_id, records, *, quotes=True):
         state = ("degraded" if degraded_origin(_metadata(record))
                  else "anchored" if counts["current"] else "evidence_replaced" if counts["replaced"]
                  else "unverified" if pending else "degraded" if external else "orphaned")
+        own_meta = _metadata(record)
+        if (
+            state in ("degraded", "orphaned")
+            and not degraded_origin(own_meta)
+            and anchored_external_origin(own_meta)
+            and non_synthetic_external == 0
+            and record.get("kind") == "task"
+            and check_runs
+        ):
+            from cairnmind.memory.external_anchoring import _verified_check_run
+            from cairnmind.memory.verification import task_definition_hash
+
+            raw_rids = own_meta.get("check_run_ids")
+            if isinstance(raw_rids, list) and raw_rids:
+                def_hash = task_definition_hash(record)
+                if any(
+                    _verified_check_run(
+                        check_runs.get(rid),
+                        project_id,
+                        task_id=record["id"],
+                        definition_hash=def_hash,
+                    )
+                    for rid in raw_rids
+                    if isinstance(rid, str) and rid
+                ):
+                    state = "anchored"
         quote = _metadata(record).get("evidence")
         quote = quote.replace("\r\n", "\n").replace("\r", "\n") if isinstance(quote, str) and quote.strip() else None
 

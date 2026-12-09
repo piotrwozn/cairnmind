@@ -518,6 +518,15 @@ class PlanManager:
                         **current_orig,
                         "origin_evidence": ORIGIN_EVIDENCE_ANCHORED if all_anchored else ORIGIN_EVIDENCE_DEGRADED,
                     }
+                    if all_anchored and source.get("metadata", {}).get("origin_evidence") != ORIGIN_EVIDENCE_ANCHORED:
+                        updated_source_meta = {**source["metadata"], "origin_evidence": ORIGIN_EVIDENCE_ANCHORED}
+                        db_update_where(
+                            tx,
+                            "sources",
+                            set_fields={"metadata": updated_source_meta},
+                            where={"id": source["id"]},
+                        )
+                        source["metadata"] = updated_source_meta
                 else:
                     resolved_plan_origin = current_orig
                 result_plan.update(resolved_plan_origin)

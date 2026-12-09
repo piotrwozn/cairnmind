@@ -122,8 +122,14 @@ def _verify_and_digest(model_dir: Path, model_file: Path, config_file: Path) -> 
     model_sha = hashlib.sha256(model_bytes).hexdigest()
     checksum_file = model_dir / "sha256.txt"
     if checksum_file.is_file():
-        expected = checksum_file.read_text(encoding="utf-8").strip().split()[0].lower()
-        if expected and expected != model_sha:
+        try:
+            tokens = checksum_file.read_text(encoding="utf-8").strip().split()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise NliUnavailable(f"Failed to read NLI checksum file {checksum_file.name}: {exc}") from exc
+        if not tokens:
+            raise NliUnavailable(f"NLI checksum file {checksum_file.name} is empty.")
+        expected = tokens[0].lower()
+        if expected != model_sha:
             raise NliUnavailable(
                 f"NLI model checksum mismatch for {model_file.name}: "
                 f"expected {expected[:12]}, got {model_sha[:12]}."

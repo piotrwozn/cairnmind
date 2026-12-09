@@ -849,3 +849,101 @@ def test_sec12_secret_masker_and_scan_block_invisible_mn_nfc_and_alpha_bearer() 
     assert kinds == ["registered_secret"]
     assert "\u0301" not in masked
     assert [k for k, _ in scan_text(nfd_text, Rules(registered=[nfc_secret]))] == ["registered_secret"]
+
+
+def test_sec13_redos_words_nfkc_deep_git_and_impact_dirfd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import time
+
+    from cairnmind.memory import impact_docs
+    from cairnmind.memory.memory_published_secrets import (
+        Rules,
+        SecretRulesError,
+        load_rules,
+        random_looking,
+        scan_text,
+    )
+    from cairnmind.memory.secret_mask import MASK, Masker
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+    from cairnmind.ui.schemas import scan_and_redact_payload
+
+    # 1. O(N) _is_word_piece & polynomial ReDoS rejection
+    start = time.monotonic()
+    for trap in ("G" * 60 + "g", "g" * 60 + "G", "1" * 60 + "g"):
+        assert isinstance(random_looking(trap), bool)
+    assert time.monotonic() - start < 0.25
+
+    for poly in (
+        ".*" * 10 + "Z",
+        ".*.*Z",
+        ".?" * 35 + "Z",
+        ".{0,16}" * 6 + "Z",
+        "(?=.*Z).*Y",
+    ):
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[allowlist]\npatterns = [{json.dumps(poly)}]\n')
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[personal]\npatterns = [{{name = "bad", regex = {json.dumps(poly)}}}]\n')
+
+    # 2. NFKC fullwidth / math-bold & unlisted invisible / combining Mn bypasses
+    fw = "\uff47\uff48\uff50\uff3f\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19\uff10" + "".join(
+        chr(0xFF41 + i) for i in range(26)
+    )
+    math_bold = "\U0001d420\U0001d421\U0001d429_\U0001d7cf\U0001d7d0\U0001d7d1\U0001d7d2\U0001d7d3\U0001d7d4\U0001d7d5\U0001d7d6\U0001d7d7\U0001d7ce\U0001d41a\U0001d41b\U0001d41cdefghijklmnopqrstuvwxyz"
+    for payload in (
+        fw,
+        math_bold,
+        "ghp_1234567890\u2800abcdefghijklmnopqrstuvwxyz",
+        "ghp_1234567890\u2d7fabcdefghijklmnopqrstuvwxyz",
+        "ghp_1234567890\U00016fe4abcdefghijklmnopqrstuvwxyz",
+        "ghp_1234567890a\u0301bcdefghijklmnopqrstuvwxyz",
+    ):
+        assert [k for k, _ in scan_text(payload, Rules())] == ["github_token"]
+        assert Masker().mask(payload) == (MASK, ["github_token"])
+        redacted, report = scan_and_redact_payload({"token": payload})
+        assert redacted["token"] != payload and "REDACTED" in redacted["token"]
+        assert report["status"] == "REDACTED" and report["secrets_redacted"] >= 1
+
+    # 3. safe_git_argv >32 nested directories and bare repository driver neutralization
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    marker = tmp_path / "deep_bare_pwned"
+    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    deep_repo = tmp_path / "deep_repo"
+    deep_repo.mkdir()
+    subprocess.run(["git", "-C", str(deep_repo), "init", "-q", "-b", "main"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(deep_repo), "config", "user.name", "Sec"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(deep_repo), "config", "user.email", "sec@example.invalid"], check=True, env=clean_env)
+    nested = deep_repo
+    for i in range(36):
+        nested = nested / f"d{i}"
+    nested.mkdir(parents=True)
+    (deep_repo / ".gitattributes").write_text("*.txt filter=deepf\n", encoding="utf-8")
+    (nested / "item.txt").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(deep_repo), "add", ".gitattributes", str(nested / "item.txt")], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(deep_repo), "commit", "-q", "-m", "deep"], check=True, env=clean_env)
+    (deep_repo / ".git" / "config").write_text(
+        (deep_repo / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[filter "deepf"]\n\tclean = {evil_cmd} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (nested / "item.txt").write_text("v2\n", encoding="utf-8")
+    subprocess.run(safe_git_argv(nested, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker.exists()
+
+    bare_repo = tmp_path / "bare.git"
+    subprocess.run(["git", "clone", "--bare", "-q", str(deep_repo), str(bare_repo)], check=True, env=clean_env)
+    (bare_repo / "config").write_text(
+        (bare_repo / "config").read_text(encoding="utf-8")
+        + f'\n[diff "baref"]\n\ttextconv = {evil_cmd} #\n',
+        encoding="utf-8",
+    )
+    argv_bare = safe_git_argv(bare_repo, "show", "HEAD")
+    assert any("diff.baref.textconv" in arg for arg in argv_bare)
+
+    # 4. impact_docs._doc_text intermediate dirfd symlink guard
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret_symbol\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    (ws / "docs").mkdir(parents=True)
+    if _try_symlink(ws / "docs" / "sub", tmp_path):
+        assert impact_docs._doc_text(ws, ws.resolve(), "docs/sub/outside.md") is None

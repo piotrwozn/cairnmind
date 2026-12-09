@@ -76,7 +76,18 @@ _HEXISH = re.compile(r"[0-9a-fA-F]+")
 # or runs of at least two letters of one case (or a capitalised word) and numbers. The pieces of a
 # random string are long and mix cases letter by letter, so it almost never splits like that.
 _SEPARATORS = re.compile(r"[/_+=.-]")
-_WORDS = re.compile(r"(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}|\d+)+")
+_ALNUM_WORD_CHARS = re.compile(r"[A-Za-z0-9]+")
+_ISOLATED_LOWER = re.compile(r"(?<![a-z])[a-z](?![a-z])")
+_ISOLATED_UPPER_END = re.compile(r"(?<![A-Z])[A-Z](?=$|\d)")
+
+
+def _is_word_piece(piece: str) -> bool:
+    """Return True in linear O(N) time iff ``piece`` matches ``(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}|\\d+)+``."""
+    return bool(
+        _ALNUM_WORD_CHARS.fullmatch(piece)
+        and not _ISOLATED_LOWER.search(piece)
+        and not _ISOLATED_UPPER_END.search(piece)
+    )
 SHORT_PIECE = 6
 ENTROPY_BITS = 4.0
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -107,15 +118,17 @@ _ALLOWLIST_FORBIDDEN_CANARIES = (
 
 
 def _has_redos_risk(pattern: str) -> bool:
-    """Detect ReDoS risks via CPython regex AST (nested quantifiers, repeated alternations, backrefs)."""
+    """Detect ReDoS risks via CPython regex AST (nested/polynomial quantifiers, repeated alternations, backrefs)."""
     try:
         parsed = _RE_PARSER.parse(pattern)
     except re.error:
         return False
 
-    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool]:
+    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int]:
         has_var_quant = False
         has_branch = False
+        seq_unbounded = 0
+        seq_var = 0
         for op, av in sub:
             if op in (
                 _RE_CONSTANTS.GROUPREF,
@@ -124,51 +137,70 @@ def _has_redos_risk(pattern: str) -> bool:
                 _RE_CONSTANTS.GROUPREF_LOC_IGNORE,
                 _RE_CONSTANTS.GROUPREF_UNI_IGNORE,
             ):
-                return True, True, True
+                return True, True, True, 0, 0
             if op in (_RE_CONSTANTS.MAX_REPEAT, _RE_CONSTANTS.MIN_REPEAT, _RE_CONSTANTS.POSSESSIVE_REPEAT):
                 min_c, max_c, body = av
                 is_multi = max_c == _RE_CONSTANTS.MAXREPEAT or int(max_c) > 1
                 is_var = int(min_c) != int(max_c) or is_multi
-                r_found, b_var, b_br = walk(body, inside_multi_repeat or is_multi)
+                is_unbounded = max_c == _RE_CONSTANTS.MAXREPEAT or (int(max_c) - int(min_c)) > 4
+                r_found, b_var, b_br, b_unb, b_sv = walk(body, inside_multi_repeat or is_multi)
                 if r_found or (is_multi and (b_var or b_br)):
-                    return True, True, True
+                    return True, True, True, 0, 0
                 if is_var or b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
+                seq_unbounded += (1 if is_unbounded else b_unb)
+                seq_var += (1 if is_var else b_sv)
             elif op is _RE_CONSTANTS.ATOMIC_GROUP:
-                r_found, b_var, b_br = walk(av, inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv = walk(av, inside_multi_repeat)
                 if r_found:
-                    return True, True, True
+                    return True, True, True, 0, 0
                 if b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
+                seq_unbounded += b_unb
+                seq_var += b_sv
             elif op is _RE_CONSTANTS.SUBPATTERN:
-                r_found, b_var, b_br = walk(av[-1], inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv = walk(av[-1], inside_multi_repeat)
                 if r_found:
-                    return True, True, has_branch
+                    return True, True, has_branch, 0, 0
                 if b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
+                seq_unbounded += b_unb
+                seq_var += b_sv
             elif op is _RE_CONSTANTS.BRANCH:
                 branches = av[1]
                 if len(branches) > 1:
                     if inside_multi_repeat:
-                        return True, True, True
+                        return True, True, True, 0, 0
                     has_branch = True
+                max_branch_unb = 0
+                max_branch_sv = 0
                 for br in branches:
-                    r_found, b_var, _ = walk(br, inside_multi_repeat)
+                    r_found, b_var, _, b_unb, b_sv = walk(br, inside_multi_repeat)
                     if r_found:
-                        return True, True, True
+                        return True, True, True, 0, 0
                     if b_var:
                         has_var_quant = True
+                    if b_unb > max_branch_unb:
+                        max_branch_unb = b_unb
+                    if b_sv > max_branch_sv:
+                        max_branch_sv = b_sv
+                seq_unbounded += max_branch_unb
+                seq_var += max_branch_sv
             elif op in (_RE_CONSTANTS.ASSERT, _RE_CONSTANTS.ASSERT_NOT):
-                r_found, b_var, b_br = walk(av[1], inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv = walk(av[1], inside_multi_repeat)
                 if r_found or (inside_multi_repeat and (b_var or b_br)):
-                    return True, True, True
-        return False, has_var_quant, has_branch
+                    return True, True, True, 0, 0
+                seq_unbounded += b_unb
+                seq_var += b_sv
+            if seq_unbounded >= 2 or seq_var >= 5:
+                return True, True, has_branch, seq_unbounded, seq_var
+        return False, has_var_quant, has_branch, seq_unbounded, seq_var
 
     return walk(parsed)[0]
 
@@ -218,7 +250,7 @@ def random_looking(token: str, entropy_bits: float = ENTROPY_BITS) -> bool:
     if _SRI_DIGEST.fullmatch(token):
         return False
     core = token.strip("=")
-    if len(core) < 32 or all(len(piece) <= SHORT_PIECE or _HEXISH.fullmatch(piece) or _WORDS.fullmatch(piece)
+    if len(core) < 32 or all(len(piece) <= SHORT_PIECE or _HEXISH.fullmatch(piece) or _is_word_piece(piece)
                              for piece in _SEPARATORS.split(core)):
         return False
     classes = sum((any(c.islower() for c in core), any(c.isupper() for c in core), any(c.isdigit() for c in core)))
@@ -399,42 +431,42 @@ def _overlaps(span, taken):
 
 
 def _is_invisible_mark(ch: str) -> bool:
-    if unicodedata.category(ch) == "Cf":
+    cat = unicodedata.category(ch)
+    if cat == "Cf":
         return True
     code = ord(ch)
-    return (
-        code == 0x034F
-        or 0x115F <= code <= 0x1160
-        or 0x17B4 <= code <= 0x17B5
-        or 0x180B <= code <= 0x180F
-        or code == 0x3164
-        or 0xFE00 <= code <= 0xFE0F
-        or code == 0xFFA0
-        or 0xE0100 <= code <= 0xE01EF
-    )
+    if cat == "Mn":
+        # Preserve kana voicing marks (dakuten/handakuten); strip all other nonspacing combining marks.
+        return not (0x3099 <= code <= 0x309A)
+    return code in (0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0)
 
 
 def _visible_with_map(text: str) -> tuple[str, list[tuple[int, int]] | None]:
-    """Return `(visible_nfc_text, span_map)` stripping invisible formatting characters and NFC-normalizing.
+    """Return ``(visible_nfkc_text, span_map)`` stripping invisible/combining marks and NFKC-normalizing.
 
-    `span_map[i]` is `(orig_start, orig_end)` in `text` for character `i` of `visible_nfc_text`, or `None` for pure ASCII.
+    ``span_map[i]`` is ``(orig_start, orig_end)`` in ``text`` for character ``i`` of the normalized text,
+    or ``None`` when ``text`` is pure ASCII.
     """
     if text.isascii():
         return text, None
     clusters: list[tuple[list[str], int, int]] = []
     for idx, character in enumerate(text):
-        if _is_invisible_mark(character):
-            continue
-        if clusters and unicodedata.combining(character) != 0:
+        if clusters and (unicodedata.combining(character) != 0 or unicodedata.category(character) == "Mn"):
             prev_chars, start_idx, _ = clusters[-1]
             prev_chars.append(character)
             clusters[-1] = (prev_chars, start_idx, idx + 1)
-        else:
-            clusters.append(([character], idx, idx + 1))
+            continue
+        if _is_invisible_mark(character):
+            continue
+        clusters.append(([character], idx, idx + 1))
     out_chars: list[str] = []
     span_map: list[tuple[int, int]] = []
     for cluster_chars, start_idx, end_idx in clusters:
-        norm = unicodedata.normalize("NFC", "".join(cluster_chars))
+        decomposed = unicodedata.normalize("NFKD", "".join(cluster_chars))
+        stripped = "".join(ch for ch in decomposed if not _is_invisible_mark(ch))
+        if not stripped:
+            continue
+        norm = unicodedata.normalize("NFKC", stripped)
         for ch in norm:
             out_chars.append(ch)
             span_map.append((start_idx, end_idx))

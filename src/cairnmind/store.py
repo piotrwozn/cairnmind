@@ -88,6 +88,7 @@ from cairnmind.storage.store_validation import (  # noqa: F401
     RecordRefused,
     anchored_external_origin,
     degraded_origin,
+    is_synthetic_external_wrapper,
     normalise_criteria,
     outcome_changed,
     valid_argv,

@@ -647,7 +647,18 @@ class CopilotAdapter:
                 raise CopilotError("copilot_failed")
             timeout = self.profile.get("limits", {}).get("max_turn_seconds", 900)
             result = await self._session.send_and_wait(prompt, agent_mode="interactive", timeout=timeout)
-            await self._events.put(None)
+            if not self._event_consumer.done():
+                put_task = asyncio.create_task(self._events.put(None))
+                await asyncio.wait(
+                    {put_task, self._event_consumer},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not put_task.done():
+                    put_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await put_task
+                else:
+                    await put_task
             await self._event_consumer
             if self._callbacks:
                 await asyncio.gather(*self._callbacks)
