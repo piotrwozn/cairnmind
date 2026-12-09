@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 import re
 import subprocess
@@ -236,30 +237,35 @@ def _is_valid_git_dir(git_dir: Path) -> bool:
     return has_objects and has_refs and _is_valid_git_head(git_dir / "HEAD")
 
 
+@functools.lru_cache(maxsize=128)
+def _cached_git_config_driver_keys(
+    query_dir: str,
+    state_token: tuple[tuple[str, str], ...],
+    home: str | None,
+    userprofile: str | None,
+    xdg_config_home: str | None,
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Cache non-include repository driver lookups keyed by config/symlink digest state."""
+    _ = (state_token, home, userprofile, xdg_config_home)
+    filters, diffs = _git_config_driver_keys(query_dir)
+    return frozenset(filters), frozenset(diffs)
+
+
 def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
     """Collect filter and diff driver names declared across system, global, and repository configs."""
-    ambient_filters, ambient_diffs = _ambient_driver_keys(
-        os.environ.get("HOME"),
-        os.environ.get("USERPROFILE"),
-        os.environ.get("XDG_CONFIG_HOME"),
-    )
+    home = os.environ.get("HOME")
+    userprofile = os.environ.get("USERPROFILE")
+    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
+    ambient_filters, ambient_diffs = _ambient_driver_keys(home, userprofile, xdg_config_home)
     seen_filters: set[str] = set(ambient_filters)
     seen_diffs: set[str] = set(ambient_diffs)
 
     effective_raw = "." if root is None else os.fspath(root)
     scan_starts = list(dict.fromkeys([Path(os.path.abspath(effective_raw)), Path(os.path.realpath(effective_raw))]))
 
-    # Layer 1: Authoritative Git config engine query across logical and resolved roots.
-    query_targets: list[Path | str | None] = [root]
-    for scan_start in scan_starts:
-        if root is None or str(scan_start) != effective_raw:
-            query_targets.append(scan_start)
-    for target in query_targets:
-        git_filters, git_diffs = _git_config_driver_keys(target)
-        seen_filters.update(git_filters)
-        seen_diffs.update(git_diffs)
-
-    # Layer 2: Static Python ancestor walk and config scan as defense in depth.
+    # Layer 1: Static Python ancestor walk and config scan with digest tracking.
+    bypass_cache = False
+    state_items: list[tuple[str, str]] = []
     config_paths: list[Path] = []
     for scan_start in scan_starts:
         try:
@@ -269,15 +275,22 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
         while True:
             dot_git = cur / ".git"
             try:
+                if is_link(dot_git):
+                    bypass_cache = True
                 is_dir = dot_git.is_dir()
                 is_file = (not is_dir) and dot_git.is_file() and not is_link(dot_git)
             except OSError:
                 is_dir = False
                 is_file = False
             if is_dir:
+                state_items.append((str(dot_git), "dir"))
                 _collect_gitdir_configs(dot_git, config_paths)
             elif is_file:
-                pointer_text, _ = _read_config_safely(dot_git)
+                pointer_text, ptr_force = _read_config_safely(dot_git)
+                if ptr_force:
+                    bypass_cache = True
+                ptr_digest = hashlib.sha256(pointer_text.encode("utf-8", "surrogateescape")).hexdigest()
+                state_items.append((str(dot_git), ptr_digest))
                 for line in pointer_text.splitlines():
                     if line.lower().startswith("gitdir:"):
                         gitdir_raw = line.split(":", 1)[1].strip()
@@ -285,6 +298,8 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                             gitdir = (cur / gitdir_raw) if not Path(gitdir_raw).is_absolute() else Path(gitdir_raw)
                             _collect_gitdir_configs(gitdir, config_paths)
             try:
+                if is_link(cur / "commondir") or is_link(cur / "HEAD"):
+                    bypass_cache = True
                 bare_candidate = (
                     _is_valid_git_dir(cur)
                     or _is_valid_git_head(cur / "HEAD")
@@ -294,15 +309,24 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
             except OSError:
                 bare_candidate = False
             if bare_candidate:
+                state_items.append((str(cur), "bare"))
                 _collect_gitdir_configs(cur, config_paths)
             if cur.parent == cur:
                 break
             cur = cur.parent
 
     for cfg in dict.fromkeys(config_paths):
-        text, _ = _read_config_safely(cfg)
+        if is_link(cfg):
+            bypass_cache = True
+        text, force = _read_config_safely(cfg)
+        if force:
+            bypass_cache = True
         if not text:
             continue
+        if "include" in text.lower():
+            bypass_cache = True
+        cfg_digest = hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+        state_items.append((str(cfg), cfg_digest))
         for match in _DRIVER_SECTION_RE.finditer(text):
             kind = match.group(1).lower()
             quoted_driver = match.group(2)
@@ -319,6 +343,31 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                 seen_filters.add(driver)
             elif kind == "diff":
                 seen_diffs.add(driver)
+
+    # Layer 2: Authoritative Git config engine query across deduplicated logical and resolved roots.
+    raw_targets = [Path(os.path.abspath(".")) if root is None else Path(os.fspath(root)), *scan_starts]
+    unique_targets: list[Path] = []
+    seen_target_keys: set[str] = set()
+    for target in raw_targets:
+        target_key = os.path.normcase(os.fspath(target))
+        if target_key not in seen_target_keys:
+            seen_target_keys.add(target_key)
+            unique_targets.append(target)
+
+    state_token = tuple(state_items)
+    for target_path in unique_targets:
+        if bypass_cache:
+            git_filters, git_diffs = _git_config_driver_keys(target_path)
+        else:
+            git_filters, git_diffs = _cached_git_config_driver_keys(
+                os.fspath(target_path),
+                state_token,
+                home,
+                userprofile,
+                xdg_config_home,
+            )
+        seen_filters.update(git_filters)
+        seen_diffs.update(git_diffs)
 
     return seen_filters, seen_diffs
 

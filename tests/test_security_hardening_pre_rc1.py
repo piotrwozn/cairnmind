@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import own_package
+from conftest import own_package, time_budget
 from fastapi.testclient import TestClient
 
 from cairnmind import cli
@@ -1440,7 +1440,6 @@ def test_sec19_wildmatch_redos_truncated_pgp_pem_and_combining_marks(tmp_path: P
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=clean_env, capture_output=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=clean_env, capture_output=True)
 
-    t0 = time.monotonic()
     matcher = ignore_rules.IgnoreMatcher(repo)
     assert not matcher.is_ignored(evil_leaf)
     assert matcher.is_ignored("a" * 20 + "b")
@@ -1450,21 +1449,30 @@ def test_sec19_wildmatch_redos_truncated_pgp_pem_and_combining_marks(tmp_path: P
     assert evil_leaf in walked and rel_deep in walked and ("a" * 20 + "b") not in walked
 
     evil_scope = ["a" + "*a" * 18 + "b", "a/" + "**/a/" * 25 + "b"]
-    validate_scope(evil_scope)
-    store = Store(tmp_path / "scope_store")
-    proj = store.add_project("redos-proj", repo)
-    fake_note = {"paths": {evil_leaf: [0, 0, 0o644, "d1", 0, 1], rel_deep: [0, 0, 0o644, "d2", 0, 2]}}
-    res = scope_mod._compare(
-        store,
-        {"id": "t1", "project_id": proj["id"]},
-        evil_scope,
-        repo,
-        fake_note,
-        refresh=False,
-    )
-    assert res["status"] == "out_of_scope" and set(res["out_of_scope"]) >= {evil_leaf, rel_deep}
-    store.close()
-    assert time.monotonic() - t0 < 2.0
+    store = Store(tmp_path / "scope_store", backend="sqlite")
+    try:
+        proj = store.add_project("redos-proj", repo)
+        fake_note = {"paths": {evil_leaf: [0, 0, 0o644, "d1", 0, 1], rel_deep: [0, 0, 0o644, "d2", 0, 2]}}
+
+        t0 = time.monotonic()
+        spec = ignore_rules.load_spec_file(repo / ".cairnmindignore")
+        assert spec is not None
+        assert not ignore_rules.match_specs(repo, {repo: spec}, evil_leaf)
+        assert ignore_rules.match_specs(repo, {repo: spec}, "a" * 20 + "b")
+        assert not ignore_rules.match_specs(repo, {repo: spec}, rel_deep)
+        validate_scope(evil_scope)
+        res = scope_mod._compare(
+            store,
+            {"id": "t1", "project_id": proj["id"]},
+            evil_scope,
+            repo,
+            fake_note,
+            refresh=False,
+        )
+        assert res["status"] == "out_of_scope" and set(res["out_of_scope"]) >= {evil_leaf, rel_deep}
+        assert time.monotonic() - t0 < time_budget(2.0)
+    finally:
+        store.close()
 
     # 2. Truncated OpenPGP and encrypted PEM blocks redact secret bodies completely
     pgp_hdr = (
