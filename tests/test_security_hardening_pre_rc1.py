@@ -1037,6 +1037,9 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
         "[a-z]+!",
         r"(?m)^\s+!",
         "(?ms)^.*?!",
+        "zz(?=[a-z]+)",
+        r"(?m)^\s(?=\s+)",
+        "(?=[a-z]+)",
     ):
         with pytest.raises(SecretRulesError):
             load_rules(f'[allowlist]\npatterns = [{json.dumps(opt_redos)}]\n')
@@ -1096,9 +1099,13 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
         subprocess.run(safe_git_argv(Path("sym_sub"), "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
         assert not marker.exists()
 
-    # 5. Decoy non-repo .git directory inside subdirectory cannot halt parent walk to real .git/config
+    # 5. Decoy non-repo .git directory (empty, file refs, or invalid symref HEAD) cannot halt parent walk
     decoy_dot_git = rel_repo / "sub" / ".git"
     decoy_dot_git.mkdir()
+    subprocess.run(safe_git_argv(rel_repo / "sub", "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    (decoy_dot_git / "objects").mkdir()
+    (decoy_dot_git / "refs").write_text("not-a-dir\n", encoding="utf-8")
+    (decoy_dot_git / "HEAD").write_text("ref: foo\n", encoding="utf-8")
     subprocess.run(safe_git_argv(rel_repo / "sub", "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
     assert not marker.exists()
 

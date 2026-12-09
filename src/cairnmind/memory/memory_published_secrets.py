@@ -234,7 +234,7 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_comb = min(1000, seq_comb * max(1, branch_comb))
             elif op in (_RE_CONSTANTS.ASSERT, _RE_CONSTANTS.ASSERT_NOT):
                 r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av[1], inside_multi_repeat)
-                if r_found or (inside_multi_repeat and (b_var or b_br)):
+                if r_found or (inside_multi_repeat and (b_var or b_br)) or (b_unb > 0 and not anchored_start):
                     return True, True, True, 0, 0, 0, 1000
                 seq_unbounded += b_unb
                 seq_var += b_sv

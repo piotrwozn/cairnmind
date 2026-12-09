@@ -167,7 +167,7 @@ def _is_valid_git_head(head_path: Path) -> bool:
         return True
     first = text.splitlines()[0].strip() if text.splitlines() else ""
     if first.startswith("ref:"):
-        return bool(first[4:].strip())
+        return first[4:].lstrip(" \t").startswith("refs/")
     return len(first) in (40, 64) and all(ch in "0123456789abcdefABCDEF" for ch in first)
 
 
@@ -175,9 +175,14 @@ def _is_valid_git_dir(git_dir: Path) -> bool:
     """Return True if ``git_dir`` passes Git's repository directory validation."""
     objects_dir = git_dir / "objects"
     refs_dir = git_dir / "refs"
+    reftable_dir = git_dir / "reftable"
     return (
         (objects_dir.is_dir() or is_link(objects_dir))
-        and (refs_dir.is_dir() or refs_dir.is_file() or is_link(refs_dir))
+        and (
+            refs_dir.is_dir()
+            or is_link(refs_dir)
+            or (refs_dir.is_file() and (reftable_dir.is_dir() or is_link(reftable_dir)))
+        )
         and _is_valid_git_head(git_dir / "HEAD")
     )
 
@@ -204,16 +209,13 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                 try:
                     exists = dot_git.exists()
                 except OSError:
-                    break
+                    exists = False
                 if exists:
                     if is_link(dot_git):
                         needs_git_config = True
-                        if _is_valid_git_dir(dot_git):
-                            break
                     elif dot_git.is_dir():
                         if _is_valid_git_dir(dot_git):
                             config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
-                            break
                     elif dot_git.is_file():
                         pointer_text, ptr_force = _read_config_safely(dot_git)
                         if ptr_force:
@@ -233,7 +235,6 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                                         (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
                                     )
                                     config_paths.extend([commondir / "config", commondir / "config.worktree"])
-                        break
                 else:
                     bare_cfg = cur / "config"
                     if _is_valid_git_dir(cur) and (is_link(bare_cfg) or bare_cfg.is_file()):
@@ -242,7 +243,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                     break
                 cur = cur.parent
 
-        for cfg in config_paths:
+        for cfg in dict.fromkeys(config_paths):
             if cfg.name == "config.worktree" and (is_link(cfg) or cfg.exists()):
                 needs_git_config = True
             text, force_query = _read_config_safely(cfg)
