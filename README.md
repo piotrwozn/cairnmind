@@ -167,7 +167,7 @@ Measured on an ordinary laptop without a discrete GPU (**Apple M3 Pro, 12-core C
 
 ## Documentation
 
-Version 0.13.0 is the current stable release, and 1.0.0-rc1 is the current release candidate. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), the [pre-release installation guide](docs/INSTALL.md#pre-releases-release-candidates) and [upgrade notes](docs/UPGRADING.md#pre-releases-and-release-candidates) for `1.0.0-rc1`, and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
+Version 0.13.0 is the current stable release, and 1.0.0-rc2 is the current release candidate. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), the [pre-release installation guide](docs/INSTALL.md#pre-releases-release-candidates) and [upgrade notes](docs/UPGRADING.md#pre-releases-and-release-candidates) for `1.0.0-rc2`, and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
 
 - [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md): what the `1.x` stable contract covers (CLI `--json`, MCP tools, persistent formats, settings, safety rules, deprecation policy, supported matrix and PR enforcement).
 - [docs/RELEASING.md](docs/RELEASING.md) & [docs/RELEASE_CHECKLIST_1_0.md](docs/RELEASE_CHECKLIST_1_0.md): release gate, 7-day RC freeze policy, and full `1.0.0` manual qualification checklist.

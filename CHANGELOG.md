@@ -2,6 +2,14 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## 1.0.0-rc2
+
+Release candidate 2 consolidates all pre-two-machine hardening fixes merged after `1.0.0-rc1`, along with full `pilot/` protocol and Issue `#22` A/B benchmark verification on `main`:
+
+- **14-pass adversarial hardening and Windows/lifecycle fixes (PR #901, `fe3e0e4`):** Fixed `safe_git` path containment on Windows, `store_writer` evicted-head validation, and security/reliability issues surfaced across 14 adversarial bug-hunt and cybersecurity audit passes down to `0/0/0/0` findings.
+- **Pilot protocol & local Ollama benchmark verification (`#159`):** Verified 3 fresh stdio MCP sessions (`save_plan`, `check run unit` across 14 tests, review checkpoint, compaction `full_packet`, stop/restart context continuity, regression-triggered `stale` detection, and recovery) plus 3 `cairnmind benchmark` queries with `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` (`49.446s` cold vs `0.157s` cached on Q1). External CLI sessions (`claude`/`codex`) remain deferred to the signed-in machine run.
+- **A/B agent productivity benchmark (`#22`):** Verified 3-session `qwen3.5:9b` hand-off benchmark comparing static `CLAUDE.md` (`7/10` score, `8/11` failing tests, `stale` proof missed) against live Cairnmind MCP + verified checks (`10/10` score, `11/11` tests passing, `stale` detected).
+
 ## 1.0.0-rc1
 
 ### Fine-Tuned Models, Paired Evaluation & Laptop Footprint
