@@ -17,6 +17,7 @@ from uuid import uuid4
 from cairnmind.agents.api_profiles import normalize_profile
 from cairnmind.mcp.mcp_servers import apply_project_edit, validate_project_mcp_servers
 from cairnmind.pal.file_locks import lock_exclusive
+from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.private_files import (
     atomic_replace,
     ensure_private_dir,
@@ -67,7 +68,7 @@ def normalize_path(value: str | Path) -> Path:
         except (OSError, subprocess.SubprocessError):
             text = "/mnt/" + text[0].lower() + "/" + text[3:].replace("\\", "/")
     try:
-        return Path(text).expanduser().resolve()
+        return canonical_disk_path(Path(text).expanduser().resolve())
     except (OSError, RuntimeError, ValueError):
         raise ValueError("Give a valid folder path.") from None
 

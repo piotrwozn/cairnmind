@@ -461,22 +461,22 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
             fd, tmp_name = tempfile.mkstemp(prefix=f".{backup.name}.", dir=backup.parent)
             os.close(fd)
             tmp_path = Path(tmp_name)
-            make_private(tmp_path)
-            copy = sqlite3.connect(str(tmp_path), isolation_level=None)
+            copy: sqlite3.Connection | None = None
             try:
+                make_private(tmp_path)
+                copy = sqlite3.connect(str(tmp_path), isolation_level=None)
                 self._conn().backup(copy)
-            except BaseException:
                 copy.close()
-                tmp_path.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
-                raise
-            copy.close()
-            make_private_best_effort(tmp_path)
-            try:
+                copy = None
+                make_private_best_effort(tmp_path)
                 if is_link(backup):
                     raise ValueError("Database backup path cannot be a symbolic link.")
                 atomic_replace(tmp_path, backup)
             finally:
-                tmp_path.unlink(missing_ok=True)
+                if copy is not None:
+                    with suppress(sqlite3.Error, OSError):
+                        copy.close()
+                tmp_path.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
         return backup
 
     def _live_fence_store(self) -> Any:

@@ -186,7 +186,10 @@ def note_task_mutation(
         task_meta = task.get("metadata") or {}
         task_origin = {k: task_meta[k] for k in ORIGIN_METADATA if k in task_meta}
         stamped_origin = dict(task_origin or current_origin)
-        if plan.get("origin_evidence") == ORIGIN_EVIDENCE_DEGRADED:
+        if str(plan.get("origin_client", "")).startswith("mcp:"):
+            stamped_origin.update({k: plan[k] for k in ORIGIN_METADATA if k in plan})
+            stamped_origin["origin_evidence"] = ORIGIN_EVIDENCE_DEGRADED
+        elif plan.get("origin_evidence") == ORIGIN_EVIDENCE_DEGRADED:
             stamped_origin["origin_evidence"] = ORIGIN_EVIDENCE_DEGRADED
     else:
         stamped_origin = {}
@@ -480,8 +483,13 @@ class PlanManager:
                     # A step a person confirmed is changed only by a person (#177): the step is named.
                     raise ConfirmationRefused(kept_step_refusal(key, refusal, bool(adoption),
                                                                 (existing or {}).get("content"))) from None
+                step_sources_added = bool(existing) and any(
+                    sid not in (existing.get("source_ids") or []) for sid in definition["source_ids"]
+                )
                 changed_steps |= outcome_changed(existing, saved[key]["content"], saved[key]["key"],
-                                                 saved[key]["metadata"])
+                                                 saved[key]["metadata"]) or (
+                    bool(existing) and not self.store._kept(existing) and step_sources_added
+                )
             for task_id, task in removed.items():
                 # Archiving a step changes nothing it says; its own mark, or none, stays.
                 with self.store.write_origin(None):
@@ -509,7 +517,9 @@ class PlanManager:
             kept = {key: old[key] for key in ORIGIN_METADATA if old and key in old}
             current_orig = self.store.current_origin()
             if plan_changed and current_orig:
-                if (
+                if str(kept.get("origin_client", "")).startswith("mcp:"):
+                    resolved_plan_origin = {**kept, "origin_evidence": ORIGIN_EVIDENCE_DEGRADED}
+                elif (
                     current_orig.get("origin_client") == "external"
                     and current_orig.get("origin_history") == "unarchived"
                 ):
@@ -518,6 +528,15 @@ class PlanManager:
                         **current_orig,
                         "origin_evidence": ORIGIN_EVIDENCE_ANCHORED if all_anchored else ORIGIN_EVIDENCE_DEGRADED,
                     }
+                    if all_anchored and source.get("metadata", {}).get("origin_evidence") != ORIGIN_EVIDENCE_ANCHORED:
+                        updated_source_meta = {**source["metadata"], "origin_evidence": ORIGIN_EVIDENCE_ANCHORED}
+                        db_update_where(
+                            tx,
+                            "sources",
+                            set_fields={"metadata": updated_source_meta},
+                            where={"id": source["id"]},
+                        )
+                        source["metadata"] = updated_source_meta
                 else:
                     resolved_plan_origin = current_orig
                 result_plan.update(resolved_plan_origin)

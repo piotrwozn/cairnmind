@@ -647,7 +647,18 @@ class CopilotAdapter:
                 raise CopilotError("copilot_failed")
             timeout = self.profile.get("limits", {}).get("max_turn_seconds", 900)
             result = await self._session.send_and_wait(prompt, agent_mode="interactive", timeout=timeout)
-            await self._events.put(None)
+            if not self._event_consumer.done():
+                put_task = asyncio.create_task(self._events.put(None))
+                try:
+                    await asyncio.wait(
+                        {put_task, self._event_consumer},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    if not put_task.done():
+                        put_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await put_task
             await self._event_consumer
             if self._callbacks:
                 await asyncio.gather(*self._callbacks)
@@ -668,6 +679,8 @@ class CopilotAdapter:
             await self.interrupt()
             raise CopilotError("copilot_turn_timeout") from None
         except CopilotError:
+            if self._callbacks or self._limit_code:
+                await self.interrupt()
             raise
         except Exception as error:
             await self.interrupt()
@@ -675,6 +688,13 @@ class CopilotAdapter:
         finally:
             self._accept_tools = False
             await self._cancel_tools()
+            callbacks = list(self._callbacks)
+            self._callbacks.clear()
+            for cb in callbacks:
+                if not cb.done():
+                    cb.cancel()
+                with suppress(BaseException):
+                    await cb
             if self._event_consumer and not self._event_consumer.done():
                 self._event_consumer.cancel()
                 with suppress(asyncio.CancelledError):

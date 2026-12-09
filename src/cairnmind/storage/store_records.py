@@ -33,6 +33,7 @@ from cairnmind.storage.store_validation import (
     EXTRACTOR_STAMP,
     KINDS,
     MANAGED_DEFINITION_METADATA_FIELDS,
+    ORIGIN_EVIDENCE_DEGRADED,
     ORIGIN_METADATA,
     STATUSES,
     KeyTaken,
@@ -735,10 +736,31 @@ class _StoreRecordsMixin:
             source_rows=source_rows,
             metadata=metadata,
         )
-        if origin and (mark_only_changes or kept) and not outcome_changed(old, content, key, metadata):
+        non_plan_sources_added = bool(old) and any(
+            sid not in old_sources
+            and not (
+                (source_rows.get(sid) or {}).get("kind") == "plan"
+                and ((source_rows.get(sid) or {}).get("metadata") or {}).get("origin") == "plan_request"
+            )
+            for sid in dedup_sources
+        )
+        text_changed = outcome_changed(old, content, key, metadata)
+        if origin and (
+            (kept and not text_changed)
+            or (mark_only_changes and not kept and not text_changed and not non_plan_sources_added)
+        ):
             # A plan save rewrites every step; one it leaves as it was keeps its own mark, or none. The same
             # for a record a person confirmed: a write that stores nothing new does not stamp its origin on it.
             origin = None
+        if origin and not replace_origin:
+            if str(old_meta.get("origin_client", "")).startswith("mcp:"):
+                origin = {
+                    **origin,
+                    **{k: old_meta[k] for k in ORIGIN_METADATA if k in old_meta},
+                    "origin_evidence": ORIGIN_EVIDENCE_DEGRADED,
+                }
+            elif kept and degraded_origin(old_meta):
+                origin = {**origin, "origin_evidence": ORIGIN_EVIDENCE_DEGRADED}
         metadata.update(origin or {})
         metadata.pop(EXTRACTION_MARK, None)
         if extracted_from is not None:
@@ -921,7 +943,7 @@ class _StoreRecordsMixin:
         scope_wt = record.get("worktree")
         if scope_wt is not None and not isinstance(scope_wt, str):
             raise RecordRefused("Record worktree must be a string")
-        with completion_preflight_for_record(self, project_id, record), self.transaction() as tx:
+        with completion_preflight_for_record(self, project_id, record, sources=sources), self.transaction() as tx:
             return cast(
                 dict[str, Any],
                 self._remember(

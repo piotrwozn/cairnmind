@@ -27,6 +27,36 @@ from cairnmind.storage.storage_query import (
 )
 
 TRANSCRIPT_PARSER_REVISION = 3
+_DRAIN_CHUNK_BYTES = 64 * 1024
+
+
+def _read_bounded_jsonl_line(handle, max_bytes: int = MAX_FILE_BYTES) -> tuple[bytes, int, int, bool]:
+    """Read one complete JSONL line up to `max_bytes`, draining oversized lines in fixed chunks.
+
+    Returns `(raw_line, start_offset, end_offset, oversized)`:
+    - `(b"", start, start, False)` at EOF or at an unfinished trailing line without a newline;
+    - `(chunk, start, end, False)` for a complete line within `max_bytes`;
+    - `(b"", start, end, True)` when a complete line exceeds `max_bytes`, advancing past it in O(1) memory.
+    """
+    start = handle.tell()
+    chunk = handle.readline(max_bytes + 1)
+    if not chunk:
+        return b"", start, start, False
+    if len(chunk) <= max_bytes:
+        if not chunk.endswith(b"\n"):
+            return b"", start, start, False
+        return chunk, start, handle.tell(), False
+    if chunk.endswith(b"\n"):
+        return b"", start, handle.tell(), True
+    while True:
+        more = handle.read(_DRAIN_CHUNK_BYTES)
+        if not more:
+            return b"", start, start, False
+        nl = more.find(b"\n")
+        if nl != -1:
+            end = handle.tell() - (len(more) - nl - 1)
+            handle.seek(end)
+            return b"", start, end, True
 UNKNOWN_TRANSCRIPT_WARNING = "Unknown transcript schema; raw record retained"
 CODEX_TECHNICAL_RECORDS = {"world_state", "token_usage_record"}
 _CLAUDE_TECHNICAL_FIELDS = {
@@ -498,7 +528,9 @@ def _import_history_locked(
     # Discover session metadata even when resuming beyond its first record.
     with path.open("rb") as probe:
         for _ in range(30):
-            line = probe.readline(MAX_FILE_BYTES)
+            line, _, _, oversized = _read_bounded_jsonl_line(probe, MAX_FILE_BYTES)
+            if oversized:
+                continue
             if not line:
                 break
             try:
@@ -514,13 +546,16 @@ def _import_history_locked(
     with path.open("rb") as handle:
         handle.seek(offset)
         while True:
-            event_offset = handle.tell()
-            raw = handle.readline()
+            raw, event_offset, end, oversized = _read_bounded_jsonl_line(handle, MAX_FILE_BYTES)
+            if oversized:
+                counts["errors"].append(
+                    f"{path}:{event_offset}: JSONL record exceeds {MAX_FILE_BYTES} bytes ({end - event_offset} bytes); skipped"
+                )
+                save_cursor(store, path, project_id, client, end)
+                offset = end
+                continue
             if not raw:
                 break
-            if not raw.endswith(b"\n"):
-                break
-            end = handle.tell()
             text = raw.decode("utf-8", "replace")
             reason = None
             event: dict = {}
@@ -690,7 +725,9 @@ def register_default_histories(store, project_id: str, root: Path, *, import_his
                 declared = None
                 with path.open("rb") as handle:
                     for _ in range(30):
-                        line = handle.readline(MAX_FILE_BYTES)
+                        line, _, _, oversized = _read_bounded_jsonl_line(handle, MAX_FILE_BYTES)
+                        if oversized:
+                            continue
                         if not line:
                             break
                         try:

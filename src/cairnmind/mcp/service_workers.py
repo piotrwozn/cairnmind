@@ -54,14 +54,14 @@ class InferenceQueue:
             except asyncio.CancelledError:
                 current = asyncio.current_task()
                 if current is not None and current.cancelling():
+                    if operation_task is not None and not operation_task.done():
+                        operation_task.cancel()
                     if not future.done():
                         future.cancel()
                     raise
-                if future.cancelled():
-                    continue
                 if not future.done():
                     future.cancel()
-                raise
+                continue
             except Exception as exc:
                 if not future.done():
                     future.set_exception(exc)

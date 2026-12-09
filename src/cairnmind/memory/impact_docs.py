@@ -40,12 +40,13 @@ import re
 import stat
 import subprocess
 import unicodedata
+from contextlib import suppress
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from cairnmind.memory.brief import _line
 from cairnmind.pal.path_spelling import ignores_case
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.scip.ignore_rules import IgnoreMatcher, git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.ingest import _is_secret, excluded_directory
 from cairnmind.scip.ingest_walk import normalize_safe_rel_path
@@ -113,16 +114,42 @@ def _doc_text(root, real_root, name):
     The text is None when the file was opened but is not usable (too large after all, binary, not UTF-8):
     its bytes still count against the budgets.
     """
+    parts = PurePosixPath(name).parts
+    if not parts or any(part in ("", ".", "..") or "/" in part or "\\" in part for part in parts):
+        return None
     path = root / name
+    o_dir = getattr(os, "O_DIRECTORY", 0)
+    o_nofollow = getattr(os, "O_NOFOLLOW", 0)
+    o_cloexec = getattr(os, "O_CLOEXEC", 0)
     try:
         # Any link on the way (the file itself or a directory) makes the resolved path differ from the plain one.
         # A link loop raises RuntimeError on Python 3.12.
-        if path.resolve() != real_root.joinpath(*PurePosixPath(name).parts) or not path.is_file():
+        if path.resolve() != real_root.joinpath(*parts) or not path.is_file():
             return None
-        if path.stat().st_size > MAX_DOC_BYTES:
+        if o_dir and o_nofollow:
+            dir_fd = -1
+            try:
+                dir_fd = os.open(real_root, os.O_RDONLY | o_dir | o_cloexec)
+                for part in parts[:-1]:
+                    next_fd = os.open(part, os.O_RDONLY | o_dir | o_nofollow | o_cloexec, dir_fd=dir_fd)
+                    prev_fd = dir_fd
+                    dir_fd = next_fd
+                    os.close(prev_fd)
+                fd = os.open(parts[-1], os.O_RDONLY | o_nofollow | o_cloexec, dir_fd=dir_fd)
+            finally:
+                if dir_fd >= 0:
+                    with suppress(OSError):
+                        os.close(dir_fd)
+        else:
+            fd = open_no_follow(path, os.O_RDONLY, private_on_create=False)
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                st = os.fstat(handle.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_DOC_BYTES:
+                    return None
+                raw = handle.read(MAX_DOC_BYTES + 1)  # capped: a file that grew since the size check is not read whole
+        except OSError:
             return None
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_DOC_BYTES + 1)  # capped: a file that grew since the size check is not read whole
     except (OSError, RuntimeError, ValueError):
         return None
     if len(raw) > MAX_DOC_BYTES or b"\0" in raw:

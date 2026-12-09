@@ -128,3 +128,37 @@ def test_cockpit_control_profiles_credentials_and_models_edges(tmp_path, monkeyp
 
     monkeypatch.setattr("cairnmind.agents.copilot_adapter.CopilotAdapter", _OkCopilot)
     assert client.get("/api/profiles/copilot/models").json()["models"][0]["id"] == "gpt-4o"
+
+
+def test_cockpit_routes_match_registered_roots_via_same_path(tmp_path, monkeypatch):
+    from cairnmind.pal.path_spelling import canonical_disk_path
+
+    canonical_root = canonical_disk_path(tmp_path)
+    variant_root = str(canonical_root).upper() if str(canonical_root) != str(canonical_root).upper() else str(canonical_root)
+
+    def _service_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/projects":
+            return httpx.Response(200, json=[{"id": "p1", "name": "P1", "root": str(canonical_root)}])
+        if request.url.path == "/project-roots":
+            return httpx.Response(200, json={"roots": [str(canonical_root)], "unavailable": []})
+        if request.url.path == "/plans/next":
+            return httpx.Response(200, json={"action": "idle", "reason": "none"})
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr("cairnmind.terminal.cockpit_handlers.match_registered_root", lambda cand, roots: canonical_root)
+    _, client, headers, _, rt = _authed_client(tmp_path, monkeypatch, service_handler=_service_handler)
+    started_worktrees: list[str | None] = []
+    rt.start_project = lambda selected, *, worktree=None, slots=None, resume=False: (
+        started_worktrees.append(worktree) or {"project": selected["id"], "worktree": worktree, "runs": []}
+    )
+    stage = client.get("/api/stage", params={"project": "p1", "worktree": variant_root})
+    assert stage.status_code == 200
+    assert stage.json()["worktree"] == str(canonical_root)
+
+    started = client.post(
+        "/api/client-runs",
+        headers=headers,
+        json={"project": "p1", "worktree": variant_root, "idempotency_key": "k-case"},
+    )
+    assert started.status_code == 200
+    assert started_worktrees == [str(canonical_root)]
