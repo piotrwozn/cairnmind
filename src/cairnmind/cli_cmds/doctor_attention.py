@@ -13,6 +13,7 @@ import argparse
 import json
 import shlex
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 from cairnmind.cli_cmds.first_start import (
@@ -26,6 +27,7 @@ from cairnmind.cli_cmds.first_start import (
     ENGINE_READY,
     ENGINE_RELEASE,
     FULL_REPORT,
+    INIT_MARKED,
     JAVA_NEEDED,
     KNOWLEDGE_DISABLED,
     MODELS_OFF,
@@ -523,13 +525,36 @@ def _language_for_report(report: dict) -> str:
         return "en"
 
 
+def _read_stdin_utf8() -> str:
+    """Read UTF-8 JSON from stdin cleanly even when Windows PowerShell 5.1 prepends a UTF-8 BOM on cp1250."""
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        return buffer.read().decode("utf-8-sig", errors="replace")
+    return sys.stdin.read().lstrip("\ufeff")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--language", choices=("en", "pl"), default=None)
+    parser.add_argument("--init-marks", action="store_true")
     args, _unknown = parser.parse_known_args(argv)
+    with suppress(AttributeError, ValueError):
+        sys.stdout.reconfigure(errors="replace")
     language = args.language or "en"
+    raw = _read_stdin_utf8()
+    if args.init_marks:
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return 1
+        if not isinstance(data, dict):
+            return 1
+        marks = data.get("confirmations_before_rule")
+        if isinstance(marks, dict):
+            print(INIT_MARKED.format(marked=marks["marked_as_a_persons"], left=marks["still_before_the_rule"]))
+        return 0
     try:
-        report = json.loads(sys.stdin.read())
+        report = json.loads(raw)
         if not isinstance(report, dict) or not report.keys() >= REPORT_KEYS:
             # Any other object, even {}, is not a report that found nothing (#244).
             raise ValueError("not a doctor report")

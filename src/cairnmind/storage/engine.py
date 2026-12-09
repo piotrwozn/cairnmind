@@ -393,6 +393,14 @@ def native_engine_pid(settings: Settings) -> int | None:
     return pid if _matches_engine_state(command, state) else None
 
 
+def _unlink_own_process_record(pid_file: Path, expected_pid: int) -> None:
+    """Remove ``pid_file`` only when it belongs to ``expected_pid``, never another live engine."""
+    with suppress(OSError, ValueError, KeyError, TypeError, OverflowError):
+        _, recorded_pid = _read_process_record(pid_file)
+        if recorded_pid == expected_pid:
+            pid_file.unlink(missing_ok=True)
+
+
 def start_engine(settings: Settings) -> dict:
     # Any address but plain http on this machine is a server someone else runs, and so is the address
     # arcade_connect_url names: never started here, its password never written to this data directory.
@@ -412,6 +420,13 @@ def start_engine(settings: Settings) -> dict:
             if not existing.get("version_matches"):
                 raise ArcadeError(f"ArcadeDB release does not match the pinned {settings.arcade_version}")
             return existing
+        running_pid = native_engine_pid(settings)
+        if running_pid is not None:
+            detail = existing.get("error") or "unreachable"
+            raise ArcadeError(
+                f"ArcadeDB (PID {running_pid}) is already running for {settings.data_dir}, "
+                f"though {settings.arcade_url} did not answer ({detail})."
+            )
         home = runtime_dir(settings)
         if not (home / "lib").is_dir():
             raise ArcadeError(ENGINE_NOT_INSTALLED)
@@ -480,7 +495,7 @@ def start_engine(settings: Settings) -> dict:
         )
         for _ in range(120):
             if process.poll() is not None:
-                pid_file.unlink(missing_ok=True)
+                _unlink_own_process_record(pid_file, process.pid)
                 raise ArcadeError(ENGINE_EXITED.format(log=state / "engine.log", url=settings.arcade_url))
             status = engine_status(settings)
             if status["available"]:
@@ -497,7 +512,7 @@ def start_engine(settings: Settings) -> dict:
             kill_log.record(process.pid)
             process.kill()
             process.wait()
-        pid_file.unlink(missing_ok=True)
+        _unlink_own_process_record(pid_file, process.pid)
         raise ArcadeError(ENGINE_TIMED_OUT.format(log=state / "engine.log"))
 
 
@@ -538,6 +553,11 @@ def ensure_engine(settings: Settings) -> None:
     if status["available"] and not status.get("version_matches"):
         raise ArcadeError(f"ArcadeDB release does not match the pinned {settings.arcade_version}")
     if not status["available"]:
+        if any(os.environ.get(name) for name in ("CAIRNMIND_SESSION_ID", "DEVBRAIN_SESSION_ID")):
+            raise ArcadeError(
+                f"ArcadeDB at {settings.arcade_url} is unreachable from this model session "
+                "(for example, a client sandbox blocking loopback). A model session never starts the database engine."
+            )
         # Said before it starts, and that it keeps running only once it answers: a command that starts the
         # engine in the background does not do it silently (#287).
         mode = "Docker" if docker else "native"
