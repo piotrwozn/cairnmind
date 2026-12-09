@@ -180,6 +180,9 @@ def _resolve_commondir(git_dir: Path) -> Path | None:
     return commondir if commondir.is_absolute() else (git_dir / commondir)
 
 
+_GIT_INTERNAL_SUBDIRS = frozenset({"objects", "refs", "logs", "hooks", "info", "rr-cache", "reftable", "branches"})
+
+
 def _collect_gitdir_configs(git_dir: Path, config_paths: list[Path]) -> None:
     """Append local, worktree, commondir, and submodule config candidates for ``git_dir``."""
     config_paths.extend([git_dir / "config", git_dir / "config.worktree"])
@@ -194,7 +197,8 @@ def _collect_gitdir_configs(git_dir: Path, config_paths: list[Path]) -> None:
             if not modules_dir.is_dir() or is_link(modules_dir):
                 continue
             for walked, (dirpath, dirnames, _) in enumerate(os.walk(modules_dir, followlinks=False), start=1):
-                if walked > 64:
+                dirnames[:] = [d for d in dirnames if d not in _GIT_INTERNAL_SUBDIRS]
+                if walked > 256:
                     dirnames.clear()
                     break
                 mdir = Path(dirpath)

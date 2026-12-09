@@ -20,17 +20,12 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     (
         "private_key_block",
-        re.compile(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
-            r"|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
-            r"(?:(?:\r?\n|\\n)[ \t]*(?:(?:Proc-Type|DEK-Info|Comment): [^\r\n\\]*"
-            r"|[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2})[ \t]*(?=\r?\n|\\n|$))*"
-        ),
+        re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----"),
     ),
     ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
     ("bearer_secret", re.compile(
-        r"(?i)\b(?:authorization\s*:\s*(?:basic|bearer|token)\s+[A-Za-z0-9._~+/:-]{16,}=*"
-        r"|bearer\s+(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
+        r"(?i)\b(?:authorization\s*+:\s*+(?:basic|bearer|token)\s++[A-Za-z0-9._~+/:-]{16,}=*"
+        r"|bearer\s++(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
     )),
 )
 
@@ -237,7 +232,7 @@ def scan_and_redact_payload(
     masker: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run deterministic secret scanning and redaction gate over an export payload."""
-    from cairnmind.memory.memory_published_secrets import _visible_with_map, visible_span
+    from cairnmind.memory.memory_published_secrets import _visible_with_map, private_key_spans, visible_span
     from cairnmind.memory.secret_mask import MASK, Masker
 
     active_masker = masker if masker is not None else Masker()
@@ -248,8 +243,12 @@ def scan_and_redact_payload(
             visible, pos_map = _visible_with_map(value)
             candidates: list[tuple[int, int, int, str, str]] = []
             for rule_name, pattern in SECRET_PATTERNS:
-                for match in pattern.finditer(visible):
-                    vstart, vend = match.start(), match.end()
+                spans_iter = (
+                    private_key_spans(visible, bounded=True)
+                    if rule_name == "private_key_block"
+                    else ((match.start(), match.end()) for match in pattern.finditer(visible))
+                )
+                for vstart, vend in spans_iter:
                     if vend <= vstart:
                         continue
                     ostart, oend = visible_span(pos_map, vstart, vend)

@@ -53,16 +53,20 @@ _SHAPES = (
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("azure_storage_key", re.compile(r"AccountKey=[A-Za-z0-9+/]{80,}={0,2}")),
     ("bearer_token", re.compile(
-        r"(?i)(?:\bauthorization:\s*(?:basic|bearer|token)\s+[A-Za-z0-9._~+/:-]{16,}=*"
-        r"|\bbearer\s+(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
+        r"(?i)(?:\bauthorization:\s*+(?:basic|bearer|token)\s++[A-Za-z0-9._~+/:-]{16,}=*"
+        r"|\bbearer\s++(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
     )),
 )
-_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-# The lines after a BEGIN line that belong to the key: PEM headers ("Proc-Type: 4,ENCRYPTED") and base64
-# lines, separated by real line breaks or by the escaped "\n" of a JSON line.
-_KEY_BODY = re.compile(r"(?:(?:\r?\n|\\n)[ \t]*(?:(?:Proc-Type|DEK-Info|Comment): [^\r\n\\]*"
-                       r"|[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2})[ \t]*(?=\r?\n|\\n|$))*")
+_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----")
+_KEY_END = re.compile(r"-----END (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----")
+# Single PEM header or base64 line after BEGIN, using possessive quantifiers so malformed trailing characters
+# fail in O(1) without backtracking across spaces/tabs.
+_KEY_BODY_LINE = re.compile(
+    r"(?:\r?\n|\\n)[ \t]*+(?:"
+    r"(?:Proc-Type|DEK-Info|Comment): [^\r\n\\]*+"
+    r"|(?:[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2})[ \t]*+"
+    r")(?=\r?\n|\\n|$)"
+)
 _URL_PASSWORD = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{1,30}://[^\s/:@'\"<>]{1,256}:([^\s/@'\"<>]{1,256})@[^\s/'\"<>]+")
 _PAIR_PASSWORD = re.compile(r"(?i)(?:^|[;\s\"'])(?:password|pwd)\s*=\s*([^;\s\"']{4,})")
 _PAIR_CONTEXT = re.compile(r"(?i)(?:^|[;\s\"'])(?:server|host|data source|user id|uid|database)\s*=")
@@ -535,6 +539,37 @@ def _visible(text: str) -> str:
     return _visible_with_map(text)[0]
 
 
+def _key_body_end(text: str, pos: int) -> int:
+    while (match := _KEY_BODY_LINE.match(text, pos)) is not None:
+        if match.end() <= pos:
+            break
+        pos = match.end()
+    return pos
+
+
+def private_key_spans(text: str, *, bounded: bool = False):
+    """Yield `(start, end)` spans of private key blocks in linear O(N) time."""
+    ends: list[re.Match[str]] | None = None
+    end_idx = 0
+    covered_until = 0
+    for begin in _KEY_BEGIN.finditer(text):
+        if begin.start() < covered_until:
+            continue
+        if ends is None:
+            ends = list(_KEY_END.finditer(text))
+        while end_idx < len(ends) and ends[end_idx].start() < begin.end():
+            end_idx += 1
+        if end_idx < len(ends):
+            span_end = ends[end_idx].end()
+            end_idx += 1
+        elif bounded:
+            span_end = _key_body_end(text, begin.end())
+        else:
+            span_end = len(text)
+        covered_until = span_end
+        yield begin.start(), span_end
+
+
 def well_known_spans(text: str, bounded: bool = False):
     """(kind, start, end) of every private key block and well-known key or token shape in ``text``, in the
     order the scan claims them. Ingestion (#182) replaces exactly these, beside the registered secrets.
@@ -542,15 +577,8 @@ def well_known_spans(text: str, bounded: bool = False):
     A BEGIN line without its END line claims the rest of the text, which is right for refusing a publication.
     ``bounded`` (ingestion, which rewrites conversation text) ends such a block after the key lines that
     follow its BEGIN line instead, so a message that only names the header keeps the rest of its words."""
-    for begin in _KEY_BEGIN.finditer(text):
-        end = _KEY_END.search(text, begin.end())
-        if end:
-            yield PRIVATE_KEY, begin.start(), end.end()
-        elif bounded:
-            body_match = _KEY_BODY.match(text, begin.end())
-            yield PRIVATE_KEY, begin.start(), body_match.end() if body_match else begin.end()
-        else:
-            yield PRIVATE_KEY, begin.start(), len(text)
+    for start, end in private_key_spans(text, bounded=bounded):
+        yield PRIVATE_KEY, start, end
     for kind, pattern in _SHAPES:
         for match in pattern.finditer(text):
             yield kind, match.start(), match.end()

@@ -269,6 +269,7 @@ def plan_definitions(plan, revisions, sources, refs, audit_ids):
                 if ref_class(refs(source_id)[0]) == "review" else None
             if audit and audit.get("action") == "confirm_plan" and audit.get("plan_id") == plan["id"]:
                 audits[source_id] = audit
+    rev_by_version = {r["version"]: r for r in revisions}
     definitions = []
     for row in sorted(revisions, key=lambda r: r["version"]):
         snapshot = row["snapshot"]
@@ -283,9 +284,18 @@ def plan_definitions(plan, revisions, sources, refs, audit_ids):
                    if audit.get("plan_sha256") == plan_hash(core) and (after is None or _when(audit, s) > after)]
         if not matches:
             continue
-        if degraded_origin(snapshot["plan"]):
-            raise Held(DEGRADED)
         chosen = min(matches)[1]
+        chosen_audit = audits[chosen]
+        confirmed_ver = chosen_audit.get("plan_version")
+        confirmed_row = (
+            rev_by_version[confirmed_ver]
+            if sources[chosen]["kind"] != "published"
+            and isinstance(confirmed_ver, int)
+            and confirmed_ver in rev_by_version
+            else row
+        )
+        if degraded_origin(confirmed_row["snapshot"]["plan"]):
+            raise Held(DEGRADED)
         definition = {"at": audits[chosen].get("at"), "covered": None, **core,
                       "sources": sorted(set((previous["sources"] if previous else []) + [plan_sources[0], chosen]))}
         covered = derive_plan_covered(plan["id"], previous, definition,

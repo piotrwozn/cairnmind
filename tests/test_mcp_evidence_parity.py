@@ -897,3 +897,109 @@ def test_check_output_and_check_run_freshness_quote_mixed_source_and_degraded_pl
     assert p1["plan"]["id"] in pub["held"] and DEGRADED in pub["held"][p1["plan"]["id"]][1]
     assert p2_v1["plan"]["id"] in pub["held"]
     assert all(p1["plan"]["id"] not in path and p2_v1["plan"]["id"] not in path for path in pub["files"])
+
+
+def test_preflight_large_sources_subset_profiles_bad_source_ids_and_v1_degraded_v2_anchored_plan(
+    fx: ParityFixture,
+) -> None:
+    from cairnmind.memory.memory_acts import confirm_plan
+    from cairnmind.memory.memory_published import Publisher
+    from cairnmind.memory.verification import run_check
+
+    # Configure both unit and lint profiles in clean git commit
+    (fx.root / ".cairnmind" / "checks.toml").write_text(
+        f"[checks.unit]\nargv = {json.dumps([sys.executable, '-c', 'print(\"UNIT_OK_TOKEN_12345\")'])}\n"
+        f"[checks.lint]\nargv = {json.dumps([sys.executable, '-c', 'print(\"LINT_OK_TOKEN_12345\")'])}\n",
+        encoding="utf-8",
+    )
+    _git(fx.root, "add", ".cairnmind/checks.toml")
+    _git(fx.root, "commit", "-q", "-m", "add unit and lint profiles")
+
+    # 1. Citing >100 non-check filler sources before a valid check_output source still populates preflight
+    filler_task = fx.store.remember(
+        fx.project["id"],
+        {"kind": "task", "key": "preflight-t1", "content": "Verify unit and lint", "metadata": {"state": "in_progress", "requires_test": True, "required_profiles": ["unit"]}},
+        [fx.note["id"]],
+    )
+    unit_run = run_check(fx.store, fx.settings, fx.project["id"], "unit", filler_task["id"])
+    lint_run = run_check(fx.store, fx.settings, fx.project["id"], "lint", filler_task["id"])
+    assert unit_run["passed"] and lint_run["passed"]
+
+    fillers = [fx.store.snapshot(fx.project["id"], f"note://filler-{i}", f"Filler {i}", "manual")["id"] for i in range(105)]
+    with fx.store.write_origin(
+        {"origin_client": "external", "origin_session_id": None, "origin_history": "unarchived", "origin_evidence": "degraded"}
+    ):
+        many_src_fact = fx.store.remember(
+            fx.project["id"],
+            {"kind": "fact", "key": "many-src-chk", "content": "Unit passed cleanly", "metadata": {"evidence": "UNIT_OK_TOKEN_12345"}},
+            [*fillers, unit_run["source_ids"]["stdout"]],
+        )
+        assert many_src_fact["metadata"]["origin_evidence"] == "anchored"
+
+        # 2. Completing a task with required_profiles=["unit"] while citing another passing profile's check_output ("lint")
+        done_task = fx.store.remember(
+            fx.project["id"],
+            {"id": filler_task["id"], "expected_version": filler_task["version"], "metadata": {"state": "done", "evidence": "LINT_OK_TOKEN_12345"}},
+            [lint_run["source_ids"]["stdout"]],
+        )
+        assert done_task["metadata"]["origin_evidence"] == "anchored"
+
+    # 3. Non-iterable extra record["source_ids"] does not crash preflight, and non-iterable sources raises ValueError
+    ignored_bad = fx.store.remember(
+        fx.project["id"],
+        {"kind": "decision", "key": "bad-rec-sids", "content": "Ignore extra source_ids field", "source_ids": 123},
+        [fx.note["id"]],
+    )
+    assert ignored_bad["content"] == "Ignore extra source_ids field"
+    with pytest.raises(ValueError):
+        fx.store.remember(
+            fx.project["id"],
+            {"kind": "decision", "key": "bad-arg-sids", "content": "Bad sources arg"},
+            123,  # type: ignore[arg-type]
+        )
+
+    # 4. Unconfirmed v1 external degraded plan anchored in v2 (same core) and confirmed at v2 publishes cleanly
+    index_project(fx.store, fx.project["id"])
+    code_src = next(
+        row
+        for row in fx.store.find("sources", {"project_id": fx.project["id"], "kind": "code", "is_current": True})
+        if "app.py" in row.get("uri", "")
+    )
+    bound = fx.session("external")
+    p_v1 = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            "idempotency_key": "upgrade-anchor-v1",
+            "plan": {"title": "Upgrade Anchor Plan", "goal": "Keep same core in v2"},
+            **bound,
+            "steps": [{"key": "step-1", "content": "Review DEFAULT_PORT"}],
+        },
+    )
+    assert p_v1["plan"]["origin_evidence"] == "degraded"
+    bound = fx.refresh(bound)
+    p_v2 = fx.post(
+        "/plans/save",
+        {
+            "project": fx.project["id"],
+            "idempotency_key": "upgrade-anchor-v2",
+            "expected_version": p_v1["plan"]["version"],
+            "task_versions": {t["id"]: t["version"] for t in p_v1["tasks"]},
+            "plan": {"id": p_v1["plan"]["id"], "title": "Upgrade Anchor Plan", "goal": "Keep same core in v2"},
+            **bound,
+            "steps": [
+                {
+                    "id": p_v1["tasks"][0]["id"],
+                    "key": "step-1",
+                    "content": "Review DEFAULT_PORT",
+                    "source_ids": [code_src["id"]],
+                    "metadata": {"evidence": "DEFAULT_PORT = 8080"},
+                }
+            ],
+        },
+    )
+    assert p_v2["plan"]["origin_evidence"] == "anchored"
+    confirm_plan(fx.store, fx.project["id"], p_v2["plan"]["id"], p_v2["plan"]["version"], reason="verified in v2")
+    pub = Publisher(fx.store).build(fx.project["id"], worktree=str(fx.root))
+    assert p_v2["plan"]["id"] not in pub["held"], pub["held"]
+    assert any(p_v2["plan"]["id"] in path for path in pub["files"])

@@ -1375,3 +1375,30 @@ def test_sec17_safe_git_blocks_empty_driver_subsection_and_submodule_filters(tmp
         capture_output=True,
     )
     assert not gl_marker.exists()
+
+
+def test_sec18_private_key_block_linear_time_under_unclosed_headers_and_trailing_spaces() -> None:
+    import time
+
+    from cairnmind.memory.memory_published_secrets import Rules, redact_text, scan_text
+    from cairnmind.memory.secret_mask import MASK, Masker
+    from cairnmind.ui.schemas import scan_and_redact_payload
+
+    vec_a = "-----BEGIN PRIVATE KEY-----\nProc-Type: " + (" " * 40000) + "\\x"
+    vec_b = "-----BEGIN PRIVATE KEY----- " * 8000 + "X"
+    masker = Masker()
+    rules = Rules()
+
+    start = time.monotonic()
+    for payload in (vec_a, vec_b):
+        ui_out, gate = scan_and_redact_payload({"text": payload})
+        assert "BEGIN PRIVATE KEY" not in ui_out["text"] and gate["status"] == "REDACTED"
+        masked, kinds = masker.mask(payload)
+        assert MASK in masked and "BEGIN PRIVATE KEY" not in masked and "private_key" in kinds
+        lines_out = masker.mask_lines(payload.split("\n"), start=0, end=2)
+        assert all("BEGIN PRIVATE KEY" not in line for line in lines_out)
+        assert any(k == "private_key" for k, _ in scan_text(payload, rules))
+        red_out, counts = redact_text(payload, rules)
+        assert "BEGIN PRIVATE KEY" not in red_out and counts
+    elapsed = time.monotonic() - start
+    assert elapsed < 2.0, f"PEM scanning/redaction regressed to non-linear timing ({elapsed:.3f}s)"
