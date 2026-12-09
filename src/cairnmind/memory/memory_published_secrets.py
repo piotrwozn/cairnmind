@@ -52,8 +52,10 @@ _SHAPES = (
     ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("azure_storage_key", re.compile(r"AccountKey=[A-Za-z0-9+/]{80,}={0,2}")),
-    ("bearer_token", re.compile(r"(?i)\b(?:bearer|authorization:\s*(?:basic|token))\s+"
-                                r"(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*")),
+    ("bearer_token", re.compile(
+        r"(?i)(?:\bauthorization:\s*(?:basic|bearer|token)\s+[A-Za-z0-9._~+/-]{16,}=*"
+        r"|\bbearer\s+(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
+    )),
 )
 _KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
@@ -242,8 +244,16 @@ class Rules:
                  allowlist_values=(),
                  allowlist_sha256=(),
                  allowlist_patterns=()):
-        self.registered = sorted({value for value in registered if isinstance(value, str) and len(value) >= MIN_REGISTERED},
-                                 key=len, reverse=True)
+        normalized_registered = {
+            _visible(value)
+            for value in registered
+            if isinstance(value, str) and len(value) >= MIN_REGISTERED
+        }
+        self.registered = sorted(
+            {value for value in normalized_registered if len(value) >= MIN_REGISTERED},
+            key=len,
+            reverse=True,
+        )
         self.personal = tuple(kind for kind in PERSONAL_KINDS if kind in personal)
         self.patterns = tuple(patterns)
         self.entropy_bits = float(entropy_bits)
@@ -388,24 +398,58 @@ def _overlaps(span, taken):
     return any(span[0] < end and start < span[1] for start, end in taken)
 
 
-def _visible_with_map(text: str) -> tuple[str, list[int] | None]:
-    """Return (visible_text, index_map) stripping Unicode Cf characters.
+def _is_invisible_mark(ch: str) -> bool:
+    if unicodedata.category(ch) == "Cf":
+        return True
+    code = ord(ch)
+    return (
+        code == 0x034F
+        or 0x115F <= code <= 0x1160
+        or 0x17B4 <= code <= 0x17B5
+        or 0x180B <= code <= 0x180F
+        or code == 0x3164
+        or 0xFE00 <= code <= 0xFE0F
+        or code == 0xFFA0
+        or 0xE0100 <= code <= 0xE01EF
+    )
 
-    `index_map[i]` is the index in `text` of `visible_text[i]`, or None when `text` is pure ASCII.
+
+def _visible_with_map(text: str) -> tuple[str, list[tuple[int, int]] | None]:
+    """Return `(visible_nfc_text, span_map)` stripping invisible formatting characters and NFC-normalizing.
+
+    `span_map[i]` is `(orig_start, orig_end)` in `text` for character `i` of `visible_nfc_text`, or `None` for pure ASCII.
     """
     if text.isascii():
         return text, None
-    chars, positions = [], []
+    clusters: list[tuple[list[str], int, int]] = []
     for idx, character in enumerate(text):
-        if unicodedata.category(character) != "Cf":
-            chars.append(character)
-            positions.append(idx)
-    return "".join(chars), positions
+        if _is_invisible_mark(character):
+            continue
+        if clusters and unicodedata.combining(character) != 0:
+            prev_chars, start_idx, _ = clusters[-1]
+            prev_chars.append(character)
+            clusters[-1] = (prev_chars, start_idx, idx + 1)
+        else:
+            clusters.append(([character], idx, idx + 1))
+    out_chars: list[str] = []
+    span_map: list[tuple[int, int]] = []
+    for cluster_chars, start_idx, end_idx in clusters:
+        norm = unicodedata.normalize("NFC", "".join(cluster_chars))
+        for ch in norm:
+            out_chars.append(ch)
+            span_map.append((start_idx, end_idx))
+    return "".join(out_chars), span_map
+
+
+def visible_span(span_map: list[tuple[int, int]] | None, start: int, end: int) -> tuple[int, int]:
+    """Map `[start, end)` in `_visible_with_map` output back to original string slice bounds."""
+    if span_map is None or end <= start:
+        return start, end
+    return span_map[start][0], span_map[end - 1][1]
 
 
 def _visible(text: str) -> str:
-    """The text without format characters (Unicode category Cf: zero-width spaces and joiners, soft hyphens,
-    word joiners), which pass the published format's character rule but cannot be seen in a diff."""
+    """The text normalized to NFC without invisible format/joiner characters (Cf and invisible Mn)."""
     return _visible_with_map(text)[0]
 
 
@@ -443,11 +487,7 @@ def _scan_spans(text: str, rules: Rules) -> list[tuple[str, int, int, str]]:
         if rules.is_allowlisted(kind, matched):
             return
         taken.append((start, end))
-        if pos_map is None:
-            orig_start, orig_end = start, end
-        else:
-            orig_start = pos_map[start]
-            orig_end = pos_map[end - 1] + 1
+        orig_start, orig_end = visible_span(pos_map, start, end)
         found.append((kind, orig_start, orig_end, matched))
 
     for secret in rules.registered:

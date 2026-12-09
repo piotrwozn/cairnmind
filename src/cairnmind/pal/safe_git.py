@@ -53,18 +53,26 @@ _DRIVER_SECTION_RE = re.compile(r'(?im)^\s*\[\s*(filter|diff)(?:\s+"([^"\r\n]+)"
 _MAX_GIT_CONFIG_BYTES = 512 * 1024
 
 
-def _read_config_safely(path: Path) -> str:
+def _read_config_safely(path: Path) -> tuple[str, bool]:
+    """Read up to `_MAX_GIT_CONFIG_BYTES` of a non-symlink config file.
+
+    Returns `(text, force_full_query)` where `force_full_query` is True when `path` is a symlink
+    or exceeds `_MAX_GIT_CONFIG_BYTES` so callers fall back to `git config` inspection.
+    """
     if is_link(path):
-        return ""
+        return "", True
     try:
         fd = open_no_follow(path, os.O_RDONLY, private_on_create=False)
     except OSError:
-        return ""
+        return "", False
     try:
         with os.fdopen(fd, "rb") as handle:
-            return handle.read(_MAX_GIT_CONFIG_BYTES).decode("utf-8", "replace")
+            raw = handle.read(_MAX_GIT_CONFIG_BYTES + 1)
     except OSError:
-        return ""
+        return "", False
+    if len(raw) > _MAX_GIT_CONFIG_BYTES:
+        return raw[:_MAX_GIT_CONFIG_BYTES].decode("utf-8", "replace"), True
+    return raw.decode("utf-8", "replace"), False
 
 
 def _parse_null_driver_entries(raw: bytes) -> tuple[set[str], set[str]]:
@@ -148,8 +156,8 @@ def _git_config_driver_keys(root: Path) -> tuple[set[str], set[str]]:
     return _parse_null_driver_entries(res.stdout)
 
 
-def _repo_driver_override_args(root: Path | str | None) -> list[str]:
-    """Return `-c` overrides disabling every filter/diff driver declared in system/global/repo git config."""
+def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
+    """Collect filter and diff driver names declared across system, global, and repository configs."""
     ambient_filters, ambient_diffs = _ambient_driver_keys(
         os.environ.get("HOME"),
         os.environ.get("USERPROFILE"),
@@ -161,6 +169,7 @@ def _repo_driver_override_args(root: Path | str | None) -> list[str]:
     if root is not None:
         start = Path(root)
         config_paths: list[Path] = []
+        needs_git_config = False
         cur = start
         for _ in range(32):
             dot_git = cur / ".git"
@@ -168,19 +177,27 @@ def _repo_driver_override_args(root: Path | str | None) -> list[str]:
                 exists = dot_git.exists()
             except OSError:
                 break
-            if exists and not is_link(dot_git):
+            if exists:
+                if is_link(dot_git):
+                    needs_git_config = True
+                    break
                 if dot_git.is_dir():
                     config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
                     break
                 if dot_git.is_file():
-                    pointer_text = _read_config_safely(dot_git)
+                    pointer_text, ptr_force = _read_config_safely(dot_git)
+                    if ptr_force:
+                        needs_git_config = True
                     for line in pointer_text.splitlines():
                         if line.lower().startswith("gitdir:"):
                             gitdir_raw = line.split(":", 1)[1].strip()
                             gitdir = (cur / gitdir_raw) if not Path(gitdir_raw).is_absolute() else Path(gitdir_raw)
                             config_paths.extend([gitdir / "config", gitdir / "config.worktree"])
                             commondir_file = gitdir / "commondir"
-                            common_raw = _read_config_safely(commondir_file).strip()
+                            common_raw, common_force = _read_config_safely(commondir_file)
+                            if common_force:
+                                needs_git_config = True
+                            common_raw = common_raw.strip()
                             if common_raw:
                                 commondir = (
                                     (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
@@ -191,11 +208,12 @@ def _repo_driver_override_args(root: Path | str | None) -> list[str]:
                 break
             cur = cur.parent
 
-        needs_git_config = False
         for cfg in config_paths:
-            if cfg.name == "config.worktree" and cfg.exists() and not is_link(cfg):
+            if cfg.name == "config.worktree" and (is_link(cfg) or cfg.exists()):
                 needs_git_config = True
-            text = _read_config_safely(cfg)
+            text, force_query = _read_config_safely(cfg)
+            if force_query:
+                needs_git_config = True
             if not text:
                 continue
             folded = text.replace("\\\r\n", "").replace("\\\n", "").lower()
@@ -216,19 +234,40 @@ def _repo_driver_override_args(root: Path | str | None) -> list[str]:
             seen_filters.update(git_filters)
             seen_diffs.update(git_diffs)
 
+    return seen_filters, seen_diffs
+
+
+def _repo_driver_override_args(root: Path | str | None) -> list[str]:
+    """Return CLI overrides disabling every filter/diff driver declared in system/global/repo git config."""
+    seen_filters, seen_diffs = _collect_repo_drivers(root)
     overrides: list[str] = []
     for driver in sorted(seen_filters):
-        overrides.extend([
-            "-c", f"filter.{driver}.clean=",
-            "-c", f"filter.{driver}.smudge=",
-            "-c", f"filter.{driver}.process=",
-            "-c", f"filter.{driver}.required=false",
-        ])
+        if "=" in driver:
+            # Git's `-c key=val` splits on the first `=`, whereas `--config-env=key=ENV` splits on the last.
+            overrides.extend([
+                f"--config-env=filter.{driver}.clean=CAIRNMIND_GIT_EMPTY",
+                f"--config-env=filter.{driver}.smudge=CAIRNMIND_GIT_EMPTY",
+                f"--config-env=filter.{driver}.process=CAIRNMIND_GIT_EMPTY",
+                f"--config-env=filter.{driver}.required=CAIRNMIND_GIT_FALSE",
+            ])
+        else:
+            overrides.extend([
+                "-c", f"filter.{driver}.clean=",
+                "-c", f"filter.{driver}.smudge=",
+                "-c", f"filter.{driver}.process=",
+                "-c", f"filter.{driver}.required=false",
+            ])
     for driver in sorted(seen_diffs):
-        overrides.extend([
-            "-c", f"diff.{driver}.command=",
-            "-c", f"diff.{driver}.textconv=",
-        ])
+        if "=" in driver:
+            overrides.extend([
+                f"--config-env=diff.{driver}.command=CAIRNMIND_GIT_EMPTY",
+                f"--config-env=diff.{driver}.textconv=CAIRNMIND_GIT_EMPTY",
+            ])
+        else:
+            overrides.extend([
+                "-c", f"diff.{driver}.command=",
+                "-c", f"diff.{driver}.textconv=",
+            ])
     return overrides
 
 
@@ -267,4 +306,6 @@ def safe_git_env(
         env["GIT_OPTIONAL_LOCKS"] = "0"
     if not interactive:
         env["GIT_TERMINAL_PROMPT"] = "0"
+    env["CAIRNMIND_GIT_EMPTY"] = ""
+    env["CAIRNMIND_GIT_FALSE"] = "false"
     return env

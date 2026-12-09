@@ -85,7 +85,10 @@ class Masker:
     is written exactly as before."""
 
     def __init__(self, secrets=()):
-        self.secrets = ordered_secrets(secrets, MIN_REGISTERED)
+        from cairnmind.memory.memory_published_secrets import _visible
+
+        normalized = [_visible(value) for value in secrets if isinstance(value, str)]
+        self.secrets = ordered_secrets(normalized, MIN_REGISTERED)
 
     def spans(self, text: str, fragments: bool = True):
         """(start, end, kind) of everything to replace, possibly overlapping. ``fragments`` also finds a piece
@@ -96,15 +99,14 @@ class Masker:
             _PLACEHOLDER,
             _URL_PASSWORD,
             _visible_with_map,
+            visible_span,
             well_known_spans,
         )
 
         visible, pos_map = _visible_with_map(text)
 
         def _orig_span(vstart: int, vend: int) -> tuple[int, int]:
-            if pos_map is None or vend <= vstart:
-                return vstart, vend
-            return pos_map[vstart], pos_map[vend - 1] + 1
+            return visible_span(pos_map, vstart, vend)
 
         found = []
         for secret in self.secrets:

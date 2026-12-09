@@ -668,6 +668,8 @@ class CopilotAdapter:
             await self.interrupt()
             raise CopilotError("copilot_turn_timeout") from None
         except CopilotError:
+            if self._callbacks or self._limit_code:
+                await self.interrupt()
             raise
         except Exception as error:
             await self.interrupt()
@@ -675,6 +677,13 @@ class CopilotAdapter:
         finally:
             self._accept_tools = False
             await self._cancel_tools()
+            callbacks = list(self._callbacks)
+            self._callbacks.clear()
+            for cb in callbacks:
+                if not cb.done():
+                    cb.cancel()
+                with suppress(BaseException):
+                    await cb
             if self._event_consumer and not self._event_consumer.done():
                 self._event_consumer.cancel()
                 with suppress(asyncio.CancelledError):

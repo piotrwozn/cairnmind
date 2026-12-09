@@ -219,3 +219,35 @@ async def test_copilot_adapter_events_deltas_turn_errors_and_login(tmp_path, mon
     with pytest.raises(SystemExit) as exc3:
         ca.main()
     assert exc3.value.code == 1
+
+
+@pytest.mark.asyncio
+async def test_run_turn_drains_limit_callbacks_when_session_raises_copilot_error(tmp_path):
+    settings = Settings(data_dir=tmp_path, storage_backend="sqlite")
+    aborted = 0
+
+    class RaisingSession:
+        session_id = "s-raise"
+        options = None
+
+        async def abort(self):
+            nonlocal aborted
+            await asyncio.sleep(0.01)
+            aborted += 1
+
+        async def send_and_wait(self, prompt, agent_mode="interactive", timeout=900):
+            self.options["on_event"]({"type": "assistant.message_delta", "data": {"delta_content": "x" * (2 * 1024 * 1024 + 5)}})
+            raise CopilotError("copilot_failed")
+
+    adapter = CopilotAdapter({"id": "copilot", "model": "gpt-5"}, settings=settings)
+
+    async def fake_ensure_session(tools, system=""):
+        sess = RaisingSession()
+        sess.options = {"on_event": adapter._event}
+        adapter._session = sess
+
+    adapter._ensure_session = fake_ensure_session  # type: ignore[method-assign]
+    with pytest.raises(CopilotError, match="copilot_failed"):
+        await adapter.run_turn("hello", [], lambda n, a: {})
+    assert adapter._callbacks == []
+    assert aborted >= 1

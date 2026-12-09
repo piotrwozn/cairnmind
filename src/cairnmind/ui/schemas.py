@@ -234,7 +234,7 @@ def scan_and_redact_payload(
     masker: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run deterministic secret scanning and redaction gate over an export payload."""
-    from cairnmind.memory.memory_published_secrets import _visible_with_map
+    from cairnmind.memory.memory_published_secrets import _visible_with_map, visible_span
     from cairnmind.memory.secret_mask import Masker
 
     active_masker = masker if masker is not None else Masker()
@@ -248,10 +248,7 @@ def scan_and_redact_payload(
                 matches = list(pattern.finditer(visible))
                 if matches:
                     spans = [
-                        (
-                            pos_map[m.start()] if pos_map else m.start(),
-                            (pos_map[m.end() - 1] + 1) if pos_map else m.end(),
-                        )
+                        visible_span(pos_map, m.start(), m.end())
                         for m in matches
                         if m.end() > m.start()
                     ]

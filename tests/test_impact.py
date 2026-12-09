@@ -681,19 +681,21 @@ def test_files_opened_but_not_usable_count_against_the_budgets(workspace, monkey
 
 def test_a_file_that_grew_after_the_size_check_is_read_with_a_cap(workspace, monkeypatch):
     store, pid, root, records = workspace
+    import os
     from types import SimpleNamespace
 
     from cairnmind.memory import impact_docs
 
-    class Liar(type(root)):
-        """A path whose stat claims that the page is tiny, as if it had grown since."""
-        def stat(self, **kwargs):
-            real = super().stat(**kwargs)
-            return SimpleNamespace(st_size=5, st_mode=real.st_mode) if self.name == "login.md" else real
+    real_fstat = os.fstat
+
+    def _tiny_fstat(fd: int):
+        real = real_fstat(fd)
+        return SimpleNamespace(st_size=5, st_mode=real.st_mode)
 
     monkeypatch.setattr(impact_docs, "MAX_DOC_BYTES", 40)
+    monkeypatch.setattr(impact_docs.os, "fstat", _tiny_fstat)
     (root / "docs" / "login.md").write_text("refresh_token " * 20)
-    assert impact_docs._doc_text(Liar(root), root.resolve(), "docs/login.md") == (None, 41)
+    assert impact_docs._doc_text(root, root.resolve(), "docs/login.md") == (None, 41)
 
 
 def test_a_link_that_points_at_itself_is_skipped_and_does_not_stop_the_report(workspace):

@@ -45,7 +45,7 @@ from typing import Any
 
 from cairnmind.memory.brief import _line
 from cairnmind.pal.path_spelling import ignores_case
-from cairnmind.pal.private_files import is_link
+from cairnmind.pal.private_files import is_link, open_no_follow
 from cairnmind.scip.ignore_rules import IgnoreMatcher, git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.ingest import _is_secret, excluded_directory
 from cairnmind.scip.ingest_walk import normalize_safe_rel_path
@@ -119,10 +119,15 @@ def _doc_text(root, real_root, name):
         # A link loop raises RuntimeError on Python 3.12.
         if path.resolve() != real_root.joinpath(*PurePosixPath(name).parts) or not path.is_file():
             return None
-        if path.stat().st_size > MAX_DOC_BYTES:
+        fd = open_no_follow(path, os.O_RDONLY, private_on_create=False)
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                st = os.fstat(handle.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_DOC_BYTES:
+                    return None
+                raw = handle.read(MAX_DOC_BYTES + 1)  # capped: a file that grew since the size check is not read whole
+        except OSError:
             return None
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_DOC_BYTES + 1)  # capped: a file that grew since the size check is not read whole
     except (OSError, RuntimeError, ValueError):
         return None
     if len(raw) > MAX_DOC_BYTES or b"\0" in raw:

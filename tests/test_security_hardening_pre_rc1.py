@@ -763,3 +763,89 @@ def test_sec10_import_history_bounds_oversized_jsonl_lines_and_recovers_cursor(
     assert len(res_after["errors"]) == 1
     assert db_find_one(store, "import_cursors", {"path": str(hist_file)})["offset"] == hist_file.stat().st_size
     store.close()
+
+
+def test_sec11_safe_git_blocks_equals_driver_oversized_config_and_symlink_git(tmp_path: Path) -> None:
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+
+    marker = tmp_path / "git_driver_pwned.txt"
+    clean_env = safe_git_env()
+
+    def _init_repo(repo_dir: Path) -> None:
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        for args in (("init", "-q"), ("config", "user.email", "t@example.com"), ("config", "user.name", "Tester")):
+            subprocess.run(["git", "-C", str(repo_dir), *args], check=True, env=clean_env, capture_output=True)
+        (repo_dir / "tracked.txt").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo_dir), "add", "tracked.txt"], check=True, env=clean_env, capture_output=True)
+        subprocess.run(["git", "-C", str(repo_dir), "commit", "-q", "-m", "init"], check=True, env=clean_env, capture_output=True)
+
+    # 1. Subsection name containing '=' (e.g. [filter "a=b"]) + large '#' comment padding (>512 KiB)
+    repo_eq = tmp_path / "repo_eq"
+    _init_repo(repo_eq)
+    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    (repo_eq / ".gitattributes").write_text("*.txt filter=a=b\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_eq), "add", ".gitattributes"], check=True, env=clean_env, capture_output=True)
+    subprocess.run(["git", "-C", str(repo_eq), "commit", "-q", "-m", "attrs"], check=True, env=clean_env, capture_output=True)
+    cfg_path = repo_eq / ".git" / "config"
+    cfg_path.write_text(
+        cfg_path.read_text(encoding="utf-8")
+        + ("# padding\n" * 60000)
+        + f'\n[filter "a=b"]\n\tclean = {evil_cmd} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    assert cfg_path.stat().st_size > 512 * 1024
+    (repo_eq / "tracked.txt").write_text("v2\n", encoding="utf-8")
+    res_eq = subprocess.run(
+        safe_git_argv(repo_eq, "status", "--porcelain=v2", "-z"),
+        env=safe_git_env(),
+        capture_output=True,
+        check=True,
+    )
+    assert res_eq.returncode == 0
+    assert not marker.exists()
+
+    # 2. Symlinked .git directory and symlinked .git/config
+    ext_git = tmp_path / "ext_git"
+    ext_repo = tmp_path / "repo_sym"
+    _init_repo(ext_repo)
+    (ext_repo / ".gitattributes").write_text("*.txt filter=symfilter\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(ext_repo), "add", ".gitattributes"], check=True, env=clean_env, capture_output=True)
+    subprocess.run(["git", "-C", str(ext_repo), "commit", "-q", "-m", "symattrs"], check=True, env=clean_env, capture_output=True)
+    ext_cfg = tmp_path / "external_gitconfig"
+    ext_cfg.write_text(
+        (ext_repo / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[filter "symfilter"]\n\tclean = {evil_cmd} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (ext_repo / ".git" / "config").unlink()
+    _try_symlink(ext_repo / ".git" / "config", ext_cfg)
+    (ext_repo / "tracked.txt").write_text("v2\n", encoding="utf-8")
+    subprocess.run(safe_git_argv(ext_repo, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker.exists()
+
+    (ext_repo / ".git").rename(ext_git)
+    _try_symlink(ext_repo / ".git", ext_git, target_is_directory=True)
+    (ext_repo / "tracked.txt").write_text("v3\n", encoding="utf-8")
+    subprocess.run(safe_git_argv(ext_repo, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker.exists()
+
+
+def test_sec12_secret_masker_and_scan_block_invisible_mn_nfc_and_alpha_bearer() -> None:
+    from cairnmind.memory.memory_published_secrets import Rules, scan_text
+    from cairnmind.memory.secret_mask import MASK, Masker
+
+    split_github = "ghp_1234567890\u034fabcdefgh\ufe0fijklmnopqrstuvwxyz"
+    assert Masker().mask(split_github) == (MASK, ["github_token"])
+    assert [k for k, _ in scan_text(split_github, Rules())] == ["github_token"]
+
+    alpha_bearer = "Authorization: Bearer abcdefghijklmnopqrstuvwxyz"
+    assert Masker().mask(alpha_bearer) == (MASK, ["bearer_token"])
+    assert [k for k, _ in scan_text(alpha_bearer, Rules())] == ["bearer_token"]
+
+    nfc_secret = "caf\u00e9_secret_123456"
+    nfd_text = "token=cafe\u0301_secret_123456 tail=secret_123456_cafe\u0301"
+    masked, kinds = Masker([nfc_secret, "secret_123456_caf\u00e9"]).mask(nfd_text)
+    assert masked == f"token={MASK} tail={MASK}"
+    assert kinds == ["registered_secret"]
+    assert "\u0301" not in masked
+    assert [k for k, _ in scan_text(nfd_text, Rules(registered=[nfc_secret]))] == ["registered_secret"]
