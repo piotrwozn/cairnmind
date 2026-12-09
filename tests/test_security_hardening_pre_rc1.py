@@ -1032,6 +1032,9 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
         ("(" + "|".join(["a"] * 24) + ")") * 4 + "Z",
         "[a-z]{0,4}(?:[a-z]{0,2}|[a-z]{0,2})[a-z]*!",
         "[a-z]{0,2}[a-z]{0,2}[a-z]{0,2}[a-z]*!",
+        "[^\x00]+[^\x00]{0,2}\x00",
+        "[a-z]+[a-z]{0,2}!",
+        "[a-z]+!",
     ):
         with pytest.raises(SecretRulesError):
             load_rules(f'[allowlist]\npatterns = [{json.dumps(opt_redos)}]\n')
@@ -1090,3 +1093,9 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
         subprocess.run(safe_git_argv(sym_sub, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
         subprocess.run(safe_git_argv(Path("sym_sub"), "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
         assert not marker.exists()
+
+    # 5. Decoy non-repo .git directory inside subdirectory cannot halt parent walk to real .git/config
+    decoy_dot_git = rel_repo / "sub" / ".git"
+    decoy_dot_git.mkdir()
+    subprocess.run(safe_git_argv(rel_repo / "sub", "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker.exists()

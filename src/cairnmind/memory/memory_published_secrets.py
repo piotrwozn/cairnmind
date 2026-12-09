@@ -118,11 +118,17 @@ _ALLOWLIST_FORBIDDEN_CANARIES = (
 
 
 def _has_redos_risk(pattern: str) -> bool:
-    """Detect ReDoS risks via CPython regex AST (nested/polynomial quantifiers, repeated alternations, backrefs)."""
+    """Detect ReDoS risks via CPython regex AST (nested/polynomial/quadratic quantifiers, alternations, backrefs)."""
     try:
         parsed = _RE_PARSER.parse(pattern)
     except re.error:
         return False
+
+    anchored_start = bool(
+        len(parsed) > 0
+        and parsed[0][0] == _RE_CONSTANTS.AT
+        and parsed[0][1] in (_RE_CONSTANTS.AT_BEGINNING, _RE_CONSTANTS.AT_BEGINNING_STRING)
+    )
 
     def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int, int, int]:
         has_var_quant = False
@@ -131,7 +137,9 @@ def _has_redos_risk(pattern: str) -> bool:
         seq_var = 0
         seq_branches = 0
         seq_comb = 1
-        for op, av in sub:
+        last_idx = len(sub) - 1
+        for idx, (op, av) in enumerate(sub):
+            prev_unbounded = seq_unbounded
             if op in (
                 _RE_CONSTANTS.GROUPREF,
                 _RE_CONSTANTS.GROUPREF_EXISTS,
@@ -152,7 +160,10 @@ def _has_redos_risk(pattern: str) -> bool:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
-                seq_unbounded += (1 if is_unbounded else b_unb)
+                added_unb = 1 if is_unbounded else b_unb
+                if added_unb > 0 and idx < last_idx and not anchored_start:
+                    return True, True, True, 0, 0, 0, 1000
+                seq_unbounded += added_unb
                 seq_var += (1 if is_var else 0) + b_sv
                 seq_branches += b_sb
                 if max_c == _RE_CONSTANTS.MAXREPEAT:
@@ -163,7 +174,7 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_comb = min(1000, seq_comb * rep_comb)
             elif op is _RE_CONSTANTS.ATOMIC_GROUP:
                 r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av, inside_multi_repeat)
-                if r_found:
+                if r_found or (b_unb > 0 and idx < last_idx and not anchored_start):
                     return True, True, True, 0, 0, 0, 1000
                 if b_var:
                     has_var_quant = True
@@ -175,7 +186,7 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_comb = min(1000, seq_comb * max(1, b_comb))
             elif op is _RE_CONSTANTS.SUBPATTERN:
                 r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av[-1], inside_multi_repeat)
-                if r_found:
+                if r_found or (b_unb > 0 and idx < last_idx and not anchored_start):
                     return True, True, has_branch, 0, 0, 0, 1000
                 if b_var:
                     has_var_quant = True
@@ -209,6 +220,8 @@ def _has_redos_risk(pattern: str) -> bool:
                     if b_sb > max_branch_sb:
                         max_branch_sb = b_sb
                     branch_comb = min(1000, branch_comb + max(1, b_comb))
+                if max_branch_unb > 0 and idx < last_idx and not anchored_start:
+                    return True, True, True, 0, 0, 0, 1000
                 seq_unbounded += max_branch_unb
                 seq_var += max_branch_sv
                 seq_branches += (1 if is_choice else 0) + max_branch_sb
@@ -221,7 +234,15 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_var += b_sv
                 seq_branches += b_sb
                 seq_comb = min(1000, seq_comb * max(1, b_comb))
-            if seq_unbounded >= 2 or seq_var >= 5 or seq_branches >= 5 or seq_comb >= 64:
+            if prev_unbounded > 0 and not anchored_start:
+                return True, True, has_branch, seq_unbounded, seq_var, seq_branches, 1000
+            if (
+                seq_unbounded >= 2
+                or (seq_unbounded >= 1 and seq_var >= 2)
+                or seq_var >= 5
+                or seq_branches >= 5
+                or seq_comb >= 64
+            ):
                 return True, True, has_branch, seq_unbounded, seq_var, seq_branches, seq_comb
         return False, has_var_quant, has_branch, seq_unbounded, seq_var, seq_branches, seq_comb
 

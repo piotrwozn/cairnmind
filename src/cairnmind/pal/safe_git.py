@@ -171,6 +171,17 @@ def _is_valid_git_head(head_path: Path) -> bool:
     return len(first) in (40, 64) and all(ch in "0123456789abcdefABCDEF" for ch in first)
 
 
+def _is_valid_git_dir(git_dir: Path) -> bool:
+    """Return True if ``git_dir`` passes Git's repository directory validation."""
+    objects_dir = git_dir / "objects"
+    refs_dir = git_dir / "refs"
+    return (
+        (objects_dir.is_dir() or is_link(objects_dir))
+        and (refs_dir.is_dir() or is_link(refs_dir))
+        and _is_valid_git_head(git_dir / "HEAD")
+    )
+
+
 def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
     """Collect filter and diff driver names declared across system, global, and repository configs."""
     ambient_filters, ambient_diffs = _ambient_driver_keys(
@@ -197,11 +208,13 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                 if exists:
                     if is_link(dot_git):
                         needs_git_config = True
-                        break
-                    if dot_git.is_dir():
-                        config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
-                        break
-                    if dot_git.is_file():
+                        if _is_valid_git_dir(dot_git):
+                            break
+                    elif dot_git.is_dir():
+                        if _is_valid_git_dir(dot_git):
+                            config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
+                            break
+                    elif dot_git.is_file():
                         pointer_text, ptr_force = _read_config_safely(dot_git)
                         if ptr_force:
                             needs_git_config = True
@@ -223,14 +236,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                         break
                 else:
                     bare_cfg = cur / "config"
-                    objects_dir = cur / "objects"
-                    refs_dir = cur / "refs"
-                    if (
-                        (objects_dir.is_dir() or is_link(objects_dir))
-                        and (refs_dir.is_dir() or is_link(refs_dir))
-                        and _is_valid_git_head(cur / "HEAD")
-                        and (is_link(bare_cfg) or bare_cfg.is_file())
-                    ):
+                    if _is_valid_git_dir(cur) and (is_link(bare_cfg) or bare_cfg.is_file()):
                         config_paths.extend([bare_cfg, cur / "config.worktree"])
                 if cur.parent == cur:
                     break
