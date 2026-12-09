@@ -147,7 +147,16 @@ def test_graph_duplicates_copies_paginates_by_rid() -> None:
     assert "@rid > :rid" in calls[1][0]
 
 
-def test_say_service_started_tailors_engine_claim_by_mode(tmp_path, capsys) -> None:
+def test_say_service_started_tailors_engine_claim_by_mode(tmp_path, monkeypatch, capsys) -> None:
+    for var in (
+        "CAIRNMIND_ARCADE_CONNECT_URL",
+        "DEVBRAIN_ARCADE_CONNECT_URL",
+        "CAIRNMIND_ARCADE_URL",
+        "DEVBRAIN_ARCADE_URL",
+        "CAIRNMIND_BACKEND",
+        "DEVBRAIN_BACKEND",
+    ):
+        monkeypatch.delenv(var, raising=False)
     managed = Settings.load(tmp_path / "managed", create=True)
     say_service_started(managed)
     assert "starts the database engine" in capsys.readouterr().err
