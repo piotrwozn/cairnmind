@@ -474,7 +474,7 @@ class SQLiteBackend(_SQLiteCrudMixin, _SQLiteGraphMixin, _SQLiteMeasureMixin):
                 atomic_replace(tmp_path, backup)
             finally:
                 if copy is not None:
-                    with suppress(Exception):
+                    with suppress(sqlite3.Error, OSError):
                         copy.close()
                 tmp_path.unlink(missing_ok=True)  # a half copy must not stand for the safety copy next time
         return backup

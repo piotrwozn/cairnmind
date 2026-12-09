@@ -156,7 +156,7 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_var += (1 if is_var else 0) + b_sv
                 seq_branches += b_sb
                 if max_c == _RE_CONSTANTS.MAXREPEAT:
-                    rep_comb = max(2, b_comb)
+                    rep_comb = max(16, b_comb)
                 else:
                     choices = max(1, int(max_c) - int(min_c) + 1)
                     rep_comb = min(1000, choices * (b_comb ** min(int(max_c), 4)))

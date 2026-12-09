@@ -182,57 +182,59 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
     seen_diffs: set[str] = set(ambient_diffs)
 
     if root is not None:
-        start = Path(os.path.abspath(os.fspath(root)))
+        raw_root = os.fspath(root)
+        scan_starts = list(dict.fromkeys([Path(os.path.abspath(raw_root)), Path(os.path.realpath(raw_root))]))
         config_paths: list[Path] = []
         needs_git_config = False
-        cur = start
-        while True:
-            dot_git = cur / ".git"
-            try:
-                exists = dot_git.exists()
-            except OSError:
-                break
-            if exists:
-                if is_link(dot_git):
-                    needs_git_config = True
+        for scan_start in scan_starts:
+            cur = scan_start
+            while True:
+                dot_git = cur / ".git"
+                try:
+                    exists = dot_git.exists()
+                except OSError:
                     break
-                if dot_git.is_dir():
-                    config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
-                    break
-                if dot_git.is_file():
-                    pointer_text, ptr_force = _read_config_safely(dot_git)
-                    if ptr_force:
+                if exists:
+                    if is_link(dot_git):
                         needs_git_config = True
-                    for line in pointer_text.splitlines():
-                        if line.lower().startswith("gitdir:"):
-                            gitdir_raw = line.split(":", 1)[1].strip()
-                            gitdir = (cur / gitdir_raw) if not Path(gitdir_raw).is_absolute() else Path(gitdir_raw)
-                            config_paths.extend([gitdir / "config", gitdir / "config.worktree"])
-                            commondir_file = gitdir / "commondir"
-                            common_raw, common_force = _read_config_safely(commondir_file)
-                            if common_force:
-                                needs_git_config = True
-                            common_raw = common_raw.strip()
-                            if common_raw:
-                                commondir = (
-                                    (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
-                                )
-                                config_paths.extend([commondir / "config", commondir / "config.worktree"])
+                        break
+                    if dot_git.is_dir():
+                        config_paths.extend([dot_git / "config", dot_git / "config.worktree"])
+                        break
+                    if dot_git.is_file():
+                        pointer_text, ptr_force = _read_config_safely(dot_git)
+                        if ptr_force:
+                            needs_git_config = True
+                        for line in pointer_text.splitlines():
+                            if line.lower().startswith("gitdir:"):
+                                gitdir_raw = line.split(":", 1)[1].strip()
+                                gitdir = (cur / gitdir_raw) if not Path(gitdir_raw).is_absolute() else Path(gitdir_raw)
+                                config_paths.extend([gitdir / "config", gitdir / "config.worktree"])
+                                commondir_file = gitdir / "commondir"
+                                common_raw, common_force = _read_config_safely(commondir_file)
+                                if common_force:
+                                    needs_git_config = True
+                                common_raw = common_raw.strip()
+                                if common_raw:
+                                    commondir = (
+                                        (gitdir / common_raw) if not Path(common_raw).is_absolute() else Path(common_raw)
+                                    )
+                                    config_paths.extend([commondir / "config", commondir / "config.worktree"])
+                        break
+                else:
+                    bare_cfg = cur / "config"
+                    objects_dir = cur / "objects"
+                    refs_dir = cur / "refs"
+                    if (
+                        (objects_dir.is_dir() or is_link(objects_dir))
+                        and (refs_dir.is_dir() or is_link(refs_dir))
+                        and _is_valid_git_head(cur / "HEAD")
+                        and (is_link(bare_cfg) or bare_cfg.is_file())
+                    ):
+                        config_paths.extend([bare_cfg, cur / "config.worktree"])
+                if cur.parent == cur:
                     break
-            else:
-                bare_cfg = cur / "config"
-                objects_dir = cur / "objects"
-                refs_dir = cur / "refs"
-                if (
-                    (objects_dir.is_dir() or is_link(objects_dir))
-                    and (refs_dir.is_dir() or is_link(refs_dir))
-                    and _is_valid_git_head(cur / "HEAD")
-                    and (is_link(bare_cfg) or bare_cfg.is_file())
-                ):
-                    config_paths.extend([bare_cfg, cur / "config.worktree"])
-            if cur.parent == cur:
-                break
-            cur = cur.parent
+                cur = cur.parent
 
         for cfg in config_paths:
             if cfg.name == "config.worktree" and (is_link(cfg) or cfg.exists()):
@@ -256,7 +258,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                     seen_diffs.add(driver)
 
         if needs_git_config:
-            git_filters, git_diffs = _git_config_driver_keys(start)
+            git_filters, git_diffs = _git_config_driver_keys(scan_starts[-1])
             seen_filters.update(git_filters)
             seen_diffs.update(git_diffs)
 

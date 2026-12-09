@@ -1030,6 +1030,8 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
         "(?:a{0,4}a{0,4}a{0,4}(?:a{0,4}a{0,4}a{0,4}(?:a{0,4}a{0,4}a{0,4}(?:a{0,4}a{0,4}a{0,4}a{0,4})?)?)?)?!",
         "(?:a|a)?" * 5 + "Z",
         ("(" + "|".join(["a"] * 24) + ")") * 4 + "Z",
+        "[a-z]{0,4}(?:[a-z]{0,2}|[a-z]{0,2})[a-z]*!",
+        "[a-z]{0,2}[a-z]{0,2}[a-z]{0,2}[a-z]*!",
     ):
         with pytest.raises(SecretRulesError):
             load_rules(f'[allowlist]\npatterns = [{json.dumps(opt_redos)}]\n')
@@ -1080,3 +1082,11 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
     monkeypatch.chdir(rel_repo / "sub")
     subprocess.run(safe_git_argv(Path("."), "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
     assert not marker.exists()
+
+    # 4. Symlinked root pointing into a repository subdirectory neutralizes ancestor .git/config drivers
+    monkeypatch.chdir(tmp_path)
+    sym_sub = tmp_path / "sym_sub"
+    if _try_symlink(sym_sub, rel_repo / "sub", target_is_directory=True):
+        subprocess.run(safe_git_argv(sym_sub, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+        subprocess.run(safe_git_argv(Path("sym_sub"), "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+        assert not marker.exists()
