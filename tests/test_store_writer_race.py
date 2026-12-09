@@ -318,3 +318,49 @@ def test_a_refused_second_commit_is_recognised_by_the_exception_name_that_produc
     unrelated_409 = ArcadeError("ArcadeDB HTTP 409: Other conflict", status_code=409,
                                 exception_name="com.arcadedb.exception.CommandExecutionException")
     assert store_writer.claimed_meanwhile(None, me, unrelated_409, wait=0) is None
+
+
+def test_torn_read_seeing_new_head_before_writer_row_fences_and_opens_as_reader(tmp_path, monkeypatch):
+    """A settle() pass that reads the updated journal head before the writer row is visible fences instead of duplicating."""
+    first = Store(tmp_path / "first")
+    client = ArcadeClient(first.settings)
+    client.command("DELETE FROM devbrain_meta WHERE name='writer'")
+    client.command("UPDATE journal_state REMOVE writer WHERE id='current'")
+    one_dir = second_installation(tmp_path, first, "one")
+    two_dir = second_installation(tmp_path, first, "two")
+    one = Store(one_dir)
+
+    real_read_writer = store_writer.read_writer
+    outside_calls = 0
+    in_tx_calls = 0
+
+    def torn_read_writer(reader):
+        nonlocal outside_calls, in_tx_calls
+        if getattr(reader, "session_id", None):
+            in_tx_calls += 1
+            if in_tx_calls == 1:
+                return None
+        else:
+            outside_calls += 1
+            if outside_calls <= 2:
+                return None
+        return real_read_writer(reader)
+
+    monkeypatch.setattr(store_writer, "read_writer", torn_read_writer)
+    two = Store(two_dir)
+    assert outside_calls >= 2 and in_tx_calls >= 2
+    assert two.read_only is True
+    assert one.installation.id[:8] in two.not_writer
+    assert agreed_writer(first) == one.installation.id
+
+
+def test_devbrain_meta_name_is_unique_in_new_arcade_store(tmp_path):
+    first = Store(tmp_path / "first")
+    with pytest.raises(ArcadeError) as exc_info:
+        ArcadeClient(first.settings).command(
+            "INSERT INTO devbrain_meta CONTENT :row",
+            {"row": {"name": "writer", "installation_id": "duplicate"}},
+        )
+    assert exc_info.value.status_code == 409
+    assert "DuplicatedKey" in exc_info.value.exception_name
+    assert agreed_writer(first) == first.installation.id

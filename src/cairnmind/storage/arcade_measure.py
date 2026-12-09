@@ -167,6 +167,7 @@ class _ArcadeMeasureMixin:
                 run_ddl(f"CREATE INDEX IF NOT EXISTS ON {collection}(project_id) NOTUNIQUE NULL_STRATEGY SKIP")
         if version is None:
             for collection, field in (
+                ("devbrain_meta", "name"),
                 ("projects", "name"),
                 ("projects", "root"),
                 ("project_roots", "path"),

@@ -423,31 +423,61 @@ def settle(client, me: Installation) -> dict | None:
     recorded for this installation. Two installations that claim one new store at the same time both
     change the journal head (stamp), so one of them fails on commit; Store.init then reads again.
     """
+    from cairnmind.storage.arcade import ArcadeError
+
     row = read_writer(client)
     if row and row.get("installation_id") != me.id:
         return row
     head = db_find_one(client, "journal_state", {"id": "current"}, columns=("writer",))
     if row and head and head.get("writer") == me.id:
         return None
-    with client.transaction() as tx:
-        # The head first: the engine refuses an update of a record only when it changed after this transaction
-        # read it, so a claim committed after this read makes this commit fail, and one committed before it is
-        # seen in the writer row read next (a page read for the first time shows the latest commit).
-        head_tx = db_find_one(tx, "journal_state", {"id": "current"}, columns=("writer",))
-        row = read_writer(tx)
-        if row and row.get("installation_id") != me.id:
-            return row
-        if row and head_tx and head_tx.get("writer") not in (None, me.id):
-            # The row names this installation and the head another one (mixed_reason). Opening a store never
-            # moves the fence away from an installation: writes are refused until a person runs the takeover.
+    fenced_nonce: str | None = None
+    for _ in range(4):
+        with client.transaction() as tx:
+            # The head first: the engine refuses an update of a record only when it changed after this transaction
+            # read it, so a claim committed after this read makes this commit fail, and one committed before it is
+            # seen in the writer row read next (a page read for the first time shows the latest commit).
+            head_tx = db_find_one(tx, "journal_state", {"id": "current"}, columns=("writer", "writer_change"))
+            row = read_writer(tx)
+            if row and row.get("installation_id") != me.id:
+                return row
+            if row and head_tx and head_tx.get("writer") not in (None, me.id):
+                # The row names this installation and the head another one (mixed_reason). Opening a store never
+                # moves the fence away from an installation: writes are refused until a person runs the takeover.
+                return None
+            if (
+                row is None
+                and head_tx
+                and head_tx.get("writer") not in (None, me.id)
+                and (fenced_nonce is None or head_tx.get("writer_change") != fenced_nonce)
+            ):
+                # A concurrent commit can publish the journal head page slightly before the devbrain_meta page.
+                # Writing writer_change on journal_state acquires its bucket lock so the next read sees the row.
+                fenced_nonce = uuid4().hex
+                db_update_where(
+                    tx,
+                    "journal_state",
+                    set_fields={"writer_change": fenced_nonce},
+                    where={"id": "current"},
+                )
+                continue
+            if row is None:
+                now = server_now(tx)
+                db_insert_document(tx, "devbrain_meta", {
+                    "name": "writer", "installation_id": me.id, "host": label(socket.gethostname()), "since": now,
+                    "history": [{"installation_id": me.id, "host": label(socket.gethostname()), "at": now, "how": "first"}]})
+            stamp(tx, me.id)
             return None
-        if row is None:
-            now = server_now(tx)
-            db_insert_document(tx, "devbrain_meta", {
-                "name": "writer", "installation_id": me.id, "host": label(socket.gethostname()), "since": now,
-                "history": [{"installation_id": me.id, "host": label(socket.gethostname()), "at": now, "how": "first"}]})
-        stamp(tx, me.id)
-    return None
+    row = read_writer(client)
+    if row and row.get("installation_id") != me.id:
+        return row
+    if row and row.get("installation_id") == me.id:
+        return None
+    raise ArcadeError(
+        "Concurrent store claim did not settle",
+        status_code=503,
+        exception_name="ConcurrentModificationException",
+    )
 
 
 CLAIM_WAIT = 10.0
@@ -729,7 +759,8 @@ def take_over_at(
         try:
             result = take_over(store, note)
         except ArcadeError as exc:
-            if "ConcurrentModification" not in exc.exception_name:
+            if not ("ConcurrentModification" in exc.exception_name
+                    or (exc.status_code == 409 and "DuplicatedKey" in exc.exception_name)):
                 raise
             raise StoreNotWriter(REFUSED_TAKEOVER) from None
         if not store.not_ready or not result["taken_over"]:

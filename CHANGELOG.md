@@ -2,7 +2,16 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
-## Unreleased
+## 1.0.0-rc1
+
+### Fine-Tuned Models, Paired Evaluation & Laptop Footprint
+
+- Adopted `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` (`2.71 GB` default, optional `:Q8_0` at `4.48 GB`) and CPU ONNX `cairnmind/cairnmind-nli-deberta-v3-base-v3` (`704.43 MB` FP32 ONNX) as the `1.0.0` model defaults (`#868`, `#585`), skipped prose-trained NLI on structured `answer_schema` payloads (`nli_check: "skipped_schema"`, passing live paired `eval run` `20/20` at `1.0` factual accuracy), and recorded ordinary-laptop disk and peak RSS measurements across deterministic and local-LLM paths in `README.md`, `docs/EVALUATION.md`, and `docs/evaluation/RESULTS.md` (`#35`).
+
+### Engine & Security Hardening
+
+- Bumped pinned ArcadeDB from `26.11.1` to `26.12.1` across `src/cairnmind/config.py`, `deploy/arcadedb/Dockerfile`, `deploy/kubernetes/30-statefulset.yaml`, installers, frozen contracts, active docs, and `website/` (`#590`), updated `claimed_meanwhile` and index inspection for `26.12.1` semantics, re-pinned `ghcr.io/piotrwozn/cairnmind-arcadedb@sha256:b8f1876a6f68818b974039a33cef2ac9352128b90f3db4dbcc48746b34909df0`, and picked up upstream HTTP disconnect-watch fix `ArcadeData/arcadedb#14568` for `#14296`.
+- Hardened worktree/git isolation, MCP scoping, storage/symlink boundary checks, and HTTP security guards before `1.0.0` (`#895`), adopted platform-absolute paths for native Windows Python 3.13 CI (`#893`), and isolated `test_stall_watch.py` `ResourceWarning` checks under `pytest-xdist` on Python 3.13 (`#898`).
 
 ### Team Observability
 

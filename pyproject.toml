@@ -1,6 +1,6 @@
 [project]
 name = "cairnmind"
-version = "0.13.0"
+version = "1.0.0rc1"
 description = "Verified project memory for coding agents: every answer cites a checked source"
 readme = "README.md"
 license = "Apache-2.0"
