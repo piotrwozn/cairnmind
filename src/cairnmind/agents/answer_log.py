@@ -160,11 +160,14 @@ def _read_file(path: Path) -> bytes:
 
 def _rewrite(folder: Path, lines: list[bytes]) -> None:
     temporary = folder / f".answers-{uuid4().hex}.tmp"
-    with os.fdopen(open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
-        handle.writelines(lines)
-        handle.flush()
-        os.fsync(handle.fileno())
-    atomic_replace(temporary, folder / "answers.jsonl")
+    try:
+        with os.fdopen(open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+            handle.writelines(lines)
+            handle.flush()
+            os.fsync(handle.fileno())
+        atomic_replace(temporary, folder / "answers.jsonl")
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _last_byte(fd: int, size: int) -> bytes:

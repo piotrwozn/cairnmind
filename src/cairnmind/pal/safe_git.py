@@ -182,7 +182,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
     seen_diffs: set[str] = set(ambient_diffs)
 
     if root is not None:
-        start = Path(root)
+        start = Path(os.path.abspath(os.fspath(root)))
         config_paths: list[Path] = []
         needs_git_config = False
         cur = start
@@ -224,8 +224,7 @@ def _collect_repo_drivers(root: Path | str | None) -> tuple[set[str], set[str]]:
                 objects_dir = cur / "objects"
                 refs_dir = cur / "refs"
                 if (
-                    objects_dir.is_dir()
-                    and not is_link(objects_dir)
+                    (objects_dir.is_dir() or is_link(objects_dir))
                     and (refs_dir.is_dir() or is_link(refs_dir))
                     and _is_valid_git_head(cur / "HEAD")
                     and (is_link(bare_cfg) or bare_cfg.is_file())

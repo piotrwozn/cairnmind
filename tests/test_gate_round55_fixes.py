@@ -154,6 +154,47 @@ def test_pass4_resource_cleanup_on_private_fd_and_sqlite_upgrade_errors(
         backend.close()
 
 
+def test_pass5_atomic_temp_file_cleanup_on_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from cairnmind.agents import answer_log
+    from cairnmind.memory import integrations
+
+    # 1. integrations.hook unlinks .tmp on atomic_replace error
+    hs = Settings.load(tmp_path / "hook_tmp", create=True)
+    monkeypatch.setattr(integrations, "atomic_replace", lambda _s, _d: (_ for _ in ()).throw(OSError("hook replace fail")))
+    with pytest.raises(OSError, match="hook replace fail"):
+        integrations.hook(hs, {"hook_event_name": "SessionEnd", "cwd": str(tmp_path)}, "claude")
+    assert list((hs.data_dir / "hook-events").glob("*.tmp")) == []
+
+    # 2. answer_log._rewrite unlinks .answers-*.tmp on atomic_replace error
+    ans_dir = tmp_path / "ans_tmp"
+    ans_dir.mkdir(parents=True)
+    monkeypatch.setattr(answer_log, "atomic_replace", lambda _s, _d: (_ for _ in ()).throw(OSError("ans replace fail")))
+    with pytest.raises(OSError, match="ans replace fail"):
+        answer_log._rewrite(ans_dir, [b'{"ok":1}\n'])
+    assert list(ans_dir.glob(".answers-*.tmp")) == []
+
+    # 3. native_worker.main unlinks .started-* on os.replace error (POSIX)
+    if sys.platform != "win32":
+        from cairnmind.terminal import native_worker
+
+        spec_path = tmp_path / "worker.spec.json"
+        spec_path.write_text(
+            json.dumps({"command": [sys.executable, "-V"], "environment": {"PATH": os.environ.get("PATH", "")},
+                        "run_id": "r1", "generation": 1, "cwd": str(tmp_path)}),
+            encoding="utf-8",
+        )
+        os.chmod(spec_path, 0o600)
+        monkeypatch.setattr(sys, "argv", ["native_worker", "--spec", str(spec_path)])
+        monkeypatch.setattr(native_worker.os, "replace", lambda _s, _d: (_ for _ in ()).throw(OSError("worker replace fail")))
+        with pytest.raises(OSError, match="worker replace fail"):
+            native_worker.main()
+        assert list(tmp_path.glob(".started-*")) == []
+
+
 def test_win32_birth_running_uses_wait_and_exit_code_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakeKernel32:
         def __init__(self, *, allow_sync: bool, wait_rc: int, exit_code: int) -> None:

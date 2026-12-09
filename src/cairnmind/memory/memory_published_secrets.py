@@ -53,7 +53,7 @@ _SHAPES = (
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("azure_storage_key", re.compile(r"AccountKey=[A-Za-z0-9+/]{80,}={0,2}")),
     ("bearer_token", re.compile(
-        r"(?i)(?:\bauthorization:\s*(?:basic|bearer|token)\s+[A-Za-z0-9._~+/-]{16,}=*"
+        r"(?i)(?:\bauthorization:\s*(?:basic|bearer|token)\s+[A-Za-z0-9._~+/:-]{16,}=*"
         r"|\bbearer\s+(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
     )),
 )
@@ -124,12 +124,13 @@ def _has_redos_risk(pattern: str) -> bool:
     except re.error:
         return False
 
-    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int, int]:
+    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int, int, int]:
         has_var_quant = False
         has_branch = False
         seq_unbounded = 0
         seq_var = 0
         seq_branches = 0
+        seq_comb = 1
         for op, av in sub:
             if op in (
                 _RE_CONSTANTS.GROUPREF,
@@ -138,26 +139,32 @@ def _has_redos_risk(pattern: str) -> bool:
                 _RE_CONSTANTS.GROUPREF_LOC_IGNORE,
                 _RE_CONSTANTS.GROUPREF_UNI_IGNORE,
             ):
-                return True, True, True, 0, 0, 0
+                return True, True, True, 0, 0, 0, 1000
             if op in (_RE_CONSTANTS.MAX_REPEAT, _RE_CONSTANTS.MIN_REPEAT, _RE_CONSTANTS.POSSESSIVE_REPEAT):
                 min_c, max_c, body = av
                 is_multi = max_c == _RE_CONSTANTS.MAXREPEAT or int(max_c) > 1
                 is_var = int(min_c) != int(max_c) or is_multi
                 is_unbounded = max_c == _RE_CONSTANTS.MAXREPEAT or (int(max_c) - int(min_c)) > 4
-                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(body, inside_multi_repeat or is_multi)
-                if r_found or (is_multi and (b_var or b_br)):
-                    return True, True, True, 0, 0, 0
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(body, inside_multi_repeat or is_multi)
+                if r_found or (is_multi and (b_var or b_br)) or (is_var and b_sb > 0):
+                    return True, True, True, 0, 0, 0, 1000
                 if is_var or b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
                 seq_unbounded += (1 if is_unbounded else b_unb)
-                seq_var += (1 if is_var else b_sv)
+                seq_var += (1 if is_var else 0) + b_sv
                 seq_branches += b_sb
+                if max_c == _RE_CONSTANTS.MAXREPEAT:
+                    rep_comb = max(2, b_comb)
+                else:
+                    choices = max(1, int(max_c) - int(min_c) + 1)
+                    rep_comb = min(1000, choices * (b_comb ** min(int(max_c), 4)))
+                seq_comb = min(1000, seq_comb * rep_comb)
             elif op is _RE_CONSTANTS.ATOMIC_GROUP:
-                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(av, inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av, inside_multi_repeat)
                 if r_found:
-                    return True, True, True, 0, 0, 0
+                    return True, True, True, 0, 0, 0, 1000
                 if b_var:
                     has_var_quant = True
                 if b_br:
@@ -165,10 +172,11 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_unbounded += b_unb
                 seq_var += b_sv
                 seq_branches += b_sb
+                seq_comb = min(1000, seq_comb * max(1, b_comb))
             elif op is _RE_CONSTANTS.SUBPATTERN:
-                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(av[-1], inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av[-1], inside_multi_repeat)
                 if r_found:
-                    return True, True, has_branch, 0, 0, 0
+                    return True, True, has_branch, 0, 0, 0, 1000
                 if b_var:
                     has_var_quant = True
                 if b_br:
@@ -176,20 +184,22 @@ def _has_redos_risk(pattern: str) -> bool:
                 seq_unbounded += b_unb
                 seq_var += b_sv
                 seq_branches += b_sb
+                seq_comb = min(1000, seq_comb * max(1, b_comb))
             elif op is _RE_CONSTANTS.BRANCH:
                 branches = av[1]
                 is_choice = len(branches) > 1
                 if is_choice:
                     if inside_multi_repeat:
-                        return True, True, True, 0, 0, 0
+                        return True, True, True, 0, 0, 0, 1000
                     has_branch = True
                 max_branch_unb = 0
                 max_branch_sv = 0
                 max_branch_sb = 0
+                branch_comb = 0
                 for br in branches:
-                    r_found, b_var, _, b_unb, b_sv, b_sb = walk(br, inside_multi_repeat)
+                    r_found, b_var, _, b_unb, b_sv, b_sb, b_comb = walk(br, inside_multi_repeat)
                     if r_found:
-                        return True, True, True, 0, 0, 0
+                        return True, True, True, 0, 0, 0, 1000
                     if b_var:
                         has_var_quant = True
                     if b_unb > max_branch_unb:
@@ -198,19 +208,22 @@ def _has_redos_risk(pattern: str) -> bool:
                         max_branch_sv = b_sv
                     if b_sb > max_branch_sb:
                         max_branch_sb = b_sb
+                    branch_comb = min(1000, branch_comb + max(1, b_comb))
                 seq_unbounded += max_branch_unb
                 seq_var += max_branch_sv
                 seq_branches += (1 if is_choice else 0) + max_branch_sb
+                seq_comb = min(1000, seq_comb * max(1, branch_comb))
             elif op in (_RE_CONSTANTS.ASSERT, _RE_CONSTANTS.ASSERT_NOT):
-                r_found, b_var, b_br, b_unb, b_sv, b_sb = walk(av[1], inside_multi_repeat)
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av[1], inside_multi_repeat)
                 if r_found or (inside_multi_repeat and (b_var or b_br)):
-                    return True, True, True, 0, 0, 0
+                    return True, True, True, 0, 0, 0, 1000
                 seq_unbounded += b_unb
                 seq_var += b_sv
                 seq_branches += b_sb
-            if seq_unbounded >= 2 or seq_var >= 5 or seq_branches >= 5:
-                return True, True, has_branch, seq_unbounded, seq_var, seq_branches
-        return False, has_var_quant, has_branch, seq_unbounded, seq_var, seq_branches
+                seq_comb = min(1000, seq_comb * max(1, b_comb))
+            if seq_unbounded >= 2 or seq_var >= 5 or seq_branches >= 5 or seq_comb >= 64:
+                return True, True, has_branch, seq_unbounded, seq_var, seq_branches, seq_comb
+        return False, has_var_quant, has_branch, seq_unbounded, seq_var, seq_branches, seq_comb
 
     return walk(parsed)[0]
 
@@ -516,19 +529,20 @@ def well_known_spans(text: str, bounded: bool = False):
             yield kind, match.start(), match.end()
 
 
-def _scan_spans(text: str, rules: Rules) -> list[tuple[str, int, int, str]]:
+def _scan_spans(text: str, rules: Rules, *, claim_overlaps: bool = True) -> list[tuple[str, int, int, str]]:
     """[(kind, orig_start, orig_end, visible_value)] found in `text`, respecting allowlists."""
     visible, pos_map = _visible_with_map(text)
     found: list[tuple[str, int, int, str]] = []
     taken: list[tuple[int, int]] = []
 
     def claim(kind: str, start: int, end: int):
-        if end <= start or _overlaps((start, end), taken):
+        if end <= start or (claim_overlaps and _overlaps((start, end), taken)):
             return
         matched = visible[start:end]
         if rules.is_allowlisted(kind, matched):
             return
-        taken.append((start, end))
+        if claim_overlaps:
+            taken.append((start, end))
         orig_start, orig_end = visible_span(pos_map, start, end)
         found.append((kind, orig_start, orig_end, matched))
 
@@ -581,7 +595,7 @@ def redact_text(text: str, rules: Rules) -> tuple[str, dict[str, int]]:
     Strictly for opt-in `cairnmind memory snapshot --redact`; NEVER used by `memory publish`.
     Returns `(redacted_text, counts_by_tag)`.
     """
-    spans = sorted(_scan_spans(text, rules), key=lambda item: (item[1], item[2]))
+    spans = sorted(_scan_spans(text, rules, claim_overlaps=False), key=lambda item: (item[1], -item[2]))
     if not spans:
         return text, {}
     parts: list[str] = []

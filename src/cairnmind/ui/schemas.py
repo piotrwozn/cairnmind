@@ -28,7 +28,10 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     ("generic_api_token", re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{20,}|ghp_[A-Za-z0-9]{20,})\b")),
-    ("bearer_secret", re.compile(r"(?i)\b(?:bearer|authorization:\s*(?:basic|token))\s+[A-Za-z0-9._~+/=-]{24,}")),
+    ("bearer_secret", re.compile(
+        r"(?i)\b(?:authorization\s*:\s*(?:basic|bearer|token)\s+[A-Za-z0-9._~+/:-]{16,}=*"
+        r"|bearer\s+(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
+    )),
 )
 
 
@@ -234,7 +237,7 @@ def scan_and_redact_payload(
     masker: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run deterministic secret scanning and redaction gate over an export payload."""
-    from cairnmind.memory.memory_published_secrets import _overlaps, _visible_with_map, visible_span
+    from cairnmind.memory.memory_published_secrets import _visible_with_map, visible_span
     from cairnmind.memory.secret_mask import MASK, Masker
 
     active_masker = masker if masker is not None else Masker()
@@ -243,50 +246,35 @@ def scan_and_redact_payload(
     def scrub(value: Any, path: str) -> Any:
         if isinstance(value, str):
             visible, pos_map = _visible_with_map(value)
-            taken_vis: list[tuple[int, int]] = []
-            replacements: list[tuple[int, int, str]] = []
+            candidates: list[tuple[int, int, int, str, str]] = []
             for rule_name, pattern in SECRET_PATTERNS:
-                rule_hit = False
                 for match in pattern.finditer(visible):
                     vstart, vend = match.start(), match.end()
-                    if vend <= vstart or _overlaps((vstart, vend), taken_vis):
+                    if vend <= vstart:
                         continue
-                    taken_vis.append((vstart, vend))
                     ostart, oend = visible_span(pos_map, vstart, vend)
-                    replacements.append((ostart, oend, f"[REDACTED:{rule_name}]"))
-                    rule_hit = True
-                if rule_hit:
+                    candidates.append((ostart, oend, 0, f"[REDACTED:{rule_name}]", rule_name))
+            for mstart, mend, kind in active_masker.spans(value, fragments=False):
+                if mend <= mstart:
+                    continue
+                candidates.append((mstart, mend, 1, MASK, kind))
+            if not candidates:
+                return value
+            # Sort leftmost first, then longest enclosing span first, then SECRET_PATTERNS before Masker.
+            candidates.sort(key=lambda item: (item[0], -item[1], item[2]))
+            pieces: list[str] = []
+            recorded_rules: list[str] = []
+            cursor = 0
+            for start, end, _prio, tag, rule_name in candidates:
+                if end <= cursor:
+                    continue
+                if rule_name not in recorded_rules:
+                    recorded_rules.append(rule_name)
                     findings.append({
                         "rule": rule_name,
                         "location": path,
                         "action": "REDACTED",
                     })
-            raw_taken = [(ostart, oend) for ostart, oend, _ in replacements]
-            masker_kinds: set[str] = set()
-            for mstart, mend, kind in sorted(active_masker.spans(value, fragments=False)):
-                if mend <= mstart:
-                    continue
-                if any(s <= mstart and mend <= e for s, e in raw_taken):
-                    continue
-                if kind == "bearer_token" and _overlaps((mstart, mend), raw_taken):
-                    continue
-                replacements.append((mstart, mend, MASK))
-                raw_taken.append((mstart, mend))
-                masker_kinds.add(kind)
-            for kind in sorted(masker_kinds):
-                findings.append({
-                    "rule": kind,
-                    "location": path,
-                    "action": "REDACTED",
-                })
-            if not replacements:
-                return value
-            replacements.sort(key=lambda item: (item[0], item[1]))
-            pieces: list[str] = []
-            cursor = 0
-            for start, end, tag in replacements:
-                if end <= cursor:
-                    continue
                 if start < cursor:
                     pieces.append(tag)
                 else:

@@ -1006,3 +1006,77 @@ def test_sec14_sequential_alternation_redos_bare_sub_git_and_overlapping_nfkc(
     redacted_lig, counts_lig = redact_text(lig_text, lig_rules)
     assert "much_longer_secret_123" not in redacted_lig and "secret_tok" not in redacted_lig
     assert sum(counts_lig.values()) == 2
+
+
+def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from cairnmind.memory.memory_published_secrets import (
+        Rules,
+        SecretRulesError,
+        load_rules,
+        redact_text,
+        scan_text,
+    )
+    from cairnmind.memory.secret_mask import Masker
+    from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
+    from cairnmind.ui.schemas import scan_and_redact_payload
+
+    # 1. Nested '?' quantifiers over variable repeaters / branches rejected under 200 chars
+    for opt_redos in (
+        "(?:a{0,4}a{0,4}a{0,4}a{0,4})?" * 4 + "!",
+        "(?:a{0,4}a{0,4}a{0,4}(?:a{0,4}a{0,4}a{0,4}(?:a{0,4}a{0,4}a{0,4}(?:a{0,4}a{0,4}a{0,4}a{0,4})?)?)?)?!",
+        "(?:a|a)?" * 5 + "Z",
+        ("(" + "|".join(["a"] * 24) + ")") * 4 + "Z",
+    ):
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[allowlist]\npatterns = [{json.dumps(opt_redos)}]\n')
+        with pytest.raises(SecretRulesError):
+            load_rules(f'[personal]\npatterns = [{{name = "bad", regex = {json.dumps(opt_redos)}}}]\n')
+
+    # 2. Enclosing private_key / bearer_token / bearer_secret spans stay fully redacted when inner secrets overlap
+    bearer_aws = "Bearer AKIAIOSFODNN7EXAMPLE.my_real_bearer_secret_98765"
+    basic_aws = "Authorization: Basic AKIAIOSFODNN7EXAMPLE:my_real_basic_password_12345"
+    for tok in (bearer_aws, basic_aws):
+        out_txt, _ = redact_text(tok, Rules())
+        assert "my_real_" not in out_txt and "AKIA" not in out_txt
+        ui_out, ui_gate = scan_and_redact_payload({"auth": tok})
+        assert "my_real_" not in ui_out["auth"] and "AKIA" not in ui_out["auth"]
+        assert ui_gate["status"] == "REDACTED"
+
+    pem_with_reg = (
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "MIIEowIBAAKCAQEA12345678\nMySecretValue\nabcdefghij1234567890\n"
+        "-----END RSA PRIVATE KEY-----"
+    )
+    reg_rules = Rules(registered=["MySecretValue"])
+    assert any(k == "registered_secret" for k, _ in scan_text(pem_with_reg, reg_rules))
+    pem_redacted, _ = redact_text(pem_with_reg, reg_rules)
+    assert "BEGIN RSA PRIVATE KEY" not in pem_redacted and "abcdefghij1234567890" not in pem_redacted
+    ui_pem, _ = scan_and_redact_payload({"pem": pem_with_reg}, masker=Masker(["MySecretValue"]))
+    assert "BEGIN RSA PRIVATE KEY" not in ui_pem["pem"] and "abcdefghij1234567890" not in ui_pem["pem"]
+
+    # 3. safe_git_argv with relative root Path(".") / Path("sub") still neutralizes ancestor .git/config drivers
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    marker = tmp_path / "rel_git_pwned"
+    evil_cmd = f'"{sys.executable}" -c "from pathlib import Path; Path({marker.as_posix()!r}).write_text(\'pwned\')"'
+    rel_repo = tmp_path / "rel_repo"
+    (rel_repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "-C", str(rel_repo), "init", "-q", "-b", "main"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(rel_repo), "config", "user.name", "Sec"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(rel_repo), "config", "user.email", "sec@example.invalid"], check=True, env=clean_env)
+    (rel_repo / ".gitattributes").write_text("*.txt filter=relevil\n", encoding="utf-8")
+    (rel_repo / "sub" / "item.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(rel_repo), "add", ".gitattributes", "sub/item.txt"], check=True, env=clean_env)
+    subprocess.run(["git", "-C", str(rel_repo), "commit", "-q", "-m", "rel"], check=True, env=clean_env)
+    (rel_repo / ".git" / "config").write_text(
+        (rel_repo / ".git" / "config").read_text(encoding="utf-8")
+        + f'\n[filter "relevil"]\n\tclean = {evil_cmd} #\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    (rel_repo / "sub" / "item.txt").write_text("v2\n", encoding="utf-8")
+    monkeypatch.chdir(rel_repo / "sub")
+    subprocess.run(safe_git_argv(Path("."), "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+    assert not marker.exists()
