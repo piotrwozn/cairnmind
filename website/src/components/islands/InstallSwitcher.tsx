@@ -75,7 +75,7 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
           type="button"
           onClick={handleCopy}
           aria-label={`Copy commands for ${label}`}
-          className="inline-flex items-center gap-1 min-h-[44px] px-3 py-1 rounded-md text-xs font-mono border border-[var(--glass-border)] bg-[var(--glass-bg)] text-[var(--text-primary)] hover:border-[var(--accent-border)] cursor-pointer"
+          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-full text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer transition-colors"
         >
           {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy'}
@@ -106,11 +106,11 @@ export default function InstallSwitcher() {
   };
 
   return (
-    <div className="glass-elevated p-5 sm:p-7">
+    <div className="bento-pane">
       <div
         role="tablist"
         aria-label="Installation platforms"
-        className="flex flex-wrap gap-2 pb-4 border-b border-[var(--glass-border)]"
+        className="flex flex-wrap gap-2 pb-4 border-b border-[var(--rule-subtle)]"
       >
         {TABS.map((tab, idx) => {
           const selected = tab.id === active.id;
@@ -127,10 +127,10 @@ export default function InstallSwitcher() {
               tabIndex={selected ? 0 : -1}
               onClick={() => setActiveId(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer transition-colors border ${
+              className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs sm:text-sm cursor-pointer transition-colors border ${
                 selected
-                  ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] border-b-2 font-semibold'
-                  : 'bg-[var(--glass-bg-subtle)] text-[var(--text-muted)] border-[var(--glass-border)] hover:text-[var(--text-strong)]'
+                  ? 'bg-[#f1f5f9] text-[#060709] border-[#f1f5f9] font-medium'
+                  : 'bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] border-transparent hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)]'
               }`}
             >
               {tab.label}

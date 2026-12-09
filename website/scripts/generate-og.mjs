@@ -9,63 +9,63 @@ const OUT_PATH = path.resolve(__dirname, '..', 'public', 'og-image.png');
 const svg = `
 <svg width="1200" height="630" viewBox="0 0 1200 630" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="g1" cx="18%" cy="8%" r="65%">
-      <stop offset="0%" stop-color="#1e4a78" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#060709" stop-opacity="0"/>
+    <radialGradient id="steel" cx="30%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#87afd7" stop-opacity="0.30"/>
+      <stop offset="55%" stop-color="#1e4a78" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#09111c" stop-opacity="1"/>
     </radialGradient>
-    <radialGradient id="g2" cx="88%" cy="15%" r="55%">
-      <stop offset="0%" stop-color="#87afd7" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#060709" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1a1f28" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#101319" stop-opacity="0.96"/>
-    </linearGradient>
-    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
-      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#ffffff" stroke-opacity="0.04" stroke-width="1"/>
-    </pattern>
   </defs>
 
+  <!-- Void #060709 Bento Gutters -->
   <rect width="1200" height="630" fill="#060709"/>
-  <rect width="1200" height="630" fill="url(#g1)"/>
-  <rect width="1200" height="630" fill="url(#g2)"/>
-  <rect width="1200" height="630" fill="url(#grid)"/>
 
-  <!-- Main Obsidian Glass Card -->
-  <rect x="64" y="56" width="1072" height="518" rx="24" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
-  <line x1="88" y1="57" x2="1112" y2="57" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1"/>
+  <!-- Left Matte Obsidian Pane -->
+  <rect x="20" y="20" width="548" height="590" rx="22" fill="#101318"/>
+  <text x="58" y="72" fill="#8b98a9" font-family="Consolas, monospace" font-size="16">Apache-2.0 · Local MCP Referee · Zero GPU</text>
 
-  <!-- Cairn geometric mark -->
-  <rect x="116" y="136" width="38" height="9" rx="4.5" fill="#f1f5f9"/>
-  <rect x="122" y="123" width="26" height="8.5" rx="4.25" fill="#87afd7"/>
-  <rect x="128" y="110" width="14" height="8" rx="4" fill="#dadee3" fill-opacity="0.78"/>
+  <!-- Cairn 3-stone mark -->
+  <rect x="58" y="196" width="52" height="52" rx="14" fill="#161b22" stroke="#f1f5f9" stroke-opacity="0.08"/>
+  <rect x="72" y="229" width="24" height="6" rx="3" fill="#f1f5f9"/>
+  <rect x="75.5" y="221" width="17" height="5.8" rx="2.9" fill="#87afd7"/>
+  <rect x="79.5" y="213" width="9" height="5.5" rx="2.75" fill="#9fb0c2"/>
 
-  <text x="172" y="138" fill="#f1f5f9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="30" font-weight="700">Cairnmind</text>
+  <!-- Two-tone Swiss Headline -->
+  <text x="58" y="308" fill="#f1f5f9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="35" font-weight="500">Your agent says “Done”.</text>
+  <text x="58" y="354" fill="#8b98a9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="35" font-weight="400">Cairnmind makes it prove it.</text>
 
-  <!-- Badges -->
-  <rect x="850" y="108" width="234" height="36" rx="18" fill="#1e4a78" fill-opacity="0.38" stroke="#87afd7" stroke-opacity="0.45"/>
-  <text x="967" y="131" text-anchor="middle" fill="#a9cbe9" font-family="Consolas, monospace" font-size="14" font-weight="600">OPEN SOURCE · APACHE-2.0</text>
+  <text x="58" y="422" fill="#8b98a9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18">Blocks stale completions, cites live repo lines,</text>
+  <text x="58" y="448" fill="#8b98a9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18">and carries plans across Claude, Codex &amp; Cursor.</text>
 
-  <!-- Main Headline -->
-  <text x="116" y="230" fill="#f1f5f9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="45" font-weight="700">Your coding agent says “Done”.</text>
-  <text x="116" y="284" fill="#a9cbe9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="45" font-weight="700">Cairnmind makes it prove it.</text>
-  <text x="116" y="336" fill="#98a4b4" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="20" font-weight="400">Test gates, verbatim source quotes &amp; 12-language code graph for Claude Code, Codex &amp; Cursor.</text>
+  <!-- Pill bar -->
+  <rect x="58" y="514" width="168" height="44" rx="22" fill="#f1f5f9"/>
+  <text x="142" y="542" text-anchor="middle" fill="#060709" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">Try in 15s</text>
+  <text x="252" y="542" fill="#8b98a9" font-family="Consolas, monospace" font-size="16">cairnmind.dev</text>
 
-  <!-- 3 Evidence Pillars -->
-  <rect x="116" y="388" width="308" height="128" rx="14" fill="#0c0f14" stroke="#f47067" stroke-opacity="0.40"/>
-  <text x="140" y="424" fill="#f47067" font-family="Consolas, monospace" font-size="14" font-weight="700">STALE TEST GATE</text>
-  <text x="140" y="458" fill="#f1f5f9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">BLOCKED on edit</text>
-  <text x="140" y="488" fill="#98a4b4" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15">Fresh SHA-256 test proof required</text>
+  <!-- Right Steel-Navy Product Stage -->
+  <rect x="576" y="20" width="604" height="590" rx="22" fill="#09111c"/>
+  <rect x="576" y="20" width="604" height="590" rx="22" fill="url(#steel)"/>
 
-  <rect x="446" y="388" width="308" height="128" rx="14" fill="#0c0f14" stroke="#8fd08a" stroke-opacity="0.34"/>
-  <text x="470" y="424" fill="#8fd08a" font-family="Consolas, monospace" font-size="14" font-weight="700">VERBATIM OR UNKNOWN</text>
-  <text x="470" y="458" fill="#f1f5f9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Refuses to guess</text>
-  <text x="470" y="488" fill="#98a4b4" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15">Cites your repo or says “unknown”</text>
+  <!-- Framed Terminal App Window -->
+  <rect x="614" y="88" width="528" height="454" rx="14" fill="#090c11" fill-opacity="0.94" stroke="#f1f5f9" stroke-opacity="0.16" stroke-width="1.5"/>
+  <line x1="614" y1="134" x2="1142" y2="134" stroke="#f1f5f9" stroke-opacity="0.10"/>
+  <circle cx="642" cy="111" r="5" fill="#f47067" fill-opacity="0.85"/>
+  <circle cx="660" cy="111" r="5" fill="#f0cf87" fill-opacity="0.85"/>
+  <circle cx="678" cy="111" r="5" fill="#8fd08a" fill-opacity="0.85"/>
+  <text x="700" y="116" fill="#f1f5f9" font-family="Consolas, monospace" font-size="14">Claude Code · cairnmind mcp</text>
 
-  <rect x="776" y="388" width="308" height="128" rx="14" fill="#0c0f14" stroke="#87afd7" stroke-opacity="0.38"/>
-  <text x="800" y="424" fill="#87afd7" font-family="Consolas, monospace" font-size="14" font-weight="700">15-SECOND SANDBOX</text>
-  <text x="800" y="458" fill="#f1f5f9" font-family="Consolas, monospace" font-size="15.5" font-weight="700">uvx --from ... cairnmind try</text>
-  <text x="800" y="488" fill="#98a4b4" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15">No account · No GPU · Zero files</text>
+  <text x="642" y="176" fill="#8b98a9" font-family="Consolas, monospace" font-size="15">14:12 Update src/checkout.py (+2/-1)</text>
+  <text x="642" y="208" fill="#87afd7" font-family="Consolas, monospace" font-size="15">mcp.remember({"task": "checkout-tax", "state": "done"})</text>
+
+  <rect x="642" y="232" width="472" height="84" rx="10" fill="#f47067" fill-opacity="0.12" stroke="#f47067" stroke-opacity="0.34"/>
+  <text x="662" y="264" fill="#f47067" font-family="Consolas, monospace" font-size="16" font-weight="700">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</text>
+  <text x="662" y="294" fill="#d8dee6" font-family="Consolas, monospace" font-size="14">src/checkout.py changed after last unit test run</text>
+
+  <rect x="642" y="336" width="472" height="84" rx="10" fill="#8fd08a" fill-opacity="0.12" stroke="#8fd08a" stroke-opacity="0.32"/>
+  <text x="662" y="368" fill="#f1f5f9" font-family="Consolas, monospace" font-size="15">$ cairnmind check run billing unit --task checkout-tax</text>
+  <text x="662" y="398" fill="#8fd08a" font-family="Consolas, monospace" font-size="16" font-weight="700">✓ PASS · sha256 pinned · task marked done</text>
+
+  <rect x="642" y="446" width="472" height="62" rx="10" fill="#141820" stroke="#f1f5f9" stroke-opacity="0.10"/>
+  <text x="662" y="482" fill="#8fd08a" font-family="Consolas, monospace" font-size="15" font-weight="700">Issue #22 A/B: 10/10 with Cairnmind vs 7/10 CLAUDE.md</text>
 </svg>
 `;
 

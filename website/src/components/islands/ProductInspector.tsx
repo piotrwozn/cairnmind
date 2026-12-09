@@ -48,11 +48,11 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
   };
 
   return (
-    <div className="glass-elevated p-5 sm:p-7">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--glass-border)]">
+    <div className="bento-pane">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--rule-subtle)]">
         <div>
           <p className="eyebrow">Live Contract Explorer</p>
-          <h3 className="mt-1 text-lg sm:text-xl font-semibold">
+          <h3 className="mt-1 text-lg sm:text-xl font-normal tracking-[-0.025em]">
             Inspect real CI-frozen JSON &amp; MCP outputs
           </h3>
         </div>
@@ -66,7 +66,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
       <div
         role="tablist"
         aria-label="Frozen Cairnmind contract samples"
-        className="mt-4 flex flex-wrap gap-2"
+        className="mt-4 flex flex-wrap gap-1.5"
       >
         {samples.map((sample, idx) => {
           const isSelected = sample.id === active.id;
@@ -83,10 +83,10 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               tabIndex={isSelected ? 0 : -1}
               onClick={() => setSelectedId(sample.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-mono cursor-pointer transition-colors border ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-mono cursor-pointer transition-colors border ${
                 isSelected
-                  ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] border-[var(--accent)] border-b-2 font-semibold'
-                  : 'bg-[var(--glass-bg-subtle)] text-[var(--text-muted)] border-[var(--glass-border)] hover:text-[var(--text-strong)]'
+                  ? 'bg-[#f1f5f9] text-[#060709] border-[#f1f5f9] font-medium'
+                  : 'bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] border-transparent hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)]'
               }`}
             >
               {sample.label}
@@ -146,16 +146,16 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
           </div>
         </div>
 
-        <div className="lg:col-span-7 rounded-xl border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden flex flex-col">
+        <div className="lg:col-span-7 min-w-0 rounded-xl border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden flex flex-col">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
-            <code className="text-xs text-[var(--accent)] truncate" title={active.command}>
+            <code className="min-w-0 flex-1 text-xs text-[var(--accent)] truncate" title={active.command}>
               {isMcpCall ? `MCP · ${active.command}` : `$ ${active.command}`}
             </code>
             <button
               type="button"
               onClick={copyCommand}
               aria-label={`Copy ${active.command}`}
-              className="inline-flex items-center gap-1 min-h-[44px] px-3 py-1 rounded-md text-xs font-mono border border-[var(--glass-border)] bg-[var(--glass-bg)] text-[var(--text-primary)] hover:border-[var(--accent-border)] cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-full text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
             >
               {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
               {copied ? 'Copied' : 'Copy'}

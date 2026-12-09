@@ -2,15 +2,12 @@
 import { RELEASE } from '@/data/release';
 
 /**
- * 32-second 0.13.0 product video right under the Hero.
- * - preload="none" + WebP poster: zero video bytes until the section is in view.
- * - Muted autoplay loop only while ≥ 35% visible; pauses again when scrolled away.
- * - prefers-reduced-motion: never autoplays; poster + explicit Play button only.
- * - A person's Pause wins: once paused by hand, scrolling never restarts it.
+ * Row 2 Full-Width Dark Cinema Pane (#080a0e): 32-second product video.
+ * Zero video bytes fetched until visible; respects prefers-reduced-motion and manual Pause.
  */
 const CHAPTERS = [
   { at: '0:00', sec: 0, label: '`cairnmind pulse` healthy in 28 ms' },
-  { at: '0:05', sec: 5, label: '`cairnmind try`: unknown → done blocked → verified done' },
+  { at: '0:05', sec: 5, label: '`cairnmind try`: unknown -> done blocked -> verified done' },
   { at: '0:08', sec: 8, label: 'Web cockpit: task gates, blast-radius graph, guardrail audit' },
   { at: '0:22', sec: 22, label: 'Every claim cited to a file, line range & quote hash' },
 ];
@@ -22,66 +19,67 @@ function renderCode(text: string): string {
 
 <section
   id="product-video"
-  class="section-band pt-2 pb-10 sm:pb-12"
+  class="bento-pane-deep cm-reveal"
   aria-labelledby="product-video-heading"
 >
-  <div class="container-shell">
-    <figure class="glass-elevated p-3 sm:p-4 m-0" data-product-video>
-      <div class="flex flex-wrap items-center justify-between gap-2 px-1 pb-3">
-        <h2 id="product-video-heading" class="m-0 font-mono text-xs sm:text-sm font-semibold text-[var(--text-strong)]">
-          <span class="text-[var(--ok)]" aria-hidden="true">●</span>
-          Cairnmind {RELEASE.version} in 32 seconds
-          <span class="font-normal text-[var(--text-muted)]">· pulse → try → web cockpit</span>
+  <figure class="m-0 max-w-6xl mx-auto" data-product-video>
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
+      <div class="max-w-3xl">
+        <h2 id="product-video-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+          Thirty-two seconds on real code.
+          <span class="two-tone-muted"> Cairnmind {RELEASE.version} runs pulse, blocks stale Done, and traces verbatim quotes in the cockpit.</span>
         </h2>
-        <button
-          type="button"
-          data-pv-toggle
-          aria-controls="product-video-el"
-          class="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-lg font-mono text-xs border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--text-strong)] hover:border-[var(--accent)] cursor-pointer transition-colors"
-        >
-          <span data-pv-icon aria-hidden="true">▶</span>
-          <span data-pv-label>Play</span>
-        </button>
       </div>
-      <div class="rounded-xl border border-[var(--glass-border)] bg-[#0b0d11]" style="aspect-ratio: 16 / 9;">
-        <video
-          id="product-video-el"
-          data-pv-video
-          controls
-          muted
-          loop
-          playsinline
-          preload="none"
-          poster="/media/product-demo-0130-poster.webp"
-          width="1920"
-          height="1080"
-          aria-label={`Silent 32-second Cairnmind ${RELEASE.version} product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the local web cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations.`}
-          class="w-full h-full object-contain block rounded-[11px]"
-        >
-          <source src="/media/product-demo-0130.mp4" type="video/mp4" />
-        </video>
-      </div>
-      <figcaption class="mt-3 px-1 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs text-[var(--text-muted)] leading-relaxed">
-        <ol class="flex flex-wrap gap-x-4 gap-y-1.5 list-none p-0 m-0">
-          {CHAPTERS.map((c) => (
-            <li>
-              <button
-                type="button"
-                data-pv-seek={c.sec}
-                class="inline-flex items-baseline gap-1.5 text-left min-h-[44px] py-1 px-1.5 -mx-1.5 rounded-md border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--glass-bg-subtle)] cursor-pointer transition-colors"
-              >
-                <strong class="font-mono text-[var(--accent)] shrink-0">{c.at}</strong>
-                <span set:html={renderCode(c.label)} />
-              </button>
-            </li>
-          ))}
-        </ol>
-        <span class="shrink-0 font-mono text-xs text-[var(--text-dim)]">
-          Cockpit shown with sample data · proposals only (confirms in terminal)
-        </span>
-      </figcaption>
-    </figure>
-  </div>
+      <button
+        type="button"
+        data-pv-toggle
+        aria-controls="product-video-el"
+        class="btn-secondary shrink-0 font-mono text-xs self-start sm:self-auto"
+      >
+        <span data-pv-icon aria-hidden="true">▶</span>
+        <span data-pv-label>Play video</span>
+      </button>
+    </div>
+
+    <div class="rounded-xl overflow-hidden border border-[rgba(241,245,249,0.10)] bg-[#060709]" style="aspect-ratio: 16 / 9;">
+      <video
+        id="product-video-el"
+        data-pv-video
+        controls
+        muted
+        loop
+        playsinline
+        preload="none"
+        poster="/media/product-demo-0130-poster.webp"
+        width="1920"
+        height="1080"
+        aria-label={`Silent 32-second Cairnmind ${RELEASE.version} product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations.`}
+        class="w-full h-full object-contain block"
+      >
+        <source src="/media/product-demo-0130.mp4" type="video/mp4" />
+      </video>
+    </div>
+
+    <figcaption class="mt-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
+      <ol class="flex flex-wrap gap-x-4 gap-y-1.5 list-none p-0 m-0">
+        {CHAPTERS.map((c) => (
+          <li>
+            <button
+              type="button"
+              data-pv-seek={c.sec}
+              class="inline-flex items-baseline gap-1.5 text-left min-h-[44px] py-1 px-2.5 -mx-1 rounded-full border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.06)] cursor-pointer transition-colors"
+            >
+              <strong class="font-mono text-[var(--accent)] font-medium shrink-0">{c.at}</strong>
+              <span set:html={renderCode(c.label)} />
+            </button>
+          </li>
+        ))}
+      </ol>
+      <span class="shrink-0 font-mono text-xs text-[var(--text-dim)]">
+        Sample data · confirmations stay in terminal
+      </span>
+    </figcaption>
+  </figure>
 </section>
 
 <script>
@@ -98,7 +96,7 @@ function renderCode(text: string): string {
     const sync = () => {
       const playing = !video.paused && !video.ended;
       if (icon) icon.textContent = playing ? '❚❚' : '▶';
-      if (label) label.textContent = playing ? 'Pause' : 'Play';
+      if (label) label.textContent = playing ? 'Pause video' : 'Play video';
     };
 
     const toggle = () => {

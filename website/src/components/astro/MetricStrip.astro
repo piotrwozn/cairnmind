@@ -1,31 +1,41 @@
 ---
 import benchmarks from '@/data/benchmarks.json';
+
+interface Props {
+  columns?: 2 | 4;
+}
+
+const { columns = 4 } = Astro.props;
 ---
 
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+<div
+  class:list={[
+    'grid gap-3',
+    columns === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
+  ]}
+>
   {benchmarks.headlineMetrics.map((m) => (
-    <div class="glass-surface glass-interactive p-5 flex flex-col justify-between gap-3">
-      <div class="space-y-2">
-        <div class="space-y-1.5">
+    <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-4 flex flex-col justify-between gap-3">
+      <div class="space-y-1.5">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
           <span
+            data-count-spec
             class:list={[
-              'block font-mono text-2xl xl:text-[1.65rem] font-bold tabular whitespace-nowrap',
+              'font-mono text-xl sm:text-2xl font-medium tabular whitespace-nowrap',
               m.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',
             ]}
           >
             {m.value}
           </span>
-          <span class="glass-pill tabular text-xs px-2 py-0.5 max-w-full leading-snug">
+          <span class="font-mono text-[11px] text-[var(--text-dim)] tabular">
             {m.unit}
           </span>
         </div>
-        <p class="pt-1 text-sm font-semibold text-[var(--text-strong)]">{m.label}</p>
+        <p class="text-sm font-medium text-[var(--text-strong)]">{m.label}</p>
         <p class="text-xs text-[var(--text-muted)] leading-relaxed">{m.detail}</p>
       </div>
       <div
-        class="pt-3 border-t border-[var(--glass-border)] font-mono text-xs text-[var(--text-dim)] whitespace-nowrap overflow-x-auto"
-        tabindex="0"
-        title={`$ ${m.command}`}
+        class="pt-2.5 border-t border-[var(--rule-subtle)] font-mono text-[11px] text-[var(--text-dim)] break-words leading-snug"
       >
         $ {m.command}
       </div>

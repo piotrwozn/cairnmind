@@ -1,0 +1,312 @@
+---
+---
+
+<!--
+  Interactive Code-Fingerprint & Citation Gate Simulator.
+  Inspired by sshhole.com's interactive cliff demo, adapted 100% to Cairnmind's SHA-256 verification.
+-->
+<section
+  class="bento-pane cm-reveal no-scroll-anchor"
+  aria-labelledby="sim-heading"
+  data-gate-sim
+>
+  <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5">
+    <div class="max-w-3xl">
+      <p class="eyebrow">Interactive Gate Simulator · Local Verification Mechanics</p>
+      <h2 id="sim-heading" class="mt-1.5 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+        Try breaking “Done” yourself.
+        <span class="two-tone-muted"> Mutate one byte on disk or invent a CLI flag and watch the referee respond.</span>
+      </h2>
+    </div>
+
+    <div class="flex flex-wrap gap-2" role="group" aria-label="Gate simulation actions">
+      <button
+        type="button"
+        data-sim-btn="edit"
+        class="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-mono cursor-pointer transition-colors border bg-[var(--warn-surface)] border-[var(--warn-border)] text-[var(--warn)]"
+      >
+        1. Edit 1 byte in money.py
+      </button>
+      <button
+        type="button"
+        data-sim-btn="done"
+        class="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-mono cursor-pointer transition-colors border bg-[#f1f5f9] border-[#f1f5f9] text-[#060709] font-medium"
+      >
+        2. Agent claims “Done”
+      </button>
+      <button
+        type="button"
+        data-sim-btn="test"
+        class="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-mono cursor-pointer transition-colors border bg-[rgba(241,245,249,0.06)] border-[rgba(241,245,249,0.12)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.12)]"
+      >
+        3. cairnmind check run unit
+      </button>
+      <button
+        type="button"
+        data-sim-btn="flag"
+        class="min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-mono cursor-pointer transition-colors border bg-[rgba(241,245,249,0.06)] border-[rgba(241,245,249,0.12)] text-[var(--accent)] hover:bg-[rgba(241,245,249,0.12)]"
+      >
+        4. Ask fake --turbo-flag
+      </button>
+    </div>
+  </div>
+
+  <!-- Animated SHA-256 integrity cliff meter -->
+  <div class="rounded-xl bg-[#0b0e13] border border-[rgba(241,245,249,0.08)] p-4 mb-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs mb-2">
+      <span class="text-[var(--text-muted)]">
+        Disk tree SHA-256: <code class="text-[var(--warn)]" data-sim-disk>915d108</code>
+        <span class="mx-1.5 text-[var(--text-dim)]">vs</span>
+        Pinned check run: <code class="text-[var(--text-strong)]" data-sim-pinned>cf37974</code>
+      </span>
+      <span data-sim-status-pill class="px-2.5 py-0.5 rounded-full bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] font-medium">
+        STALE · mismatch
+      </span>
+    </div>
+    <div class="h-2 w-full rounded-full bg-[rgba(241,245,249,0.06)] overflow-hidden">
+      <div
+        data-sim-bar
+        class="h-full rounded-full transition-[width,background-color] duration-300 ease-out bg-[var(--danger)]"
+        style="width: 38%"
+      ></div>
+    </div>
+  </div>
+
+  <!-- Live Disk State vs MCP Verdict -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 font-mono text-xs">
+    <div
+      data-sim-tree-card
+      class="lg:col-span-5 rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.07)] p-4 space-y-2 transition-colors"
+    >
+      <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--text-dim)]">
+        <span>src/ledger_svc/money.py</span>
+        <span data-sim-diff-tag class="text-[var(--warn)]">1 byte mutated on disk</span>
+      </div>
+      <div class="rounded-lg bg-black/40 border border-[rgba(241,245,249,0.06)] p-2.5 text-[11px] leading-relaxed">
+        <div class="text-[var(--text-muted)]">def quantize_money(val: Decimal):</div>
+        <div data-sim-code-line class="text-[var(--danger)]">    return val.quantize(CENT, ROUND_HALF_UP)</div>
+      </div>
+    </div>
+
+    <div
+      data-sim-verdict-card
+      class="lg:col-span-7 relative rounded-xl bg-[#151922] border border-[var(--danger-border)] p-4 space-y-2 transition-colors overflow-hidden"
+    >
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="text-[var(--text-dim)]">Cairnmind MCP Gate Verdict</span>
+        <span data-sim-verdict-badge class="text-[var(--danger)] font-semibold">WAITING CLAIM · STALE</span>
+      </div>
+      <p data-sim-verdict-title class="text-sm font-semibold text-[var(--danger)]">
+        Proof invalid: money.py changed after check run d41d7078
+      </p>
+      <p data-sim-verdict-detail class="text-xs text-[var(--text-muted)] leading-relaxed">
+        Click “2. Agent claims Done” to watch Cairnmind reject the completion, or run “3. cairnmind check run unit” to re-pin the new tree SHA-256.
+      </p>
+    </div>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-gate-sim]').forEach((root) => {
+    const diskEl = root.querySelector<HTMLElement>('[data-sim-disk]');
+    const pinnedEl = root.querySelector<HTMLElement>('[data-sim-pinned]');
+    const pillEl = root.querySelector<HTMLElement>('[data-sim-status-pill]');
+    const barEl = root.querySelector<HTMLElement>('[data-sim-bar]');
+    const treeCard = root.querySelector<HTMLElement>('[data-sim-tree-card]');
+    const diffTag = root.querySelector<HTMLElement>('[data-sim-diff-tag]');
+    const codeLine = root.querySelector<HTMLElement>('[data-sim-code-line]');
+    const verdictCard = root.querySelector<HTMLElement>('[data-sim-verdict-card]');
+    const verdictBadge = root.querySelector<HTMLElement>('[data-sim-verdict-badge]');
+    const verdictTitle = root.querySelector<HTMLElement>('[data-sim-verdict-title]');
+    const verdictDetail = root.querySelector<HTMLElement>('[data-sim-verdict-detail]');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let stale = true;
+
+    const triggerThump = (el: HTMLElement | null) => {
+      if (!el || reduced) return;
+      el.classList.remove('cm-thump');
+      void el.offsetWidth;
+      el.classList.add('cm-thump');
+    };
+
+    const triggerLand = (el: HTMLElement | null) => {
+      if (!el || reduced) return;
+      el.classList.remove('cm-land');
+      void el.offsetWidth;
+      el.classList.add('cm-land');
+    };
+
+    const burstSuccess = (anchor: HTMLElement | null) => {
+      if (!anchor || reduced) return;
+      for (let i = 0; i < 14; i += 1) {
+        const p = document.createElement('span');
+        p.className = 'cm-burst-particle';
+        p.textContent = i % 2 === 0 ? '✓' : '●';
+        const angle = (Math.PI * 2 * i) / 14 + (Math.random() - 0.5) * 0.3;
+        const dist = 36 + Math.random() * 52;
+        p.style.left = '24px';
+        p.style.top = '28px';
+        p.style.setProperty('--bx', `${Math.round(Math.cos(angle) * dist)}px`);
+        p.style.setProperty('--by', `${Math.round(Math.sin(angle) * dist)}px`);
+        p.style.setProperty('--br', `${Math.round((Math.random() - 0.5) * 90)}deg`);
+        anchor.appendChild(p);
+        window.setTimeout(() => p.remove(), 900);
+      }
+    };
+
+    const renderMeter = (isStale: boolean) => {
+      if (isStale) {
+        if (diskEl) {
+          diskEl.textContent = '915d108';
+          diskEl.className = 'text-[var(--warn)]';
+        }
+        if (pinnedEl) pinnedEl.textContent = 'cf37974';
+        if (pillEl) {
+          pillEl.textContent = 'STALE · mismatch';
+          pillEl.className =
+            'px-2.5 py-0.5 rounded-full bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] font-medium';
+        }
+        if (barEl) {
+          barEl.style.width = '38%';
+          barEl.className = 'h-full rounded-full transition-[width,background-color] duration-300 ease-out bg-[var(--danger)]';
+        }
+      } else {
+        if (diskEl) {
+          diskEl.textContent = '915d108';
+          diskEl.className = 'text-[var(--ok)]';
+        }
+        if (pinnedEl) pinnedEl.textContent = '915d108';
+        if (pillEl) {
+          pillEl.textContent = 'FRESH · sha256 match';
+          pillEl.className =
+            'px-2.5 py-0.5 rounded-full bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] font-medium';
+        }
+        if (barEl) {
+          barEl.style.width = '100%';
+          barEl.className = 'h-full rounded-full transition-[width,background-color] duration-300 ease-out bg-[var(--ok)]';
+        }
+      }
+    };
+
+    root.querySelectorAll<HTMLButtonElement>('[data-sim-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.simBtn;
+        verdictCard?.classList.remove('cm-hit-pulse');
+
+        if (action === 'edit') {
+          stale = true;
+          renderMeter(true);
+          if (diffTag) {
+            diffTag.textContent = '1 byte mutated on disk';
+            diffTag.className = 'text-[var(--warn)]';
+          }
+          if (codeLine) {
+            codeLine.textContent = '    return val.quantize(CENT, ROUND_HALF_UP)';
+            codeLine.className = 'text-[var(--danger)]';
+          }
+          if (verdictCard) verdictCard.className = 'lg:col-span-7 relative rounded-xl bg-[#151922] border border-[var(--danger-border)] p-4 space-y-2 transition-colors overflow-hidden';
+          if (verdictBadge) {
+            verdictBadge.textContent = 'CHECK STALE · 915d108 != cf37974';
+            verdictBadge.className = 'text-[var(--danger)] font-semibold';
+          }
+          if (verdictTitle) {
+            verdictTitle.textContent = 'Check run invalidated immediately after file edit';
+            verdictTitle.className = 'text-sm font-semibold text-[var(--danger)]';
+          }
+          if (verdictDetail) {
+            verdictDetail.textContent = 'Now try clicking “2. Agent claims Done” without re-running tests first.';
+          }
+          triggerThump(treeCard);
+        } else if (action === 'done') {
+          if (stale) {
+            renderMeter(true);
+            if (verdictCard) {
+              verdictCard.className =
+                'lg:col-span-7 relative rounded-xl bg-[#151922] border border-[var(--danger-border)] p-4 space-y-2 transition-colors overflow-hidden cm-hit-pulse';
+            }
+            if (verdictBadge) {
+              verdictBadge.textContent = '✕ BLOCKED (fingerprint_mismatch)';
+              verdictBadge.className = 'text-[var(--danger)] font-semibold';
+            }
+            if (verdictTitle) {
+              verdictTitle.textContent = 'Rejected: mcp.remember(state="done") blocked';
+              verdictTitle.className = 'text-sm font-semibold text-[var(--danger)]';
+            }
+            if (verdictDetail) {
+              verdictDetail.textContent =
+                'Cairnmind refused state="done" because live disk SHA 915d108 diverges from pinned check cf37974. Run Step 3 next.';
+            }
+            triggerThump(verdictCard);
+          } else {
+            renderMeter(false);
+            if (verdictCard) {
+              verdictCard.className =
+                'lg:col-span-7 relative rounded-xl bg-[#151922] border border-[var(--ok-border)] p-4 space-y-2 transition-colors overflow-hidden';
+            }
+            if (verdictBadge) {
+              verdictBadge.textContent = '✓ ACCEPTED · sha256 pinned';
+              verdictBadge.className = 'text-[var(--ok)] font-semibold';
+            }
+            if (verdictTitle) {
+              verdictTitle.textContent = 'Task marked done with fresh proof (check_run e2edd8aa)';
+              verdictTitle.className = 'text-sm font-semibold text-[var(--ok)]';
+            }
+            if (verdictDetail) {
+              verdictDetail.textContent =
+                'Both live disk tree and passing check_run share SHA 915d108. Zero hallucinated completion possible.';
+            }
+            triggerLand(verdictCard);
+            burstSuccess(verdictCard);
+          }
+        } else if (action === 'test') {
+          stale = false;
+          renderMeter(false);
+          if (diffTag) {
+            diffTag.textContent = 'ROUND_HALF_EVEN restored & verified';
+            diffTag.className = 'text-[var(--ok)]';
+          }
+          if (codeLine) {
+            codeLine.textContent = '    return val.quantize(CENT, ROUND_HALF_EVEN)';
+            codeLine.className = 'text-[var(--ok)]';
+          }
+          if (verdictCard) {
+            verdictCard.className =
+              'lg:col-span-7 relative rounded-xl bg-[#151922] border border-[var(--ok-border)] p-4 space-y-2 transition-colors overflow-hidden';
+          }
+          if (verdictBadge) {
+            verdictBadge.textContent = '✓ PASS · 14/14 unit tests';
+            verdictBadge.className = 'text-[var(--ok)] font-semibold';
+          }
+          if (verdictTitle) {
+            verdictTitle.textContent = 'Fresh proof pinned to SHA 915d108 (check_run e2edd8aa)';
+            verdictTitle.className = 'text-sm font-semibold text-[var(--ok)]';
+          }
+          if (verdictDetail) {
+            verdictDetail.textContent =
+              'Verification is fresh again. Click “2. Agent claims Done” to complete the task cleanly.';
+          }
+          triggerLand(verdictCard);
+        } else if (action === 'flag') {
+          if (verdictCard) {
+            verdictCard.className =
+              'lg:col-span-7 relative rounded-xl bg-[#151922] border border-[var(--accent-border)] p-4 space-y-2 transition-colors overflow-hidden';
+          }
+          if (verdictBadge) {
+            verdictBadge.textContent = 'REFUSED · subject_missing';
+            verdictBadge.className = 'text-[var(--accent)] font-semibold';
+          }
+          if (verdictTitle) {
+            verdictTitle.textContent = 'status: "unknown" (0 verbatim matches for --turbo-flag)';
+            verdictTitle.className = 'text-sm font-semibold text-[var(--accent)]';
+          }
+          if (verdictDetail) {
+            verdictDetail.textContent =
+              'Every answer must cite a real checked source line on disk. Absent flags are explicitly refused instead of guessed.';
+          }
+          triggerLand(verdictCard);
+        }
+      });
+    });
+  });
+</script>
