@@ -166,8 +166,8 @@ def _is_valid_git_head(head_path: Path) -> bool:
     if force:
         return True
     first = text.splitlines()[0].strip() if text.splitlines() else ""
-    if first.startswith("ref: "):
-        return len(first) > 5
+    if first.startswith("ref:"):
+        return bool(first[4:].strip())
     return len(first) in (40, 64) and all(ch in "0123456789abcdefABCDEF" for ch in first)
 
 
@@ -177,7 +177,7 @@ def _is_valid_git_dir(git_dir: Path) -> bool:
     refs_dir = git_dir / "refs"
     return (
         (objects_dir.is_dir() or is_link(objects_dir))
-        and (refs_dir.is_dir() or is_link(refs_dir))
+        and (refs_dir.is_dir() or refs_dir.is_file() or is_link(refs_dir))
         and _is_valid_git_head(git_dir / "HEAD")
     )
 

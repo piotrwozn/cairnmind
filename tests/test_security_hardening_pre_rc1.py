@@ -1035,6 +1035,8 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
         "[^\x00]+[^\x00]{0,2}\x00",
         "[a-z]+[a-z]{0,2}!",
         "[a-z]+!",
+        r"(?m)^\s+!",
+        "(?ms)^.*?!",
     ):
         with pytest.raises(SecretRulesError):
             load_rules(f'[allowlist]\npatterns = [{json.dumps(opt_redos)}]\n')
@@ -1099,3 +1101,14 @@ def test_sec15_optional_group_redos_enclosing_redaction_and_relative_safe_git(
     decoy_dot_git.mkdir()
     subprocess.run(safe_git_argv(rel_repo / "sub", "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
     assert not marker.exists()
+
+    # 6. Symbolic HEAD ref without space ('ref:refs/...' or 'ref:\trefs/...') still neutralizes drivers
+    head_file = rel_repo / ".git" / "HEAD"
+    orig_head = head_file.read_text(encoding="utf-8")
+    try:
+        for sym_head in ("ref:refs/heads/main\n", "ref:\trefs/heads/main\n"):
+            head_file.write_text(sym_head, encoding="utf-8")
+            subprocess.run(safe_git_argv(rel_repo, "status", "--porcelain=v2", "-z"), env=safe_git_env(), check=True, capture_output=True)
+            assert not marker.exists()
+    finally:
+        head_file.write_text(orig_head, encoding="utf-8")

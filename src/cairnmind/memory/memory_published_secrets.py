@@ -127,7 +127,13 @@ def _has_redos_risk(pattern: str) -> bool:
     anchored_start = bool(
         len(parsed) > 0
         and parsed[0][0] == _RE_CONSTANTS.AT
-        and parsed[0][1] in (_RE_CONSTANTS.AT_BEGINNING, _RE_CONSTANTS.AT_BEGINNING_STRING)
+        and (
+            parsed[0][1] == _RE_CONSTANTS.AT_BEGINNING_STRING
+            or (
+                parsed[0][1] == _RE_CONSTANTS.AT_BEGINNING
+                and not (parsed.state.flags & re.MULTILINE)
+            )
+        )
     )
 
     def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int, int, int]:
