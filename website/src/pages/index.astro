@@ -6,6 +6,7 @@ import HeroAutoDemo from '@/components/astro/HeroAutoDemo.astro';
 import WorksWithRibbon from '@/components/astro/WorksWithRibbon.astro';
 import CaptureShowcase from '@/components/astro/CaptureShowcase.astro';
 import MetricStrip from '@/components/astro/MetricStrip.astro';
+import AbBenchmarkCard from '@/components/astro/AbBenchmarkCard.astro';
 import AdoptionLadder from '@/components/astro/AdoptionLadder.astro';
 import ProductVideo from '@/components/astro/ProductVideo.astro';
 import { SITE } from '@/data/site';
@@ -331,6 +332,8 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
       </div>
 
       <MetricStrip />
+
+      <AbBenchmarkCard compact={true} />
 
       <!-- Engineering scale & CI contract link (auto-counted from repo at build time) -->
       <div class="mt-5 glass-surface px-5 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 font-mono text-xs">
