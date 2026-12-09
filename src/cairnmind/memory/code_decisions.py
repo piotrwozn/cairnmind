@@ -14,7 +14,6 @@ Each project picks at most one decision source (`off` by default; `comments`, `a
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -28,6 +27,7 @@ from cairnmind.memory.symbol_anchor import (
     posix_path,
 )
 from cairnmind.pal.path_spelling import canonical_disk_path, same_path
+from cairnmind.pal.safe_git import safe_git_argv, safe_git_env
 from cairnmind.storage.sql import utc_now
 from cairnmind.storage.storage_query import (
     db_find,
@@ -386,19 +386,18 @@ def _git_trailer_entries(root: Path, limit: int = TRAILER_COMMIT_LIMIT) -> list[
     """Read recent non-merge commits from `root` without taking Git locks and extract trailers."""
     try:
         proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
+            safe_git_argv(
+                root,
                 "log",
                 "--no-merges",
                 f"--max-count={limit}",
                 "--format=%H%x1f%aI%x1f%s%x1f%b%x1e",
-            ],
+            ),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=15,
             check=False,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            env=safe_git_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return []

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import stat
@@ -419,6 +420,10 @@ class Settings:
             values.setdefault("knowledge_agent", "enabled")  # written before 0.13.0: its models count as configured
         if sys.platform == "darwin":  # only where config.json names none: a stored budget is the user's
             values.setdefault("ask_timeout", DARWIN_ASK_TIMEOUT)
+        for timeout_field in ("ask_timeout", "scip_timeout"):
+            raw_timeout = values.get(timeout_field)
+            if isinstance(raw_timeout, (int, float)) and not isinstance(raw_timeout, bool) and not math.isfinite(float(raw_timeout)):
+                values.pop(timeout_field, None)
         stored = dict(values)
         kept = {}
         environment = {}  # field -> the spelling of the variable that supplied it (topology.py names it)
@@ -459,7 +464,7 @@ class Settings:
             elif name == "scip_timeout":
                 try:
                     override = float(override)
-                    if override <= 0:
+                    if not math.isfinite(override) or override <= 0:
                         raise ValueError
                 except ValueError:
                     raise ValueError(f"{spelling} must be a positive number of seconds.") from None

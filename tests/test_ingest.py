@@ -549,3 +549,35 @@ def test_chunks_slices_single_line_and_hex_dense_text_smaller_while_keeping_norm
     dense_chunks = list(ingest_walk._chunks(dense_multiline, "/p/hashes.txt"))
     assert len(dense_chunks) >= 2
     assert all(len(content) <= ingest_walk.DENSE_CHUNK_CHARS for content, _, _ in dense_chunks)
+
+
+def test_removed_secondary_root_deleted_from_disk_deactivates_its_sources_and_chunks(tmp_path):
+    import shutil
+
+    from cairnmind.memory import project_removal
+
+    store = Store(tmp_path / "memory")
+    main_root = tmp_path / "main_repo"
+    extra_root = tmp_path / "extra_repo"
+    main_root.mkdir()
+    extra_root.mkdir()
+    (main_root / "a.py").write_text("def keep_me():\n    return 1\n", encoding="utf-8")
+    (extra_root / "b.py").write_text("def drop_me_completely():\n    return 2\n", encoding="utf-8")
+
+    project = store.add_project("app", main_root)
+    store.add_project_root(project["id"], extra_root)
+    index_project(store, project["id"])
+
+    assert store.find("sources", {"project_id": project["id"], "is_current": True, "uri": str((extra_root / "b.py").resolve())})
+
+    plan = project_removal.plan(store.settings, store, project, extra_root)
+    project_removal.apply(store, plan)
+    shutil.rmtree(extra_root)
+
+    index_project(store, project["id"])
+
+    current_sources = store.find("sources", {"project_id": project["id"], "is_current": True})
+    assert {row["uri"] for row in current_sources} == {str((main_root / "a.py").resolve())}
+    current_chunks = store.find("chunks", {"project_id": project["id"], "is_current": True})
+    assert current_chunks
+    assert not any("drop_me_completely" in row["text"] for row in current_chunks)

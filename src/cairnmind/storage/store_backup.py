@@ -23,6 +23,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from pathlib import Path
 
 from cairnmind.config import BACKUP_FORMATS
@@ -151,7 +152,12 @@ def write_temporary(destination, payload: dict) -> Path:
         raise ValueError(f"Cannot write a backup into {destination.parent}: {exc.strerror or exc}") from None
     temporary = Path(name)
     try:
-        make_private_fd(fd, temporary)
+        try:
+            make_private_fd(fd, temporary)
+        except BaseException:
+            with suppress(OSError):
+                os.close(fd)
+            raise
         with os.fdopen(fd, "wb") as handle, gzip.GzipFile(fileobj=handle, mode="wb") as compressed:
             digest = hashlib.sha256()
             compressed.write(('{"format":' + json_text(BACKUP_FORMATS[0]) + ',"payload":').encode())

@@ -1108,12 +1108,15 @@ def hook(settings: Settings, payload: dict[str, Any], client: str) -> dict[str, 
         except (OSError, ValueError, RuntimeError) as exc:
             data["transcript_watermark_error"] = type(exc).__name__
     fd = open_no_follow(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(data, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    make_private(temporary)
-    atomic_replace(temporary, event_path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(data, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        make_private(temporary)
+        atomic_replace(temporary, event_path)
+    finally:
+        temporary.unlink(missing_ok=True)
     fsync_directory(spool)
     if event != "SessionStart":
         return {}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -90,6 +91,109 @@ def test_start_engine_closes_log_fd_when_make_private_fd_raises(
     assert len(opened_fds) == 1
     with pytest.raises(OSError):
         os.fstat(opened_fds[0])
+
+
+def test_pass4_resource_cleanup_on_private_fd_and_sqlite_upgrade_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from cairnmind.storage import sqlite_backend, store_backup
+
+    # 1. engine.write_root_password closes fd if make_private_fd raises
+    s = Settings.load(tmp_path / "pw_leak", create=True)
+    (s.data_dir / "arcade").mkdir(parents=True, exist_ok=True)
+    pw_fds: list[int] = []
+    real_open = engine.open_no_follow
+
+    def _track_pw_open(path: Path, flags: int, mode: int = 0o600) -> int:
+        fd = real_open(path, flags, mode)
+        pw_fds.append(fd)
+        return fd
+
+    monkeypatch.setattr(engine, "open_no_follow", _track_pw_open)
+    monkeypatch.setattr(engine, "make_private_fd", lambda _fd, _p: (_ for _ in ()).throw(OSError("pw fail")))
+    with pytest.raises(OSError, match="pw fail"):
+        engine.write_root_password(s)
+    assert len(pw_fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(pw_fds[0])
+
+    # 2. store_backup.write_temporary closes fd and unlinks temp file if make_private_fd raises
+    dst = tmp_path / "backups" / "out.tar.gz"
+    bak_fds: list[int] = []
+    real_mkstemp = store_backup.tempfile.mkstemp
+
+    def _track_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        bak_fds.append(fd)
+        return fd, name
+
+    own_module(monkeypatch, store_backup, "tempfile", mkstemp=_track_mkstemp)
+    monkeypatch.setattr(store_backup, "make_private_fd", lambda _fd, _p: (_ for _ in ()).throw(OSError("bak fail")))
+    with pytest.raises(OSError, match="bak fail"):
+        store_backup.write_temporary(dst, {"ok": True})
+    assert len(bak_fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(bak_fds[0])
+    assert list((tmp_path / "backups").glob(f"{store_backup.TEMPORARY_PREFIX}*")) == []
+
+    # 3. sqlite_backend._backup_before_schema_upgrade removes temp file if make_private or sqlite3.connect raises
+    db_file = tmp_path / "db_dir" / "state.db"
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+    backend = sqlite_backend.SQLiteBackend(db_file)
+    try:
+        monkeypatch.setattr(sqlite_backend, "make_private", lambda _p: (_ for _ in ()).throw(OSError("acl fail")))
+        with pytest.raises(OSError, match="acl fail"):
+            backend._backup_before_schema_upgrade(3)
+        assert list(db_file.parent.glob("*.pre-v3.bak.*")) == []
+    finally:
+        backend.close()
+
+
+def test_pass5_atomic_temp_file_cleanup_on_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from cairnmind.agents import answer_log
+    from cairnmind.memory import integrations
+
+    # 1. integrations.hook unlinks .tmp on atomic_replace error
+    hs = Settings.load(tmp_path / "hook_tmp", create=True)
+    monkeypatch.setattr(integrations, "atomic_replace", lambda _s, _d: (_ for _ in ()).throw(OSError("hook replace fail")))
+    with pytest.raises(OSError, match="hook replace fail"):
+        integrations.hook(hs, {"hook_event_name": "SessionEnd", "cwd": str(tmp_path)}, "claude")
+    assert list((hs.data_dir / "hook-events").glob("*.tmp")) == []
+
+    # 2. answer_log._rewrite unlinks .answers-*.tmp on atomic_replace error
+    ans_dir = tmp_path / "ans_tmp"
+    ans_dir.mkdir(parents=True)
+    monkeypatch.setattr(answer_log, "atomic_replace", lambda _s, _d: (_ for _ in ()).throw(OSError("ans replace fail")))
+    with pytest.raises(OSError, match="ans replace fail"):
+        answer_log._rewrite(ans_dir, [b'{"ok":1}\n'])
+    assert list(ans_dir.glob(".answers-*.tmp")) == []
+
+    # 3. native_worker.main unlinks .started-* on os.replace error (POSIX)
+    if sys.platform != "win32":
+        from cairnmind.terminal import native_worker
+
+        spec_path = tmp_path / "worker.spec.json"
+        spec_path.write_text(
+            json.dumps({"command": [sys.executable, "-V"], "environment": {"PATH": os.environ.get("PATH", "")},
+                        "run_id": "r1", "generation": 1, "cwd": str(tmp_path)}),
+            encoding="utf-8",
+        )
+        os.chmod(spec_path, 0o600)
+        monkeypatch.setattr(sys, "argv", ["native_worker", "--spec", str(spec_path)])
+        own_module(monkeypatch, native_worker, "os", replace=lambda _s, _d: (_ for _ in ()).throw(OSError("worker replace fail")))
+        with pytest.raises(OSError, match="worker replace fail"):
+            native_worker.main()
+        assert list(tmp_path.glob(".started-*")) == []
 
 
 def test_win32_birth_running_uses_wait_and_exit_code_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,3 +470,95 @@ def test_cockpit_ws_closes_attachment_if_accept_raises(
     except Exception:
         pass
     assert closed["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_inference_queue_survives_operation_cancelled_error_and_cancels_inflight_on_shutdown() -> None:
+    from cairnmind.mcp.service_workers import InferenceQueue
+
+    q = InferenceQueue()
+    worker = asyncio.create_task(q.run())
+    try:
+        async def _self_cancelling_op() -> None:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await q.submit(_self_cancelling_op, priority=1)
+
+        await asyncio.sleep(0)
+        assert not worker.done()
+
+        async def _ok_op() -> str:
+            return "healthy"
+
+        result = await asyncio.wait_for(q.submit(_ok_op, priority=1), timeout=1.0)
+        assert result == "healthy"
+
+        started = asyncio.Event()
+        cancelled_child = asyncio.Event()
+
+        async def _inflight_op() -> str:
+            started.set()
+            try:
+                await asyncio.sleep(60)
+                return "never"
+            except asyncio.CancelledError:
+                cancelled_child.set()
+                raise
+
+        inflight_future = asyncio.create_task(q.submit(_inflight_op, priority=1))
+        await started.wait()
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+        assert cancelled_child.is_set()
+        assert inflight_future.cancelled() or inflight_future.done()
+    finally:
+        if not worker.done():
+            worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker
+
+
+def test_store_writer_stamp_detects_evicted_page_head_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cairnmind.storage import store_writer
+    from cairnmind.storage.arcade import ArcadeError
+    from cairnmind.storage.storage_query import db_find_one, db_update_where
+    from cairnmind.store import Store
+
+    data_dir = tmp_path / "sw_drift"
+    shared_db = tmp_path / "sw_shared.db"
+    s = Settings.load(data_dir, create=True, backend="sqlite")
+    store = Store(data_dir, settings=s, backend="sqlite", db_path=shared_db)
+    try:
+        with store.backend.transaction() as tx:
+            head_before = db_find_one(tx, "journal_state", {"id": "current"})
+            assert head_before is not None
+            store_writer.stamp(tx, store.installation.id, store_writer._head_signature(head_before))
+            with pytest.raises(ArcadeError) as exc_info:
+                store_writer.stamp(tx, store.installation.id, ("stale-epoch", 0, "other", "stale-nonce"))
+            assert exc_info.value.status_code == 503
+            assert "ConcurrentModificationException" in exc_info.value.exception_name
+    finally:
+        store.close()
+
+    other_dir = tmp_path / "sw_drift_other"
+    Settings.load(other_dir, create=True, backend="sqlite")
+
+    real_stamp = store_writer.stamp
+
+    def _drifting_stamp(tx: Any, installation_id: str, expected_head: Any = store_writer._UNSET_HEAD) -> None:
+        db_update_where(
+            tx,
+            "journal_state",
+            set_fields={"writer": "concurrent-winner", "writer_change": "concurrent-nonce"},
+            where={"id": "current"},
+        )
+        real_stamp(tx, installation_id, expected_head)
+
+    monkeypatch.setattr(store_writer, "stamp", _drifting_stamp)
+    with pytest.raises(store_writer.StoreNotWriter) as takeover_exc:
+        store_writer.take_over_at(other_dir, backend="sqlite", db_path=shared_db)
+    assert str(takeover_exc.value) == store_writer.REFUSED_TAKEOVER

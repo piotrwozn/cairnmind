@@ -291,7 +291,8 @@ def _blank(scope) -> dict:
 def _compare(store, task: dict, scope: list[str], root: Path, note: dict, *, refresh: bool = True) -> dict:
     result = {**_blank(scope), "since": note.get("captured_at")}
     try:
-        spec = pathspec.GitIgnoreSpec.from_lines(scope)
+        from cairnmind.scip.ignore_rules import compile_safe_gitwildmatch_spec
+        spec = compile_safe_gitwildmatch_spec(scope)
     except (ValueError, TypeError, re.error) as exc:
         result["reasons"] = [_shown(f"a scope pattern cannot be read: {exc}", 300)]
         return result

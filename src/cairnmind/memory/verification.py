@@ -61,6 +61,7 @@ from cairnmind.storage.storage_query import (
     db_insert_document,
     desc,
     eq,
+    is_in,
     is_null,
     ne,
 )
@@ -1141,9 +1142,11 @@ def preflight_completion(
     }
 
 
-def _find_preflight_task_meta(store, project_id: str, record: dict, plan_id: str | None) -> dict:
+def _find_preflight_record_info(store, project_id: str, record: dict, plan_id: str | None) -> tuple[dict, list[str]]:
     if isinstance(record.get("id"), str) and record["id"]:
-        existing = db_find_one(store, "records", {"id": record["id"], "project_id": project_id}, columns=("metadata",))
+        existing = db_find_one(
+            store, "records", {"id": record["id"], "project_id": project_id}, columns=("metadata", "source_ids")
+        )
     elif plan_id and isinstance(record.get("key"), str) and record["key"]:
         from cairnmind.storage.storage_query import eq, ne
         existing = db_find_one(
@@ -1155,12 +1158,120 @@ def _find_preflight_task_meta(store, project_id: str, record: dict, plan_id: str
                 eq("kind", "task"),
                 ne("status", "superseded"),
             ],
-            columns=("metadata",),
+            columns=("metadata", "source_ids"),
         )
     else:
-        return {}
+        return {}, []
     existing_meta = (existing or {}).get("metadata")
-    return existing_meta if isinstance(existing_meta, dict) else {}
+    existing_sids = (existing or {}).get("source_ids")
+    return (
+        existing_meta if isinstance(existing_meta, dict) else {},
+        [s for s in existing_sids if isinstance(s, str)] if isinstance(existing_sids, list) else [],
+    )
+
+
+def _find_preflight_task_meta(store, project_id: str, record: dict, plan_id: str | None) -> dict:
+    return _find_preflight_record_info(store, project_id, record, plan_id)[0]
+
+
+def _has_nonempty_str_items(value: object) -> bool:
+    return isinstance(value, list) and any(isinstance(item, str) and bool(item) for item in value)
+
+
+def _safe_str_ids(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    return [s for s in value if isinstance(s, str) and bool(s)]
+
+
+def _cites_check_output(store, project_id: str, cand_sids: list[str]) -> bool:
+    for start in range(0, len(cand_sids), 500):
+        if db_find(
+            store,
+            "sources",
+            [eq("project_id", project_id), is_in("id", cand_sids[start:start + 500]), eq("kind", "check_output")],
+            columns=("id",),
+        ):
+            return True
+    return False
+
+
+def _preflight_requirements(
+    store,
+    project_id: str,
+    record: dict,
+    *,
+    plan_id: str | None = None,
+    sources: object = None,
+    include_record_source_ids: bool = False,
+) -> tuple[bool, list[str] | None, set[tuple[str, ...]]]:
+    meta = record.get("metadata")
+    meta_dict = meta if isinstance(meta, dict) else {}
+    existing_meta: dict | None = None
+    existing_sids: list[str] = []
+
+    def _existing() -> tuple[dict, list[str]]:
+        nonlocal existing_meta, existing_sids
+        if existing_meta is None:
+            if isinstance(record.get("id"), str) or (plan_id and isinstance(record.get("key"), str)):
+                existing_meta, existing_sids = _find_preflight_record_info(store, project_id, record, plan_id)
+            else:
+                existing_meta, existing_sids = {}, []
+        return existing_meta, existing_sids
+
+    completion_needs = False
+    req_profiles: list[str] | None = None
+    state = meta_dict.get("state")
+    if isinstance(meta, dict):
+        if state != "done":
+            if state is None and meta_dict.get("requires_test"):
+                prev_meta, _ = _existing()
+                if prev_meta.get("state") == "done" and not prev_meta.get("requires_test"):
+                    completion_needs = True
+                    raw_req = meta_dict.get("required_profiles")
+                    if raw_req is None:
+                        raw_req = prev_meta.get("required_profiles")
+                    if isinstance(raw_req, list) and all(isinstance(p, str) and p for p in raw_req):
+                        req_profiles = list(raw_req)
+        else:
+            requires_test = meta_dict.get("requires_test")
+            raw_req = meta_dict.get("required_profiles")
+            if (requires_test is None or raw_req is None) and (
+                isinstance(record.get("id"), str) or (plan_id and isinstance(record.get("key"), str))
+            ):
+                prev_meta, _ = _existing()
+                if requires_test is None:
+                    requires_test = prev_meta.get("requires_test")
+                if raw_req is None:
+                    raw_req = prev_meta.get("required_profiles")
+            if requires_test:
+                completion_needs = True
+                if isinstance(raw_req, list) and all(isinstance(p, str) and p for p in raw_req):
+                    req_profiles = list(raw_req)
+
+    anchoring_needs = _has_nonempty_str_items(meta_dict.get("check_run_ids"))
+    if not anchoring_needs:
+        prev_meta, prev_sids = _existing()
+        if _has_nonempty_str_items(prev_meta.get("check_run_ids")):
+            anchoring_needs = True
+        else:
+            cand_sids = list(
+                dict.fromkeys(
+                    _safe_str_ids(sources)
+                    + (_safe_str_ids(record.get("source_ids")) if include_record_source_ids else [])
+                    + prev_sids
+                )
+            )
+            if cand_sids and _cites_check_output(store, project_id, cand_sids):
+                anchoring_needs = True
+
+    if not completion_needs and not anchoring_needs:
+        return False, None, set()
+    horizons: set[tuple[str, ...]] = (
+        {tuple(req_profiles)} if (completion_needs and req_profiles and len(req_profiles) > 1) else set()
+    )
+    effective_req_profiles = None if anchoring_needs else req_profiles
+    return True, effective_req_profiles, horizons
 
 
 def _needs_completion_preflight(
@@ -1169,53 +1280,38 @@ def _needs_completion_preflight(
     record: dict,
     *,
     plan_id: str | None = None,
+    sources: object = None,
 ) -> tuple[bool, list[str] | None]:
-    meta = record.get("metadata")
-    if not isinstance(meta, dict):
-        return False, None
-    state = meta.get("state")
-    if state != "done":
-        if state is not None or not meta.get("requires_test"):
-            return False, None
-        existing_meta = _find_preflight_task_meta(store, project_id, record, plan_id)
-        if existing_meta.get("state") != "done" or existing_meta.get("requires_test"):
-            return False, None
-        req_profiles = meta.get("required_profiles")
-        if req_profiles is None:
-            req_profiles = existing_meta.get("required_profiles")
-        if isinstance(req_profiles, list) and all(isinstance(p, str) and p for p in req_profiles):
-            return True, list(req_profiles)
-        return True, None
-    requires_test = meta.get("requires_test")
-    req_profiles = meta.get("required_profiles")
-    if (requires_test is None or req_profiles is None) and (
-        isinstance(record.get("id"), str) or (plan_id and isinstance(record.get("key"), str))
-    ):
-        existing_meta = _find_preflight_task_meta(store, project_id, record, plan_id)
-        if requires_test is None:
-            requires_test = existing_meta.get("requires_test")
-        if req_profiles is None:
-            req_profiles = existing_meta.get("required_profiles")
-    if not requires_test:
-        return False, None
-    if isinstance(req_profiles, list) and all(isinstance(p, str) and p for p in req_profiles):
-        return True, list(req_profiles)
-    return True, None
+    needs, req_profiles, _ = _preflight_requirements(
+        store, project_id, record, plan_id=plan_id, sources=sources, include_record_source_ids=False
+    )
+    return needs, req_profiles
 
 
 @contextmanager
-def completion_preflight_for_record(store, project_id: str, record, worktree=None):
+def completion_preflight_for_record(
+    store,
+    project_id: str,
+    record,
+    worktree=None,
+    *,
+    sources: object = None,
+):
     """Run check-state capture before opening a writer transaction for a completing task."""
     if getattr(getattr(store, "_local", None), "transaction", None) or not isinstance(record, dict):
         yield
         return
-    needs, req_profiles = _needs_completion_preflight(store, project_id, record)
+    needs, req_profiles, horizons = _preflight_requirements(
+        store, project_id, record, sources=sources, include_record_source_ids=False
+    )
     if not needs:
         yield
         return
     target_wt = worktree if worktree is not None else record.get("worktree")
     try:
-        preflight = preflight_completion(store, project_id, target_wt, required_profiles=req_profiles)
+        preflight = preflight_completion(
+            store, project_id, target_wt, required_profiles=req_profiles, horizon_sets=horizons
+        )
     except ValueError:
         yield
         return
@@ -1237,11 +1333,12 @@ def completion_preflight_for_plan(store, project_id: str, steps, worktree=None, 
     for step in steps:
         if not isinstance(step, dict):
             continue
-        needs, req_profiles = _needs_completion_preflight(store, project_id, step, plan_id=plan_id)
+        needs, _req_profiles, step_horizons = _preflight_requirements(
+            store, project_id, step, plan_id=plan_id, include_record_source_ids=True
+        )
         if needs:
             any_needs = True
-            if req_profiles and len(req_profiles) > 1:
-                horizon_sets.add(tuple(req_profiles))
+            horizon_sets.update(step_horizons)
     if not any_needs:
         yield
         return

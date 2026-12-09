@@ -52,15 +52,22 @@ _SHAPES = (
     ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("azure_storage_key", re.compile(r"AccountKey=[A-Za-z0-9+/]{80,}={0,2}")),
-    ("bearer_token", re.compile(r"(?i)\b(?:bearer|authorization:\s*(?:basic|token))\s+"
-                                r"(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*")),
+    ("bearer_token", re.compile(
+        r"(?i)(?:\bauthorization:\s*+(?:basic|bearer|token)\s++[A-Za-z0-9._~+/:-]{16,}=*"
+        r"|\bbearer\s++(?:(?=[A-Za-z._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}=*|[A-Za-z0-9._~+/-]{24,}=*))"
+    )),
 )
-_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
-# The lines after a BEGIN line that belong to the key: PEM headers ("Proc-Type: 4,ENCRYPTED") and base64
-# lines, separated by real line breaks or by the escaped "\n" of a JSON line.
-_KEY_BODY = re.compile(r"(?:(?:\r?\n|\\n)[ \t]*(?:(?:Proc-Type|DEK-Info|Comment): [^\r\n\\]*"
-                       r"|[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2})[ \t]*(?=\r?\n|\\n|$))*")
+_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----")
+_KEY_END = re.compile(r"-----END (?:[A-Z0-9]{1,32} ){0,8}PRIVATE KEY(?: BLOCK)?-----")
+# Single PEM/OpenPGP header, optional blank header separator, or base64/CRC24 body line after BEGIN,
+# using possessive quantifiers so malformed trailing characters fail in O(1) without backtracking.
+_KEY_HEADER_LINE = re.compile(
+    r"(?:\r?\n|\\n)[ \t]*+(?:Proc-Type|DEK-Info|Comment|Version|Hash|Charset|MessageID):[ \t]*+[^\r\n\\]*+(?=\r?\n|\\n|$)"
+)
+_KEY_BLANK_LINE = re.compile(r"(?:\r?\n|\\n)[ \t]*+(?=\r?\n|\\n)")
+_KEY_B64_LINE = re.compile(
+    r"(?:\r?\n|\\n)[ \t]*+(?:[A-Za-z0-9+/]{16,}={0,2}|[A-Za-z0-9+/]{1,15}={1,2}|=[A-Za-z0-9+/]{4})[ \t]*+(?=\r?\n|\\n|$)"
+)
 _URL_PASSWORD = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]{1,30}://[^\s/:@'\"<>]{1,256}:([^\s/@'\"<>]{1,256})@[^\s/'\"<>]+")
 _PAIR_PASSWORD = re.compile(r"(?i)(?:^|[;\s\"'])(?:password|pwd)\s*=\s*([^;\s\"']{4,})")
 _PAIR_CONTEXT = re.compile(r"(?i)(?:^|[;\s\"'])(?:server|host|data source|user id|uid|database)\s*=")
@@ -74,7 +81,18 @@ _HEXISH = re.compile(r"[0-9a-fA-F]+")
 # or runs of at least two letters of one case (or a capitalised word) and numbers. The pieces of a
 # random string are long and mix cases letter by letter, so it almost never splits like that.
 _SEPARATORS = re.compile(r"[/_+=.-]")
-_WORDS = re.compile(r"(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}|\d+)+")
+_ALNUM_WORD_CHARS = re.compile(r"[A-Za-z0-9]+")
+_ISOLATED_LOWER = re.compile(r"(?<![a-z])[a-z](?![a-z])")
+_ISOLATED_UPPER_END = re.compile(r"(?<![A-Z])[A-Z](?=$|\d)")
+
+
+def _is_word_piece(piece: str) -> bool:
+    """Return True in linear O(N) time iff ``piece`` matches ``(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}|\\d+)+``."""
+    return bool(
+        _ALNUM_WORD_CHARS.fullmatch(piece)
+        and not _ISOLATED_LOWER.search(piece)
+        and not _ISOLATED_UPPER_END.search(piece)
+    )
 SHORT_PIECE = 6
 ENTROPY_BITS = 4.0
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -105,16 +123,34 @@ _ALLOWLIST_FORBIDDEN_CANARIES = (
 
 
 def _has_redos_risk(pattern: str) -> bool:
-    """Detect ReDoS risks via CPython regex AST (nested quantifiers, repeated alternations, backrefs)."""
+    """Detect ReDoS risks via CPython regex AST (nested/polynomial/quadratic quantifiers, alternations, backrefs)."""
     try:
         parsed = _RE_PARSER.parse(pattern)
     except re.error:
         return False
 
-    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool]:
+    anchored_start = bool(
+        len(parsed) > 0
+        and parsed[0][0] == _RE_CONSTANTS.AT
+        and (
+            parsed[0][1] == _RE_CONSTANTS.AT_BEGINNING_STRING
+            or (
+                parsed[0][1] == _RE_CONSTANTS.AT_BEGINNING
+                and not (parsed.state.flags & re.MULTILINE)
+            )
+        )
+    )
+
+    def walk(sub: Any, inside_multi_repeat: bool = False) -> tuple[bool, bool, bool, int, int, int, int]:
         has_var_quant = False
         has_branch = False
-        for op, av in sub:
+        seq_unbounded = 0
+        seq_var = 0
+        seq_branches = 0
+        seq_comb = 1
+        last_idx = len(sub) - 1
+        for idx, (op, av) in enumerate(sub):
+            prev_unbounded = seq_unbounded
             if op in (
                 _RE_CONSTANTS.GROUPREF,
                 _RE_CONSTANTS.GROUPREF_EXISTS,
@@ -122,51 +158,104 @@ def _has_redos_risk(pattern: str) -> bool:
                 _RE_CONSTANTS.GROUPREF_LOC_IGNORE,
                 _RE_CONSTANTS.GROUPREF_UNI_IGNORE,
             ):
-                return True, True, True
+                return True, True, True, 0, 0, 0, 1000
             if op in (_RE_CONSTANTS.MAX_REPEAT, _RE_CONSTANTS.MIN_REPEAT, _RE_CONSTANTS.POSSESSIVE_REPEAT):
                 min_c, max_c, body = av
                 is_multi = max_c == _RE_CONSTANTS.MAXREPEAT or int(max_c) > 1
                 is_var = int(min_c) != int(max_c) or is_multi
-                r_found, b_var, b_br = walk(body, inside_multi_repeat or is_multi)
-                if r_found or (is_multi and (b_var or b_br)):
-                    return True, True, True
+                is_unbounded = max_c == _RE_CONSTANTS.MAXREPEAT or (int(max_c) - int(min_c)) > 4
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(body, inside_multi_repeat or is_multi)
+                if r_found or (is_multi and (b_var or b_br)) or (is_var and b_sb > 0):
+                    return True, True, True, 0, 0, 0, 1000
                 if is_var or b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
+                added_unb = 1 if is_unbounded else b_unb
+                if added_unb > 0 and idx < last_idx and not anchored_start:
+                    return True, True, True, 0, 0, 0, 1000
+                seq_unbounded += added_unb
+                seq_var += (1 if is_var else 0) + b_sv
+                seq_branches += b_sb
+                if max_c == _RE_CONSTANTS.MAXREPEAT:
+                    rep_comb = max(16, b_comb)
+                else:
+                    choices = max(1, int(max_c) - int(min_c) + 1)
+                    rep_comb = min(1000, choices * (b_comb ** min(int(max_c), 4)))
+                seq_comb = min(1000, seq_comb * rep_comb)
             elif op is _RE_CONSTANTS.ATOMIC_GROUP:
-                r_found, b_var, b_br = walk(av, inside_multi_repeat)
-                if r_found:
-                    return True, True, True
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av, inside_multi_repeat)
+                if r_found or (b_unb > 0 and idx < last_idx and not anchored_start):
+                    return True, True, True, 0, 0, 0, 1000
                 if b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
+                seq_unbounded += b_unb
+                seq_var += b_sv
+                seq_branches += b_sb
+                seq_comb = min(1000, seq_comb * max(1, b_comb))
             elif op is _RE_CONSTANTS.SUBPATTERN:
-                r_found, b_var, b_br = walk(av[-1], inside_multi_repeat)
-                if r_found:
-                    return True, True, has_branch
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av[-1], inside_multi_repeat)
+                if r_found or (b_unb > 0 and idx < last_idx and not anchored_start):
+                    return True, True, has_branch, 0, 0, 0, 1000
                 if b_var:
                     has_var_quant = True
                 if b_br:
                     has_branch = True
+                seq_unbounded += b_unb
+                seq_var += b_sv
+                seq_branches += b_sb
+                seq_comb = min(1000, seq_comb * max(1, b_comb))
             elif op is _RE_CONSTANTS.BRANCH:
                 branches = av[1]
-                if len(branches) > 1:
+                is_choice = len(branches) > 1
+                if is_choice:
                     if inside_multi_repeat:
-                        return True, True, True
+                        return True, True, True, 0, 0, 0, 1000
                     has_branch = True
+                max_branch_unb = 0
+                max_branch_sv = 0
+                max_branch_sb = 0
+                branch_comb = 0
                 for br in branches:
-                    r_found, b_var, _ = walk(br, inside_multi_repeat)
+                    r_found, b_var, _, b_unb, b_sv, b_sb, b_comb = walk(br, inside_multi_repeat)
                     if r_found:
-                        return True, True, True
+                        return True, True, True, 0, 0, 0, 1000
                     if b_var:
                         has_var_quant = True
+                    if b_unb > max_branch_unb:
+                        max_branch_unb = b_unb
+                    if b_sv > max_branch_sv:
+                        max_branch_sv = b_sv
+                    if b_sb > max_branch_sb:
+                        max_branch_sb = b_sb
+                    branch_comb = min(1000, branch_comb + max(1, b_comb))
+                if max_branch_unb > 0 and idx < last_idx and not anchored_start:
+                    return True, True, True, 0, 0, 0, 1000
+                seq_unbounded += max_branch_unb
+                seq_var += max_branch_sv
+                seq_branches += (1 if is_choice else 0) + max_branch_sb
+                seq_comb = min(1000, seq_comb * max(1, branch_comb))
             elif op in (_RE_CONSTANTS.ASSERT, _RE_CONSTANTS.ASSERT_NOT):
-                r_found, b_var, b_br = walk(av[1], inside_multi_repeat)
-                if r_found or (inside_multi_repeat and (b_var or b_br)):
-                    return True, True, True
-        return False, has_var_quant, has_branch
+                r_found, b_var, b_br, b_unb, b_sv, b_sb, b_comb = walk(av[1], inside_multi_repeat)
+                if r_found or (inside_multi_repeat and (b_var or b_br)) or (b_unb > 0 and not anchored_start):
+                    return True, True, True, 0, 0, 0, 1000
+                seq_unbounded += b_unb
+                seq_var += b_sv
+                seq_branches += b_sb
+                seq_comb = min(1000, seq_comb * max(1, b_comb))
+            if prev_unbounded > 0 and not anchored_start:
+                return True, True, has_branch, seq_unbounded, seq_var, seq_branches, 1000
+            if (
+                seq_unbounded >= 2
+                or (seq_unbounded >= 1 and seq_var >= 2)
+                or seq_var >= 5
+                or seq_branches >= 5
+                or seq_comb >= 64
+            ):
+                return True, True, has_branch, seq_unbounded, seq_var, seq_branches, seq_comb
+        return False, has_var_quant, has_branch, seq_unbounded, seq_var, seq_branches, seq_comb
 
     return walk(parsed)[0]
 
@@ -216,7 +305,7 @@ def random_looking(token: str, entropy_bits: float = ENTROPY_BITS) -> bool:
     if _SRI_DIGEST.fullmatch(token):
         return False
     core = token.strip("=")
-    if len(core) < 32 or all(len(piece) <= SHORT_PIECE or _HEXISH.fullmatch(piece) or _WORDS.fullmatch(piece)
+    if len(core) < 32 or all(len(piece) <= SHORT_PIECE or _HEXISH.fullmatch(piece) or _is_word_piece(piece)
                              for piece in _SEPARATORS.split(core)):
         return False
     classes = sum((any(c.islower() for c in core), any(c.isupper() for c in core), any(c.isdigit() for c in core)))
@@ -242,8 +331,16 @@ class Rules:
                  allowlist_values=(),
                  allowlist_sha256=(),
                  allowlist_patterns=()):
-        self.registered = sorted({value for value in registered if isinstance(value, str) and len(value) >= MIN_REGISTERED},
-                                 key=len, reverse=True)
+        normalized_registered = {
+            _visible(value)
+            for value in registered
+            if isinstance(value, str) and len(value) >= MIN_REGISTERED
+        }
+        self.registered = sorted(
+            {value for value in normalized_registered if len(value) >= MIN_REGISTERED},
+            key=len,
+            reverse=True,
+        )
         self.personal = tuple(kind for kind in PERSONAL_KINDS if kind in personal)
         self.patterns = tuple(patterns)
         self.entropy_bits = float(entropy_bits)
@@ -388,25 +485,118 @@ def _overlaps(span, taken):
     return any(span[0] < end and start < span[1] for start, end in taken)
 
 
-def _visible_with_map(text: str) -> tuple[str, list[int] | None]:
-    """Return (visible_text, index_map) stripping Unicode Cf characters.
+_FILLER_CODES = frozenset((0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0))
 
-    `index_map[i]` is the index in `text` of `visible_text[i]`, or None when `text` is pure ASCII.
+
+def _is_kana_base(ch: str) -> bool:
+    if not ch:
+        return False
+    code = ord(ch)
+    return (0x3040 <= code <= 0x30FF) or (0x31F0 <= code <= 0x31FF) or (0xFF65 <= code <= 0xFF9F)
+
+
+def _should_strip_mark(ch: str, *, base_ch: str = "") -> bool:
+    cat = unicodedata.category(ch)
+    if cat in ("Cf", "Me"):
+        return True
+    code = ord(ch)
+    if cat == "Mn":
+        # Preserve kana voicing marks (dakuten/handakuten) on kana bases; strip all other Mn marks.
+        if 0x3099 <= code <= 0x309A:
+            return not _is_kana_base(base_ch)
+        return True
+    if cat == "Mc":
+        return not base_ch or ord(base_ch) < 0x0250 or unicodedata.normalize("NFKC", base_ch).isascii()
+    return code in _FILLER_CODES
+
+
+def _is_invisible_mark(ch: str) -> bool:
+    return _should_strip_mark(ch)
+
+
+def _visible_with_map(text: str) -> tuple[str, list[tuple[int, int]] | None]:
+    """Return ``(visible_nfkc_text, span_map)`` stripping invisible/combining marks and NFKC-normalizing.
+
+    ``span_map[i]`` is ``(orig_start, orig_end)`` in ``text`` for character ``i`` of the normalized text,
+    or ``None`` when ``text`` is pure ASCII.
     """
     if text.isascii():
         return text, None
-    chars, positions = [], []
+    clusters: list[tuple[list[str], int, int]] = []
     for idx, character in enumerate(text):
-        if unicodedata.category(character) != "Cf":
-            chars.append(character)
-            positions.append(idx)
-    return "".join(chars), positions
+        if clusters and (unicodedata.combining(character) != 0 or unicodedata.category(character) in ("Mn", "Me", "Mc")):
+            prev_chars, start_idx, _ = clusters[-1]
+            prev_chars.append(character)
+            clusters[-1] = (prev_chars, start_idx, idx + 1)
+            continue
+        if _should_strip_mark(character):
+            continue
+        clusters.append(([character], idx, idx + 1))
+    out_chars: list[str] = []
+    span_map: list[tuple[int, int]] = []
+    for cluster_chars, start_idx, end_idx in clusters:
+        decomposed = unicodedata.normalize("NFKD", "".join(cluster_chars))
+        base_ch = next(
+            (
+                c
+                for c in decomposed
+                if unicodedata.category(c) not in ("Mn", "Me", "Mc", "Cf") and ord(c) not in _FILLER_CODES
+            ),
+            "",
+        )
+        stripped = "".join(ch for ch in decomposed if not _should_strip_mark(ch, base_ch=base_ch))
+        if not stripped:
+            continue
+        norm = unicodedata.normalize("NFKC", stripped)
+        for ch in norm:
+            out_chars.append(ch)
+            span_map.append((start_idx, end_idx))
+    return "".join(out_chars), span_map
+
+
+def visible_span(span_map: list[tuple[int, int]] | None, start: int, end: int) -> tuple[int, int]:
+    """Map `[start, end)` in `_visible_with_map` output back to original string slice bounds."""
+    if span_map is None or end <= start:
+        return start, end
+    return span_map[start][0], span_map[end - 1][1]
 
 
 def _visible(text: str) -> str:
-    """The text without format characters (Unicode category Cf: zero-width spaces and joiners, soft hyphens,
-    word joiners), which pass the published format's character rule but cannot be seen in a diff."""
+    """The text normalized to NFC without invisible format/joiner characters (Cf and invisible Mn)."""
     return _visible_with_map(text)[0]
+
+
+def _key_body_end(text: str, pos: int) -> int:
+    while (hdr := _KEY_HEADER_LINE.match(text, pos)) is not None and hdr.end() > pos:
+        pos = hdr.end()
+    if (blank := _KEY_BLANK_LINE.match(text, pos)) is not None and _KEY_B64_LINE.match(text, blank.end()) is not None:
+        pos = blank.end()
+    while (b64 := _KEY_B64_LINE.match(text, pos)) is not None and b64.end() > pos:
+        pos = b64.end()
+    return pos
+
+
+def private_key_spans(text: str, *, bounded: bool = False):
+    """Yield `(start, end)` spans of private key blocks in linear O(N) time."""
+    ends: list[re.Match[str]] | None = None
+    end_idx = 0
+    covered_until = 0
+    for begin in _KEY_BEGIN.finditer(text):
+        if begin.start() < covered_until:
+            continue
+        if ends is None:
+            ends = list(_KEY_END.finditer(text))
+        while end_idx < len(ends) and ends[end_idx].start() < begin.end():
+            end_idx += 1
+        if end_idx < len(ends):
+            span_end = ends[end_idx].end()
+            end_idx += 1
+        elif bounded:
+            span_end = _key_body_end(text, begin.end())
+        else:
+            span_end = len(text)
+        covered_until = span_end
+        yield begin.start(), span_end
 
 
 def well_known_spans(text: str, bounded: bool = False):
@@ -416,38 +606,28 @@ def well_known_spans(text: str, bounded: bool = False):
     A BEGIN line without its END line claims the rest of the text, which is right for refusing a publication.
     ``bounded`` (ingestion, which rewrites conversation text) ends such a block after the key lines that
     follow its BEGIN line instead, so a message that only names the header keeps the rest of its words."""
-    for begin in _KEY_BEGIN.finditer(text):
-        end = _KEY_END.search(text, begin.end())
-        if end:
-            yield PRIVATE_KEY, begin.start(), end.end()
-        elif bounded:
-            body_match = _KEY_BODY.match(text, begin.end())
-            yield PRIVATE_KEY, begin.start(), body_match.end() if body_match else begin.end()
-        else:
-            yield PRIVATE_KEY, begin.start(), len(text)
+    for start, end in private_key_spans(text, bounded=bounded):
+        yield PRIVATE_KEY, start, end
     for kind, pattern in _SHAPES:
         for match in pattern.finditer(text):
             yield kind, match.start(), match.end()
 
 
-def _scan_spans(text: str, rules: Rules) -> list[tuple[str, int, int, str]]:
+def _scan_spans(text: str, rules: Rules, *, claim_overlaps: bool = True) -> list[tuple[str, int, int, str]]:
     """[(kind, orig_start, orig_end, visible_value)] found in `text`, respecting allowlists."""
     visible, pos_map = _visible_with_map(text)
     found: list[tuple[str, int, int, str]] = []
     taken: list[tuple[int, int]] = []
 
     def claim(kind: str, start: int, end: int):
-        if end <= start or _overlaps((start, end), taken):
+        if end <= start or (claim_overlaps and _overlaps((start, end), taken)):
             return
         matched = visible[start:end]
         if rules.is_allowlisted(kind, matched):
             return
-        taken.append((start, end))
-        if pos_map is None:
-            orig_start, orig_end = start, end
-        else:
-            orig_start = pos_map[start]
-            orig_end = pos_map[end - 1] + 1
+        if claim_overlaps:
+            taken.append((start, end))
+        orig_start, orig_end = visible_span(pos_map, start, end)
         found.append((kind, orig_start, orig_end, matched))
 
     for secret in rules.registered:
@@ -499,18 +679,21 @@ def redact_text(text: str, rules: Rules) -> tuple[str, dict[str, int]]:
     Strictly for opt-in `cairnmind memory snapshot --redact`; NEVER used by `memory publish`.
     Returns `(redacted_text, counts_by_tag)`.
     """
-    spans = sorted(_scan_spans(text, rules), key=lambda item: item[1])
+    spans = sorted(_scan_spans(text, rules, claim_overlaps=False), key=lambda item: (item[1], -item[2]))
     if not spans:
         return text, {}
     parts: list[str] = []
     counts: dict[str, int] = {}
     cursor = 0
     for kind, start, end, _ in spans:
-        if start < cursor:
+        if end <= cursor:
             continue
         tag = redaction_tag(kind)
-        parts.append(text[cursor:start])
-        parts.append(tag)
+        if start < cursor:
+            parts.append(tag)
+        else:
+            parts.append(text[cursor:start])
+            parts.append(tag)
         counts[tag] = counts.get(tag, 0) + 1
         cursor = end
     parts.append(text[cursor:])

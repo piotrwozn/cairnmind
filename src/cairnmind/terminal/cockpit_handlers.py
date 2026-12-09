@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from cairnmind import __version__
 from cairnmind.config import BROKER_NAMES
-from cairnmind.pal.path_spelling import canonical_disk_path, path_within
+from cairnmind.pal.path_spelling import canonical_disk_path, match_registered_root, path_within, same_path
 from cairnmind.pal.private_files import is_link
 from cairnmind.pal.process_identity import start as process_start
 from cairnmind.pal.service_token import refused_token
@@ -52,13 +52,6 @@ def _birth(pid):
         return process_start(int(pid))
     except (ValueError, TypeError):
         return None
-
-
-def _resolve_path_str(raw: str) -> str:
-    try:
-        return str(Path(raw).resolve(strict=False))
-    except (OSError, RuntimeError, ValueError):
-        return raw
 
 
 def _is_dir_safe(path: Path) -> bool:
@@ -165,9 +158,21 @@ async def fetch_projects(ctx: CockpitContext) -> list:
     return rows
 
 
+def _project_matches(row: dict, identifier: str) -> bool:
+    if identifier in (row.get("id"), row.get("name")):
+        return True
+    root = row.get("root")
+    if not isinstance(root, str) or not root:
+        return False
+    try:
+        return same_path(identifier, root)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 async def resolve_project(ctx: CockpitContext, identifier: str) -> dict:
     rows = await fetch_projects(ctx)
-    matches = [row for row in rows if identifier in (row.get("id"), row.get("name"), row.get("root"))]
+    matches = [row for row in rows if _project_matches(row, identifier)]
     if len(matches) != 1:
         raise HTTPException(404, "Unknown project.")
     return matches[0]
@@ -459,7 +464,7 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
             if row.get("name") == chosen_name:
                 raise HTTPException(409, PROJECT_NAME_TAKEN.format(
                     name=safe_text(chosen_name), root=safe_text(row.get("root") or "")))
-            if row.get("root") and await asyncio.to_thread(_resolve_path_str, row["root"]) == str(destination):
+            if row.get("root") and await asyncio.to_thread(same_path, row["root"], destination):
                 raise HTTPException(409, PROJECT_ROOT_TAKEN.format(
                     name=safe_text(row.get("name") or ""), root=safe_text(str(destination))))
         try:
@@ -726,7 +731,7 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
             # Existing native processes remain attachable during a memory-service
             # outage. Their bound project ID is sufficient for this read.
             known = next((row["id"] for row in ctx.project_cache
-                          if project in (row.get("id"), row.get("name"), row.get("root"))), project)
+                          if _project_matches(row, project)), project)
             runs = [row for row in runs if row.get("project_id") == known]
         return {"runs": await asyncio.gather(*(enrich_run(ctx, row) for row in runs))}
 
@@ -743,8 +748,10 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
         worktree = str(normalize_path(value.get("worktree") or selected["root"]))
         response = await ctx.upstream_fn("GET", "/project-roots", params={"project": selected["id"]})
         roots = response.json().get("roots", [selected["root"]]) if response.is_success else [selected["root"]]
-        if worktree not in roots:
+        matched_root = match_registered_root(worktree, roots)
+        if matched_root is None:
             raise HTTPException(409, "Choose a registered folder of this project.")
+        worktree = str(matched_root)
         config = ctx.state.load()
         slots = value.get("slots")
         if slots is None and value.get("profile_id"):
@@ -969,8 +976,10 @@ def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
         worktree = str(normalize_path(query.get("worktree") or selected["root"]))
         response = await ctx.upstream_fn("GET", "/project-roots", params={"project": selected["id"]})
         roots = response.json().get("roots", [selected["root"]]) if response.is_success else [selected["root"]]
-        if worktree not in roots:
+        matched_root = match_registered_root(worktree, roots)
+        if matched_root is None:
             raise HTTPException(409, "Choose a registered folder of this project.")
+        worktree = str(matched_root)
         response = await ctx.upstream_fn("POST", "/plans/next", data={"project": selected["id"], "worktree": worktree})
         if response.is_error:
             return forward_response(response)

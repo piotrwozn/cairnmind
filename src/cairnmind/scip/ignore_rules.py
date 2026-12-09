@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
 import pathspec
@@ -23,7 +24,128 @@ from cairnmind.pal.private_files import is_link, is_reparse_point
 CAIRNMINDIGNORE = ".cairnmindignore"
 GITIGNORE = ".gitignore"
 BINARY_PROBE_BYTES = 8192
+MAX_IGNORE_FILE_BYTES = 2 * 1024 * 1024
+MAX_IGNORE_LINE_CHARS = 8192
 _DIR_MARK = "ps_d"
+
+_STRUCT_RE = re.compile(
+    r"(\A\^\(\?:\.\+/\)\?|\A\^|\(\?:/\.\+\)\?/"
+    r"|\(\?:\(\?P<ps_d>/\)\.\*\)\?\$\Z|\(\?P<ps_d>/\)\.\*\$\Z"
+    r"|/\.\*\$\Z|/\.\+\$\Z"
+    r"|\(\?:/\$\|\(\?P<ps_d>/\)\.\+\$\)\Z|\(\?:/\$\|\(\?P<ps_d>/\)\.\+\)\?\$\Z"
+    r"|\A\^\.\+\(\?P<ps_d>/\)\.\*\$\Z|/\.\+\(\?P<ps_d>/\)\.\*\$\Z|\$\Z)"
+)
+
+
+def _split_unbracketed_slashes(pattern: str) -> list[str]:
+    """Split a compiled wildmatch segment expression on ``/`` outside ``[...]`` classes."""
+    parts: list[str] = []
+    cur: list[str] = []
+    in_bracket = False
+    escaped = False
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if escaped:
+            cur.append(ch)
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            cur.append(ch)
+            escaped = True
+            i += 1
+            continue
+        if not in_bracket and ch == "[":
+            in_bracket = True
+            cur.append(ch)
+            i += 1
+            if i < n and pattern[i] == "^":
+                cur.append(pattern[i])
+                i += 1
+            if i < n and pattern[i] == "]":
+                cur.append(pattern[i])
+                i += 1
+            continue
+        if in_bracket and ch == "]":
+            in_bracket = False
+            cur.append(ch)
+            i += 1
+            continue
+        if not in_bracket and ch == "/":
+            parts.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
+
+def _linearize_segment_regex(seg_re: str) -> str:
+    """Eliminate multi-wildcard backtracking inside one segment using Python 3.11+ atomic groups."""
+    while "[^/]*[^/]*" in seg_re:
+        seg_re = seg_re.replace("[^/]*[^/]*", "[^/]*")
+    parts = seg_re.split("[^/]*")
+    if len(parts) <= 2:
+        return seg_re
+    out = [parts[0]]
+    for mid in parts[1:-1]:
+        out.append(f"(?>[^/]*?{mid})")
+    out.append("[^/]*" + parts[-1])
+    return "".join(out)
+
+
+def linearize_gitwildmatch_regex(reg: str) -> str:
+    """Rewrite a compiled GitWildMatch regex into an equivalent linear-time atomic form."""
+    pieces = _STRUCT_RE.split(reg)
+    rebuilt: list[str] = []
+    for idx, piece in enumerate(pieces):
+        if idx % 2 == 1:
+            rebuilt.append(piece)
+        else:
+            segs = _split_unbracketed_slashes(piece)
+            rebuilt.append("/".join(_linearize_segment_regex(seg) for seg in segs))
+    reg2 = "".join(rebuilt)
+    marker = "(?:/.+)?/"
+    if reg2.startswith("^(?:.+/)?"):
+        first_marker = reg2.find(marker, len("^(?:.+/)?"))
+        if first_marker != -1:
+            blk = reg2[len("^(?:.+/)?"):first_marker]
+            reg2 = f"^(?>(?:.+?/)??{blk}(?=/))" + reg2[first_marker:]
+    out: list[str] = []
+    pos = 0
+    while True:
+        idx = reg2.find(marker, pos)
+        if idx == -1:
+            out.append(reg2[pos:])
+            break
+        next_idx = reg2.find(marker, idx + len(marker))
+        if next_idx == -1:
+            out.append(reg2[pos:])
+            break
+        out.append(reg2[pos:idx])
+        blk = reg2[idx + len(marker):next_idx]
+        out.append(f"(?>(?:/.+?)??/{blk}(?=/))")
+        pos = next_idx
+    return "".join(out)
+
+
+def compile_safe_gitwildmatch_spec(lines: Iterable[str]) -> pathspec.GitIgnoreSpec:
+    """Compile gitwildmatch lines with ReDoS-safe atomic grouping across `*` and `**` runs."""
+    spec = pathspec.GitIgnoreSpec.from_lines(lines)
+    safe_patterns: list[pathspec.Pattern] = []
+    for pat in spec.patterns:
+        regex = getattr(pat, "regex", None)
+        include = getattr(pat, "include", None)
+        if isinstance(pat, GitWildMatchPattern) and regex is not None:
+            safe_reg = linearize_gitwildmatch_regex(regex.pattern)
+            if safe_reg != regex.pattern:
+                pat = GitWildMatchPattern(re.compile(safe_reg, regex.flags), include)
+        safe_patterns.append(pat)
+    return pathspec.GitIgnoreSpec(safe_patterns)
 
 
 def is_unicode_insensitive(_root: Path) -> bool:
@@ -332,6 +454,10 @@ def find_ignore_entry(
     return None
 
 
+def _open_ignore_no_follow(file: str | os.PathLike[str], flags: int) -> int:
+    return os.open(file, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+
+
 def load_spec_file(
     path: Path,
     *,
@@ -340,15 +466,24 @@ def load_spec_file(
 ) -> pathspec.GitIgnoreSpec | None:
     """Load one ignore file without following symlinks or reparse points."""
     try:
-        if is_link(path) or is_reparse_point(path) or not path.is_file():
+        if is_link(path) or is_reparse_point(path):
             return None
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        with open(path, "rb", opener=_open_ignore_no_follow) as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_IGNORE_FILE_BYTES:
+                return None
+            raw_bytes = handle.read(MAX_IGNORE_FILE_BYTES + 1)
+            if len(raw_bytes) > MAX_IGNORE_FILE_BYTES:
+                return None
+        lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
     except OSError:
         return None
     if normalize_nfc:
         lines = [unicodedata.normalize("NFC", line) for line in lines]
     patterns: list[GitWildMatchPattern] = []
     for line in lines:
+        if len(line) > MAX_IGNORE_LINE_CHARS:
+            continue
         if _has_unclosed_bracket(line):
             continue
         rewritten, bracket_replacements = _prepare_bracket_classes(line)
@@ -387,6 +522,7 @@ def load_spec_file(
                     pattern = pattern.removesuffix("(?:(?P<ps_d>/).*)?$") + "(?:/$|(?P<ps_d>/).+)?$"
             for ph, re_cls in bracket_replacements.items():
                 pattern = pattern.replace(ph, re_cls)
+            pattern = linearize_gitwildmatch_regex(pattern)
             flags = compiled.regex.flags | (re.IGNORECASE if ignore_case else 0)
             if pattern != raw_pattern or ignore_case or bracket_replacements:
                 try:

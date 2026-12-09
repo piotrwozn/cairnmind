@@ -360,8 +360,27 @@ def server_now(tx) -> str:
     return (datetime.fromtimestamp(0, UTC) + timedelta(milliseconds=milliseconds)).isoformat(timespec="microseconds")
 
 
-def stamp(tx, installation_id: str) -> None:
+_UNSET_HEAD: Any = object()
+
+
+def _head_signature(row: dict[str, Any] | None) -> tuple[Any, ...] | None:
+    if row is None:
+        return None
+    return (row.get("epoch"), row.get("seq"), row.get("writer"), row.get("writer_change"))
+
+
+def stamp(tx, installation_id: str, expected_head: Any = _UNSET_HEAD) -> None:
     """Name the writer in the journal head, always as a change of that record (see the module text)."""
+    if expected_head is not _UNSET_HEAD:
+        from cairnmind.storage.arcade import ArcadeError
+
+        current = db_find_one(tx, "journal_state", {"id": "current"})
+        if _head_signature(current) != expected_head:
+            raise ArcadeError(
+                "Concurrent modification of journal_state during writer claim or takeover",
+                status_code=503,
+                exception_name="com.arcadedb.exception.ConcurrentModificationException",
+            )
     db_update_where(
         tx,
         "journal_state",
@@ -437,7 +456,7 @@ def settle(client, me: Installation) -> dict | None:
             # The head first: the engine refuses an update of a record only when it changed after this transaction
             # read it, so a claim committed after this read makes this commit fail, and one committed before it is
             # seen in the writer row read next (a page read for the first time shows the latest commit).
-            head_tx = db_find_one(tx, "journal_state", {"id": "current"}, columns=("writer", "writer_change"))
+            head_tx = db_find_one(tx, "journal_state", {"id": "current"})
             row = read_writer(tx)
             if row and row.get("installation_id") != me.id:
                 return row
@@ -466,7 +485,7 @@ def settle(client, me: Installation) -> dict | None:
                 db_insert_document(tx, "devbrain_meta", {
                     "name": "writer", "installation_id": me.id, "host": label(socket.gethostname()), "since": now,
                     "history": [{"installation_id": me.id, "host": label(socket.gethostname()), "at": now, "how": "first"}]})
-            stamp(tx, me.id)
+            stamp(tx, me.id, _head_signature(head_tx))
             return None
     row = read_writer(client)
     if row and row.get("installation_id") != me.id:
@@ -643,7 +662,7 @@ def take_over(store, note: str | None = None) -> dict:
                     )
                     # The head first, as in settle: the stamp below changes it, so a claim or a takeover committed after
                     # this read makes this commit fail, and one committed before it is seen in the writer row read next.
-                    head_row = db_find_one(native, "journal_state", {"id": "current"}, columns=("writer",)) if has_head else None
+                    head_row = db_find_one(native, "journal_state", {"id": "current"}) if has_head else None
                     has_head, named = head_row is not None, head_row.get("writer") if head_row else None
                     row = read_writer(native)
                     previous = row.get("installation_id") if row else None
@@ -667,7 +686,7 @@ def take_over(store, note: str | None = None) -> dict:
                     else:
                         db_insert_document(native, "devbrain_meta", {"name": "writer", **values})
                     if has_head:
-                        stamp(native, me)
+                        stamp(native, me, _head_signature(head_row))
                     released = 0
                     if ready:
                         tx = JournalTransaction(native, writer=me, check=lambda head, reader: None)

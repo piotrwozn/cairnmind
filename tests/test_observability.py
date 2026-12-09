@@ -423,3 +423,49 @@ def test_audit_stream_records_backup_restore_takeover_egress_and_mcp(tmp_path):
     finally:
         clear_active_hub(settings.data_dir)
         store.close()
+
+
+def test_non_finite_floats_rejected_across_observability_and_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import math
+
+    for bad_float in (float("nan"), float("inf"), float("-inf")):
+        cfg = parse_observability(
+            {
+                "metrics": {
+                    "enabled": True,
+                    "otlp": {
+                        "enabled": True,
+                        "endpoint": "http://127.0.0.1:4318/v1/metrics",
+                        "export_interval_seconds": bad_float,
+                        "timeout_seconds": bad_float,
+                    },
+                }
+            },
+            tmp_path,
+        )
+        assert len(cfg.problems) >= 2
+        assert math.isfinite(cfg.metrics.otlp.export_interval_seconds) and cfg.metrics.otlp.export_interval_seconds == 30.0
+        assert math.isfinite(cfg.metrics.otlp.timeout_seconds) and cfg.metrics.otlp.timeout_seconds == 5.0
+
+    hub = ObservabilityHub(parse_observability({"metrics": {"enabled": True, "groups": ["http", "jobs"]}}, tmp_path))
+    for bad_float in (float("nan"), float("inf"), float("-inf")):
+        hub.inc("http", "cairnmind_http_requests_total", amount=bad_float, method="GET", route="/x", status_class="2xx")
+        hub.set_gauge("jobs", "cairnmind_jobs_queue_depth", bad_float, kind="embed")
+        hub.observe("http", "cairnmind_http_request_duration_seconds", bad_float, method="GET", route="/x")
+    payload = hub.metrics.build_otlp_payload()
+    assert json.dumps(payload, allow_nan=False)
+    assert payload["resourceMetrics"][0]["scopeMetrics"][0]["metrics"] == []
+
+    monkeypatch.setenv("CAIRNMIND_SCIP_TIMEOUT", "nan")
+    with pytest.raises(ValueError, match="positive number of seconds"):
+        Settings.load(tmp_path / "bad_env")
+    monkeypatch.setenv("CAIRNMIND_SCIP_TIMEOUT", "inf")
+    with pytest.raises(ValueError, match="positive number of seconds"):
+        Settings.load(tmp_path / "bad_env")
+    monkeypatch.delenv("CAIRNMIND_SCIP_TIMEOUT", raising=False)
+
+    cfg_dir = tmp_path / "nan_json"
+    cfg_dir.mkdir()
+    (cfg_dir / "config.json").write_text('{"ask_timeout": NaN, "scip_timeout": Infinity}', encoding="utf-8")
+    loaded = Settings.load(cfg_dir, create=False)
+    assert math.isfinite(loaded.ask_timeout) and math.isfinite(loaded.scip_timeout)

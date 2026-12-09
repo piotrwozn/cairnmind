@@ -118,12 +118,21 @@ def resolve_nli_model_dir(data_dir: str | Path | None = None) -> Path | None:
 
 def _verify_and_digest(model_dir: Path, model_file: Path, config_file: Path) -> str:
     """Return combined SHA-256 of ``model.onnx`` + ``config.json``; fail on ``sha256.txt`` mismatch."""
-    model_bytes = model_file.read_bytes()
+    try:
+        model_bytes = model_file.read_bytes()
+    except OSError as exc:
+        raise NliUnavailable(f"Failed to read NLI model weights {model_file.name}: {exc}") from exc
     model_sha = hashlib.sha256(model_bytes).hexdigest()
     checksum_file = model_dir / "sha256.txt"
     if checksum_file.is_file():
-        expected = checksum_file.read_text(encoding="utf-8").strip().split()[0].lower()
-        if expected and expected != model_sha:
+        try:
+            tokens = checksum_file.read_text(encoding="utf-8").strip().split()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise NliUnavailable(f"Failed to read NLI checksum file {checksum_file.name}: {exc}") from exc
+        if not tokens:
+            raise NliUnavailable(f"NLI checksum file {checksum_file.name} is empty.")
+        expected = tokens[0].lower()
+        if expected != model_sha:
             raise NliUnavailable(
                 f"NLI model checksum mismatch for {model_file.name}: "
                 f"expected {expected[:12]}, got {model_sha[:12]}."
@@ -131,7 +140,10 @@ def _verify_and_digest(model_dir: Path, model_file: Path, config_file: Path) -> 
     combined = hashlib.sha256()
     combined.update(model_bytes)
     combined.update(b"\0")
-    combined.update(config_file.read_bytes())
+    try:
+        combined.update(config_file.read_bytes())
+    except OSError as exc:
+        raise NliUnavailable(f"Failed to read NLI config {config_file.name}: {exc}") from exc
     return combined.hexdigest()
 
 
@@ -165,11 +177,16 @@ class OnnxNliScorer:
         raw_name = cfg.get("_name_or_path")
         self.model_id = str(raw_name).strip() if isinstance(raw_name, str) and raw_name.strip() else self.model_dir.name
         self.cache_identity = f"{self.model_id}@{self.model_digest[:16]}"
-        self._tokenizer = Tokenizer.from_file(str(tokenizer_file))
-        stride = min(CHUNK_STRIDE, max(0, self.max_length // 4))
-        self._tokenizer.enable_truncation(max_length=self.max_length, stride=stride, strategy="only_first")
-        self._session = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
-        self._input_names = {inp.name for inp in self._session.get_inputs()}
+        try:
+            self._tokenizer = Tokenizer.from_file(str(tokenizer_file))
+            stride = min(CHUNK_STRIDE, max(0, self.max_length // 4))
+            self._tokenizer.enable_truncation(max_length=self.max_length, stride=stride, strategy="only_first")
+            self._session = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
+            self._input_names = {inp.name for inp in self._session.get_inputs()}
+        except NliUnavailable:
+            raise
+        except Exception as exc:
+            raise NliUnavailable(f"Failed to load local ONNX NLI artifacts in {self.model_dir}: {exc}") from exc
 
     def _run_window(self, encoded) -> NliScores:
         feeds: dict[str, Any] = {
@@ -219,7 +236,10 @@ def load_nli_scorer(data_dir: str | Path | None = None) -> OnnxNliScorer:
     config_file = resolved / "config.json"
     if not model_file.is_file() or not config_file.is_file():
         raise NliUnavailable(f"Local ONNX NLI artifacts not found in {resolved}.")
-    key = (str(resolved), model_file.stat().st_mtime_ns, config_file.stat().st_mtime_ns)
+    try:
+        key = (str(resolved), model_file.stat().st_mtime_ns, config_file.stat().st_mtime_ns)
+    except OSError as exc:
+        raise NliUnavailable(f"Cannot inspect local ONNX NLI artifacts in {resolved}: {exc}") from exc
     cached = _SCORER_CACHE.get(key)
     if cached is not None:
         return cached

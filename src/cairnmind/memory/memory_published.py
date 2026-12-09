@@ -70,7 +70,7 @@ from cairnmind.storage.storage_query import (
     is_not_null,
     is_null,
 )
-from cairnmind.store import degraded_origin
+from cairnmind.store import anchored_external_origin, degraded_origin, is_synthetic_external_wrapper
 
 # Writing stayed behind this switch until the secrets gate of #171 refused registered secrets and private
 # keys. It is no longer read; the name is kept for scripts and tests that still set it.
@@ -269,6 +269,7 @@ def plan_definitions(plan, revisions, sources, refs, audit_ids):
                 if ref_class(refs(source_id)[0]) == "review" else None
             if audit and audit.get("action") == "confirm_plan" and audit.get("plan_id") == plan["id"]:
                 audits[source_id] = audit
+    rev_by_version = {r["version"]: r for r in revisions}
     definitions = []
     for row in sorted(revisions, key=lambda r: r["version"]):
         snapshot = row["snapshot"]
@@ -284,6 +285,17 @@ def plan_definitions(plan, revisions, sources, refs, audit_ids):
         if not matches:
             continue
         chosen = min(matches)[1]
+        chosen_audit = audits[chosen]
+        confirmed_ver = chosen_audit.get("plan_version")
+        confirmed_row = (
+            rev_by_version[confirmed_ver]
+            if sources[chosen]["kind"] != "published"
+            and isinstance(confirmed_ver, int)
+            and confirmed_ver in rev_by_version
+            else row
+        )
+        if degraded_origin(confirmed_row["snapshot"]["plan"]):
+            raise Held(DEGRADED)
         definition = {"at": audits[chosen].get("at"), "covered": None, **core,
                       "sources": sorted(set((previous["sources"] if previous else []) + [plan_sources[0], chosen]))}
         covered = derive_plan_covered(plan["id"], previous, definition,
@@ -412,7 +424,21 @@ class Publisher:
                                          as_source)
                 if not history:
                     raise Held(_uncovered(record))
-                if any(degraded_origin(sources[s].get("metadata")) for r in history for s in r["sources"]):
+                has_prior_confirmed_degraded = any(
+                    degraded_origin(v.get("metadata")) and v.get("status") != "proposed"
+                    for v in versions.get(record["id"], [])
+                )
+                if has_prior_confirmed_degraded:
+                    raise Held(_degraded(record))
+                if any(
+                    degraded_origin(sources[s].get("metadata"))
+                    and not (
+                        anchored_external_origin(record.get("metadata"))
+                        and is_synthetic_external_wrapper(sources[s])
+                    )
+                    for r in history
+                    for s in r["sources"]
+                ):
                     raise Held("it cites a source of degraded origin")
                 _writable(model_of(record["kind"], record["id"], record["created_at"], "revisions", history))
                 histories[record["id"]] = history
@@ -421,11 +447,23 @@ class Publisher:
         definitions, held_plans = {}, {}
         for plan in plans:
             try:
+                if not canonical_uuid(plan["id"]):
+                    raise Held("its ID is not a canonical UUID")
+                if degraded_origin(plan):
+                    raise Held(DEGRADED)
                 found = plan_definitions(plan, plan_revisions.get(plan["id"], []), sources, refs, audits.get(plan["id"], []))
                 if not found:
                     raise Held("no confirm_plan act covers it")
-                if not canonical_uuid(plan["id"]):
-                    raise Held("its ID is not a canonical UUID")
+                if any(
+                    degraded_origin(sources[s].get("metadata"))
+                    and not (
+                        anchored_external_origin(plan)
+                        and is_synthetic_external_wrapper(sources[s])
+                    )
+                    for d in found
+                    for s in d["sources"]
+                ):
+                    raise Held("it cites a source of degraded origin")
                 _writable(model_of("plan", plan["id"], plan["created_at"], "definitions", found))
                 definitions[plan["id"]] = found
             except Held as exc:

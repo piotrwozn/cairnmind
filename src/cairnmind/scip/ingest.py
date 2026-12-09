@@ -866,6 +866,13 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         row["id"]: _resolve_local_file_row(row) for row in file_rows
     }
     # A directory that could not be listed says nothing about its files: do not deactivate anything.
+    registered = {str(canonical_disk_path(root)) for root in registered_roots}
+
+    def _can_deactivate(owner_canon: Path) -> bool:
+        return not walk_errors and str(owner_canon) not in away_canon and (
+            owner_canon.is_dir() or str(owner_canon) not in registered
+        )
+
     deleted: list[str] = []
     superseded_aliases: list[str] = []
     for row in file_rows:
@@ -873,7 +880,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
         if cand_fs is None or owner_canon is None:
             continue
         if is_symlinked:
-            if not walk_errors and str(owner_canon) not in away_canon and owner_canon.is_dir():
+            if _can_deactivate(owner_canon):
                 deleted.append(row["id"])
         elif cand_fs in seen_canon:
             canon_sid, canon_sha = indexed_canon[cand_fs]
@@ -890,7 +897,7 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
                 and (row.get("sha256") != canon_sha or is_darwin_nfd_twin)
             ):
                 superseded_aliases.append(row["id"])
-        elif not walk_errors and str(owner_canon) not in away_canon and owner_canon.is_dir():
+        elif _can_deactivate(owner_canon):
             deleted.append(row["id"])
     to_deactivate = [*deleted, *superseded_aliases]
     if to_deactivate:
@@ -899,7 +906,6 @@ def _index_project_locked(store, project_id: str, previous: dict | None = None, 
     # The graph follows every current file source of the registered folders, not only the files this run read:
     # a folder that is away or a subfolder that could not be listed keeps its files in the graph, from the
     # analysis stored with their source (#371). A file whose read failed is deactivated above, as before.
-    registered = {str(canonical_disk_path(root)) for root in registered_roots}
     gone = set(deleted) | set(superseded_aliases)
     kept = [
         row

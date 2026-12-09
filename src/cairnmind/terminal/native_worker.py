@@ -71,12 +71,15 @@ def main():
             environment.pop(key, None)
     marker = args.spec.with_suffix(".started.json")
     fd, temporary = tempfile.mkstemp(prefix=".started-", dir=marker.parent)
-    with os.fdopen(fd, "w") as handle:
-        json.dump({"pid": os.getpid(), "pgid": os.getpgrp(), "start": process_start(os.getpid()),
-                   "run_id": spec["run_id"], "generation": spec["generation"]}, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, marker)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump({"pid": os.getpid(), "pgid": os.getpgrp(), "start": process_start(os.getpid()),
+                       "run_id": spec["run_id"], "generation": spec["generation"]}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, marker)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     os.chdir(spec["cwd"])
     os.execve(command[0], command, environment)  # noqa: S606 - validated absolute binary and argv without shell
 
