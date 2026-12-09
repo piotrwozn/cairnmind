@@ -205,8 +205,11 @@ def test_run_with_an_unsupported_client_is_not_told_to_install_it(tmp_path, run,
 # --- nothing starts in the background without a word --------------------------------------------------------------
 
 def test_the_service_is_announced_when_a_command_starts_it_and_not_when_it_already_runs(tmp_path, monkeypatch, capsys):
-    from cairnmind.config import Settings
+    from cairnmind.config import Settings, resolved_backend
+    from cairnmind.storage.database_mode import connect_only
     settings = Settings.load(tmp_path / "data", create=True)
+    expected = (first_start.SERVICE_STARTED if resolved_backend(settings) == "arcade" and not connect_only(settings)
+                else first_start.SERVICE_STARTED_NO_ENGINE)
     commands = []
     own_package(monkeypatch, "cairnmind", "subprocess", Popen=lambda command, **kwargs: commands.append(command) or io.StringIO())
     alive = iter([False, True])
@@ -215,7 +218,7 @@ def test_the_service_is_announced_when_a_command_starts_it_and_not_when_it_alrea
     alive = iter([False, True])
     cli._ensure_service_or_refuse(settings)
     said = capsys.readouterr().err
-    assert said == f"Cairnmind: {first_start.SERVICE_STARTED.format(url=settings.url, data_dir=settings.data_dir)}\n"
+    assert said == f"Cairnmind: {expected.format(url=settings.url, data_dir=settings.data_dir)}\n"
     monkeypatch.setattr(cli, "service_alive", lambda _: True)
     assert cli.ensure_service(settings) is False
     cli._ensure_service_or_refuse(settings)
@@ -247,14 +250,17 @@ def test_the_engine_is_announced_before_a_command_starts_it_and_not_when_it_answ
 
 
 def test_the_service_started_for_an_external_client_is_said_on_standard_error(tmp_path, monkeypatch, capsys):
-    from cairnmind.config import Settings
+    from cairnmind.config import Settings, resolved_backend
     from cairnmind.mcp import mcp_server
+    from cairnmind.storage.database_mode import connect_only
     settings = Settings.load(tmp_path / "data", create=True)
+    expected = (first_start.SERVICE_STARTED if resolved_backend(settings) == "arcade" and not connect_only(settings)
+                else first_start.SERVICE_STARTED_NO_ENGINE)
     monkeypatch.setattr("cairnmind.storage.store_writer.inspect", lambda _: {"role": "writer"})  # no engine is asked
     monkeypatch.setattr(cli, "ensure_service", lambda _: True)
     mcp_server.start_service(settings)
     captured = capsys.readouterr()
-    assert captured.out == "" and first_start.SERVICE_STARTED.format(url=settings.url, data_dir=settings.data_dir) in captured.err
+    assert captured.out == "" and expected.format(url=settings.url, data_dir=settings.data_dir) in captured.err
     monkeypatch.setattr(cli, "ensure_service", lambda _: False)
     mcp_server.start_service(settings)
     assert capsys.readouterr().err == ""

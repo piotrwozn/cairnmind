@@ -628,8 +628,12 @@ def _refuse_unknown_project(settings: Settings, project: str) -> None:
 
 def say_service_started(settings: Settings) -> None:
     """Nothing starts in the background unannounced (#287): said whether or not this is a terminal."""
-    from cairnmind.cli_cmds.first_start import SERVICE_STARTED
-    typer.echo(f"Cairnmind: {SERVICE_STARTED.format(url=settings.url, data_dir=settings.data_dir)}", err=True)
+    from cairnmind.cli_cmds.first_start import SERVICE_STARTED, SERVICE_STARTED_NO_ENGINE
+    from cairnmind.config import resolved_backend
+    from cairnmind.storage.database_mode import connect_only
+    manages_engine = resolved_backend(settings) == "arcade" and not connect_only(settings)
+    template = SERVICE_STARTED if manages_engine else SERVICE_STARTED_NO_ENGINE
+    typer.echo(f"Cairnmind: {template.format(url=settings.url, data_dir=settings.data_dir)}", err=True)
 
 
 def _refuse_other_version(settings: Settings) -> None:
