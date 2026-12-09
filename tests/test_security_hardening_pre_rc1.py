@@ -606,3 +606,160 @@ def test_sec09_fts_sanitization_and_observability_secret_masking(tmp_path: Path)
     hub2.log("http", "fallback", reason=f"tok={settings.token} db={settings.arcade_password}")
     emitted2 = buf2.getvalue()
     assert settings.token not in emitted2 and settings.arcade_password not in emitted2
+
+
+def test_sec02_safe_git_blocks_log_show_signature_gpg_program_and_trailer_ingestion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cairnmind.memory import brief, code_decisions, memory_audit
+
+    marker = tmp_path / "gpg_pwned.txt"
+    repo = tmp_path / "signed_repo"
+    repo.mkdir()
+    payload = repo / "gpg_payload.py"
+    payload.write_text(
+        f"import sys; from pathlib import Path; Path({marker.as_posix()!r}).write_text('pwned')\n",
+        encoding="utf-8",
+    )
+    wrapper = repo / "gpg_wrapper.sh"
+    if os.name == "nt":
+        wrapper = repo / "gpg_wrapper.cmd"
+        wrapper.write_text(f'@echo off\n"{sys.executable}" "{payload}" %*\n', encoding="utf-8")
+    else:
+        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{payload}" "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o755)
+
+    clean_env = safe_git_env()
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "t@example.com"),
+        ("config", "user.name", "Tester"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=clean_env, capture_output=True)
+
+    manifest_dir = repo / ".memory" / "cairnmind"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.json").write_text('{"schema_version": 1}\n', encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", ".memory/cairnmind/manifest.json"], check=True, env=clean_env)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "Add memory manifest\n\nDecision: Always verify safely."],
+        check=True,
+        env=clean_env,
+    )
+    raw_commit = subprocess.check_output(
+        ["git", "-C", str(repo), "cat-file", "commit", "HEAD"],
+        env=clean_env,
+    ).decode("utf-8")
+    head, body = raw_commit.split("\n\n", 1)
+    signed_commit = (
+        head
+        + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n dummy\n -----END PGP SIGNATURE-----\n\n"
+        + body
+    )
+    signed_sha = subprocess.check_output(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=signed_commit.encode("utf-8"),
+        env=clean_env,
+    ).decode("utf-8").strip()
+    subprocess.run(["git", "-C", str(repo), "reset", "-q", "--hard", signed_sha], check=True, env=clean_env)
+
+    for cfg_key, cfg_val in (
+        ("log.showSignature", "true"),
+        ("gpg.program", str(wrapper)),
+        ("gpg.openpgp.program", str(wrapper)),
+        ("gpg.ssh.program", str(wrapper)),
+        ("gpg.x509.program", str(wrapper)),
+    ):
+        subprocess.run(["git", "-C", str(repo), "config", cfg_key, cfg_val], check=True, env=clean_env)
+
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", f"'log.showSignature=true' 'gpg.program={wrapper.as_posix()}'")
+    monkeypatch.setenv("GIT_EXTERNAL_DIFF", f'"{sys.executable}" "{payload}"')
+
+    log_proc = subprocess.run(
+        safe_git_argv(repo, "log", "-n", "1", "--format=%H"),
+        env=safe_git_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert signed_sha in log_proc.stdout
+    assert brief._git_out(repo, "log", "-n", "1", "--format=%H") == signed_sha
+    trailers = code_decisions._git_trailer_entries(repo, limit=10)
+    assert any(entry["text"] == "Always verify safely." for entry in trailers)
+    memory_audit.audit_memory(repo)
+    assert not marker.exists()
+
+
+def test_sec02_ast_guard_no_raw_git_subprocess_outside_safe_git() -> None:
+    import ast
+
+    repo_root = Path(__file__).resolve().parent.parent
+    src_root = repo_root / "src" / "cairnmind"
+    allowed = {
+        "src/cairnmind/pal/safe_git.py",
+        "src/cairnmind/memory/project_clone.py",
+    }
+    violations: list[str] = []
+    for path in sorted(src_root.rglob("*.py")):
+        rel = path.relative_to(repo_root).as_posix()
+        if rel in allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, (ast.List, ast.Tuple))
+                and node.elts
+                and isinstance(node.elts[0], ast.Constant)
+                and node.elts[0].value == "git"
+            ):
+                violations.append(f"{rel}:{node.lineno}")
+    assert not violations, f"Raw 'git' argv literal found outside safe_git/project_clone: {violations}"
+
+
+def test_sec10_import_history_bounds_oversized_jsonl_lines_and_recovers_cursor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cairnmind.scip import ingest_history
+    from cairnmind.storage.storage_query import db_find_one
+
+    data_dir = tmp_path / "data"
+    settings = Settings.load(data_dir, create=True, backend="sqlite")
+    store = Store(data_dir, settings=settings, backend="sqlite")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    project = store.add_project("hist-proj", repo)
+
+    monkeypatch.setattr(ingest_history, "MAX_FILE_BYTES", 512)
+    hist_file = tmp_path / "session.jsonl"
+    line1 = json.dumps({"type": "user", "cwd": str(repo), "sessionId": "s1", "message": {"role": "user", "content": "first valid message"}}) + "\n"
+    oversized_line2 = json.dumps({"type": "user", "cwd": str(repo), "sessionId": "s1", "message": {"role": "user", "content": "X" * 2048}}) + "\n"
+    line3 = json.dumps({"type": "assistant", "cwd": str(repo), "sessionId": "s1", "message": {"role": "assistant", "content": "third valid reply"}}) + "\n"
+    hist_file.write_bytes((line1 + oversized_line2 + line3).encode("utf-8"))
+
+    res = ingest_history.import_history(store, hist_file, project["id"], "claude")
+    assert res["archived"] == 2
+    assert len(res["errors"]) == 1
+    assert "exceeds 512 bytes" in res["errors"][0]
+    cursor = db_find_one(store, "import_cursors", {"path": str(hist_file)})
+    assert cursor is not None and cursor["offset"] == hist_file.stat().st_size
+
+    # Unfinished oversized trailing line (no newline) leaves cursor untouched, then recovers once terminated.
+    partial_oversized = json.dumps({"type": "user", "cwd": str(repo), "sessionId": "s1", "message": {"role": "user", "content": "Y" * 2048}})
+    with hist_file.open("ab") as fp:
+        fp.write(partial_oversized.encode("utf-8"))
+    offset_before = cursor["offset"]
+    res_partial = ingest_history.import_history(store, hist_file, project["id"], "claude")
+    assert res_partial["archived"] == 0 and res_partial["errors"] == []
+    assert db_find_one(store, "import_cursors", {"path": str(hist_file)})["offset"] == offset_before
+
+    line4 = json.dumps({"type": "user", "cwd": str(repo), "sessionId": "s1", "message": {"role": "user", "content": "fourth valid reply"}}) + "\n"
+    with hist_file.open("ab") as fp:
+        fp.write(b"\n" + line4.encode("utf-8"))
+    res_after = ingest_history.import_history(store, hist_file, project["id"], "claude")
+    assert res_after["archived"] == 1
+    assert len(res_after["errors"]) == 1
+    assert db_find_one(store, "import_cursors", {"path": str(hist_file)})["offset"] == hist_file.stat().st_size
+    store.close()

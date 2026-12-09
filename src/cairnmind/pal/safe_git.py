@@ -16,6 +16,12 @@ SAFE_GIT_CONFIG_ARGS: tuple[str, ...] = (
     "-c", "core.fsmonitor=false",
     "-c", "diff.external=",
     "-c", "core.pager=cat",
+    "-c", "log.showSignature=false",
+    "-c", "gpg.program=",
+    "-c", "gpg.openpgp.program=",
+    "-c", "gpg.x509.program=",
+    "-c", "gpg.ssh.program=",
+    "-c", "protocol.ext.allow=never",
 )
 
 _STRIPPED_GIT_ENV_KEYS = frozenset({

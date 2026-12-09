@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import threading
 import time
@@ -195,7 +196,10 @@ class MetricsRegistry:
         return raw_tuple
 
     def inc(self, group: str, name: str, amount: float = 1.0, **labels: Any) -> None:
-        if not self.accepts(group) or amount < 0:
+        if not self.accepts(group):
+            return
+        delta = float(amount)
+        if not math.isfinite(delta) or delta < 0:
             return
         spec = self._specs.get(name)
         if spec is None or spec.group != group or spec.kind != "counter":
@@ -203,10 +207,13 @@ class MetricsRegistry:
         with self._lock:
             series = self._counters.setdefault(name, {})
             key = self._bound_labels(series, spec, labels)
-            series[key] = series.get(key, 0.0) + float(amount)
+            series[key] = series.get(key, 0.0) + delta
 
     def set_gauge(self, group: str, name: str, value: float, **labels: Any) -> None:
         if not self.accepts(group):
+            return
+        val = float(value)
+        if not math.isfinite(val):
             return
         spec = self._specs.get(name)
         if spec is None or spec.group != group or spec.kind != "gauge":
@@ -214,15 +221,18 @@ class MetricsRegistry:
         with self._lock:
             series = self._gauges.setdefault(name, {})
             key = self._bound_labels(series, spec, labels)
-            series[key] = float(value)
+            series[key] = val
 
     def observe(self, group: str, name: str, value: float, **labels: Any) -> None:
         if not self.accepts(group):
             return
+        raw_val = float(value)
+        if not math.isfinite(raw_val):
+            return
         spec = self._specs.get(name)
         if spec is None or spec.group != group or spec.kind != "histogram":
             return
-        val = max(0.0, float(value))
+        val = max(0.0, raw_val)
         with self._lock:
             series = self._histograms.setdefault(name, {})
             key = self._bound_labels(series, spec, labels)

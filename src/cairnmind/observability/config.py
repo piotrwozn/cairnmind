@@ -1,6 +1,7 @@
 """Validated configuration schema for structured logging, metrics, and audit streams (#810)."""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -129,7 +130,7 @@ def _parse_float(raw: Any, default: float, minimum: float, maximum: float, name:
         problems.append(f"observability.{name} must be a number between {minimum} and {maximum}.")
         return default
     val = float(raw)
-    if val < minimum or val > maximum:
+    if not math.isfinite(val) or val < minimum or val > maximum:
         problems.append(f"observability.{name} must be between {minimum} and {maximum}.")
         return default
     return val
