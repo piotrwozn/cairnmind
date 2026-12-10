@@ -3,7 +3,7 @@
   "quickTry": {
     "id": "try",
     "label": "15-Second Try",
-    "badge": "Zero setup · Python + uv",
+    "badge": "No install · Python 3.12+ & uv",
     "summary": "Runs an ephemeral in-memory SQLite store over the bundled sample project. Writes nothing into your directory and requires no Java, Docker, or Ollama. Uses the v0.13.0 wheel from GitHub Releases directly via uvx.",
     "commands": [
       "uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try"

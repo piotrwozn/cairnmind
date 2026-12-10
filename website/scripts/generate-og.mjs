@@ -37,11 +37,10 @@ const svg = `
   <text x="68" y="362" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">Tests must pass on current code, answers cite real lines,</text>
   <text x="68" y="388" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">and plans carry cleanly across Claude, Codex, and Cursor.</text>
 
-  <rect x="68" y="444" width="484" height="60" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14"/>
-  <text x="84" y="468" fill="#fafafa" font-family="Consolas, monospace" font-size="13" font-weight="700">Try in 15 s · Zero setup (Python 3.12+ &amp; uv)</text>
-  <text x="84" y="490" font-family="Consolas, monospace" font-size="10.2"><tspan fill="#34d399">$</tspan><tspan fill="#a1a1aa"> uvx --from …/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</tspan></text>
-  <rect x="68" y="520" width="484" height="44" rx="5" fill="#111114" stroke="#34d399" stroke-opacity="0.32"/>
-  <text x="84" y="547" fill="#34d399" font-family="Consolas, monospace" font-size="11.2" font-weight="700">Litestar 3.0 A/B: 13.3% fewer tool calls · 12/12 existing-helper reuse</text>
+  <rect x="68" y="452" width="484" height="50" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.16"/>
+  <text x="86" y="483" fill="#fafafa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">Try in 15 s · No install · Python 3.12+ &amp; uv</text>
+  <rect x="68" y="518" width="484" height="46" rx="6" fill="#111114" stroke="#34d399" stroke-opacity="0.34"/>
+  <text x="86" y="546" fill="#34d399" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Litestar 3.0 A/B: 13.3% fewer tool calls · 12/12 helper reuse</text>
 
   <rect x="576" y="116" width="554" height="448" rx="8" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
   <line x1="576" y1="158" x2="1130" y2="158" stroke="#ffffff" stroke-opacity="0.1"/>
@@ -70,8 +69,7 @@ const svg = `
   <text x="622" y="406" fill="#fafafa" font-family="Consolas, monospace" font-size="13.5">$ cairnmind check run checkout unit --task checkout-tax</text>
   <text x="622" y="436" fill="#34d399" font-family="Consolas, monospace" font-size="15" font-weight="700">✓ PASS · sha256 a4f891e pinned · task marked done</text>
 
-  <text x="602" y="514" fill="#8e8e98" font-family="Consolas, monospace" font-size="12.5">99.33% CPU ONNX NLI (30.5 ms p50) · 20/20 Golden Recall</text>
-  <text x="602" y="538" fill="#a1a1aa" font-family="Consolas, monospace" font-size="11.5">Works with Claude Code, Codex, Cursor, Copilot, Antigravity · 12 tools</text>
+  <text x="602" y="520" fill="#d4d4d8" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15" font-weight="500">Works with Claude Code, Codex, Cursor, Copilot + 8 more</text>
 </svg>
 `;
 

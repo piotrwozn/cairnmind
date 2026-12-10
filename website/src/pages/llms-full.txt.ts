@@ -17,7 +17,7 @@ export const GET: APIRoute = () => {
 
 ## Quick Start Commands
 
-15-second zero-setup sandbox (Python 3.12+ and uv only, ephemeral in-memory SQLite, writes zero files):
+15-second no-install sandbox (Python 3.12+ and uv only, ephemeral in-memory SQLite, writes zero files):
 \`\`\`bash
 uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
 \`\`\`
