@@ -34,13 +34,13 @@ const svg = `
   <line x1="366" y1="234" x2="486" y2="234" stroke="#f87171" stroke-width="3"/>
   <text x="68" y="294" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="38" font-weight="400">Cairnmind makes it prove it.</text>
 
-  <text x="68" y="362" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">Tests must pass on current code, answers cite real lines,</text>
-  <text x="68" y="388" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">and plans carry cleanly across Claude, Codex, and Cursor.</text>
+  <text x="68" y="352" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">Tests must pass on current code, answers cite real lines,</text>
+  <text x="68" y="378" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">and plans carry cleanly across Claude, Codex, and Cursor.</text>
 
-  <rect x="68" y="452" width="484" height="50" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.16"/>
-  <text x="86" y="483" fill="#fafafa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">Try in 15 s · No install · Python 3.12+ &amp; uv</text>
-  <rect x="68" y="518" width="484" height="46" rx="6" fill="#111114" stroke="#34d399" stroke-opacity="0.34"/>
-  <text x="86" y="546" fill="#34d399" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Litestar 3.0 A/B: 13.3% fewer tool calls · 12/12 helper reuse</text>
+  <rect x="68" y="420" width="484" height="48" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.16"/>
+  <text x="86" y="450" fill="#fafafa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">Try in 15 s · No install · Python 3.12+ &amp; uv</text>
+  <rect x="68" y="480" width="484" height="46" rx="6" fill="#111114" stroke="#34d399" stroke-opacity="0.34"/>
+  <text x="86" y="508" fill="#34d399" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Litestar 3.0 A/B: 13.3% fewer tool calls · 12/12 helper reuse</text>
 
   <rect x="576" y="116" width="554" height="448" rx="8" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
   <line x1="576" y1="158" x2="1130" y2="158" stroke="#ffffff" stroke-opacity="0.1"/>

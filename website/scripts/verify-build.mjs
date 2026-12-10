@@ -294,7 +294,32 @@ for (const file of htmlFiles) {
         : parsed['@type']
           ? [parsed['@type']]
           : [];
-      for (const t of types) ldTypes.add(t);
+      for (const t of types) {
+        ldTypes.add(t);
+        if (t === 'TechArticle') {
+          if (!parsed.headline || !parsed.datePublished || !parsed.dateModified || !parsed.image || !parsed.author?.name) {
+            errors.push(`${rel}: TechArticle JSON-LD missing required Rich Results field`);
+          }
+        } else if (t === 'SoftwareApplication') {
+          if (!parsed.name || parsed.offers?.price === undefined || !parsed.offers?.priceCurrency || !parsed.image) {
+            errors.push(`${rel}: SoftwareApplication JSON-LD missing required Rich Results field`);
+          }
+        } else if (t === 'FAQPage') {
+          const validFaq =
+            Array.isArray(parsed.mainEntity) &&
+            parsed.mainEntity.length > 0 &&
+            parsed.mainEntity.every(
+              (item) =>
+                item?.['@type'] === 'Question' &&
+                Boolean(item?.name) &&
+                item?.acceptedAnswer?.['@type'] === 'Answer' &&
+                Boolean(item?.acceptedAnswer?.text)
+            );
+          if (!validFaq) {
+            errors.push(`${rel}: FAQPage JSON-LD has invalid mainEntity Question/Answer entries`);
+          }
+        }
+      }
     } catch (err) {
       errors.push(`${rel}: invalid JSON-LD block (${err.message})`);
     }

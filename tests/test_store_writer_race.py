@@ -364,3 +364,34 @@ def test_devbrain_meta_name_is_unique_in_new_arcade_store(tmp_path):
     assert exc_info.value.status_code == 409
     assert "DuplicatedKey" in exc_info.value.exception_name
     assert agreed_writer(first) == first.installation.id
+
+
+def test_a_stale_transaction_cache_after_page_eviction_still_fences_a_lost_writer(tmp_path, monkeypatch):
+    """If REPEATABLE_READ serves a cached pre-takeover journal_state inside the tx, check_live_head still fences."""
+    first = Store(tmp_path / "first")
+    pid = project(tmp_path, first)
+    second = Store(second_installation(tmp_path, first))
+    take_over(second)
+    second = Store(second.data_dir)
+    back = Store(first.data_dir)
+
+    cached_head = head(second)
+    real_find = second.backend.find
+
+    def stale_tx_find(collection, where=(), *, columns=None, order_by=(), limit=None, distinct=False, reader=None):
+        if reader is not None and getattr(reader, "session_id", None) and collection == "journal_state":
+            row = dict(cached_head)
+            if columns is not None:
+                row = {col: row[col] for col in columns if col in row}
+            return [row]
+        return real_find(
+            collection, where, columns=columns, order_by=order_by, limit=limit, distinct=distinct, reader=reader
+        )
+
+    monkeypatch.setattr(second.backend, "find", stale_tx_find)
+    with pytest.raises(StoreWriterLost), second.transaction() as tx:
+        tx.query("SELECT FROM journal_state WHERE id='current'")
+        assert take_over(back)["taken_over"] is True
+        tx.command("UPDATE projects SET name='renamed' WHERE id=:project", {"project": pid})
+    assert agreed_writer(first) == first.installation.id
+    assert [row["name"] for row in Store(first.data_dir).list_projects()] == ["demo"]

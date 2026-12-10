@@ -54,6 +54,7 @@ export function softwareApplicationJsonLd(): Record<string, unknown> {
     softwareVersion: SITE.currentRelease,
     description: SITE.shortDefinition,
     url: `${siteUrl}/`,
+    image: `${siteUrl}${SITE.ogImagePath}`,
     codeRepository: SITE.repoUrl,
     downloadUrl: SITE.releasesUrl,
     license: 'https://www.apache.org/licenses/LICENSE-2.0',
@@ -114,6 +115,7 @@ export function techArticleJsonLd(opts: {
     description: opts.description,
     url: buildCanonical(opts.pathname),
     inLanguage: 'en',
+    datePublished: RELEASE.dateIso,
     dateModified: RELEASE.dateIso,
     image: `${siteUrl}${SITE.ogImagePath}`,
     author: {

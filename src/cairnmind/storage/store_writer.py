@@ -551,6 +551,36 @@ def check_head(store, head: dict | None, native) -> None:
     raise StoreWriterLost(store._writer_lost)
 
 
+def check_live_head(store, head: dict | None, native) -> None:
+    """Verify the currently committed journal head after touching ``journal_state`` in flush (#70).
+
+    Inside an ArcadeDB HTTP ``REPEATABLE_READ`` transaction, a record read earlier (or when its
+    page was unpinned from ``immutablePages`` under low-RAM pressure) can still reflect the
+    pre-takeover head while updating ``journal_state`` reloads the newer committed page and avoids
+    ``ConcurrentModificationException``. Reading the committed head outside ``native`` closes that gap
+    before ``/api/v1/commit`` runs.
+    """
+    if not getattr(native, "session_id", None):
+        return
+    live_client = getattr(store, "_writable", None) or getattr(store, "client", None)
+    if live_client is None or getattr(live_client, "session_id", None):
+        return
+    me = store.installation.id
+    live_head = db_find_one(live_client, "journal_state", {"id": "current"}, columns=("writer",))
+    live_recorded = live_head.get("writer") if live_head else None
+    if live_recorded == me:
+        return
+    live_row = read_writer(live_client)
+    if live_recorded is None and (live_row is None or live_row.get("installation_id") == me):
+        return
+    store._writer_lost = (
+        mixed_reason(live_row, live_recorded)
+        if live_row and live_row.get("installation_id") == me and live_recorded
+        else lost_reason(live_row)
+    )
+    raise StoreWriterLost(store._writer_lost)
+
+
 def recheck(store) -> None:
     """A store that lost the role reads the writer row again: a person may have taken writing back here."""
     if not store._writer_lost:
