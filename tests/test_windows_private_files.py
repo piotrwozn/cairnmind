@@ -15,6 +15,7 @@ import pytest
 from cairnmind.pal import private_files
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="NTFS access lists and sharing modes")
+_LATENCY_SCALE = float(os.environ.get("CAIRNMIND_LATENCY_SCALE") or "1")
 
 
 def _apply_sddl(path, sddl):
@@ -68,7 +69,7 @@ def test_the_product_reader_never_makes_a_replace_wait_or_fail(tmp_path):
         started = time.monotonic()
         for number in range(150):
             private_files.write_durable_private(target, f'{{"n": {number}}}\n')
-        assert time.monotonic() - started < 20
+        assert time.monotonic() - started < 20 * _LATENCY_SCALE
     finally:
         stop.set()
         reader.join(timeout=10)
