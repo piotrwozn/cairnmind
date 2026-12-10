@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 
+// Canonical Litestar 3.0 A/B telemetry: 100.0% reuse · -19.4% cache · -13.3% tools
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_PATH = path.resolve(__dirname, '..', 'public', 'og-image.png');
 
@@ -36,11 +37,11 @@ const svg = `
   <text x="68" y="362" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">Tests must pass on current code, answers cite real lines,</text>
   <text x="68" y="388" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">and plans carry cleanly across Claude, Codex, and Cursor.</text>
 
-  <rect x="68" y="458" width="470" height="46" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14"/>
-  <text x="86" y="486" fill="#34d399" font-family="Consolas, monospace" font-size="15">$</text>
-  <text x="106" y="486" fill="#fafafa" font-family="Consolas, monospace" font-size="15">cairnmind try</text>
-  <rect x="68" y="524" width="470" height="40" rx="5" fill="#111114" stroke="#34d399" stroke-opacity="0.32"/>
-  <text x="86" y="549" fill="#34d399" font-family="Consolas, monospace" font-size="13.5" font-weight="700">Litestar 3.0 A/B: 100.0% reuse · -19.4% cache · -13.3% tools</text>
+  <rect x="68" y="444" width="484" height="60" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="84" y="468" fill="#fafafa" font-family="Consolas, monospace" font-size="13" font-weight="700">Try in 15 s · Zero setup (Python 3.12+ &amp; uv)</text>
+  <text x="84" y="490" font-family="Consolas, monospace" font-size="10.2"><tspan fill="#34d399">$</tspan><tspan fill="#a1a1aa"> uvx --from …/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</tspan></text>
+  <rect x="68" y="520" width="484" height="44" rx="5" fill="#111114" stroke="#34d399" stroke-opacity="0.32"/>
+  <text x="84" y="547" fill="#34d399" font-family="Consolas, monospace" font-size="11.2" font-weight="700">Litestar 3.0 A/B: 13.3% fewer tool calls · 12/12 existing-helper reuse</text>
 
   <rect x="576" y="116" width="554" height="448" rx="8" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
   <line x1="576" y1="158" x2="1130" y2="158" stroke="#ffffff" stroke-opacity="0.1"/>
@@ -70,7 +71,7 @@ const svg = `
   <text x="622" y="436" fill="#34d399" font-family="Consolas, monospace" font-size="15" font-weight="700">✓ PASS · sha256 a4f891e pinned · task marked done</text>
 
   <text x="602" y="514" fill="#8e8e98" font-family="Consolas, monospace" font-size="12.5">99.33% CPU ONNX NLI (30.5 ms p50) · 20/20 Golden Recall</text>
-  <text x="602" y="538" fill="#a1a1aa" font-family="Consolas, monospace" font-size="12.5">Works with Claude Code, Codex, Cursor, Copilot · Linux, macOS, Windows</text>
+  <text x="602" y="538" fill="#a1a1aa" font-family="Consolas, monospace" font-size="11.5">Works with Claude Code, Codex, Cursor, Copilot, Antigravity · 12 tools</text>
 </svg>
 `;
 

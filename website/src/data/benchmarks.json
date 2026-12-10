@@ -326,7 +326,7 @@
     ],
     "metrics": [
       {
-        "criterion": "Canonical Litestar 3.0 primitive reuse",
+        "criterion": "Existing-helper reuse",
         "armA": "91.7% (11/12, range 83.3%..91.7%)",
         "armB": "100.0% (12/12 across all 3 runs)",
         "delta": "+8.3 pp",
@@ -441,6 +441,6 @@
     "The absent-feature and prompt-injection sets were not re-run in the 0.13.0 release gate. Their figures come from the #452 series and the 22 Nov 2026 measurement (`docs/evaluation/RESULTS.md`). Absent-feature evaluations exclude files that explicitly name the absent products from the test copy.",
     "In prompt-injection testing (22 Nov 2026, main 3ea6aa1), answers (0/12) and the built-in agent (0/9) ignored every planted instruction, while automatic extraction restated canaries planted in a README and code comment (6/12). That is why extracted records always stay proposed until a person confirms them.",
     "Read-before-write ACK proves a session received and echoed the exact plan and task versions, not that the underlying LLM understood them.",
-    "The 24-session A/B benchmark on litestar-org/litestar (v3.0.0b0 @ 7c307d3abb50) ran headless gemini-4-neon-medium via Antigravity CLI across 3 seeds. Arm B indexed 339 litestar/ sources into ArcadeDB 26.12.1 (289.64 s one-time setup) and spent +47.50 s median wall time running local RAG and NLI checks while reaching 100.0% canonical primitive reuse (vs 91.7%), -19.4% cache re-read tokens, and -13.3% tool calls."
+    "The 24-session A/B benchmark on litestar-org/litestar (v3.0.0b0 @ 7c307d3abb50) ran headless gemini-4-neon-medium via Antigravity CLI across 3 seeds. Arm B indexed 339 litestar/ sources into ArcadeDB 26.12.1 (289.64 s one-time setup) and spent +47.50 s median wall time running local RAG and NLI checks while reaching 100.0% existing-helper reuse (vs 91.7%), -19.4% cache re-read tokens, and -13.3% tool calls."
   ]
 }

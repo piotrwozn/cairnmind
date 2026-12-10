@@ -67,6 +67,7 @@ export const FOOTER_COLUMNS = [
       { label: 'vs. CLAUDE.md / AGENTS.md', href: '/compare/vs-claude-md-and-agents-md/' },
       { label: 'vs. Built-in Assistant Memory', href: '/compare/vs-builtin-assistant-memory/' },
       { label: 'vs. Vector & MCP Memory Layers', href: '/compare/vs-mcp-memory-servers/' },
+      { label: 'All Use Cases', href: '/use-cases/' },
       { label: 'Cross-Agent Handoffs', href: '/use-cases/cross-agent-handoff/' },
       { label: 'Prevent Hallucinated Done', href: '/use-cases/prevent-hallucinated-done/' },
       { label: 'Local Private Code Graph', href: '/use-cases/local-private-code-intelligence/' },

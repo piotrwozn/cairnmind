@@ -15,6 +15,7 @@ const CORE_DESKTOP_LINKS = [
   { label: 'Features', href: '/features/' },
   { label: 'Benchmarks', href: '/benchmarks/' },
   { label: 'Compare', href: '/compare/' },
+  { label: 'Use Cases', href: '/use-cases/' },
   { label: 'Docs', href: '/docs/' },
 ] as const;
 
@@ -62,7 +63,7 @@ function isCurrent(href: string): boolean {
             aria-label={link.label}
             aria-current={active ? 'page' : undefined}
             class:list={[
-              'inline-flex items-center min-h-[44px] px-3 rounded-none border-b-2 text-sm no-underline transition-colors whitespace-nowrap',
+              'inline-flex items-center min-h-[44px] px-2.5 xl:px-3 rounded-none border-b-2 text-sm no-underline transition-colors whitespace-nowrap',
               active
                 ? 'border-[#34d399] bg-white/[0.06] text-[var(--text-strong)] font-medium'
                 : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-white/[0.04]',
