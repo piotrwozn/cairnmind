@@ -2,9 +2,9 @@
 import { FOOTER_COLUMNS, SITE } from '@/data/site';
 ---
 
-<footer class="mt-8 bg-[var(--bg-void)]">
-  <div class="max-w-[1600px] mx-auto px-4 sm:px-6">
-    <div class="border-t border-[var(--rule-subtle)] pt-12 pb-10">
+<footer class="bg-[var(--bg-void)]">
+  <div class="cm-container">
+    <div class="pt-12 pb-10">
       <div class="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-[1.35fr_repeat(4,minmax(0,1fr))]">
         <div class="col-span-2 lg:col-span-1 space-y-3">
           <a href="/" class="inline-flex items-center gap-2.5 min-h-[44px] text-[var(--text-strong)] no-underline font-medium">
@@ -23,7 +23,7 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
             <span class="tracking-tight">{SITE.name}</span>
           </a>
           <p class="text-xs text-[var(--text-muted)] leading-relaxed max-w-xs">
-            A cairn is a stack of stones hikers leave to mark a verified trail. Cairnmind does the same for your coding agents.
+            Local referee for AI coding agents. Tests must pass on the current code, answers cite real lines or say “unknown”, and only you confirm project rules.
           </p>
         </div>
 
@@ -39,7 +39,7 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
                     href={link.href}
                     target={'external' in link && link.external ? '_blank' : undefined}
                     rel={'external' in link && link.external ? 'noopener noreferrer' : undefined}
-                    class="inline-flex items-center gap-1.5 min-h-[38px] py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
+                    class="inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
                   >
                     {'star' in link && link.star && <span aria-hidden="true" class="text-[var(--warn)]">★</span>}
                     <span>{link.label}{'external' in link && link.external ? ' ↗' : ''}</span>
@@ -52,7 +52,7 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
       </div>
 
       <div class="mt-10 pt-5 border-t border-[var(--rule-subtle)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs font-mono text-[var(--text-dim)]">
-        <p>Local-first verified memory and test gates for coding agents.</p>
+        <p>Local referee for AI coding agents: test gates, line-cited answers, and verified handoffs.</p>
         <p class="shrink-0">
           {SITE.name} · Apache-2.0 · Static HTML · Zero tracking
         </p>

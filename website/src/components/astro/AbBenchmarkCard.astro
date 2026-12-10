@@ -4,141 +4,430 @@ import benchmarks from '@/data/benchmarks.json';
 interface Props {
   compact?: boolean;
   headingTag?: 'h2' | 'h3';
+  embedded?: boolean;
 }
 
-const { compact = false, headingTag = 'h2' } = Astro.props;
-const ab = benchmarks.abHandoff22;
-const headingId = compact ? 'home-ab-benchmark-heading' : 'ab-handoff-benchmark-heading';
-const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
+const { compact = false, headingTag = 'h2', embedded = false } = Astro.props;
+const ab = benchmarks.abLitestarAgy;
+const headingId = compact ? 'home-ab-benchmark-heading' : 'litestar-ab-benchmark-heading';
+const rows = ab.metrics;
+
+function formatBarValue(raw: string, isCompact: boolean): string {
+  if (!isCompact) return raw;
+  const match = /^([0-9,]+)\s+tok$/.exec(raw.trim());
+  if (!match) return raw;
+  const num = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(num) || num < 1_000_000) return raw;
+  return `${(num / 1_000_000).toFixed(2)}M tok`;
+}
 ---
 
-<section
-  id={compact ? undefined : 'ab-handoff-benchmark'}
-  class={compact ? 'bento-pane cm-reveal no-scroll-anchor h-full w-full flex flex-col justify-between gap-5' : 'mt-6 bento-pane cm-reveal no-scroll-anchor flex flex-col gap-5'}
-  aria-labelledby={headingId}
+<div
+  id={compact ? undefined : 'litestar-ab-benchmark'}
+  data-ab-card
+  class:list={[
+    'no-scroll-anchor flex flex-col gap-6',
+    !compact && !embedded && 'mt-8 pt-8 border-t border-white/[0.08] cm-reveal',
+  ]}
 >
-  <div class="space-y-4">
+  <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
     <div class="max-w-3xl">
-      <p class="section-index">
-        {compact ? `04 // Benchmark ${ab.issueRef} · ${ab.model}` : `A/B Handoff Benchmark · ${ab.issueRef} · ${ab.commit}`}
+      <p class="eyebrow">
+        Measured Public-Repo Benchmark · {ab.repo} ({ab.version}) · {ab.commit}
       </p>
       {headingTag === 'h3' ? (
-        <h3 id={headingId} class="mt-1.5 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          10/10 vs. 7/10 across three cold handoff sessions
+        <h3 id={headingId} class="mt-2 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Same tasks, 13.3% fewer tool calls, and 12/12 existing-helper reuse
         </h3>
       ) : (
-        <h2 id={headingId} class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          10/10 vs. 7/10 across three cold handoff sessions
+        <h2 id={headingId} class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Same tasks, 13.3% fewer tool calls, and 12/12 existing-helper reuse
         </h2>
       )}
-      <p class="mt-1.5 text-xs sm:text-sm text-[var(--text-muted)]">
-        Live Cairnmind MCP referee compared against static CLAUDE.md on {ab.model}.
-      </p>
+      {compact ? (
+        <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
+          In all 12 cases the agent reused Litestar’s existing helpers instead of writing new ones (11/12 without Cairnmind). {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) also cut median cache re-reads by 19.4% and uncached billable tokens by 1.5%. Trade-off: about +48 s (~7% longer wall time per 4-task run) for local verification, plus ~5 min one-time indexing.
+        </p>
+      ) : (
+        <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
+          In all 12 cases the agent reused Litestar’s existing helpers instead of writing new ones (12/12 vs 11/12, or 100.0% vs 91.7%). {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) cut exploration tool calls by 13.3%, cache token re-reads by 19.4%, and uncached billable tokens by 1.5% median (-8.0% mean). Trade-off: +47.50 s (~7% longer wall time per 4-task run) to run local verification, plus 289.64 s one-time indexing.
+        </p>
+      )}
     </div>
 
-    <div class="spec-ledger grid-cols-2 sm:grid-cols-4">
-      {ab.highlights.map((item) => (
-        <div class="spec-cell flex flex-col justify-between gap-1">
-          <span
-            class:list={[
-              'font-mono text-base sm:text-lg font-medium tabular',
-              item.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',
-            ]}
-          >
-            {item.value}
-          </span>
-          <span class="text-xs font-medium text-[var(--text-strong)]">{item.label}</span>
-          <span class="font-mono text-[11px] text-[var(--text-dim)]">{item.baseline}</span>
-        </div>
-      ))}
-    </div>
-
-    <!-- Desktop table -->
-    <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-labelledby={headingId}>
-      <table class="cm-table">
-        <thead>
-          <tr>
-            <th scope="col">Metric</th>
-            <th scope="col">Arm A (CLAUDE.md)</th>
-            <th scope="col" class="cm-col-highlight text-[var(--text-strong)]">Arm B (Cairnmind)</th>
-            <th scope="col">Delta</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr>
-              <th scope="row" class="text-xs font-medium text-[var(--text-strong)]">
-                {row.criterion}
-              </th>
-              <td class:list={['font-mono text-xs', row.highlight === 'ok' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]']}>{row.armA}</td>
-              <td class="cm-col-highlight font-mono text-xs font-medium text-[var(--text-strong)]">
-                {row.armB}
-              </td>
-              <td
-                class:list={[
-                  'font-mono text-xs font-medium tabular whitespace-nowrap',
-                  row.highlight === 'ok'
-                    ? 'text-[var(--ok)]'
-                    : row.highlight === 'accent'
-                      ? 'text-[var(--accent)]'
-                      : 'text-[var(--text-muted)]',
-                ]}
-              >
-                {row.delta}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Mobile stacked ledger -->
-    <div class="sm:hidden spec-ledger grid-cols-1">
-      {rows.map((row) => (
-        <div class="spec-cell space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <p class="text-xs font-medium text-[var(--text-strong)]">{row.criterion}</p>
-            <span
-              class:list={[
-                'font-mono text-xs font-medium tabular shrink-0',
-                row.highlight === 'ok'
-                  ? 'text-[var(--ok)]'
-                  : row.highlight === 'accent'
-                    ? 'text-[var(--accent)]'
-                    : 'text-[var(--text-muted)]',
-              ]}
-            >
-              {row.delta}
-            </span>
-          </div>
-          <p class="font-mono text-xs text-[var(--text-strong)]">
-            <span class="text-[var(--ok)]">Cairnmind:</span> {row.armB}
-          </p>
-          <p class="font-mono text-xs text-[var(--text-muted)]">
-            CLAUDE.md: {row.armA}
-          </p>
-        </div>
-      ))}
-    </div>
-  </div>
-
-  <div class="pt-3.5 border-t border-[var(--rule-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-    <p class="text-xs text-[var(--text-muted)] leading-relaxed max-w-2xl">
-      <strong class="text-[var(--text-strong)] font-medium">Scope:</strong> {ab.scopeNote}
-    </p>
     {compact ? (
-      <a href="/benchmarks/#ab-handoff-benchmark" class="btn-secondary shrink-0 self-start sm:self-auto">
-        Full #22 breakdown →
+      <a href="/benchmarks/#litestar-ab-benchmark" class="btn-secondary min-h-[44px] sm:min-h-[36px] shrink-0 self-start lg:self-auto">
+        Full 24-session breakdown →
       </a>
     ) : (
       <a
-        href={ab.issueUrl}
+        href={ab.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="btn-secondary shrink-0 self-start sm:self-auto"
+        class="btn-secondary min-h-[44px] sm:min-h-[36px] shrink-0 self-start lg:self-auto"
       >
-        Issue {ab.issueRef} thread ↗
+        Litestar @ {ab.commit} ↗
       </a>
     )}
   </div>
-</section>
+
+  <!-- 4 Big Open Tabular Callouts -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.08] lg:divide-x divide-white/[0.08]">
+    {ab.highlights.map((item, idx) => (
+      <div
+        class:list={[
+          'py-5 flex flex-col justify-between gap-1.5',
+          idx >= 1 && 'border-white/[0.08]',
+          idx >= 2 && 'border-t lg:border-t-0',
+          idx === 0
+            ? 'pr-4 lg:pr-6'
+            : idx === 1
+              ? 'pl-4 border-l lg:border-l-0 lg:px-6'
+              : idx === 2
+                ? 'pr-4 lg:px-6'
+                : 'pl-4 border-l lg:border-l-0 lg:pl-6',
+        ]}
+      >
+        <span
+          class:list={[
+            'font-mono text-2xl sm:text-[1.75rem] font-medium tracking-tight tabular',
+            item.tone === 'ok' ? 'text-[#34d399]' : 'text-[#fafafa]',
+          ]}
+        >
+          {item.value}
+        </span>
+        <span class="text-xs sm:text-sm font-medium text-[#e4e4e7]">{item.label}</span>
+        <span class="font-mono text-[11px] text-[#8e8e98]">{item.baseline}</span>
+      </div>
+    ))}
+  </div>
+
+  <!-- Interactive View Switcher -->
+  <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
+      <div role="tablist" aria-label="Benchmark telemetry view" class="flex flex-nowrap overflow-x-auto gap-5 p-1.5 -mx-1.5 -mb-px">
+        <button
+          type="button"
+          role="tab"
+          id={`${headingId}-tab-agg`}
+          aria-selected="true"
+          aria-controls={`${headingId}-panel-agg`}
+          tabindex="0"
+          data-ab-tab="agg"
+          class="min-h-[44px] sm:min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-[#34d399] text-[#fafafa] font-medium rounded-none transition-colors"
+        >
+          Summary (8)
+        </button>
+        {compact && (
+          <button
+            type="button"
+            role="tab"
+            id={`${headingId}-tab-tasks`}
+            aria-selected="false"
+            aria-controls={`${headingId}-panel-tasks`}
+            tabindex="-1"
+            data-ab-tab="tasks"
+            class="min-h-[44px] sm:min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-transparent text-[#8e8e98] hover:text-[#fafafa] rounded-none transition-colors"
+          >
+            Per task
+          </button>
+        )}
+      </div>
+      <span class="font-mono text-[11px] text-[#8e8e98] pb-2 sm:pb-0">
+        One-time index: {compact ? '~5 min (290 s)' : ab.oneTimeIndexSeconds} · Seeds 101, 202, 303
+      </span>
+    </div>
+
+    <!-- Panel 1: Side-by-side Horizontal Bars + Aggregate Table -->
+    <div
+      id={`${headingId}-panel-agg`}
+      role="tabpanel"
+      aria-labelledby={`${headingId}-tab-agg`}
+      data-ab-panel="agg"
+      class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+    >
+      <div class="lg:col-span-5 rounded-[8px] bg-[#09090b] border border-white/[0.08] p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <span class="text-[#8e8e98]">Median across {ab.sessions}</span>
+          <div class="flex items-center gap-3">
+            <span class="inline-flex items-center gap-1.5 text-[#a1a1aa]">
+              <span class="w-2 h-2 rounded-[2px] border border-white/30 bg-white/30 [forced-color-adjust:none] forced-colors:bg-[GrayText]" aria-hidden="true"></span>
+              Baseline
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-[#fafafa]">
+              <span class="w-2 h-2 rounded-[2px] border border-[#34d399]/60 bg-[#34d399] [forced-color-adjust:none] forced-colors:bg-[Highlight]" aria-hidden="true"></span>
+              With Cairnmind (v0.13)
+            </span>
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          {ab.visualBars.map((bar) => (
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="text-[#e4e4e7]">{bar.label}</span>
+                <span class="font-mono text-[11px] font-medium text-[#34d399] tabular shrink-0">{bar.delta}</span>
+              </div>
+              <div class="space-y-1.5 font-mono text-[11px]">
+                <div class="flex items-center gap-2.5">
+                  <div class="flex-1 h-2 rounded-[2px] border border-white/[0.1] bg-white/[0.06] overflow-hidden forced-colors:border-[CanvasText]">
+                    <div
+                      class="h-full bg-white/30 [forced-color-adjust:none] forced-colors:bg-[GrayText]"
+                      style={`width: ${bar.armAPct}%;`}
+                    ></div>
+                  </div>
+                  <span class="w-28 text-right text-[#8e8e98] tabular shrink-0">{formatBarValue(bar.armAValue, compact)}</span>
+                </div>
+                <div class="flex items-center gap-2.5">
+                  <div class="flex-1 h-2 rounded-[2px] border border-white/[0.1] bg-white/[0.06] overflow-hidden forced-colors:border-[CanvasText]">
+                    <div
+                      class="h-full bg-[#34d399] [forced-color-adjust:none] forced-colors:bg-[Highlight]"
+                      style={`width: ${bar.armBPct}%;`}
+                    ></div>
+                  </div>
+                  <span class="w-28 text-right text-[#fafafa] tabular shrink-0">{formatBarValue(bar.armBValue, compact)}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 min-w-0">
+        <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-label="Litestar 3.0 A/B aggregate metrics table">
+          <table class="cm-table">
+            <thead>
+              <tr>
+                <th scope="col">Metric</th>
+                <th scope="col">Arm A (agy baseline)</th>
+                <th scope="col" class="cm-col-highlight text-[#fafafa]">With Cairnmind (v0.13)</th>
+                <th scope="col">Delta</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr>
+                  <th scope="row" class="text-xs font-medium text-[#fafafa]">
+                    {row.criterion}
+                  </th>
+                  <td class="font-mono text-xs text-[#a1a1aa]">{row.armA}</td>
+                  <td class="cm-col-highlight font-mono text-xs font-medium text-[#fafafa]">
+                    {row.armB}
+                  </td>
+                  <td
+                    class:list={[
+                      'font-mono text-xs font-medium tabular whitespace-nowrap',
+                      row.highlight === 'neutral' ? 'text-[#a1a1aa]' : 'text-[#34d399]',
+                    ]}
+                  >
+                    {row.delta}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sm:hidden spec-ledger grid-cols-1">
+          {rows.map((row) => (
+            <div class="spec-cell space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-medium text-[#fafafa]">{row.criterion}</p>
+                <span
+                  class:list={[
+                    'font-mono text-xs font-medium tabular shrink-0',
+                    row.highlight === 'neutral' ? 'text-[#a1a1aa]' : 'text-[#34d399]',
+                  ]}
+                >
+                  {row.delta}
+                </span>
+              </div>
+              <p class="font-mono text-xs text-[#fafafa]">
+                <span class="text-[#34d399]">With Cairnmind (v0.13):</span> {row.armB}
+              </p>
+              <p class="font-mono text-xs text-[#a1a1aa]">
+                Baseline: {row.armA}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <!-- Panel 2: Interactive Per-Task Breakdown on homepage (desktop table + mobile cards) -->
+    {compact && (
+      <div
+        id={`${headingId}-panel-tasks`}
+        role="tabpanel"
+        aria-labelledby={`${headingId}-tab-tasks`}
+        data-ab-panel="tasks"
+        hidden
+        class="space-y-3"
+      >
+        <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
+          <table class="cm-table">
+            <thead>
+              <tr>
+                <th scope="col">Task</th>
+                <th scope="col">Reuse (A vs B)</th>
+                <th scope="col">Net SLOC (A vs B)</th>
+                <th scope="col">Tool calls (A vs B)</th>
+                <th scope="col">Total tokens (A vs B)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ab.tasks.map((t) => (
+                <tr>
+                  <th scope="row" class="font-mono text-xs font-medium text-[#fafafa]">{t.label}</th>
+                  <td class="font-mono text-xs tabular">
+                    <span class="text-[#a1a1aa]">{t.reuseA}</span>
+                    <span class="mx-1 text-[#8e8e98]">→</span>
+                    <span class="text-[#34d399] font-medium">{t.reuseB}</span>
+                  </td>
+                  <td class="font-mono text-xs tabular">
+                    <span class="text-[#a1a1aa]">{t.slocA}</span>
+                    <span class="mx-1 text-[#8e8e98]">→</span>
+                    <span class="text-[#fafafa]">{t.slocB}</span>
+                  </td>
+                  <td class="font-mono text-xs tabular">
+                    <span class="text-[#a1a1aa]">{t.toolsA}</span>
+                    <span class="mx-1 text-[#8e8e98]">→</span>
+                    <span class="text-[#6ee7b7]">{t.toolsB}</span>
+                  </td>
+                  <td class="font-mono text-xs tabular">
+                    <span class="text-[#a1a1aa]">{t.tokensA}</span>
+                    <span class="mx-1 text-[#8e8e98]">→</span>
+                    <span class="text-[#fafafa]">{t.tokensB}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sm:hidden spec-ledger grid-cols-1">
+          {ab.tasks.map((t) => (
+            <div class="spec-cell space-y-1.5 font-mono text-xs">
+              <p class="font-medium text-[#fafafa]">{t.label}</p>
+              <p class="text-[#a1a1aa]">Reuse: <span class="text-[#34d399]">{t.reuseA} → {t.reuseB}</span></p>
+              <p class="text-[#a1a1aa]">SLOC: <span class="text-[#fafafa]">{t.slocA} → {t.slocB}</span> · Calls: <span class="text-[#6ee7b7]">{t.toolsA} → {t.toolsB}</span></p>
+              <p class="text-[#a1a1aa]">Tokens: <span class="text-[#fafafa]">{t.tokensA} → {t.tokensB}</span></p>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>
+
+  {!compact && (
+    <div class="pt-2 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-medium text-[#fafafa]">
+          Per-task medians across 3 independent seeds (101, 202, 303)
+        </h3>
+        <span class="font-mono text-[11px] text-[#8e8e98]">
+          One-time index: {ab.oneTimeIndexSeconds}
+        </span>
+      </div>
+      <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
+        <table class="cm-table">
+          <thead>
+            <tr>
+              <th scope="col">Task</th>
+              <th scope="col">Reuse (A vs B)</th>
+              <th scope="col">Net SLOC (A vs B)</th>
+              <th scope="col">Tool calls (A vs B)</th>
+              <th scope="col">Total tokens (A vs B)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ab.tasks.map((t) => (
+              <tr>
+                <th scope="row" class="font-mono text-xs font-medium text-[#fafafa]">{t.label}</th>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.reuseA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#34d399] font-medium">{t.reuseB}</span>
+                </td>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.slocA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#fafafa]">{t.slocB}</span>
+                </td>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.toolsA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#6ee7b7]">{t.toolsB}</span>
+                </td>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.tokensA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#fafafa]">{t.tokensB}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div class="sm:hidden spec-ledger grid-cols-1">
+        {ab.tasks.map((t) => (
+          <div class="spec-cell space-y-1.5 font-mono text-xs">
+            <p class="font-medium text-[#fafafa]">{t.label}</p>
+            <p class="text-[#a1a1aa]">Reuse: <span class="text-[#34d399]">{t.reuseA} → {t.reuseB}</span></p>
+            <p class="text-[#a1a1aa]">SLOC: <span class="text-[#fafafa]">{t.slocA} → {t.slocB}</span> · Calls: <span class="text-[#6ee7b7]">{t.toolsA} → {t.toolsB}</span></p>
+            <p class="text-[#a1a1aa]">Tokens: <span class="text-[#fafafa]">{t.tokensA} → {t.tokensB}</span></p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )}
+
+  <p class="text-xs text-[#a1a1aa] leading-relaxed border-t border-white/[0.08] pt-4">
+    <strong class="text-[#fafafa] font-medium">Scope:</strong> {ab.scopeNote}
+  </p>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('[data-ab-card]').forEach((root) => {
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-ab-tab]'));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>('[data-ab-panel]'));
+
+    function activate(targetTab: HTMLButtonElement, moveFocus = false) {
+      const targetKey = targetTab.dataset.abTab;
+      tabs.forEach((btn) => {
+        const active = btn === targetTab;
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.setAttribute('tabindex', active ? '0' : '-1');
+        btn.classList.toggle('border-[#34d399]', active);
+        btn.classList.toggle('text-[#fafafa]', active);
+        btn.classList.toggle('font-medium', active);
+        btn.classList.toggle('border-transparent', !active);
+        btn.classList.toggle('text-[#8e8e98]', !active);
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.abPanel !== targetKey;
+      });
+      targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (moveFocus) targetTab.focus();
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => activate(tab, false));
+      tab.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          activate(tabs[(index + 1) % tabs.length], true);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          activate(tabs[(index - 1 + tabs.length) % tabs.length], true);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          activate(tabs[0], true);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          activate(tabs[tabs.length - 1], true);
+        }
+      });
+    });
+  });
+</script>

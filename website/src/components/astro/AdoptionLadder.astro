@@ -23,7 +23,7 @@ const step3Copy = 'cairnmind engine install\ncairnmind migrate --to server';
     </div>
     <div class="space-y-2">
       <div class="relative">
-        <pre class="code-block text-xs pt-14 pb-3 px-3 whitespace-pre-wrap break-all sm:min-h-[10.5rem]"><code>$ uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code></pre>
+        <pre tabindex="0" role="region" aria-label="Step 1 command" class="code-block text-xs pt-14 pb-3 px-3 whitespace-pre-wrap break-all sm:min-h-[10.5rem]"><code>$ uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code></pre>
         <button
           type="button"
           data-cm-copy={step1Copy}
@@ -51,7 +51,7 @@ const step3Copy = 'cairnmind engine install\ncairnmind migrate --to server';
       </p>
     </div>
     <div class="relative">
-      <pre tabindex="0" class="code-block text-xs pt-14 pb-3 px-3 whitespace-pre-wrap break-words overflow-x-auto sm:min-h-[10.5rem]"><code>$ uv tool install {wheelUrl}
+      <pre tabindex="0" role="region" aria-label="Step 2 commands" class="code-block text-xs pt-14 pb-3 px-3 whitespace-pre-wrap break-words overflow-x-auto sm:min-h-[10.5rem]"><code>$ uv tool install {wheelUrl}
 $ cairnmind init --backend sqlite
 $ cairnmind project add my-app .
 $ cairnmind mcp generate --auto --write</code></pre>
@@ -78,7 +78,7 @@ $ cairnmind mcp generate --auto --write</code></pre>
       </p>
     </div>
     <div class="relative">
-      <pre tabindex="0" class="code-block text-xs pt-14 pb-3 px-3 whitespace-pre-wrap break-words overflow-x-auto sm:min-h-[10.5rem]"><code>$ cairnmind engine install  # or: engine start --docker
+      <pre tabindex="0" role="region" aria-label="Step 3 commands" class="code-block text-xs pt-14 pb-3 px-3 whitespace-pre-wrap break-words overflow-x-auto sm:min-h-[10.5rem]"><code>$ cairnmind engine install  # or: engine start --docker
 $ cairnmind migrate --to server</code></pre>
       <button
         type="button"
@@ -102,7 +102,7 @@ $ cairnmind migrate --to server</code></pre>
       Full Linux / macOS / Windows / Docker install →
     </a>
   </div>
-  <pre data-try-output-pre class="code-block text-xs max-h-[210px] sm:max-h-none overflow-hidden whitespace-pre-wrap break-words"><code>{previewLines}</code></pre>
+  <pre data-try-output-pre tabindex="0" role="region" aria-label="cairnmind try sandbox CLI output" class="code-block text-xs max-h-[210px] sm:max-h-none overflow-y-hidden overflow-x-auto whitespace-pre-wrap break-words"><code>{previewLines}</code></pre>
   <button
     type="button"
     data-try-output-toggle
@@ -111,9 +111,6 @@ $ cairnmind migrate --to server</code></pre>
   >
     Show full output ↓
   </button>
-  <noscript>
-    <style is:inline>[data-try-output-pre] { max-height: none !important; overflow: visible !important; } [data-try-output-toggle] { display: none !important; }</style>
-  </noscript>
 </div>
 
 <script>
@@ -125,8 +122,7 @@ $ cairnmind migrate --to server</code></pre>
       const expanded = btn.getAttribute('aria-expanded') === 'true';
       btn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
       pre.classList.toggle('max-h-[210px]', expanded);
-      pre.classList.toggle('overflow-hidden', expanded);
-      pre.classList.toggle('overflow-x-auto', !expanded);
+      pre.classList.toggle('overflow-y-hidden', expanded);
       btn.textContent = expanded ? 'Show full output ↓' : 'Collapse output ↑';
     });
   });

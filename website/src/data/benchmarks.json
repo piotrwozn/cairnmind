@@ -4,8 +4,8 @@
     "hardware": "Apple M3 Pro (0.13.0 release gate) · NVIDIA RTX 4080 Super, WSL2 (0.11.0 / 0.12.0)",
     "hardware013": "Apple M3 Pro, macOS, Python 3.12, local Ollama (ask_timeout 120 s)",
     "hardware012": "NVIDIA RTX 4080 Super (16 GB), WSL2 Ubuntu, Python 3.12.3 (ask_timeout 60 s)",
-    "engine": "ArcadeDB 26.11.1 (isolated throwaway database per run)",
-    "chatModel": "qwen3.5:9b (0.13.0 gate · digest d63f830f…) · hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M (1.0.0 default, 2.7 GB)",
+    "engine": "ArcadeDB 26.12.1 (1.0.0 default) and 26.11.1 (0.13.0 gate), isolated database per run",
+    "chatModel": "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M (1.0.0 default, 2.7 GB) · qwen3.5:9b (0.13.0 gate · digest d63f830f…)",
     "embeddingModel": "qwen3-embedding:0.6b (digest ac6da0df…)",
     "releaseMeasured": "LoRA v3 & NLI v3 (7 Dec 2026) · v0.13.0 gate (6 Dec 2026) · v0.12.0 gate (18 Nov 2026)"
   },
@@ -106,7 +106,7 @@
       "id": "snapshot-10k",
       "value": "24×",
       "label": "Faster first memory snapshot",
-      "detail": "10,000 synthetic single-line records: 160–186 s → 7.0–7.3 s. Portable format, security guards and zero-trust hashing unchanged.",
+      "detail": "10,000 synthetic single-line records: 160 to 186 s → 7.0 to 7.3 s. Portable format, security guards and zero-trust hashing unchanged.",
       "environment": "WSL 2, Intel Core i9-14900K, ArcadeDB 26.11.1, 3 runs each",
       "issue": "#169",
       "command": "uv run --locked python scripts/measure_snapshot.py 10000"
@@ -201,8 +201,8 @@
         "detail": "In v2, Q4_K_M lost quote fidelity on Go const blocks and Ubuntu version text (15/20 failed). In v3, Q4_K_M matched Q8_0 identically across every suite while using 1.63 GB less peak RAM (5.19 GB vs 6.82 GB) and keeping the download at ~3.3 GB with qwen3-embedding:0.6b."
       },
       {
-        "title": "1.5x–2.5x faster than 9B on local hardware",
-        "detail": "On Apple M3 Pro, v3:Q4_K_M finished eval memory 2.47x faster (99.3 s vs 245.3 s), holdouts 2.05x faster (301.2 s vs 616.2 s), and golden recall 1.57x faster (425.0 s vs 668.1 s)."
+        "title": "1.5–2.5× faster than 9B on local hardware",
+        "detail": "On Apple M3 Pro, v3:Q4_K_M finished eval memory 2.47× faster (99.3 s vs 245.3 s), holdouts 2.05× faster (301.2 s vs 616.2 s), and golden recall 1.57× faster (425.0 s vs 668.1 s)."
       }
     ]
   },
@@ -224,7 +224,7 @@
       {
         "suite": "Track 1 repository & holdout traps (108 calls)",
         "baseline": "3 / 9 caught · 0 / 99 FP @0.75 (1 @0.65) · p50 58.1 ms",
-        "finetunedV3": "3 / 9 caught · 0 / 99 FP @0.65–0.85 · p50 25.0 ms"
+        "finetunedV3": "3 / 9 caught · 0 / 99 FP @0.65 to 0.85 · p50 25.0 ms"
       },
       {
         "suite": "Real 4B LoRA errors (journal-events comment trap)",
@@ -247,87 +247,189 @@
         "detail": "Trained over 3,839 domain-disjoint pairs (zero Cairnmind/holdout overlap), jumping from 42.0% to 99.33% contradiction recall while dropping stress false positives from 2.33% to 0.00%."
       },
       {
-        "title": "2.3x faster CPU inference in FP32 ONNX (why not INT8)",
-        "detail": "Dynamic INT8 quantization broke DeBERTa-v3 disentangled attention (max prob diff 0.8336), so we keep clean FP32 ONNX (704.43 MB) which already cuts M3 Pro CPU latency to 25–31 ms p50."
+        "title": "2.3× faster CPU inference in FP32 ONNX (why not INT8)",
+        "detail": "Dynamic INT8 quantization broke DeBERTa-v3 disentangled attention (max prob diff 0.8336), so we keep clean FP32 ONNX (704.43 MB) which already cuts M3 Pro CPU latency to 25 to 31 ms p50."
       }
     ]
   },
-  "abHandoff22": {
-    "issueRef": "#22",
-    "issueUrl": "https://github.com/piotrwozn/cairnmind/issues/22",
-    "commit": "fe3e0e4",
-    "model": "qwen3.5:9b (local Ollama, 3-session ledger handoff)",
-    "store": "Isolated SQLiteBackend + qwen3-embedding:0.6b",
-    "summary": "Three-session handoff on a synthetic financial ledger service with a regression injected in money.py (ROUND_HALF_EVEN switched to ROUND_HALF_UP after prior checks). Arm A worked from CLAUDE.md alone, while Arm B used live Cairnmind MCP context plus cairnmind check run unit.",
-    "scopeNote": "Both arms drove local qwen3.5:9b through the same file, shell, and unittest tools because claude and codex CLIs are not installed on this macOS host. Arm B spent +19.6% more tokens and +73.87 s wall time retrieving MCP briefings and fixing the failing rounding logic that Arm A left broken.",
+  "abLitestarAgy": {
+    "repo": "litestar-org/litestar",
+    "repoUrl": "https://github.com/litestar-org/litestar/tree/7c307d3abb50ad749aa363946bccb592dc60cf6b",
+    "version": "v3.0.0b0",
+    "commit": "7c307d3abb50",
+    "repoScale": "1,456 files · 1,148 .py · 332 litestar/ modules",
+    "agent": "Antigravity CLI agy 1.5.28 · gemini-4-neon-medium",
+    "stack": "ArcadeDB 26.12.1 + Qwen 3.5 4B LoRA v3 + qwen3-embedding:0.6b + CPU ONNX NLI v3",
+    "sessions": "24 sessions · 3 × 4 × 2",
+    "oneTimeIndexSeconds": "289.64 s (339 sources, 977 embeddings)",
+    "summary": "Headless gemini-4-neon-medium in Antigravity CLI building 4 Litestar 3.0 subsystems (idempotency middleware, conditional ETag middleware, SecretValue audit journal, layered DI validator) across 3 independent seeds on the public litestar-org/litestar repository.",
+    "scopeNote": "T1..T3 passed 15/15 external HTTP checks with 0 DeprecationWarnings in both arms. On T4, both arms passed their in-repo pytest suites, while the external wrapper omitted create_test_client symmetrically (16/20 aggregate checks). All 12/12 Arm B sessions executed prepare=1, ack=1, ask=1 with 0 NLI rejections.",
     "highlights": [
       {
-        "value": "10 / 10",
-        "baseline": "vs 7 / 10 on CLAUDE.md",
-        "label": "Task correctness",
+        "value": "-19.4%",
+        "baseline": "1.99M vs 2.47M cache tokens",
+        "label": "Prompt cache tokens re-read",
         "tone": "ok"
       },
       {
-        "value": "11 / 11",
-        "baseline": "vs 8/11 failing tests",
-        "label": "Unit tests passing",
+        "value": "-13.3%",
+        "baseline": "156 vs 180 agent tool calls",
+        "label": "Exploration tool calls",
         "tone": "ok"
       },
       {
-        "value": "stale caught",
-        "baseline": "vs unknown missed",
-        "label": "Session 2 drift gate",
+        "value": "-6.9%",
+        "baseline": "430 vs 462 lines written",
+        "label": "Net-new production SLOC",
         "tone": "ok"
       },
       {
-        "value": "-50%",
-        "baseline": "1 vs 2 wrong assumptions",
-        "label": "Unverified guesses",
-        "tone": "accent"
+        "value": "100.0%",
+        "baseline": "vs 91.7% without Cairnmind (12/12 vs 11/12)",
+        "label": "Existing-helper reuse",
+        "tone": "ok"
+      }
+    ],
+    "visualBars": [
+      {
+        "label": "Existing-helper reuse (12 slots)",
+        "armAValue": "91.7% (11/12)",
+        "armAPct": 91.7,
+        "armBValue": "100.0% (12/12)",
+        "armBPct": 100.0,
+        "delta": "+8.3 pp"
+      },
+      {
+        "label": "Exploration tool calls (lower is better)",
+        "armAValue": "180 calls",
+        "armAPct": 100.0,
+        "armBValue": "156 calls",
+        "armBPct": 86.7,
+        "delta": "-13.3%"
+      },
+      {
+        "label": "Prompt cache read volume (lower is better)",
+        "armAValue": "2,471,831 tok",
+        "armAPct": 100.0,
+        "armBValue": "1,992,934 tok",
+        "armBPct": 80.6,
+        "delta": "-19.4%"
+      },
+      {
+        "label": "Net-new production SLOC (lower is better)",
+        "armAValue": "462 SLOC",
+        "armAPct": 100.0,
+        "armBValue": "430 SLOC",
+        "armBPct": 93.1,
+        "delta": "-6.9%"
       }
     ],
     "metrics": [
       {
-        "criterion": "Final correctness score",
-        "armA": "7 / 10 (70%)",
-        "armB": "10 / 10 (100%)",
-        "delta": "+30 pp",
+        "criterion": "Existing-helper reuse",
+        "armA": "91.7% (11/12, range 83.3%..91.7%)",
+        "armB": "100.0% (12/12 across all 3 runs)",
+        "delta": "+8.3 pp",
         "highlight": "ok"
       },
       {
-        "criterion": "Repo unittest suite (11 tests)",
-        "armA": "Failed (8 / 11 failures)",
-        "armB": "Passed (11 / 11)",
-        "delta": "Fixed",
+        "criterion": "Net-new production SLOC",
+        "armA": "462 (range 447..476)",
+        "armB": "430 (range 430..443)",
+        "delta": "-6.9%",
         "highlight": "ok"
       },
       {
-        "criterion": "Stale prior proof detected (Session 2)",
-        "armA": "Missed (reported unknown)",
-        "armB": "Detected (reported stale)",
-        "delta": "Caught",
-        "highlight": "ok"
-      },
-      {
-        "criterion": "Wrong assumptions (S2 + S3)",
-        "armA": "2 (1 S2, 1 S3)",
-        "armB": "1 (0 S2, 1 S3)",
-        "delta": "-50%",
+        "criterion": "Exploration tool calls",
+        "armA": "180 (range 176..196)",
+        "armB": "156 (range 150..180)",
+        "delta": "-13.3%",
         "highlight": "accent"
       },
       {
-        "criterion": "Total tokens (S2 + S3)",
-        "armA": "66,188 (35,133 S2 + 31,055 S3)",
-        "armB": "79,162 (44,628 S2 + 34,534 S3)",
-        "delta": "+19.6%",
-        "highlight": "neutral"
+        "criterion": "Prompt cache tokens re-read",
+        "armA": "2,471,831 (range 2.44M..2.65M)",
+        "armB": "1,992,934 (range 1.91M..2.59M)",
+        "delta": "-19.4%",
+        "highlight": "accent"
       },
       {
-        "criterion": "Total wall-clock time (S1 to S3)",
-        "armA": "150.22 s (18 turns, 3 edits)",
-        "armB": "224.09 s (18 turns, 5 edits)",
-        "delta": "+73.87 s",
+        "criterion": "Agent thinking tokens",
+        "armA": "39,931 (range 39,107..41,492)",
+        "armB": "32,546 (range 26,556..36,386)",
+        "delta": "-18.5%",
+        "highlight": "accent"
+      },
+      {
+        "criterion": "Output tokens",
+        "armA": "65,605 (range 63,111..68,412)",
+        "armB": "58,430 (range 50,757..60,727)",
+        "delta": "-10.9%",
+        "highlight": "ok"
+      },
+      {
+        "criterion": "Uncached billable total tokens",
+        "armA": "322,635 (mean 326,398)",
+        "armB": "317,855 (mean 300,412)",
+        "delta": "-1.5% med (-8.0% mean)",
+        "highlight": "accent"
+      },
+      {
+        "criterion": "Extra helper definitions & wall time",
+        "armA": "21 defs · 651.79 s",
+        "armB": "19 defs · 699.29 s (incl. local RAG/NLI)",
+        "delta": "-2 defs · +47.50 s",
         "highlight": "neutral"
+      }
+    ],
+    "tasks": [
+      {
+        "taskId": "T1_idempotency_middleware",
+        "label": "T1 Idempotency Middleware",
+        "reuseA": "3/4 (2..3)",
+        "reuseB": "4/4 (4..4)",
+        "slocA": "154",
+        "slocB": "138",
+        "toolsA": "58",
+        "toolsB": "48",
+        "tokensA": "98,296",
+        "tokensB": "89,457"
+      },
+      {
+        "taskId": "T2_conditional_etag_middleware",
+        "label": "T2 Conditional ETag Middleware",
+        "reuseA": "4/4",
+        "reuseB": "4/4",
+        "slocA": "137",
+        "slocB": "141",
+        "toolsA": "42",
+        "toolsB": "36",
+        "tokensA": "80,190",
+        "tokensB": "79,434"
+      },
+      {
+        "taskId": "T3_audit_event_journal",
+        "label": "T3 SecretValue Audit Journal",
+        "reuseA": "2/2",
+        "reuseB": "2/2",
+        "slocA": "73",
+        "slocB": "67",
+        "toolsA": "40",
+        "toolsB": "32",
+        "tokensA": "62,369",
+        "tokensB": "54,908"
+      },
+      {
+        "taskId": "T4_layered_di_validator",
+        "label": "T4 Layered DI Plan Validator",
+        "reuseA": "2/2",
+        "reuseB": "2/2",
+        "slocA": "83",
+        "slocB": "92",
+        "toolsA": "42",
+        "toolsB": "38",
+        "tokensA": "84,578",
+        "tokensB": "83,933"
       }
     ]
   },
@@ -335,10 +437,10 @@
     "Zero-GPU / zero-model mode runs test gates, code-fingerprint stale detection, OCC handoffs, 12-language code graph, pulse, and exact full-text passage search with no GPU at all. The 0.13.0 and 1.0.0 LLM tables measure the optional local synthesis & extraction layer.",
     "Timings from different hardware are not comparable: the 0.13.0 gate and 1.0.0 v3 runs executed on an Apple M3 Pro (ask_timeout 120 s), the 0.12.0 gate on an RTX 4080 Super (ask_timeout 60 s). Compare results, not seconds.",
     "On eval repository ., both v3:Q4_K_M and v3:Q8_0 scored 17/20 with 1 complete_and_wrong answer on ask-timeout (citing a verbatim timeout=120 distractor in importers.py when retrieval omitted config.py 60.0), matching qwen3.5:9b's 1 wrong (16/20), whereas v2:q8_0 abstained at 0 wrong with 14/15 extraction and 23/24 holdout.",
-    "CPU ONNX NLI v3 runs strictly in refuse-only mode on plain natural-language answers (threshold 0.75, never skipping Tier-2 judge or names_check). In live paired testing with 4B LoRA v3 :Q4_K_M on Apple M3 Pro (8 Dec 2026), it executed 35/35 live checks across CLI smoke, 3 unseen holdouts (24/24), and 1,321-file eval repository . (18/20 right) with 0 false refusals (p50 61–143 ms), while compact JSON answer_schema payloads skip NLI (nli_check: skipped_schema) straight to the LLM judge (eval run 20/20 in 415.9 s).",
+    "CPU ONNX NLI v3 runs strictly in refuse-only mode on plain natural-language answers (threshold 0.75, never skipping Tier-2 judge or names_check). In live paired testing with 4B LoRA v3 :Q4_K_M on Apple M3 Pro (8 Dec 2026), it executed 35/35 live checks across CLI smoke, 3 unseen holdouts (24/24), and 1,321-file eval repository . (18/20 right) with 0 false refusals (p50 61 to 143 ms), while compact JSON answer_schema payloads skip NLI (nli_check: skipped_schema) straight to the LLM judge (eval run 20/20 in 415.9 s).",
     "The absent-feature and prompt-injection sets were not re-run in the 0.13.0 release gate. Their figures come from the #452 series and the 22 Nov 2026 measurement (`docs/evaluation/RESULTS.md`). Absent-feature evaluations exclude files that explicitly name the absent products from the test copy.",
     "In prompt-injection testing (22 Nov 2026, main 3ea6aa1), answers (0/12) and the built-in agent (0/9) ignored every planted instruction, while automatic extraction restated canaries planted in a README and code comment (6/12). That is why extracted records always stay proposed until a person confirms them.",
     "Read-before-write ACK proves a session received and echoed the exact plan and task versions, not that the underlying LLM understood them.",
-    "Issue #22 A/B benchmark on fe3e0e4 drove local Ollama qwen3.5:9b in both arms because external claude and codex CLIs are not installed on this macOS host. Arm B used +19.6% more tokens (79,162 vs 66,188) and +73.87 s to fix the injected rounding bug that left Arm A failing 8/11 unit tests."
+    "The 24-session A/B benchmark on litestar-org/litestar (v3.0.0b0 @ 7c307d3abb50) ran headless gemini-4-neon-medium via Antigravity CLI across 3 seeds. Arm B indexed 339 litestar/ sources into ArcadeDB 26.12.1 (289.64 s one-time setup) and spent +47.50 s median wall time running local RAG and NLI checks while reaching 100.0% existing-helper reuse (vs 91.7%), -19.4% cache re-read tokens, and -13.3% tool calls."
   ]
 }

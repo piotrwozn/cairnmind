@@ -50,12 +50,12 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
     </header>
 
     <section class="mt-8 glass-surface p-6 sm:p-8" aria-labelledby="problem-heading">
-      <h2 id="problem-heading" class="text-xl font-semibold">The engineering problem</h2>
+      <h2 id="problem-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">The engineering problem</h2>
       <p class="mt-3 text-base text-[var(--text-primary)] leading-relaxed" set:html={renderInlineCode(uc.problemStatement)} />
     </section>
 
     <section class="mt-8 glass-surface p-6 sm:p-8" aria-labelledby="solution-heading">
-      <h2 id="solution-heading" class="text-xl font-semibold">How Cairnmind enforces a better boundary</h2>
+      <h2 id="solution-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">How Cairnmind enforces a better boundary</h2>
       <ul class="mt-4 space-y-3 text-sm sm:text-base text-[var(--text-primary)] pl-5">
         {uc.howCairnmindSolvesIt.map((point) => (
           <li set:html={renderInlineCode(point)} />
@@ -64,13 +64,13 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
     </section>
 
     <section class="mt-8" aria-labelledby="steps-heading">
-      <h2 id="steps-heading" class="text-2xl font-semibold mb-4">Concrete workflow</h2>
+      <h2 id="steps-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Concrete workflow</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         {uc.workflowSteps.map((s) => (
           <div class="glass-elevated p-5 flex flex-col justify-between gap-3">
             <div>
               <p class="font-mono text-xs text-[var(--accent)] font-semibold">{s.step}</p>
-              <pre tabindex="0" class="code-block mt-2.5 text-xs"><code>$ {s.command}</code></pre>
+              <pre tabindex="0" role="region" aria-label={`Command for ${s.step}`} class="code-block mt-2.5 text-xs"><code>$ {s.command}</code></pre>
             </div>
             <p class="text-sm text-[var(--text-muted)] leading-relaxed" set:html={renderInlineCode(s.outcome)} />
           </div>
@@ -81,7 +81,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
     <section class="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6" aria-label="Guarantees and limits">
       <div class="glass-surface p-6">
         <span class="glass-pill glass-pill-ok">Mechanically Enforced</span>
-        <h2 class="mt-3 text-xl font-semibold">What is guaranteed</h2>
+        <h2 class="mt-3 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">What is guaranteed</h2>
         <ul class="mt-3 space-y-2.5 text-sm text-[var(--text-primary)] pl-5">
           {uc.guarantees.map((g) => (
             <li set:html={renderInlineCode(g)} />
@@ -90,7 +90,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
       </div>
       <div class="glass-surface p-6">
         <span class="glass-pill glass-pill-warn">Honest Boundaries</span>
-        <h2 class="mt-3 text-xl font-semibold">Known limits</h2>
+        <h2 class="mt-3 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">Known limits</h2>
         <ul class="mt-3 space-y-2.5 text-sm text-[var(--text-primary)] pl-5">
           {uc.limits.map((l) => (
             <li set:html={renderInlineCode(l)} />
@@ -101,7 +101,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
 
     <section class="mt-10 pt-8 border-t border-[var(--glass-border)] grid grid-cols-1 md:grid-cols-2 gap-6">
       <div>
-        <h2 class="text-lg font-semibold mb-3">Related documentation</h2>
+        <h2 class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-3">Related documentation</h2>
         <ul class="space-y-2 list-none p-0 m-0">
           {uc.relatedDocs.map((d) => (
             <li>
@@ -111,7 +111,7 @@ const others = USE_CASE_PAGES.filter((o) => o.slug !== uc.slug);
         </ul>
       </div>
       <div>
-        <h2 class="text-lg font-semibold mb-3">More use cases</h2>
+        <h2 class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-3">More use cases</h2>
         <ul class="space-y-2 list-none p-0 m-0">
           {others.map((o) => (
             <li>

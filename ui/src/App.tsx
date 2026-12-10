@@ -8,6 +8,7 @@ import {
   triggerReverify,
 } from '@/api/client';
 import type { DraftModalState } from '@/components/drafts/DraftModals';
+import { InspectorDrawer } from '@/components/layout/InspectorDrawer';
 import { AppShell } from '@/components/layout/AppShell';
 import { EventDock } from '@/components/layout/EventDock';
 import { NavRail } from '@/components/layout/NavRail';
@@ -64,14 +65,11 @@ const ExportSnapshotModal = lazy(() =>
 const CommandPalette = lazy(() =>
   import('@/components/layout/CommandPalette').then((m) => ({ default: m.CommandPalette })),
 );
-const InspectorDrawer = lazy(() =>
-  import('@/components/layout/InspectorDrawer').then((m) => ({ default: m.InspectorDrawer })),
-);
 
 function ViewChunkFallback() {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#8b98a9] font-mono-tabular">
-      <Loader2 className="h-4 w-4 animate-spin text-[#87afd7]" strokeWidth={1.5} />
+    <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#a1a1aa] font-mono-tabular">
+      <Loader2 className="h-4 w-4 animate-spin text-[#34d399]" strokeWidth={1.6} />
       <span>Loading cockpit view…</span>
     </div>
   );
@@ -119,8 +117,10 @@ export function App() {
   const initialRoute = useMemo(() => readInitialRoute(), []);
   const queryClient = useQueryClient();
   const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [dockOpen, setDockOpen] = useState(true);
+  const [railCollapsed, setRailCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 900,
+  );
+  const [dockOpen, setDockOpen] = useState(false);
   const [onlyStale, setOnlyStale] = useState(false);
   const [originFilter, setOriginFilter] = useState<OriginFilter>('ALL');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -332,6 +332,23 @@ export function App() {
     setSelection(nextSelection);
   }, []);
 
+  const handleSwitchView = useCallback((nextView: ActiveView) => {
+    setActiveView(nextView);
+    if (nextView !== 'graph') {
+      setPreviewDraftPlan(null);
+      setBlastRootId(null);
+    }
+    setSelection((cur) => {
+      if (!cur) return null;
+      if (nextView === 'matrix' && (cur.kind === 'task' || cur.kind === 'session')) return cur;
+      if (nextView === 'provenance' && cur.kind === 'claim') return cur;
+      if (nextView === 'graph' && cur.kind === 'node') return cur;
+      if (nextView === 'audit' && cur.kind === 'audit') return cur;
+      if (nextView === 'ask' && cur.kind === 'citation') return cur;
+      return null;
+    });
+  }, []);
+
   const handleSelectAskCitation = useCallback(
     (citation: AskCitation) => {
       if (citation.claim_id && snapshot?.claims.some((c) => c.id === citation.claim_id)) {
@@ -410,7 +427,7 @@ export function App() {
     onSelectId: handleSelectById,
     onEscape: handleEscape,
     onOpenCommandPalette: () => setPaletteOpen((open) => !open),
-    onSwitchView: setActiveView,
+    onSwitchView: handleSwitchView,
     onToggleRail: () => setRailCollapsed((c) => !c),
     onToggleDock: () => setDockOpen((o) => !o),
     paletteOpen:
@@ -425,8 +442,8 @@ export function App() {
   const renderMainStage = () => {
     if (isLoading) {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#8b98a9] font-mono-tabular">
-          <Loader2 className="h-5 w-5 animate-spin text-[#87afd7]" strokeWidth={1.5} />
+        <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#a1a1aa] font-mono-tabular">
+          <Loader2 className="h-5 w-5 animate-spin text-[#34d399]" strokeWidth={1.6} />
           <span>Hydrating project state from Cairnmind adapter...</span>
         </div>
       );
@@ -435,19 +452,19 @@ export function App() {
     if (error || !snapshot) {
       return (
         <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-          <AlertCircle className="h-6 w-6 text-[#f47067]" strokeWidth={1.5} />
+          <AlertCircle className="h-6 w-6 text-[#f87171]" strokeWidth={1.6} />
           <div className="max-w-md space-y-1">
-            <h2 className="text-sm font-semibold text-[#f1f5f9]">
+            <h2 className="text-sm font-semibold text-[#fafafa]">
               Unable to load Cairnmind UI snapshot
             </h2>
-            <p className="text-xs text-[#8b98a9] font-mono-tabular">
+            <p className="text-xs text-[#a1a1aa] font-mono-tabular">
               {error instanceof Error ? error.message : 'Backend unavailable'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => void refetch()}
-            className="flex items-center gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-3 py-1.5 text-xs font-medium text-[#d8dee6] hover:border-[rgba(241,245,249,0.2)] hover:text-[#f1f5f9]"
+            className="flex items-center gap-1.5 rounded-[5px] border border-white/[0.12] bg-[#131317] px-3 py-1.5 text-xs font-medium text-[#e4e4e7] hover:border-white/[0.2] hover:text-[#fafafa]"
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>Retry</span>
@@ -585,7 +602,7 @@ export function App() {
       navRail={
         <NavRail
           activeView={activeView}
-          onSelectView={setActiveView}
+          onSelectView={handleSwitchView}
           collapsed={railCollapsed}
           onToggleCollapse={() => setRailCollapsed((c) => !c)}
           onlyStaleAndConflicts={onlyStale}
@@ -597,17 +614,15 @@ export function App() {
       showInspector={selection !== null}
       inspectorDrawer={
         selection !== null ? (
-          <Suspense fallback={null}>
-            <InspectorDrawer
-              selection={selection}
-              snapshot={snapshot}
-              onClose={() => setSelection(null)}
-              onJumpTo={handleJumpTo}
-              onDropSession={(id) => dropSessionMutation.mutate(id)}
-              droppingSessionId={droppingSessionId}
-              onOpenVersions={(kind, id, label) => setVersionModal({ kind, id, label })}
-            />
-          </Suspense>
+          <InspectorDrawer
+            selection={selection}
+            snapshot={snapshot}
+            onClose={() => setSelection(null)}
+            onJumpTo={handleJumpTo}
+            onDropSession={(id) => dropSessionMutation.mutate(id)}
+            droppingSessionId={droppingSessionId}
+            onOpenVersions={(kind, id, label) => setVersionModal({ kind, id, label })}
+          />
         ) : null
       }
       bottomDock={
@@ -626,7 +641,7 @@ export function App() {
                 open={paletteOpen}
                 onClose={() => setPaletteOpen(false)}
                 snapshot={snapshot}
-                onSelectView={setActiveView}
+                onSelectView={handleSwitchView}
                 onSelectEntity={handleJumpTo}
                 onReverify={() => reverifyMutation.mutate()}
                 onReindex={() => reindexMutation.mutate()}
@@ -647,7 +662,7 @@ export function App() {
               <AskDrawer
                 open={askDrawerOpen}
                 onClose={() => setAskDrawerOpen(false)}
-                onExpandToTab={() => setActiveView('ask')}
+                onExpandToTab={() => handleSwitchView('ask')}
                 snapshot={snapshot}
                 initialQuery={pendingAskQuery}
                 onConsumeInitialQuery={() => setPendingAskQuery(null)}
@@ -710,16 +725,16 @@ export function App() {
           {toast && (
             <div
               role={toast.tone === 'error' ? 'alert' : 'status'}
-              className={`fixed bottom-12 right-4 z-50 flex items-center gap-2 rounded-[6px] border bg-[#141820] px-3 py-2 text-xs text-[#f1f5f9] ${
+              className={`fixed bottom-12 right-4 z-50 flex items-center gap-2 rounded-[6px] border bg-[#131317] px-3 py-2 text-xs text-[#fafafa] shadow-lg ${
                 toast.tone === 'error'
-                  ? 'border-[rgba(244,112,103,0.38)]'
-                  : 'border-[rgba(135,175,215,0.35)]'
+                  ? 'border-[rgba(248,113,113,0.4)]'
+                  : 'border-[rgba(52,211,153,0.38)]'
               }`}
             >
               {toast.tone === 'error' ? (
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f47067]" strokeWidth={1.5} />
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f87171]" strokeWidth={1.6} />
               ) : (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#8fd08a]" strokeWidth={1.5} />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34d399]" strokeWidth={1.6} />
               )}
               <span>{toast.message}</span>
               <button
@@ -727,9 +742,9 @@ export function App() {
                 onClick={() => setToast(null)}
                 aria-label="Dismiss notification"
                 title="Dismiss"
-                className="ml-1 flex h-6 w-6 items-center justify-center rounded-[4px] text-[#7b889a] transition-colors hover:bg-[rgba(241,245,249,0.06)] hover:text-[#f1f5f9]"
+                className="ml-1 flex h-6 w-6 items-center justify-center rounded-[4px] text-[#a1a1aa] transition-colors hover:bg-white/[0.06] hover:text-[#fafafa]"
               >
-                <X className="h-3 w-3" strokeWidth={1.5} />
+                <X className="h-3 w-3" strokeWidth={1.6} />
               </button>
             </div>
           )}

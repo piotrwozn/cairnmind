@@ -33,16 +33,16 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
     </header>
 
     <section class="mt-10" aria-labelledby="matrix-heading">
-      <h2 id="matrix-heading" class="text-2xl font-semibold mb-4">Overview matrix</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="matrix-heading">
+      <h2 id="matrix-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Overview matrix</h2>
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Cairnmind overview comparison matrix table">
         <table class="cm-table">
           <thead>
             <tr>
               <th scope="col">Capability</th>
               <th scope="col" class="cm-col-highlight text-[var(--text-strong)]">Cairnmind</th>
               <th scope="col">CLAUDE.md / AGENTS.md</th>
-              <th scope="col">Built-in Assistant Memory</th>
-              <th scope="col">Vector / MCP Memory Layer</th>
+              <th scope="col">Built-in Memory (Copilot, Claude)</th>
+              <th scope="col">MCP Memory / RAG (mem0, Zep)</th>
             </tr>
           </thead>
           <tbody>
@@ -58,26 +58,44 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
           </tbody>
         </table>
       </div>
+      <div class="md:hidden spec-ledger grid-cols-1">
+        {HOME_COMPARISON_MATRIX.map((row) => (
+          <div class="spec-cell space-y-1.5">
+            <p class="font-mono text-[11px] text-[#8e8e98]">{row.criterion}</p>
+            <p class="text-xs font-medium text-[#fafafa]">
+              <span class="text-[#34d399]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
+            </p>
+            <p class="text-[11px] text-[#a1a1aa]">
+              CLAUDE.md: {row.files} · Built-in (Copilot, Claude): {row.builtin} · MCP RAG (mem0, Zep): {row.plugin}
+            </p>
+          </div>
+        ))}
+      </div>
     </section>
 
     <section class="mt-12" aria-labelledby="deep-dives-heading">
-      <h2 id="deep-dives-heading" class="text-2xl font-semibold mb-5">Detailed comparison guides</h2>
+      <h2 id="deep-dives-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-5">Detailed comparison guides</h2>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {COMPARISON_PAGES.map((page) => (
-          <a
-            href={`/compare/${page.slug}/`}
-            class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4"
-          >
-            <div>
-              <span class="eyebrow">
-                {page.eyebrow}
-              </span>
-              <h3 class="mt-2.5 text-xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">{page.title}</h3>
-              <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">{page.intro}</p>
-            </div>
-            <span class="font-mono text-xs text-[var(--accent)]">Read side-by-side table →</span>
-          </a>
-        ))}
+        {COMPARISON_PAGES.map((page) => {
+          const titleId = `cmp-title-${page.slug.replace(/[^a-z0-9]+/gi, '-')}`;
+          return (
+            <a
+              href={`/compare/${page.slug}/`}
+              class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4"
+            >
+              <div>
+                <span class="eyebrow">
+                  {page.eyebrow}
+                </span>
+                <h3 id={titleId} class="mt-2.5 text-xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">
+                  {page.title}
+                </h3>
+                <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">{page.intro}</p>
+              </div>
+              <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)]">Read side-by-side table →</span>
+            </a>
+          );
+        })}
       </div>
     </section>
   </div>

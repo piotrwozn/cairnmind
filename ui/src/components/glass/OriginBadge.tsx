@@ -28,7 +28,7 @@ const ORIGIN_META: Record<
   ENGINE_VERIFIED: {
     label: 'ENGINE VERIFIED',
     shortLabel: 'ENGINE',
-    classes: 'text-[#8fd08a] bg-[rgba(143,208,138,0.11)] border-[rgba(143,208,138,0.28)]',
+    classes: 'text-[#34d399] bg-[rgba(52,211,153,0.08)] border-[rgba(52,211,153,0.24)]',
     icon: CairnMarkIcon,
     defaultTooltip:
       'ENGINE VERIFIED: Hard proof verified directly by Cairnmind engine against SHA-256 hashes and verbatim quotes.',
@@ -36,7 +36,7 @@ const ORIGIN_META: Record<
   HUMAN_REPO: {
     label: 'HUMAN / REPO',
     shortLabel: 'HUMAN',
-    classes: 'text-[#87afd7] bg-[rgba(30,74,120,0.24)] border-[rgba(135,175,215,0.28)]',
+    classes: 'text-[#d4d4d8] bg-white/[0.04] border-white/[0.1]',
     icon: UserCheck,
     defaultTooltip:
       'HUMAN / REPO: Authored manually by an engineer in UI or detected from repository files, GitHub PRs, or CI.',
@@ -44,7 +44,7 @@ const ORIGIN_META: Record<
   MCP_DEGRADED: {
     label: 'MCP DEGRADED',
     shortLabel: 'DEGRADED',
-    classes: 'text-[#f0cf87] bg-[rgba(240,207,135,0.11)] border-[rgba(240,207,135,0.32)]',
+    classes: 'text-[#fbbf24] bg-[rgba(251,191,36,0.09)] border-[rgba(251,191,36,0.28)]',
     icon: AlertTriangle,
     defaultTooltip:
       'MCP DEGRADED (origin_evidence: degraded): External agent write without archived conversation or direct engine verification. Review before trusting.',
@@ -69,13 +69,9 @@ export function matchesOriginFilter(
   const cat = resolveOriginCategory(origin);
   if (filter === 'HUMAN') return cat === 'HUMAN_REPO';
   if (filter === 'DEGRADED') return cat === 'MCP_DEGRADED';
-  // AGENT covers engine-verified agent writes and degraded MCP agent writes
   return cat === 'ENGINE_VERIFIED' || cat === 'MCP_DEGRADED';
 }
 
-/**
- * Unified Matte Swiss Industrial provenance badge (`ENGINE VERIFIED`, `HUMAN / REPO`, `MCP DEGRADED`).
- */
 export function OriginBadge({ origin, category, compact = false, className }: OriginBadgeProps) {
   const resolved = category ?? resolveOriginCategory(origin);
   const spec = ORIGIN_META[resolved];
@@ -118,7 +114,7 @@ export function OriginFilterBar({ value, onChange, className }: OriginFilterBarP
       role="group"
       aria-label="Filter by provenance origin"
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-0.5',
+        'inline-flex flex-wrap items-center gap-0.5 rounded-[6px] border border-white/[0.08] bg-[#0c0c0f] p-0.5',
         className,
       )}
     >
@@ -134,9 +130,9 @@ export function OriginFilterBar({ value, onChange, className }: OriginFilterBarP
               'rounded-[4px] px-2 py-0.5 text-[11px] font-medium transition-colors font-mono-tabular',
               active
                 ? opt.id === 'DEGRADED'
-                  ? 'border border-[rgba(240,207,135,0.32)] bg-[rgba(240,207,135,0.12)] text-[#f0cf87]'
-                  : 'border border-[rgba(241,245,249,0.14)] bg-[#141820] text-[#f1f5f9]'
-                : 'border border-transparent text-[#7b889a] hover:text-[#d8dee6]',
+                  ? 'border border-[rgba(251,191,36,0.32)] bg-[rgba(251,191,36,0.12)] text-[#fbbf24]'
+                  : 'border border-white/[0.12] bg-[#18181d] text-[#fafafa]'
+                : 'border border-transparent text-[#8e8e98] hover:text-[#e4e4e7]',
             )}
           >
             {opt.label}

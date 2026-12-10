@@ -35,11 +35,30 @@ function walkFiles(dir: string, predicate: (name: string) => boolean): string[] 
   return out;
 }
 
+const PRE_RELEASE_RE = /(?:rc|alpha|beta|dev|-[a-z]|[0-9][ab][0-9])/i;
+
+function readLatestStableChangelogVersion(): string | null {
+  try {
+    const md = fs.readFileSync(path.join(REPO_ROOT, 'CHANGELOG.md'), 'utf-8');
+    for (const line of md.split(/\r?\n/)) {
+      const h2 = line.match(/^##\s+\[?v?([0-9]+\.[0-9]+\.[0-9]+[^\s\]]*)\]?/i);
+      if (h2?.[1] && !PRE_RELEASE_RE.test(h2[1])) {
+        return h2[1].trim();
+      }
+    }
+  } catch {}
+  return null;
+}
+
 function readPackageVersion(): string {
   try {
     const raw = fs.readFileSync(path.join(REPO_ROOT, 'pyproject.toml'), 'utf-8');
     const match = raw.match(/^\s*version\s*=\s*"([^"]+)"/m);
-    if (match?.[1]) return match[1].trim();
+    if (match?.[1]) {
+      const version = match[1].trim();
+      if (!PRE_RELEASE_RE.test(version)) return version;
+      return readLatestStableChangelogVersion() ?? '0.13.0';
+    }
   } catch {}
   return '0.13.0';
 }
@@ -47,7 +66,7 @@ function readPackageVersion(): string {
 export function sanitizeHeadlineText(text: string): string {
   return text
     .replace(/`/g, '')
-    .replace(/\s*—\s*/g, ', ')
+    .replace(/\s*\u2014\s*/g, ', ')
     .replace(/\s*;\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();

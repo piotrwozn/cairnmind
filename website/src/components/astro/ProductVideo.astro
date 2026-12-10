@@ -1,124 +1,281 @@
 ---
-/**
- * Row 2 Full-Width Dark Cinema Pane (#080a0e): 32-second product video.
- * Zero video bytes fetched until visible; respects prefers-reduced-motion and manual Pause.
- */
 const CHAPTERS = [
-  { at: '0:00', sec: 0, label: '`cairnmind pulse` healthy in 28 ms' },
-  { at: '0:05', sec: 5, label: '`cairnmind try`: unknown -> done blocked -> verified done' },
-  { at: '0:08', sec: 8, label: 'Web cockpit: task gates, blast-radius graph, guardrail audit' },
-  { at: '0:22', sec: 22, label: 'Every claim cited to a file, line range & quote hash' },
+  { at: '0:00', sec: 0, label: '`cairnmind pulse` health check (< 500 ms)' },
+  { at: '0:05', sec: 5, label: '“Done” blocked -> verified `done`' },
+  { at: '0:08', sec: 8, label: 'Engineer Cockpit: test gates & blast radius' },
+  { at: '0:22', sec: 22, label: 'Line-anchored quotes & SHA-256 hash' },
 ];
 
+const CLOSEUPS = [
+  {
+    at: '0:05',
+    sec: 5,
+    tag: 'GATE CLOSE-UP',
+    title: 'Stale “Done” blocked before write',
+    excerpt: 'REJECTED · exit 2 · digest drift a4f891e != cf37974 -> requires fresh check run',
+    tone: 'text-[#f87171]',
+  },
+  {
+    at: '0:08',
+    sec: 8,
+    tag: 'GRAPH CLOSE-UP',
+    title: 'Readable blast-radius caller list',
+    excerpt: 'apply_vat() <- checkout.py:42 <- routes/orders.py:88 (3 callers, 1 stale suite)',
+    tone: 'text-[#fbbf24]',
+  },
+  {
+    at: '0:22',
+    sec: 22,
+    tag: 'CITATION CLOSE-UP',
+    title: 'Exact file & line excerpt in Cockpit',
+    excerpt: 'src/checkout.py:L10-L13 [verified] · “tax = total * Decimal(\'0.21\')”',
+    tone: 'text-[#34d399]',
+  },
+] as const;
+
 function renderCode(text: string): string {
-  return text.replace(/`([^`]+)`/g, '<code class="code-inline">$1</code>');
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return escaped.replace(/`([^`]+)`/g, '<code class="code-inline">$1</code>');
 }
 ---
 
 <section
   id="product-video"
-  class="bento-pane-deep cm-reveal"
+  class="cm-band-alt cm-reveal"
   aria-labelledby="product-video-heading"
 >
-  <figure class="m-0 max-w-6xl mx-auto" data-product-video>
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
-      <div class="max-w-3xl">
-        <p class="section-index mb-1.5">01 // Live Capture</p>
-        <h2 id="product-video-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          Thirty-two seconds on a real repository
+  <div class="cm-frame py-12 sm:py-16">
+    <figure class="m-0" data-product-video>
+      <div class="max-w-2xl mb-6">
+        <p class="eyebrow">Live walkthrough · 32 seconds</p>
+        <h2 id="product-video-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Watch Cairnmind catch a stale “Done” on a real repo
         </h2>
-        <p class="mt-1.5 text-sm text-[var(--text-muted)]">
-          Cairnmind 0.13.0 runs pulse in 28 ms, blocks stale Done, and verifies verbatim citations in the cockpit.
+        <p class="mt-2 text-sm text-[#a1a1aa]">
+          Runs health checks under 500 ms, rejects unverified completion writes, and opens verbatim citations in the local workbench.
         </p>
       </div>
-      <button
-        type="button"
-        data-pv-toggle
-        aria-controls="product-video-el"
-        class="btn-secondary shrink-0 font-mono text-xs self-start sm:self-auto"
-      >
-        <span data-pv-icon aria-hidden="true">▶</span>
-        <span data-pv-label>Play video</span>
-      </button>
-    </div>
 
-    <div class="rounded-[6px] overflow-hidden border border-[rgba(241,245,249,0.10)] bg-[#060709]" style="aspect-ratio: 16 / 9;">
-      <video
-        id="product-video-el"
-        data-pv-video
-        controls
-        muted
-        loop
-        playsinline
-        preload="none"
-        poster="/media/product-demo-0130-poster.webp"
-        width="1920"
-        height="1080"
-        aria-label="Silent 32-second Cairnmind 0.13.0 product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations."
-        class="w-full h-full object-contain block"
-      >
-        <source src="/media/product-demo-0130.mp4" type="video/mp4" />
-      </video>
-    </div>
+      <div class="cm-window bg-[#09090b] relative" style="aspect-ratio: 16 / 9;">
+        <video
+          id="product-video-el"
+          data-pv-video
+          controls
+          muted
+          loop
+          playsinline
+          preload="none"
+          poster="/media/product-demo-0130-poster.webp"
+          width="1920"
+          height="1080"
+          aria-label="Silent 32-second Cairnmind product video showing pulse health check, Done blocked, verified Done, and verbatim citations."
+          class="w-full h-full object-contain block"
+        >
+          <source src="/media/product-demo-0130.mp4" type="video/mp4" />
+        </video>
 
-    <figcaption class="mt-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-      <ol class="flex flex-wrap gap-x-4 gap-y-1.5 list-none p-0 m-0">
-        {CHAPTERS.map((c) => (
-          <li>
+        <!-- Clean Pre-Play Poster Overlay (mobile shows only compact centered play trigger; sm+ adds compact outcome preview) -->
+        <div
+          data-pv-overlay
+          class="absolute inset-0 bg-[#09090b]/75 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6"
+        >
+          <div class="w-full max-w-md flex flex-col items-center gap-3 sm:rounded-[8px] sm:border sm:border-white/[0.14] sm:bg-[#0c0c0f]/95 sm:p-5 sm:shadow-2xl font-mono">
+            <div class="hidden sm:block w-full space-y-2.5">
+              <div class="flex items-center justify-between text-[11px] text-[#8e8e98]">
+                <span>32-SECOND WALKTHROUGH</span>
+                <span class="text-[#34d399]">SILENT · 1080P</span>
+              </div>
+              <div class="space-y-1.5 text-xs">
+                <div class="rounded-[5px] border border-[rgba(248,113,113,0.38)] bg-[rgba(248,113,113,0.1)] px-3 py-1.5 text-[#f87171]">
+                  ✕ “Done” blocked (src/checkout.py changed)
+                </div>
+                <div class="rounded-[5px] border border-[rgba(52,211,153,0.38)] bg-[rgba(52,211,153,0.1)] px-3 py-1.5 text-[#34d399]">
+                  ✓ check run exit 0 · sha256 pinned -> verified done
+                </div>
+              </div>
+            </div>
             <button
               type="button"
-              data-pv-seek={c.sec}
-              class="inline-flex items-baseline gap-1.5 text-left min-h-[44px] py-1 px-2.5 -mx-1 rounded-[4px] border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.06)] cursor-pointer transition-colors"
+              data-pv-overlay-play
+              aria-controls="product-video-el"
+              class="btn-primary min-h-[44px] px-4 sm:w-full justify-center font-mono text-xs shadow-xl"
             >
-              <strong class="font-mono text-[var(--accent)] font-medium shrink-0">{c.at}</strong>
-              <span set:html={renderCode(c.label)} />
+              ▶ Play 32 s walkthrough
             </button>
-          </li>
+          </div>
+        </div>
+      </div>
+
+      <!-- External Non-Overlapping Video Controls (revealed once playback begins so only 1 Play trigger exists before start) -->
+      <div
+        data-pv-bar
+        class="hidden mt-2 rounded-[6px] border border-white/[0.1] bg-[#0c0c0f] px-3 py-2 flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 font-mono text-xs text-[#a1a1aa]"
+      >
+        <button
+          type="button"
+          data-pv-bar-play
+          aria-controls="product-video-el"
+          class="min-h-[44px] sm:min-h-[34px] px-3 rounded-[4px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] text-[#fafafa] cursor-pointer shrink-0 transition-colors"
+        >
+          <span data-pv-bar-icon aria-hidden="true">❚❚</span>
+          <span data-pv-bar-label class="ml-1">Pause</span>
+        </button>
+        <label for="pv-scrubber" class="sr-only">Seek walkthrough video</label>
+        <input
+          id="pv-scrubber"
+          data-pv-scrub
+          type="range"
+          min="0"
+          max="32"
+          step="0.1"
+          value="0"
+          class="flex-1 min-w-[120px] accent-[#34d399] cursor-pointer h-3"
+        />
+        <span data-pv-time class="tabular text-[11px] text-[#fafafa] shrink-0">0:00 / 0:32</span>
+        <button
+          type="button"
+          data-pv-fullscreen
+          aria-controls="product-video-el"
+          class="min-h-[44px] sm:min-h-[34px] px-2.5 rounded-[4px] border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.12] text-[11px] text-[#e4e4e7] cursor-pointer shrink-0 transition-colors"
+        >
+          Full screen ⤢
+        </button>
+      </div>
+
+      <!-- Readable Interactive Close-Up Callouts -->
+      <div class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        {CLOSEUPS.map((c) => (
+          <button
+            type="button"
+            data-pv-seek={c.sec}
+            class="text-left min-h-[44px] rounded-[6px] border border-white/[0.09] bg-[#09090b] hover:border-white/[0.22] hover:bg-[#101014] p-3 transition-colors cursor-pointer space-y-1"
+          >
+            <span class="flex items-center justify-between gap-2 font-mono text-[10px]">
+              <span class={c.tone}>{c.tag}</span>
+              <span class="text-[#8e8e98] tabular">Jump {c.at} →</span>
+            </span>
+            <span class="block text-xs font-medium text-[#fafafa]">{c.title}</span>
+            <span class="block font-mono text-[11px] text-[#a1a1aa] leading-snug">{c.excerpt}</span>
+          </button>
         ))}
-      </ol>
-      <span class="shrink-0 font-mono text-xs text-[var(--text-dim)]">
-        Sample data · confirmations stay in terminal
-      </span>
-    </figcaption>
-  </figure>
+      </div>
+
+      <figcaption class="mt-3 pt-3 border-t border-white/[0.08] flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs text-[#a1a1aa]">
+        <ol class="flex flex-wrap gap-x-4 gap-y-1.5 list-none p-0 m-0">
+          {CHAPTERS.map((c) => (
+            <li>
+              <button
+                type="button"
+                data-pv-seek={c.sec}
+                class="inline-flex items-center gap-1.5 text-left min-h-[44px] sm:min-h-[40px] py-1 px-2.5 -mx-1 rounded-[5px] border-0 bg-transparent text-[#a1a1aa] hover:text-[#fafafa] hover:bg-white/[0.05] cursor-pointer transition-colors"
+              >
+                <strong class="font-mono text-[#34d399] font-medium shrink-0">{c.at}</strong>
+                <span set:html={renderCode(c.label)} />
+              </button>
+            </li>
+          ))}
+        </ol>
+        <span class="shrink-0 font-mono text-xs text-[#8e8e98]">
+          Sample repo · only you confirm in terminal
+        </span>
+      </figcaption>
+    </figure>
+  </div>
 </section>
 
 <script>
   document.querySelectorAll<HTMLElement>('[data-product-video]').forEach((root) => {
     const video = root.querySelector<HTMLVideoElement>('[data-pv-video]');
-    const btn = root.querySelector<HTMLButtonElement>('[data-pv-toggle]');
-    const icon = btn?.querySelector<HTMLElement>('[data-pv-icon]');
-    const label = btn?.querySelector<HTMLElement>('[data-pv-label]');
-    if (!video || !btn) return;
+    const bar = root.querySelector<HTMLElement>('[data-pv-bar]');
+    const barBtn = root.querySelector<HTMLButtonElement>('[data-pv-bar-play]');
+    const barIcon = root.querySelector<HTMLElement>('[data-pv-bar-icon]');
+    const barLabel = root.querySelector<HTMLElement>('[data-pv-bar-label]');
+    const fsBtn = root.querySelector<HTMLButtonElement>('[data-pv-fullscreen]');
+    const overlay = root.querySelector<HTMLElement>('[data-pv-overlay]');
+    const overlayPlay = root.querySelector<HTMLButtonElement>('[data-pv-overlay-play]');
+    const scrub = root.querySelector<HTMLInputElement>('[data-pv-scrub]');
+    const timeEl = root.querySelector<HTMLElement>('[data-pv-time]');
+    if (!video) return;
+
+    video.controls = false;
+
+    const fmtTime = (sec: number) => {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${r.toString().padStart(2, '0')}`;
+    };
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let pausedByPerson = false;
+    if (reduced) {
+      video.autoplay = false;
+    }
+
+    const revealBar = () => {
+      if (bar) {
+        bar.classList.remove('hidden');
+        bar.classList.add('flex');
+      }
+      overlay?.classList.add('hidden');
+    };
 
     const sync = () => {
       const playing = !video.paused && !video.ended;
-      if (icon) icon.textContent = playing ? '❚❚' : '▶';
-      if (label) label.textContent = playing ? 'Pause video' : 'Play video';
+      if (barIcon) barIcon.textContent = playing ? '❚❚' : '▶';
+      if (barLabel) barLabel.textContent = playing ? 'Pause' : 'Play';
+      if (playing) revealBar();
     };
 
     const toggle = () => {
       if (video.paused || video.ended) {
-        pausedByPerson = false;
+        revealBar();
         void video.play().catch(() => {});
       } else {
-        pausedByPerson = true;
         video.pause();
       }
     };
 
-    btn.addEventListener('click', toggle);
+    barBtn?.addEventListener('click', toggle);
+    overlayPlay?.addEventListener('click', toggle);
+    fsBtn?.addEventListener('click', () => {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.();
+      } else if (typeof video.requestFullscreen === 'function') {
+        void video.requestFullscreen().catch(() => {});
+      }
+    });
     video.addEventListener('play', sync);
     video.addEventListener('pause', sync);
     video.addEventListener('ended', sync);
 
+    video.addEventListener('loadedmetadata', () => {
+      if (scrub && Number.isFinite(video.duration) && video.duration > 0) {
+        scrub.max = String(video.duration);
+      }
+      if (timeEl && Number.isFinite(video.duration)) {
+        timeEl.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
+      }
+    });
+
+    video.addEventListener('timeupdate', () => {
+      if (scrub) scrub.value = String(video.currentTime);
+      if (timeEl) {
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 32;
+        timeEl.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
+      }
+    });
+
+    scrub?.addEventListener('input', () => {
+      video.currentTime = Number(scrub.value || '0');
+    });
+
     root.querySelectorAll<HTMLButtonElement>('[data-pv-seek]').forEach((chapterBtn) => {
       chapterBtn.addEventListener('click', () => {
         const sec = Number(chapterBtn.dataset.pvSeek || '0');
-        pausedByPerson = false;
+        revealBar();
         if (video.readyState >= 1) {
           video.currentTime = sec;
           void video.play().catch(() => {});
@@ -135,14 +292,14 @@ function renderCode(text: string): string {
       });
     });
 
-    if (reduced || !('IntersectionObserver' in window)) return;
+    if (!('IntersectionObserver' in window)) return;
 
+    // Click-to-play only: scrolling into view never starts playback on its own,
+    // while scrolling away pauses active playback.
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries.some((entry) => entry.isIntersecting);
-        if (visible && !pausedByPerson && video.paused) {
-          void video.play().catch(() => {});
-        } else if (!visible && !video.paused) {
+        if (!visible && !video.paused) {
           video.pause();
         }
       },

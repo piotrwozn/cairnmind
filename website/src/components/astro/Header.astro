@@ -15,6 +15,7 @@ const CORE_DESKTOP_LINKS = [
   { label: 'Features', href: '/features/' },
   { label: 'Benchmarks', href: '/benchmarks/' },
   { label: 'Compare', href: '/compare/' },
+  { label: 'Use Cases', href: '/use-cases/' },
   { label: 'Docs', href: '/docs/' },
 ] as const;
 
@@ -33,7 +34,7 @@ function isCurrent(href: string): boolean {
     floatOnScroll ? 'cm-float-nav fixed top-0 inset-x-0' : 'sticky top-0',
   ]}
 >
-  <div class="max-w-[1600px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3 h-[var(--header-h)]">
+  <div class="cm-container flex items-center justify-between gap-3 h-[var(--header-h)]">
     <a
       href="/"
       class="flex items-center gap-2.5 min-h-[44px] text-[var(--text-strong)] no-underline font-medium tracking-tight shrink-0"
@@ -51,9 +52,6 @@ function isCurrent(href: string): boolean {
         <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="currentColor" fill-opacity="0.72" />
       </svg>
       <span class="text-[0.95rem] font-medium">{SITE.name}</span>
-      <span class="hidden xl:inline-block font-mono text-xs text-[var(--text-dim)]">
-        {repoStats.releaseTag}
-      </span>
     </a>
 
     <nav class="hidden lg:flex items-center gap-1" aria-label="Main navigation">
@@ -62,12 +60,13 @@ function isCurrent(href: string): boolean {
         return (
           <a
             href={link.href}
+            aria-label={link.label}
             aria-current={active ? 'page' : undefined}
             class:list={[
-              'inline-flex items-center min-h-[44px] px-3 rounded-[6px] text-sm no-underline transition-colors whitespace-nowrap',
+              'inline-flex items-center min-h-[44px] px-2.5 xl:px-3 rounded-none border-b-2 text-sm no-underline transition-colors whitespace-nowrap',
               active
-                ? 'bg-[rgba(241,245,249,0.10)] text-[var(--text-strong)] font-medium'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.05)]',
+                ? 'border-[#34d399] bg-white/[0.06] text-[var(--text-strong)] font-medium'
+                : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-white/[0.04]',
             ]}
           >
             {link.label}
@@ -82,7 +81,8 @@ function isCurrent(href: string): boolean {
         href={SITE.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-[6px] border border-[rgba(241,245,249,0.12)] text-xs font-mono no-underline bg-[rgba(241,245,249,0.05)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)] transition-colors"
+        aria-label="Star Cairnmind on GitHub"
+        class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-[6px] border border-white/[0.12] text-xs font-mono no-underline bg-white/[0.04] text-[var(--text-primary)] hover:bg-white/[0.09] hover:text-[var(--text-strong)] transition-colors"
       >
         <span aria-hidden="true" class="text-[var(--warn)]">★</span>
         <span>GitHub</span>
@@ -92,8 +92,9 @@ function isCurrent(href: string): boolean {
       </a>
       <a
         href="/install/"
+        aria-label="Install Cairnmind"
         aria-current={isCurrent('/install/') ? 'page' : undefined}
-        class="hidden sm:inline-flex items-center justify-center min-h-[36px] px-4 py-1.5 rounded-[6px] border border-[#f1f5f9] text-xs font-medium no-underline bg-[#f1f5f9] text-[#060709] hover:bg-white transition-colors"
+        class="hidden sm:inline-flex items-center justify-center min-h-[44px] px-4 py-1.5 rounded-[6px] border border-[#fafafa] text-xs font-medium no-underline bg-[#fafafa] text-[#09090b] hover:bg-white transition-colors"
       >
         Install
       </a>
@@ -103,19 +104,16 @@ function isCurrent(href: string): boolean {
           type="button"
           data-cm-mobile-btn
           aria-expanded="false"
-          aria-controls="cm-mobile-nav-panel"
-          class="inline-flex items-center justify-center min-h-[44px] min-w-[56px] px-3 rounded-[6px] bg-[rgba(241,245,249,0.07)] border border-[rgba(241,245,249,0.12)] text-[var(--text-strong)] text-xs font-mono cursor-pointer"
+          aria-controls="cm-mobile-nav-dialog"
+          class="inline-flex items-center justify-center min-h-[44px] min-w-[56px] px-3 rounded-[6px] bg-white/[0.06] border border-white/[0.12] text-[var(--text-strong)] text-xs font-mono cursor-pointer"
         >
           Menu
         </button>
       </div>
     </div>
   </div>
+  <div class="cm-header-laser" aria-hidden="true"></div>
   <noscript>
-    <style is:inline>
-      [data-cm-mobile-wrap] { display: none !important; }
-      .cm-float-nav { opacity: 1 !important; transform: none !important; pointer-events: auto !important; position: sticky !important; }
-    </style>
     <nav
       class="lg:hidden px-4 pb-2 flex flex-wrap items-center gap-1 border-t border-[var(--rule-subtle)]"
       aria-label="Mobile fallback navigation"
@@ -125,12 +123,13 @@ function isCurrent(href: string): boolean {
         return (
           <a
             href={link.href}
+            aria-label={link.label}
             aria-current={active ? 'page' : undefined}
             class:list={[
-              'inline-flex items-center min-h-[44px] px-3 rounded-[6px] text-xs no-underline whitespace-nowrap',
+              'inline-flex items-center min-h-[44px] px-3 rounded-none border-b-2 text-xs no-underline whitespace-nowrap',
               active
-                ? 'bg-[rgba(241,245,249,0.10)] text-[var(--text-strong)] font-medium'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-strong)]',
+                ? 'border-[#34d399] bg-white/[0.08] text-[var(--text-strong)] font-medium'
+                : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]',
             ]}
           >
             {link.label}
@@ -141,23 +140,34 @@ function isCurrent(href: string): boolean {
   </noscript>
 </header>
 
-<div id="cm-mobile-backdrop" class="mobile-nav-backdrop lg:hidden" hidden></div>
-<nav
-  id="cm-mobile-nav-panel"
-  class="mobile-nav-panel lg:hidden"
+<dialog
+  id="cm-mobile-nav-dialog"
+  closedby="any"
   aria-label="Mobile navigation"
-  hidden
+  class="mobile-nav-panel lg:hidden"
 >
-  <div class="flex flex-col gap-1">
+  <div class="flex items-center justify-between pb-3 mb-2 border-b border-[var(--rule-subtle)]">
+    <span class="font-mono text-xs uppercase tracking-[0.08em] text-[#a1a1aa]">Navigation</span>
+    <button
+      type="button"
+      data-cm-mobile-close
+      aria-label="Close navigation menu"
+      class="inline-flex items-center min-h-[44px] px-3 rounded-[6px] border border-white/[0.14] bg-white/[0.05] text-xs font-mono text-[#fafafa] hover:bg-white/[0.1] cursor-pointer"
+    >
+      Close
+    </button>
+  </div>
+  <nav aria-label="Mobile links" class="flex flex-col gap-1">
     {NAV_LINKS.map((link) => (
       <a
         href={link.href}
+        aria-label={link.label}
         aria-current={isCurrent(link.href) ? 'page' : undefined}
         class:list={[
-          'flex items-center min-h-[44px] px-3.5 rounded-[6px] text-sm no-underline',
+          'flex items-center min-h-[44px] px-3.5 border-l-2 rounded-r-[6px] text-sm no-underline',
           isCurrent(link.href)
-            ? 'bg-[rgba(241,245,249,0.10)] text-[var(--text-strong)] font-medium'
-            : 'text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.05)]',
+            ? 'border-[#34d399] bg-white/[0.08] text-[var(--text-strong)] font-medium'
+            : 'border-transparent text-[var(--text-primary)] hover:bg-white/[0.05]',
         ]}
       >
         {link.label}
@@ -168,20 +178,23 @@ function isCurrent(href: string): boolean {
         href={SITE.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-[6px] border border-[rgba(241,245,249,0.12)] text-xs font-mono font-medium no-underline bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)]"
+        aria-label="Star Cairnmind on GitHub"
+        class="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-[6px] border border-white/[0.12] text-xs font-mono font-medium no-underline bg-white/[0.06] text-[var(--text-strong)]"
       >
         <span aria-hidden="true" class="text-[var(--warn)]">★</span>
         <span>GitHub{repoStats.starsFormatted ? ` (${repoStats.starsFormatted})` : ''}</span>
       </a>
       <a
         href="/install/"
-        class="inline-flex items-center justify-center min-h-[44px] px-4 rounded-[6px] border border-[#f1f5f9] text-xs font-medium no-underline bg-[#f1f5f9] text-[#060709]"
+        aria-label="Install Cairnmind"
+        aria-current={isCurrent('/install/') ? 'page' : undefined}
+        class="inline-flex items-center justify-center min-h-[44px] px-4 rounded-[6px] border border-[#fafafa] text-xs font-medium no-underline bg-[#fafafa] text-[#09090b]"
       >
         Install
       </a>
     </div>
-  </div>
-</nav>
+  </nav>
+</dialog>
 
 <dialog
   id="cm-search-modal"
@@ -200,7 +213,8 @@ function isCurrent(href: string): boolean {
       id="cm-search-input"
       name="q"
       data-cm-search-input
-      type="search"
+      type="text"
+      inputmode="search"
       autocomplete="off"
       autofocus
       role="combobox"
@@ -250,45 +264,53 @@ function isCurrent(href: string): boolean {
 
   const searchModal = document.querySelector<HTMLDialogElement>('[data-cm-search-modal]');
   const mobileBtn = document.querySelector<HTMLButtonElement>('[data-cm-mobile-btn]');
-  const mobilePanel = document.getElementById('cm-mobile-nav-panel');
-  const mobileBackdrop = document.getElementById('cm-mobile-backdrop');
+  const mobileDialog = document.getElementById('cm-mobile-nav-dialog') as HTMLDialogElement | null;
   let closeMobileDrawer: ((restoreFocus?: boolean) => void) | null = null;
 
-  if (mobileBtn && mobilePanel && mobileBackdrop) {
-    const mainEl = document.querySelector('main');
-    const footerEl = document.querySelector('footer');
-    const setOpen = (open: boolean) => {
-      mobilePanel.hidden = !open;
-      mobilePanel.setAttribute('aria-hidden', open ? 'false' : 'true');
-      mobileBackdrop.hidden = !open;
+  if (mobileBtn && mobileDialog) {
+    const syncDrawerUi = (open: boolean) => {
       mobileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       mobileBtn.textContent = open ? 'Close' : 'Menu';
       if (floatHeader) {
         const show = window.scrollY >= 88 || open;
         floatHeader.setAttribute('data-float-hidden', show ? 'false' : 'true');
       }
-      mainEl?.toggleAttribute('inert', open);
-      footerEl?.toggleAttribute('inert', open);
     };
 
     closeMobileDrawer = (restoreFocus = false) => {
-      if (mobilePanel.hidden) return;
-      setOpen(false);
+      if (!mobileDialog.open) return;
+      mobileDialog.close();
       if (restoreFocus) mobileBtn.focus();
     };
 
-    mobileBtn.addEventListener('click', () => setOpen(mobilePanel.hidden));
-    mobileBackdrop.addEventListener('click', () => setOpen(false));
-    mobilePanel.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setOpen(false)));
-    window.matchMedia('(min-width: 1024px)').addEventListener('change', (ev) => {
-      if (ev.matches) setOpen(false);
-    });
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !mobilePanel.hidden && !searchModal?.open) {
-        setOpen(false);
-        mobileBtn.focus();
+    mobileBtn.addEventListener('click', () => {
+      if (mobileDialog.open) {
+        mobileDialog.close();
+      } else {
+        mobileDialog.showModal();
+        syncDrawerUi(true);
       }
     });
+    mobileDialog.addEventListener('close', () => syncDrawerUi(false));
+    mobileDialog.querySelector('[data-cm-mobile-close]')?.addEventListener('click', () => closeMobileDrawer?.(true));
+    mobileDialog.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => mobileDialog.close()));
+    window.matchMedia('(min-width: 1024px)').addEventListener('change', (ev) => {
+      if (ev.matches && mobileDialog.open) mobileDialog.close();
+    });
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      let downOutside = false;
+      const outside = (e: PointerEvent) => {
+        const r = mobileDialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      mobileDialog.addEventListener('pointerdown', (e) => {
+        downOutside = e.target === mobileDialog && outside(e);
+      });
+      mobileDialog.addEventListener('pointerup', (e) => {
+        if (downOutside && e.target === mobileDialog && outside(e)) mobileDialog.close();
+        downOutside = false;
+      });
+    }
   }
   const searchInput = document.querySelector<HTMLInputElement>('[data-cm-search-input]');
   const resultsEl = document.querySelector<HTMLElement>('[data-cm-search-results]');
@@ -455,6 +477,17 @@ function isCurrent(href: string): boolean {
 
   searchOpenBtn?.addEventListener('click', openSearch);
   searchCloseBtn?.addEventListener('click', closeSearch);
+  searchModal?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeSearch();
+  });
+  searchModal?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    }
+  });
   searchModal?.addEventListener('close', () => {
     searchInput?.setAttribute('aria-expanded', 'false');
     searchInput?.removeAttribute('aria-activedescendant');
@@ -477,7 +510,11 @@ function isCurrent(href: string): boolean {
 
   searchInput?.addEventListener('input', () => renderResults(searchInput.value));
   searchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (currentMatches.length > 0) {
         activeIndex = (activeIndex + 1) % currentMatches.length;

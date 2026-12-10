@@ -40,7 +40,7 @@
       <text x="28" y="40" fill="var(--warn)" font-family="var(--font-mono)" font-size="12" font-weight="600">HUMAN WORKSPACE</text>
       <text x="28" y="64" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">Terminal Workspace</text>
       <text x="28" y="86" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">tmux + Textual / Win</text>
-      <text x="28" y="106" fill="var(--warn)" font-family="var(--font-mono)" font-size="12">Only a person confirms</text>
+      <text x="28" y="106" fill="var(--warn)" font-family="var(--font-mono)" font-size="12">Only you confirm</text>
 
       <rect x="262" y="16" width="144" height="108" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--glass-border-hi)" stroke-width="1.25" />
       <text x="274" y="40" fill="var(--accent)" font-family="var(--font-mono)" font-size="12" font-weight="600">WEB PREVIEW</text>
@@ -51,8 +51,8 @@
       <!-- Tier 1 Right: Coding Assistants -->
       <rect x="424" y="16" width="540" height="108" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--accent-border)" stroke-width="1.25" />
       <text x="440" y="40" fill="var(--accent)" font-family="var(--font-mono)" font-size="12" font-weight="600">CODING ASSISTANTS &amp; DIRECT MCP CLIENTS</text>
-      <text x="440" y="64" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14.5" font-weight="600">Codex CLI · Claude Code · Copilot SDK · API Agents</text>
-      <text x="440" y="86" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Direct MCP: Cursor · VS Code · Windsurf · Zed · Cline · Gemini CLI</text>
+      <text x="440" y="64" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14.5" font-weight="600">Codex CLI · Claude Code · Copilot SDK · Antigravity CLI</text>
+      <text x="440" y="86" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Direct MCP: Cursor · VS Code · Windsurf · Zed · Cline · Roo Code · Gemini CLI · Claude Desktop</text>
       <text x="440" y="106" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">8 MCP tools + CLI --json · Propose only, never confirm</text>
 
       <!-- Arrows Tier 1 -> Tier 2 -->
@@ -103,7 +103,7 @@
     </svg>
   </div>
 
-  <figcaption class="mt-4 text-xs font-mono text-[var(--text-dim)]">
-    Source: <a href="/docs/architecture/">Architecture &amp; Code Graph</a> and <a href="/docs/contracts/">Implementation Contracts</a>. Direct MCP clients always carry <code class="code-inline">origin_history: "unarchived"</code> (<code class="code-inline">origin_evidence: "degraded"</code> in v0.13.0, promoting to <code class="code-inline">"anchored"</code> on <code class="code-inline">main</code> post-v0.13.0 when cited against live indexed files or passing checks). Only Terminal Workspace holds the person-confirmed key.
+  <figcaption class="mt-4 text-xs font-mono text-[var(--text-dim)] leading-relaxed">
+    Source: <a href="/docs/architecture/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Architecture &amp; Code Graph</a> and <a href="/docs/contracts/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Implementation Contracts</a>. Direct MCP clients always carry <code class="code-inline">origin_history: "unarchived"</code> (<code class="code-inline">origin_evidence: "degraded"</code> in v0.13.0, promoting to <code class="code-inline">"anchored"</code> on <code class="code-inline">main</code> post-v0.13.0 when cited against live indexed files or passing checks). Only you confirm durable rules in Terminal Workspace.
   </figcaption>
 </figure>

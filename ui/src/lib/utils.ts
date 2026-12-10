@@ -12,7 +12,7 @@ export const SPRING_PHYSICS = {
 };
 
 export function formatTimeMs(iso: string | null | undefined): string {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
   const hh = String(parsed.getHours()).padStart(2, '0');
@@ -23,7 +23,7 @@ export function formatTimeMs(iso: string | null | undefined): string {
 }
 
 export function formatShortTime(iso: string | null | undefined): string {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
   const hh = String(parsed.getHours()).padStart(2, '0');
@@ -33,6 +33,6 @@ export function formatShortTime(iso: string | null | undefined): string {
 }
 
 export function shortHash(hash: string | null | undefined, len = 10): string {
-  if (!hash) return '—';
+  if (!hash) return '-';
   return hash.slice(0, len);
 }

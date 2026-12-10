@@ -2,10 +2,10 @@
 import { SUPPORTED_MATRIX, WHAT_IT_DOES_NOT_DO } from '@/data/features';
 ---
 
-<div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-  <div class="lg:col-span-5 glass-surface p-6">
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-8 border-t border-white/[0.08] pt-6">
+  <div class="lg:col-span-5">
     <p class="eyebrow">Explicit Boundaries</p>
-    <h3 class="mt-2 text-xl font-semibold">What Cairnmind does not do</h3>
+    <h3 class="mt-2 text-xl font-normal tracking-[-0.025em] text-[#fafafa]">What Cairnmind does not do</h3>
     <ul class="mt-5 space-y-4 list-none p-0 m-0">
       {WHAT_IT_DOES_NOT_DO.map((item) => (
         <li class="border-l-2 border-[var(--warn-border)] pl-3.5">
@@ -15,15 +15,15 @@ import { SUPPORTED_MATRIX, WHAT_IT_DOES_NOT_DO } from '@/data/features';
       ))}
     </ul>
     <p class="mt-5 text-xs font-mono text-[var(--text-dim)]">
-      Full guarantees vs. non-guarantees: <a href="/docs/contracts/#what-it-guarantees-and-what-it-does-not">Implementation Contracts</a>
+      Full guarantees vs. non-guarantees: <a href="/docs/contracts/#what-it-guarantees-and-what-it-does-not" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Implementation Contracts</a>
     </p>
   </div>
 
-  <div class="lg:col-span-7 glass-surface p-6">
+  <div class="lg:col-span-7 lg:border-l lg:border-white/[0.08] lg:pl-8">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <div>
         <p class="eyebrow">CI-Tested Matrix</p>
-        <h3 class="mt-1 text-xl font-semibold">What Cairnmind supports</h3>
+        <h3 class="mt-1 text-xl font-normal tracking-[-0.025em] text-[#fafafa]">What Cairnmind supports</h3>
       </div>
       <a href="/docs/stable-contract/#what-supported-means" class="inline-flex items-center min-h-[44px] font-mono text-xs">
         1.x Stable Contract →

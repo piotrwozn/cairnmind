@@ -2,6 +2,9 @@
 import '@/styles/fonts.css';
 import '@/styles/global.css';
 
+import interLatinWoff2 from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
+import jbMonoLatinWoff2 from '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url';
+
 import Header from '@/components/astro/Header.astro';
 import Footer from '@/components/astro/Footer.astro';
 import { SITE, getSiteUrl, isProductionSite } from '@/data/site';
@@ -44,12 +47,14 @@ const isHome = pathname === '/';
     <meta name="description" content={description} />
     {!noindex && <link rel="canonical" href={canonical} />}
     {shouldNoIndex && <meta name="robots" content="noindex, nofollow" />}
-    <meta name="theme-color" content="#060709" />
+    <meta name="theme-color" content="#09090b" />
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" href="/sitemap-index.xml" />
+    <link rel="preload" href={interLatinWoff2} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={jbMonoLatinWoff2} as="font" type="font/woff2" crossorigin />
 
     <!-- Open Graph -->
     <meta property="og:site_name" content={SITE.name} />
@@ -73,12 +78,20 @@ const isHome = pathname === '/';
     {jsonLd.map((schema) => (
       <script type="application/ld+json" set:html={JSON.stringify(schema).replace(/</g, '\\u003c')} />
     ))}
+    <noscript>
+      <style is:inline>
+        [data-cm-mobile-wrap] { display: none !important; }
+        .cm-float-nav { opacity: 1 !important; transform: none !important; pointer-events: auto !important; position: sticky !important; }
+        [data-try-output-pre] { max-height: none !important; overflow: visible !important; }
+        [data-try-output-toggle] { display: none !important; }
+      </style>
+    </noscript>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <div id="cm-live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <Header currentPath={pathname} floatOnScroll={isHome} />
+    <Header currentPath={pathname} floatOnScroll={false} />
 
     <main id="main-content">
       <slot />
@@ -120,6 +133,31 @@ const isHome = pathname === '/';
         } catch {}
       });
 
+      // Scroll-timeline fallback for horizontal command scrollers lacking native CSS scroll() timeline
+      if (!CSS.supports('animation-timeline', 'scroll()') && 'IntersectionObserver' in window) {
+        document.querySelectorAll<HTMLElement>('.cm-cmd-scroll').forEach((scroller) => {
+          const sentinelStart = document.createElement('span');
+          const sentinelEnd = document.createElement('span');
+          for (const el of [sentinelStart, sentinelEnd]) {
+            el.setAttribute('aria-hidden', 'true');
+            el.style.cssText = 'flex:none;min-inline-size:1px;min-block-size:1px;width:1px;height:1px;pointer-events:none;';
+          }
+          scroller.prepend(sentinelStart);
+          scroller.append(sentinelEnd);
+          const obs = new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                const prop = entry.target === sentinelStart ? '--fade-start' : '--fade-end';
+                scroller.style.setProperty(prop, entry.isIntersecting ? '0px' : '1.5rem');
+              }
+            },
+            { root: scroller, threshold: 0 }
+          );
+          obs.observe(sentinelStart);
+          obs.observe(sentinelEnd);
+        });
+      }
+
       const noReducedMotion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
 
       // Progressive scroll-reveal fallback for browsers lacking CSS ViewTimeline + entry range
@@ -144,6 +182,60 @@ const isHome = pathname === '/';
           revealObs.observe(el);
         });
       }
+
+      // Add clear right-edge scroll fade on every horizontally scrollable <pre> block
+      function bindPreScrollIndicators() {
+        const updateWrap = (wrap: HTMLElement, pre: HTMLPreElement) => {
+          const hasOverflow =
+            pre.scrollWidth > pre.clientWidth + 2 &&
+            pre.scrollLeft + pre.clientWidth < pre.scrollWidth - 2;
+          wrap.dataset.overflowRight = hasOverflow ? 'true' : 'false';
+        };
+
+        const attachPre = (pre: HTMLPreElement) => {
+          if (pre.dataset.cmScrollBound === '1') return;
+          pre.dataset.cmScrollBound = '1';
+          let wrap = pre.parentElement;
+          if (!wrap || !wrap.classList.contains('cm-pre-scroll-wrap')) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'cm-pre-scroll-wrap';
+            const mt = window.getComputedStyle(pre).marginTop;
+            if (mt && mt !== '0px') {
+              wrapper.style.marginTop = mt;
+              pre.style.marginTop = '0';
+            }
+            pre.parentNode?.insertBefore(wrapper, pre);
+            wrapper.appendChild(pre);
+            wrap = wrapper;
+          }
+          const wrapEl = wrap as HTMLElement;
+          const refresh = () => updateWrap(wrapEl, pre);
+          pre.addEventListener('scroll', refresh, { passive: true });
+          window.addEventListener('resize', refresh, { passive: true });
+          if ('ResizeObserver' in window) {
+            new ResizeObserver(refresh).observe(pre);
+          }
+          refresh();
+        };
+
+        const scan = () => {
+          document.querySelectorAll<HTMLPreElement>('pre').forEach(attachPre);
+        };
+        scan();
+
+        if ('MutationObserver' in window) {
+          const mut = new MutationObserver(() => {
+            scan();
+            document.querySelectorAll<HTMLElement>('.cm-pre-scroll-wrap').forEach((wrap) => {
+              const pre = wrap.querySelector<HTMLPreElement>('pre');
+              if (pre) updateWrap(wrap, pre);
+            });
+          });
+          mut.observe(document.body, { childList: true, subtree: true, characterData: true });
+        }
+      }
+
+      bindPreScrollIndicators();
     </script>
   </body>
 </html>

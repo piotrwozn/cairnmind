@@ -24,7 +24,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'What does Cairnmind do beyond storing coding agent memory?',
     answer:
-      'Cairnmind is a local verification, planning, code-intelligence, and memory service for coding agents. It requires verbatim source quotes for Q&A, enforces read-before-write resume packets and optimistic concurrency across assistants, and blocks "done" on test-gated tasks until fresh local checks match the current code fingerprint. It also builds a 12-language Tree-sitter + SCIP code graph for blast-radius impact analysis, runs <500 ms CI pulse and serverless scan checks, and ships a cross-platform terminal workspace plus an optional local web cockpit that saves proposals only (a person confirms in the terminal workspace).',
+      'Cairnmind is a local verification, planning, code-intelligence, and memory service for coding agents. It requires verbatim source quotes for Q&A, enforces read-before-write resume packets and optimistic concurrency across assistants, and blocks "done" on test-gated tasks until fresh local checks match the current code fingerprint. It also builds a 12-language Tree-sitter + SCIP code graph for blast-radius impact analysis, runs under 500 ms CI pulse and serverless scan checks, and ships a cross-platform terminal workspace plus an optional local web cockpit that saves proposals only (only you confirm in the terminal workspace).',
     docHref: '/features/',
     docLabel: 'See all 6 capability pillars',
   },
@@ -51,7 +51,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'Does Cairnmind work on native Windows without WSL2 or tmux?',
     answer:
-      'Yes. Cairnmind runs natively on Windows 10/11 via PowerShell (`pwsh -File scripts/install-windows.ps1`), stores data in %LOCALAPPDATA%\\cairnmind, opens the standalone Textual workspace directly in Windows Terminal without tmux, and enforces "only a person confirms" via an owner-only Windows Named Pipe. Both Windows fast tests and full Windows ArcadeDB tests run in CI. WSL2 Ubuntu 24.04, Linux, and macOS Apple silicon are also supported.',
+      'Yes. Cairnmind runs natively on Windows 10/11 via PowerShell (`pwsh -File scripts/install-windows.ps1`), stores data in %LOCALAPPDATA%\\cairnmind, opens the standalone Textual workspace directly in Windows Terminal without tmux, and enforces "only you confirm" via an owner-only Windows Named Pipe. Both Windows fast tests and full Windows ArcadeDB tests run in CI. WSL2 Ubuntu 24.04, Linux, and macOS Apple silicon are also supported.',
     docHref: '/docs/install/#native-windows-powershell',
     docLabel: 'Native Windows setup guide',
   },
@@ -60,7 +60,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'Which coding assistants and editors work with Cairnmind?',
     answer:
-      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise on `main`).',
+      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, Antigravity CLI, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise on `main`).',
     docHref: '/docs/external-clients/',
     docLabel: 'External clients documentation',
   },
@@ -69,7 +69,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Verification & Safety',
     question: 'How does Cairnmind prevent agents from hallucinating answers or lying about "done"?',
     answer:
-      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pair deterministic subject checks with LLM support and product-names verification (refusing 23 to 24 of 24 questions about absent technologies in four measured runs, none answered wrongly), otherwise returning `partial` or `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
+      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pair deterministic subject checks with LLM support and product-names verification (refusing 23–24 of 24 questions about absent technologies in four measured runs, none answered wrongly), otherwise returning `partial` or `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
     docHref: '/benchmarks/',
     docLabel: 'See measured evaluation figures',
   },
@@ -78,7 +78,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Verification & Safety',
     question: 'Can a coding agent confirm its own findings, resolve conflicts, or bypass the secrets gate?',
     answer:
-      'No. Confirming or disputing a record, resolving a conflict, confirming a plan, releasing past the secrets gate, accepting unknown transcript record kinds, and deleting project memory all require the in-memory person key held exclusively by the open terminal workspace (the tmux server on POSIX, or an owner-only Named Pipe on native Windows). CLI flags, MCP tools, and service-token HTTP calls are refused by the store.',
+      'No. Only you confirm or dispute a record, resolve a conflict, confirm a plan, release past the secrets gate, accept unknown transcript record kinds, or delete project memory, using the in-memory confirmation key held exclusively by your open terminal workspace (the tmux server on POSIX, or an owner-only Named Pipe on native Windows). CLI flags, MCP tools, and service-token HTTP calls are refused by the store.',
     docHref: '/docs/stable-contract/#5-safety-rules',
     docLabel: 'Safety invariants in STABLE_CONTRACT.md',
   },
@@ -112,7 +112,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'who-builds-cairnmind',
     category: 'Project & Licensing',
     question: 'Who builds Cairnmind and what license is it under?',
-    answer: `Cairnmind is an independent open-source project under the Apache License 2.0, created and directed by Piotr Woźnicki. It is dogfooded to build itself: its ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases, and ${REPO_META.contractFixturesFormatted} frozen fixtures (${REPO_META.cliContractFixtures} CLI + ${REPO_META.mcpContractFixtures} MCP) are developed by coding agents operating under Cairnmind’s own test gates and human-key confirmation. ArcadeDB is licensed separately under Apache 2.0.`,
+    answer: `Cairnmind is an independent open-source project under the Apache License 2.0, created and directed by Piotr Woźnicki. It is dogfooded to build itself: its ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases, and ${REPO_META.contractFixturesFormatted} frozen fixtures (${REPO_META.cliContractFixtures} CLI + ${REPO_META.mcpContractFixtures} MCP) are developed by coding agents operating under Cairnmind’s own test gates with rules that only you confirm. ArcadeDB is licensed separately under Apache 2.0.`,
     docHref: '/docs/releasing/',
     docLabel: 'Inspect the release gate process',
   },

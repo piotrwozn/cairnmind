@@ -5,12 +5,12 @@
   Interactive 4-Tab Interface Stage embedded in Row 3 dot-grid showcase.
   Clean pill tabs, framed dark app window, lazy-loaded media for tabs 3 & 4, and lightbox dialog.
 -->
-<div class="flex flex-col justify-start gap-5 w-full" data-showcase>
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-    <h3 class="text-base sm:text-lg font-normal text-[var(--text-strong)]">
+<div class="flex flex-col justify-start gap-4 w-full" data-showcase>
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[var(--rule-subtle)] pb-1">
+    <h3 class="text-base sm:text-lg font-normal text-[var(--text-strong)] pb-2">
       Real captures across sandbox, CLI, TUI &amp; cockpit
     </h3>
-    <div role="tablist" aria-label="Product interface captures" class="flex flex-wrap gap-1.5">
+    <div role="tablist" aria-label="Product interface captures" class="flex flex-nowrap overflow-x-auto gap-4 -mb-px shrink-0">
       <button
         id="sc-tab-live-demo"
         type="button"
@@ -19,7 +19,7 @@
         data-sc-tab="live-demo"
         aria-selected="true"
         aria-controls="sc-panel-live-demo"
-        class="min-h-[38px] px-3 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border-0 bg-[#f1f5f9] text-[#060709] font-medium"
+        class="min-h-[38px] px-1 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--text-strong)] font-medium rounded-none"
       >
         20s Sandbox
       </button>
@@ -31,7 +31,7 @@
         data-sc-tab="handoff"
         aria-selected="false"
         aria-controls="sc-panel-handoff"
-        class="min-h-[38px] px-3 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border-0 bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+        class="min-h-[38px] px-1 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-transparent border-0 border-b-2 border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] rounded-none"
       >
         Cold Handoff
       </button>
@@ -43,7 +43,7 @@
         data-sc-tab="tui"
         aria-selected="false"
         aria-controls="sc-panel-tui"
-        class="min-h-[38px] px-3 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border-0 bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+        class="min-h-[38px] px-1 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-transparent border-0 border-b-2 border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] rounded-none"
       >
         Terminal UI
       </button>
@@ -55,7 +55,7 @@
         data-sc-tab="web-ui"
         aria-selected="false"
         aria-controls="sc-panel-web-ui"
-        class="min-h-[38px] px-3 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border-0 bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+        class="min-h-[38px] px-1 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-transparent border-0 border-b-2 border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] rounded-none"
       >
         Web Cockpit
       </button>
@@ -66,7 +66,7 @@
   <div id="sc-panel-live-demo" role="tabpanel" aria-labelledby="sc-tab-live-demo" data-sc-panel="live-demo" data-live-gif-player>
     <figure class="m-0">
       <div class="app-window">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-[rgba(241,245,249,0.08)] bg-[rgba(241,245,249,0.02)]">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-white/[0.08] bg-white/[0.02]">
           <span class="font-mono text-xs text-[var(--text-muted)]">$ cairnmind try · Real 20s recording</span>
           <div class="flex flex-wrap items-center gap-1.5">
             <button
@@ -74,7 +74,7 @@
               data-live-gif-toggle
               data-gif-src="/media/try-demo.gif"
               data-poster-src="/media/try-demo-poster.webp"
-              class="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] font-mono text-xs border-0 bg-[rgba(241,245,249,0.07)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.14)] cursor-pointer transition-colors"
+              class="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] font-mono text-xs border-0 bg-white/[0.07] text-[var(--text-strong)] hover:bg-white/[0.14] cursor-pointer transition-colors"
             >
               <span data-live-gif-icon aria-hidden="true">▶</span>
               <span data-live-gif-label>Play 20s</span>
@@ -82,7 +82,7 @@
             <button
               type="button"
               data-zoom-open
-              class="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] font-mono text-xs border-0 bg-[rgba(241,245,249,0.05)] text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer transition-colors"
+              class="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] font-mono text-xs border-0 bg-white/[0.05] text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer transition-colors"
             >
               <span aria-hidden="true">⤢</span>
               <span>Diagram</span>
@@ -97,13 +97,13 @@
           height="540"
           style="aspect-ratio: 16 / 9;"
           decoding="async"
-          class="w-full h-auto block bg-[#060709]"
+          class="w-full h-auto block bg-[#09090b]"
         />
       </div>
       <figcaption class="mt-3 text-xs text-[var(--text-muted)] leading-relaxed">
-        <strong class="text-[var(--text-strong)]">0:00–0:06</strong> <code class="code-inline">--turbo-cache-flag</code> → <code class="code-inline">unknown</code> ·
-        <strong class="text-[var(--text-strong)]">0:06–0:13</strong> edit <code class="code-inline">store.py</code> → <code class="code-inline">BLOCKED</code> ·
-        <strong class="text-[var(--text-strong)]">0:13–0:20</strong> fresh check clears <code class="code-inline">done</code>
+        <strong class="text-[var(--text-strong)]">0:00 to 0:06</strong> <code class="code-inline">--turbo-cache-flag</code> → <code class="code-inline">unknown</code> ·
+        <strong class="text-[var(--text-strong)]">0:06 to 0:13</strong> edit <code class="code-inline">store.py</code> → <code class="code-inline">BLOCKED</code> ·
+        <strong class="text-[var(--text-strong)]">0:13 to 0:20</strong> fresh check clears <code class="code-inline">done</code>
       </figcaption>
     </figure>
   </div>
@@ -112,18 +112,18 @@
   <div id="sc-panel-handoff" role="tabpanel" aria-labelledby="sc-tab-handoff" data-sc-panel="handoff" hidden data-video-player>
     <figure class="m-0">
       <div class="app-window">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-[rgba(241,245,249,0.08)] bg-[rgba(241,245,249,0.02)]">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-white/[0.08] bg-white/[0.02]">
           <span class="font-mono text-xs text-[var(--text-muted)]">Cold handoff &amp; 1-line edit stale invalidation (63s)</span>
           <button
             type="button"
             data-video-toggle
-            class="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] font-mono text-xs border-0 bg-[rgba(241,245,249,0.07)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.14)] cursor-pointer transition-colors"
+            class="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[5px] font-mono text-xs border-0 bg-white/[0.07] text-[var(--text-strong)] hover:bg-white/[0.14] cursor-pointer transition-colors"
           >
             <span data-video-icon aria-hidden="true">▶</span>
             <span data-video-label>Play Recording</span>
           </button>
         </div>
-        <div style="aspect-ratio: 936 / 612;" class="bg-[#080a0e]">
+        <div style="aspect-ratio: 936 / 612;" class="bg-[#09090b]">
           <video
             data-handoff-video
             controls
@@ -151,7 +151,7 @@
   <div id="sc-panel-tui" role="tabpanel" aria-labelledby="sc-tab-tui" data-sc-panel="tui" tabindex="0" hidden>
     <figure class="m-0">
       <div class="app-window">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-[rgba(241,245,249,0.08)] bg-[rgba(241,245,249,0.02)]">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-white/[0.08] bg-white/[0.02]">
           <span class="font-mono text-xs text-[var(--text-muted)]">$ cairnmind · Textual TUI workspace capture</span>
           <span class="font-mono text-[11px] text-[var(--ok)]">Linux · macOS · Native Windows</span>
         </div>
@@ -187,39 +187,39 @@
   <!-- TAB 4: Local Web Engineer Cockpit -->
   <div id="sc-panel-web-ui" role="tabpanel" aria-labelledby="sc-tab-web-ui" data-sc-panel="web-ui" tabindex="0" hidden>
     <figure class="m-0">
-      <div class="app-window font-mono text-xs text-[#d8dee6] bg-[#101318]">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-[rgba(241,245,249,0.08)] bg-[#101318]">
-          <span class="text-[#f1f5f9] font-medium">127.0.0.1:4310 · Engineer Cockpit</span>
-          <span class="text-[11px] text-[#8fd08a]">Mock rev 42 · Loopback only</span>
+      <div class="app-window font-mono text-xs text-[#e4e4e7] bg-[#09090b]">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-white/[0.08] bg-[#0c0c0f]">
+          <span class="text-[#fafafa] font-medium">127.0.0.1:4310 · Engineer Cockpit</span>
+          <span class="text-[11px] text-[#34d399]">Mock rev 42 · Loopback only</span>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-[rgba(241,245,249,0.08)]">
-          <div class="md:col-span-5 p-3.5 space-y-2.5 bg-[#101318]">
-            <p class="text-[11px] text-[#87afd7]">Active Plan v3 · Test Gates</p>
-            <div class="rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5 space-y-1.5 text-[11px]">
+        <div class="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-white/[0.08]">
+          <div class="md:col-span-5 p-3.5 space-y-2.5 bg-[#0c0c0f]">
+            <p class="text-[11px] text-[#34d399]">Active Plan v3 · Test Gates</p>
+            <div class="rounded-[5px] border border-white/[0.08] bg-[#09090b] p-2.5 space-y-1.5 text-[11px]">
               <div class="flex items-center justify-between gap-2">
                 <span>occ-session-gate</span>
-                <span class="text-[#f47067]">STALE · 915d108</span>
+                <span class="text-[#f87171]">STALE · 915d108</span>
               </div>
               <div class="flex items-center justify-between gap-2">
                 <span>fingerprint-reverify</span>
-                <span class="text-[#f47067]">STALE · e9c76b7</span>
+                <span class="text-[#f87171]">STALE · e9c76b7</span>
               </div>
               <div class="flex items-center justify-between gap-2">
                 <span>quote-provenance</span>
-                <span class="text-[#8fd08a]">PASS · cf37974</span>
+                <span class="text-[#34d399]">PASS · cf37974</span>
               </div>
             </div>
           </div>
-          <div class="md:col-span-7 p-3.5 space-y-2.5 bg-[#0d1016]">
+          <div class="md:col-span-7 p-3.5 space-y-2.5 bg-[#09090b]">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] text-[#8fd08a]">Verbatim Quote Provenance · SHA-256</span>
-              <span class="text-[11px] text-[#8fd08a]">VERIFIED</span>
+              <span class="text-[11px] text-[#34d399]">Verbatim Quote Provenance · SHA-256</span>
+              <span class="text-[11px] text-[#34d399]">VERIFIED</span>
             </div>
-            <div tabindex="0" role="region" aria-label="Verbatim quote provenance verification code" class="rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5 text-[11px] leading-relaxed overflow-x-auto">
-              <div class="text-[#8b98a9]">def verify_verbatim_quote(file_path, recorded_sha256, quote):</div>
-              <div class="text-[#8fd08a] bg-[rgba(143,208,138,0.11)] px-1 rounded-[3px]">    if disk_sha256 == recorded_sha256 and quote_intact:</div>
-              <div class="text-[#8fd08a] bg-[rgba(143,208,138,0.11)] px-1 rounded-[3px]">        return &#123;"status": "VERIFIED", "drift_kind": "MATCH"&#125;</div>
-              <div class="text-[#f47067]">    return &#123;"status": "STALE", "drift_kind": "QUOTE_MUTATED"&#125;</div>
+            <div tabindex="0" role="region" aria-label="Verbatim quote provenance verification code" class="rounded-[5px] border border-white/[0.08] bg-[#111114] p-2.5 text-[11px] leading-relaxed overflow-x-auto">
+              <div class="text-[#a1a1aa]">def verify_verbatim_quote(file_path, recorded_sha256, quote):</div>
+              <div class="text-[#34d399] bg-[rgba(52,211,153,0.1)] px-1 rounded-[3px]">    if disk_sha256 == recorded_sha256 and quote_intact:</div>
+              <div class="text-[#34d399] bg-[rgba(52,211,153,0.1)] px-1 rounded-[3px]">        return &#123;"status": "VERIFIED", "drift_kind": "MATCH"&#125;</div>
+              <div class="text-[#f87171]">    return &#123;"status": "STALE", "drift_kind": "QUOTE_MUTATED"&#125;</div>
             </div>
           </div>
         </div>
@@ -234,7 +234,7 @@
   <dialog
     data-zoom-dialog
     closedby="any"
-    class="m-auto p-4 max-w-[96vw] w-[1240px] rounded-[8px] border border-[var(--glass-border-hi)] bg-[#0b0e13] text-[var(--text-strong)] backdrop:bg-black/85"
+    class="m-auto p-4 max-w-[96dvw] w-[1240px] rounded-[8px] border border-[var(--glass-border-hi)] bg-[#09090b] text-[var(--text-strong)] backdrop:bg-black/85"
     aria-label="Expanded before and after diagram"
   >
     <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--glass-border)]">
@@ -283,8 +283,8 @@
         tab.setAttribute('aria-selected', active ? 'true' : 'false');
         tab.tabIndex = active ? 0 : -1;
         tab.className = active
-          ? 'min-h-[38px] px-3 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border-0 bg-[#f1f5f9] text-[#060709] font-medium'
-          : 'min-h-[38px] px-3 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border-0 bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] hover:text-[var(--text-strong)]';
+          ? 'min-h-[38px] px-1 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--text-strong)] font-medium rounded-none'
+          : 'min-h-[38px] px-1 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-transparent border-0 border-b-2 border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] rounded-none';
         if (active && focusTab) tab.focus();
       }
       for (const panel of panels) {

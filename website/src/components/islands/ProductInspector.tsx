@@ -19,12 +19,16 @@ function announceCopied(msg: string) {
 export default function ProductInspector({ samples, repoUrl }: Props) {
   const [selectedId, setSelectedId] = useState<string>(samples[0]?.id ?? '');
   const [copied, setCopied] = useState(false);
+  const [expandedJson, setExpandedJson] = useState(false);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const active = samples.find((s) => s.id === selectedId) ?? samples[0];
   if (!active) return null;
 
   const isMcpCall = active.command.startsWith('mcp.');
+  const jsonLines = active.payloadPretty.split('\n');
+  const isLongJson = jsonLines.length > 16;
+  const displayedJson = expandedJson || !isLongJson ? active.payloadPretty : jsonLines.slice(0, 14).join('\n');
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
@@ -35,6 +39,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
     if (nextIdx === null) return;
     e.preventDefault();
     setSelectedId(samples[nextIdx].id);
+    setExpandedJson(false);
     tabRefs.current[nextIdx]?.focus();
   };
 
@@ -48,7 +53,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
   };
 
   return (
-    <div className="bento-pane">
+    <div className="rounded-[8px] border border-white/[0.1] bg-[#0c0c0f] p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--rule-subtle)]">
         <div>
           <p className="eyebrow">Live Contract Explorer</p>
@@ -73,11 +78,11 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
         </span>
       </div>
 
-      {/* Selector buttons */}
+      {/* Selector tabs */}
       <div
         role="tablist"
         aria-label="Frozen Cairnmind contract samples"
-        className="mt-4 flex flex-wrap gap-1.5"
+        className="mt-4 flex flex-wrap gap-5 border-b border-white/[0.08]"
       >
         {samples.map((sample, idx) => {
           const isSelected = sample.id === active.id;
@@ -91,13 +96,17 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               role="tab"
               id={`contract-tab-${sample.id}`}
               aria-selected={isSelected}
+              aria-controls="contract-panel"
               tabIndex={isSelected ? 0 : -1}
-              onClick={() => setSelectedId(sample.id)}
+              onClick={() => {
+                setSelectedId(sample.id);
+                setExpandedJson(false);
+              }}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border ${
+              className={`min-h-[44px] sm:min-h-[40px] px-0.5 py-2 text-xs font-mono cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
                 isSelected
-                  ? 'bg-[#f1f5f9] text-[#060709] border-[#f1f5f9] font-medium'
-                  : 'bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] border-transparent hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)]'
+                  ? 'border-[#34d399] text-[#fafafa] font-medium'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]'
               }`}
             >
               {sample.label}
@@ -109,7 +118,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
       {/* Active payload view */}
       <div
         role="tabpanel"
-        id={`contract-panel-${active.id}`}
+        id="contract-panel"
         aria-labelledby={`contract-tab-${active.id}`}
         className="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-5"
       >
@@ -163,15 +172,33 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               type="button"
               onClick={copyCommand}
               aria-label={`Copy ${active.command}`}
-              className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
+              className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border border-white/[0.12] bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.14] cursor-pointer shrink-0 transition-colors"
             >
               {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <pre tabIndex={0} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
-            <code>{active.payloadPretty}</code>
-          </pre>
+          <div className="relative">
+            <div className="cm-pre-scroll-wrap">
+              <pre tabIndex={0} role="region" aria-label={`Frozen contract payload for ${active.command}`} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
+                <code>{displayedJson}</code>
+              </pre>
+            </div>
+            {isLongJson && (
+              <div className="px-4 py-2.5 border-t border-[var(--glass-border)] bg-[#09090b] flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-[#8e8e98]">
+                  {expandedJson ? `Showing all ${jsonLines.length} lines` : `Showing 14 of ${jsonLines.length} lines`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpandedJson((prev) => !prev)}
+                  className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[5px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-xs text-[#fafafa] cursor-pointer transition-colors"
+                >
+                  {expandedJson ? 'Collapse JSON' : `Show full JSON (${jsonLines.length} lines)`}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

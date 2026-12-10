@@ -375,7 +375,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       const absPath = path.join(REPO_ROOT, meta.sourceRelPath);
       if (!fs.existsSync(absPath)) continue;
 
-      const raw = applyDocAnnotations(meta.slug, fs.readFileSync(absPath, 'utf-8'));
+      const raw = applyDocAnnotations(meta.slug, fs.readFileSync(absPath, 'utf-8').replace(/\bQ&A;/g, 'Q&amp;A;'));
       const { body, extractedH1, extractedH1Id } = stripMarkdownTitle(raw);
 
       const seenAnchors = new Map<string, number>();
@@ -387,6 +387,18 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       const marked = new Marked({ gfm: true, breaks: false });
       const renderer = new marked.Renderer();
       const defaultTable = renderer.table;
+      let tableRegionCount = 0;
+      let codeRegionCount = 0;
+
+      const KNOWN_HTML_TAG_RE =
+        /^<\/?(?:a|abbr|b|blockquote|br|button|caption|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|footer|h[1-6]|header|hr|i|img|ins|kbd|li|main|mark|nav|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strong|sub|summary|sup|svg|path|circle|rect|line|polyline|polygon|g|defs|table|tbody|td|tfoot|th|thead|tr|u|ul|var|video|wbr)(?:[\s/>]|$)/i;
+      renderer.html = function (token: Tokens.HTML | Tokens.Tag) {
+        const rawTag = token.text || '';
+        if (rawTag.startsWith('<!--') || KNOWN_HTML_TAG_RE.test(rawTag.trim())) {
+          return rawTag;
+        }
+        return escapeHtml(rawTag);
+      };
 
       renderer.heading = function (this: unknown, token: Tokens.Heading) {
         const innerHtml = (this as { parser: { parseInline: (t: Tokens.Generic[]) => string } }).parser.parseInline(
@@ -402,16 +414,33 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         const plainLabel = token.text
           .replace(/`([^`]+)`/g, '$1')
           .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-          .replace(/\s*—\s*/g, ' - ')
+          .replace(/\s*\u2014\s*/g, ' - ')
           .replace(/;/g, ',');
         if (safeDepth === 2 || safeDepth === 3) {
           toc.push({ id, text: plainLabel, depth: safeDepth });
         }
-        return `<h${safeDepth} id="${escapeHtml(id)}">${innerHtml} <a class="doc-anchor" href="#${escapeHtml(id)}" aria-label="Permalink to ${escapeHtml(plainLabel)}">#</a></h${safeDepth}>\n`;
+        return `<h${safeDepth} id="${escapeHtml(id)}">${innerHtml} <a class="doc-anchor" href="#${escapeHtml(id)}"><span aria-hidden="true">#</span><span class="sr-only">Permalink to ${escapeHtml(plainLabel)}</span></a></h${safeDepth}>\n`;
       };
 
       renderer.table = function (this: unknown, token: Tokens.Table) {
-        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">${defaultTable.call(this as InstanceType<typeof marked.Renderer>, token)}</div>\n`;
+        let tableHtml = defaultTable.call(this as InstanceType<typeof marked.Renderer>, token);
+        if (/<thead>\s*<tr>\s*<th(?:\s+[^>]*)?>\s*<\/th>/i.test(tableHtml)) {
+          tableHtml = tableHtml
+            .replace(/(<thead>\s*<tr>\s*)<th(\s+[^>]*)?>\s*<\/th>/i, '$1<td$2></td>')
+            .replace(/<tbody>([\s\S]*?)<\/tbody>/i, (_m: string, tbodyInner: string) => {
+              const fixedRows = tbodyInner.replace(
+                /(<tr>\s*)<td(\s+[^>]*)?>([\s\S]*?)<\/td>/gi,
+                (_rm: string, trOpen: string, attrs = '', cellInner: string) =>
+                  `${trOpen}<th scope="row"${attrs}>${cellInner}</th>`
+              );
+              return `<tbody>${fixedRows}</tbody>`;
+            });
+        }
+        tableHtml = tableHtml.replace(/<th(\s+[^>]*)?>\s*<\/th>/gi, '<td$1></td>');
+        tableHtml = tableHtml.replace(/<thead>([\s\S]*?)<\/thead>/i, (_m: string, headInner: string) => {
+          return `<thead>${headInner.replace(/<th(?![^>]*\bscope=)(\s|>)/gi, '<th scope="col"$1')}</thead>`;
+        });
+        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Data table ${++tableRegionCount}">${tableHtml}</div>\n`;
       };
 
       renderer.link = function (this: unknown, token: Tokens.Link) {
@@ -434,8 +463,9 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         const rawLang = (token.lang || '').trim().toLowerCase().split(/\s+/)[0] || '';
         const mapped = LANG_ALIASES[rawLang] ?? rawLang;
         const lang = loadedLangs.has(mapped) ? mapped : 'text';
+        const codeLabel = `Code example ${++codeRegionCount}`;
         try {
-          return highlighter.codeToHtml(token.text, {
+          const highlighted = highlighter.codeToHtml(token.text, {
             lang,
             themes: {
               dark: 'github-dark-default',
@@ -443,8 +473,11 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
             },
             defaultColor: false,
           });
+          return highlighted
+            .replace(/\stabindex="0"/g, '')
+            .replace('<pre class="', `<pre tabindex="0" role="region" aria-label="${codeLabel}" class="`);
         } catch {
-          return `<pre class="code-block"><code>${escapeHtml(token.text)}</code></pre>`;
+          return `<pre class="code-block" tabindex="0" role="region" aria-label="${codeLabel}"><code>${escapeHtml(token.text)}</code></pre>`;
         }
       };
 
