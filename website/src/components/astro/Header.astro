@@ -64,7 +64,7 @@ function isCurrent(href: string): boolean {
             href={link.href}
             aria-current={active ? 'page' : undefined}
             class:list={[
-              'inline-flex items-center min-h-[44px] px-3 rounded-full text-sm no-underline transition-colors whitespace-nowrap',
+              'inline-flex items-center min-h-[44px] px-3 rounded-[6px] text-sm no-underline transition-colors whitespace-nowrap',
               active
                 ? 'bg-[rgba(241,245,249,0.10)] text-[var(--text-strong)] font-medium'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.05)]',
@@ -82,7 +82,7 @@ function isCurrent(href: string): boolean {
         href={SITE.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-full text-xs font-mono no-underline bg-[rgba(241,245,249,0.05)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)] transition-colors"
+        class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-[6px] text-xs font-mono no-underline bg-[rgba(241,245,249,0.05)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)] transition-colors"
       >
         <span aria-hidden="true" class="text-[var(--warn)]">★</span>
         <span>GitHub</span>
@@ -93,7 +93,7 @@ function isCurrent(href: string): boolean {
       <a
         href="/install/"
         aria-current={isCurrent('/install/') ? 'page' : undefined}
-        class="hidden sm:inline-flex items-center justify-center min-h-[36px] px-4 py-1.5 rounded-full text-xs font-medium no-underline bg-[#f1f5f9] text-[#060709] hover:bg-white transition-colors"
+        class="hidden sm:inline-flex items-center justify-center min-h-[36px] px-4 py-1.5 rounded-[6px] text-xs font-medium no-underline bg-[#f1f5f9] text-[#060709] hover:bg-white transition-colors"
       >
         Install
       </a>
@@ -104,7 +104,7 @@ function isCurrent(href: string): boolean {
           data-cm-mobile-btn
           aria-expanded="false"
           aria-controls="cm-mobile-nav-panel"
-          class="inline-flex items-center justify-center min-h-[44px] min-w-[56px] px-3 rounded-full bg-[rgba(241,245,249,0.07)] border border-[rgba(241,245,249,0.12)] text-[var(--text-strong)] text-xs font-mono cursor-pointer"
+          class="inline-flex items-center justify-center min-h-[44px] min-w-[56px] px-3 rounded-[6px] bg-[rgba(241,245,249,0.07)] border border-[rgba(241,245,249,0.12)] text-[var(--text-strong)] text-xs font-mono cursor-pointer"
         >
           Menu
         </button>
@@ -127,7 +127,7 @@ function isCurrent(href: string): boolean {
             href={link.href}
             aria-current={active ? 'page' : undefined}
             class:list={[
-              'inline-flex items-center min-h-[44px] px-3 rounded-full text-xs no-underline whitespace-nowrap',
+              'inline-flex items-center min-h-[44px] px-3 rounded-[6px] text-xs no-underline whitespace-nowrap',
               active
                 ? 'bg-[rgba(241,245,249,0.10)] text-[var(--text-strong)] font-medium'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-strong)]',
@@ -154,7 +154,7 @@ function isCurrent(href: string): boolean {
         href={link.href}
         aria-current={isCurrent(link.href) ? 'page' : undefined}
         class:list={[
-          'flex items-center min-h-[44px] px-3.5 rounded-xl text-sm no-underline',
+          'flex items-center min-h-[44px] px-3.5 rounded-[6px] text-sm no-underline',
           isCurrent(link.href)
             ? 'bg-[rgba(241,245,249,0.10)] text-[var(--text-strong)] font-medium'
             : 'text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.05)]',
@@ -168,14 +168,14 @@ function isCurrent(href: string): boolean {
         href={SITE.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-full text-xs font-mono font-medium no-underline bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)]"
+        class="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] rounded-[6px] text-xs font-mono font-medium no-underline bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)]"
       >
         <span aria-hidden="true" class="text-[var(--warn)]">★</span>
         <span>GitHub{repoStats.starsFormatted ? ` (${repoStats.starsFormatted})` : ''}</span>
       </a>
       <a
         href="/install/"
-        class="inline-flex items-center justify-center min-h-[44px] px-4 rounded-full text-xs font-medium no-underline bg-[#f1f5f9] text-[#060709]"
+        class="inline-flex items-center justify-center min-h-[44px] px-4 rounded-[6px] text-xs font-medium no-underline bg-[#f1f5f9] text-[#060709]"
       >
         Install
       </a>
@@ -213,7 +213,7 @@ function isCurrent(href: string): boolean {
     <button
       type="button"
       data-cm-search-close
-      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 rounded-full text-xs font-mono text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer bg-transparent border border-[var(--glass-border)]"
+      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 rounded-[6px] text-xs font-mono text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer bg-transparent border border-[var(--glass-border)]"
     >
       Esc <span class="sr-only">to close search</span>
     </button>

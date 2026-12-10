@@ -10,16 +10,15 @@ const { columns = 4 } = Astro.props;
 
 <div
   class:list={[
-    'grid gap-3',
+    'spec-ledger',
     columns === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
   ]}
 >
   {benchmarks.headlineMetrics.map((m) => (
-    <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-4 flex flex-col justify-between gap-3">
+    <div class="spec-cell flex flex-col justify-between gap-3">
       <div class="space-y-1.5">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
           <span
-            data-count-spec
             class:list={[
               'font-mono text-xl sm:text-2xl font-medium tabular whitespace-nowrap',
               m.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',

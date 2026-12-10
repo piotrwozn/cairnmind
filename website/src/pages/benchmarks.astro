@@ -37,8 +37,7 @@ const jsonLd = [
     <header class="mt-5 max-w-3xl">
       <p class="eyebrow">Reproducible Evaluations</p>
       <h1 class="mt-2 text-3xl sm:text-5xl font-normal tracking-[-0.035em]">
-        Measured figures.
-        <span class="two-tone-muted"> Hardware, digests, and honest failures included.</span>
+        Measured evaluations and real-model results
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
         Cairnmind ships six explicit evaluation commands (including <code class="code-inline">eval run --clients</code> for cross-assistant handoffs) that run against real local models (<code class="code-inline">eval extraction</code> needs only the chat model server, with no database). Every number below comes from <a href="/docs/evaluation/">Explicit Evaluations</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
@@ -51,24 +50,24 @@ const jsonLd = [
 
     <section class="mt-6 bento-pane cm-reveal" aria-labelledby="env-heading">
       <h2 id="env-heading" class="text-xl font-normal tracking-[-0.025em]">Measurement environment</h2>
-      <dl class="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono">
-        <div class="rounded-xl border border-[rgba(241,245,249,0.06)] bg-[#151922] p-3.5">
+      <dl class="mt-4 spec-ledger grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 text-xs font-mono">
+        <div class="spec-cell">
           <dt class="text-[var(--text-dim)]">Hardware (0.13.0 gate)</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.hardware013}</dd>
         </div>
-        <div class="rounded-xl border border-[rgba(241,245,249,0.06)] bg-[#151922] p-3.5">
+        <div class="spec-cell">
           <dt class="text-[var(--text-dim)]">Hardware (0.12.0 gate)</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.hardware012}</dd>
         </div>
-        <div class="rounded-xl border border-[rgba(241,245,249,0.06)] bg-[#151922] p-3.5">
+        <div class="spec-cell">
           <dt class="text-[var(--text-dim)]">Storage engine</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.engine}</dd>
         </div>
-        <div class="rounded-xl border border-[rgba(241,245,249,0.06)] bg-[#151922] p-3.5">
+        <div class="spec-cell">
           <dt class="text-[var(--text-dim)]">Chat model</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.chatModel}</dd>
         </div>
-        <div class="rounded-xl border border-[rgba(241,245,249,0.06)] bg-[#151922] p-3.5">
+        <div class="spec-cell">
           <dt class="text-[var(--text-dim)]">Embedding model</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.embeddingModel}</dd>
         </div>

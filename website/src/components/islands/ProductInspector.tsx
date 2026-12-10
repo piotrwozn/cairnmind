@@ -83,7 +83,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               tabIndex={isSelected ? 0 : -1}
               onClick={() => setSelectedId(sample.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-mono cursor-pointer transition-colors border ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-[5px] text-xs font-mono cursor-pointer transition-colors border ${
                 isSelected
                   ? 'bg-[#f1f5f9] text-[#060709] border-[#f1f5f9] font-medium'
                   : 'bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] border-transparent hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)]'
@@ -111,7 +111,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               {active.highlights.map((h) => (
                 <div
                   key={h.field}
-                  className="rounded-lg border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] p-3"
+                  className="rounded-[6px] border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] p-3"
                 >
                   <p
                     className={`font-mono text-xs font-semibold ${
@@ -146,7 +146,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
           </div>
         </div>
 
-        <div className="lg:col-span-7 min-w-0 rounded-xl border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden flex flex-col">
+        <div className="lg:col-span-7 min-w-0 rounded-[6px] border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden flex flex-col">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
             <code className="min-w-0 flex-1 text-xs text-[var(--accent)] truncate" title={active.command}>
               {isMcpCall ? `MCP · ${active.command}` : `$ ${active.command}`}
@@ -155,7 +155,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               type="button"
               onClick={copyCommand}
               aria-label={`Copy ${active.command}`}
-              className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-full text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
+              className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
             >
               {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
               {copied ? 'Copied' : 'Copy'}

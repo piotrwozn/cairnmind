@@ -2,38 +2,35 @@
 ---
 
 <!--
-  Live MCP Gate terminal window inside the Hero steel-navy stage.
-  Deterministic typewriter loop with tactile tilt, thump on block, spring land on pass,
+  Live MCP Gate terminal window inside the Hero orthographic stage.
+  Deterministic typewriter loop with thump on block, subtle land on pass,
   zero layout shift (no-scroll-anchor + min-height lock), and full Pause/reduced-motion support.
 -->
-<div class="app-window cm-tilt-window no-scroll-anchor w-full font-mono text-xs" data-auto-demo>
-  <!-- macOS-style window title bar -->
+<div class="app-window no-scroll-anchor w-full font-mono text-xs" data-auto-demo>
+  <!-- Terminal / tmux process header -->
   <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[rgba(241,245,249,0.09)] bg-[rgba(241,245,249,0.02)]">
     <div class="flex items-center gap-2 min-w-0">
-      <span class="h-2.5 w-2.5 rounded-full bg-[#f47067]/80 shrink-0" aria-hidden="true"></span>
-      <span class="h-2.5 w-2.5 rounded-full bg-[#f0cf87]/80 shrink-0" aria-hidden="true"></span>
-      <span class="h-2.5 w-2.5 rounded-full bg-[#8fd08a]/80 shrink-0" aria-hidden="true"></span>
-      <span class="ml-2 text-[11px] sm:text-xs text-[var(--text-strong)] truncate">Claude Code</span>
-      <span class="text-[11px] text-[var(--text-dim)] hidden sm:inline">~/code/billing</span>
-      <span class="px-2 py-0.5 rounded-full bg-[rgba(135,175,215,0.16)] text-[var(--accent)] text-[11px] shrink-0">
-        mcp: stdio
+      <span class="px-1.5 py-0.5 rounded-[4px] bg-[rgba(241,245,249,0.07)] text-[var(--text-muted)] text-[10px] shrink-0">pts/0</span>
+      <span class="text-[11px] sm:text-xs text-[var(--text-strong)] truncate">claude-code · ~/code/billing</span>
+      <span class="px-1.5 py-0.5 rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--accent)] text-[10px] shrink-0">
+        mcp:stdio
       </span>
     </div>
     <button
       type="button"
       data-demo-pause
-      class="min-h-[36px] min-w-[56px] px-2.5 rounded-full text-[11px] bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] hover:bg-[rgba(241,245,249,0.12)] hover:text-[var(--text-strong)] cursor-pointer transition-colors shrink-0 border-0"
+      class="min-h-[34px] min-w-[54px] px-2.5 rounded-[4px] text-[11px] bg-[rgba(241,245,249,0.06)] border border-[rgba(241,245,249,0.12)] text-[var(--text-muted)] hover:bg-[rgba(241,245,249,0.12)] hover:text-[var(--text-strong)] cursor-pointer transition-colors shrink-0"
     >
       Pause
     </button>
   </div>
 
-  <!-- Stage pills -->
-  <div class="grid grid-cols-4 gap-1 px-4 pt-3 pb-2 border-b border-[rgba(241,245,249,0.06)] text-[11px]" aria-hidden="true">
-    <span data-demo-pill="0" class="text-center py-1 rounded-full bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]">1. Edit</span>
-    <span data-demo-pill="1" class="text-center py-1 rounded-full bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]">2. Claim</span>
-    <span data-demo-pill="2" class="text-center py-1 rounded-full bg-[var(--danger-surface)] text-[var(--danger)] font-medium">3. Blocked</span>
-    <span data-demo-pill="3" class="text-center py-1 rounded-full bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]">4. Verified</span>
+  <!-- 1px-divided segmented specification bar -->
+  <div class="grid grid-cols-4 gap-px bg-[rgba(241,245,249,0.07)] border-b border-[rgba(241,245,249,0.08)] text-[11px]" aria-hidden="true">
+    <span data-demo-pill="0" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">01 EDIT</span>
+    <span data-demo-pill="1" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">02 CLAIM</span>
+    <span data-demo-pill="2" class="py-1.5 px-2 text-center font-mono bg-[var(--danger-surface)] text-[var(--danger)] font-medium transition-colors">03 BLOCKED</span>
+    <span data-demo-pill="3" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">04 VERIFIED</span>
   </div>
 
   <!-- Locked-height typewriter terminal stream -->
@@ -45,7 +42,7 @@
         <code class="text-[var(--warn)]" data-tw="0">edit src/checkout.py (12m after last check run)</code>
         <span class="cm-caret hidden" data-tw-caret="0" aria-hidden="true"></span>
       </div>
-      <div data-tw-extra="0" class="rounded-lg bg-black/35 border border-[rgba(241,245,249,0.07)] px-3 py-2 text-[11px] overflow-x-auto">
+      <div data-tw-extra="0" class="rounded-[4px] bg-black/35 border border-[rgba(241,245,249,0.07)] px-3 py-2 text-[11px] overflow-x-auto">
         <div class="text-[var(--danger)]">-   return subtotal * tax_rate</div>
         <div class="text-[var(--ok)]">+   return quantize_even(subtotal * tax_rate)</div>
       </div>
@@ -57,7 +54,7 @@
       <span class="cm-caret hidden" data-tw-caret="1" aria-hidden="true"></span>
     </div>
 
-    <div data-demo-step="2" data-demo-blocked class="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-surface)] p-3 space-y-1 transition-opacity duration-200">
+    <div data-demo-step="2" data-demo-blocked class="rounded-[4px] border border-[var(--danger-border)] bg-[var(--danger-surface)] p-3 space-y-1 transition-opacity duration-200">
       <p class="text-[var(--danger)] font-semibold">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</p>
       <p class="text-[var(--text-primary)]">
         <code class="text-[var(--warn)]">src/checkout.py</code> changed on disk after the last passing check.
@@ -67,7 +64,7 @@
       </p>
     </div>
 
-    <div data-demo-step="3" class="rounded-lg border border-[var(--ok-border)] bg-[var(--ok-surface)] p-3 space-y-1 transition-opacity duration-200">
+    <div data-demo-step="3" class="rounded-[4px] border border-[var(--ok-border)] bg-[var(--ok-surface)] p-3 space-y-1 transition-opacity duration-200">
       <p class="text-[var(--text-strong)]">
         <span class="text-[var(--text-dim)]">$ </span>
         <code data-tw="3">cairnmind check run billing unit --task checkout-tax</code>
@@ -123,7 +120,7 @@
       'bg-[var(--danger-surface)] text-[var(--danger)] font-medium',
       'bg-[var(--ok-surface)] text-[var(--ok)] font-medium',
     ];
-    const idlePill = 'bg-[rgba(241,245,249,0.04)] text-[var(--text-dim)]';
+    const idlePill = 'bg-[#0b0e13] text-[var(--text-dim)]';
 
     const clearTimers = () => {
       timers.forEach((id) => window.clearTimeout(id));
@@ -145,7 +142,7 @@
 
     const setPill = (activeIdx: number) => {
       pills.forEach((pill, idx) => {
-        pill.className = `text-center py-1 rounded-full transition-colors ${
+        pill.className = `py-1.5 px-2 text-center font-mono transition-colors ${
           idx === activeIdx ? pillStyles[idx] : idlePill
         }`;
       });

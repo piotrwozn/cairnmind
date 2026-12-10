@@ -16,28 +16,28 @@ const quickTryCmd =
   class="grid grid-cols-1 lg:grid-cols-12 gap-[var(--pane-gap)] lg:min-h-[calc(100svh-12px)]"
   aria-label="Cairnmind overview"
 >
-  <!-- Col 1: Matte Obsidian Identity, Staggered Punchline & Primary Actions -->
-  <div class="lg:col-span-3 bento-pane flex flex-col justify-between gap-10 min-h-[460px] lg:min-h-0">
+  <!-- Col 1: Matte Obsidian Identity, Visible Command & Primary Actions -->
+  <div class="lg:col-span-4 bento-pane flex flex-col justify-between gap-8 min-h-[460px] lg:min-h-0">
     <div class="flex items-center justify-between gap-2">
       <a
         href="/docs/changelog/"
         class="inline-flex items-center gap-2 min-h-[44px] font-mono text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
       >
-        <span class="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" aria-hidden="true"></span>
+        <span class="h-1.5 w-1.5 rounded-[2px] bg-[var(--ok)]" aria-hidden="true"></span>
         <span>{repoStats.releaseTag} · {repoStats.releaseHighlight} →</span>
       </a>
     </div>
 
     <div>
-      <div class="w-12 h-12 rounded-2xl bg-[#161b22] border border-[rgba(241,245,249,0.08)] flex items-center justify-center">
-        <svg width="26" height="26" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <div class="w-11 h-11 rounded-[6px] bg-[#141820] border border-[rgba(241,245,249,0.09)] flex items-center justify-center">
+        <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <rect x="4" y="19" width="20" height="5" rx="2.5" fill="#f1f5f9" />
           <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="#87afd7" class="cm-stone-pulse" />
           <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="#9fb0c2" />
         </svg>
       </div>
 
-      <h1 class="mt-5 text-[1.95rem] sm:text-[2.25rem] xl:text-[2.45rem] font-normal tracking-[-0.035em] leading-[1.06] text-[var(--text-strong)]">
+      <h1 class="mt-5 text-[1.95rem] sm:text-[2.2rem] xl:text-[2.35rem] font-normal tracking-[-0.035em] leading-[1.06] text-[var(--text-strong)]">
         Your agent says “Done”.
         <span class="two-tone-muted block mt-1">Cairnmind makes it prove it.</span>
       </h1>
@@ -46,7 +46,7 @@ const quickTryCmd =
         Local MCP referee and fingerprint test gate for Claude Code, Codex, and Cursor. Real repo quotes or “unknown”, zero GPU.
       </p>
 
-      <!-- Staggered punchline inspired by classic systems craft -->
+      <!-- Staggered punchline -->
       <p class="mt-3 font-mono text-xs text-[var(--text-dim)] flex flex-wrap gap-x-2 gap-y-0.5">
         <span class="cm-punch-1">no cloud.</span>
         <span class="cm-punch-2">no guessed flags.</span>
@@ -54,47 +54,36 @@ const quickTryCmd =
         <span class="cm-punch-4 text-[var(--ok)]">ever.</span>
       </p>
 
-      <div class="mt-6 flex flex-wrap items-center gap-2.5">
+      <!-- Visible inline quick-try command bar -->
+      <div class="mt-5 rounded-[6px] bg-[var(--bg-code)] border border-[var(--glass-border-hi)] px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+        <div class="min-w-0 flex-1 flex items-center gap-1.5 font-mono text-xs overflow-x-auto whitespace-nowrap">
+          <span class="text-[var(--accent)] shrink-0" aria-hidden="true">$</span>
+          <code class="text-[var(--text-strong)]" title={quickTryCmd}>{quickTryCmd}</code>
+        </div>
         <button
           type="button"
           data-cm-copy={quickTryCmd}
-          data-cm-copy-done="Copied uvx ✓"
+          data-cm-copy-done="Copied ✓"
           aria-label="Copy quick try command for uvx"
-          class="btn-primary font-sans"
+          class="min-h-[34px] px-2.5 rounded-[4px] font-mono text-[11px] border border-[rgba(241,245,249,0.14)] bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
         >
-          <span class="font-mono text-xs opacity-65" aria-hidden="true">$</span>
-          <span data-cm-copy-label>Try in 15s</span>
+          <span data-cm-copy-label>Copy</span>
         </button>
+      </div>
+      <p class="mt-1.5 font-mono text-[11px] text-[var(--text-dim)]">
+        15s ephemeral sandbox · zero git files written · zero database setup
+      </p>
+
+      <div class="mt-5 flex flex-wrap items-center gap-2.5">
+        <a href="/install/" class="btn-primary font-sans">Install</a>
         <a href="/docs/" class="btn-secondary">Docs</a>
       </div>
 
-      <!-- Quiet monochrome compatibility row + GitHub stars -->
+      <!-- Honest monospace compatibility spec + GitHub stars -->
       <div class="mt-6 pt-4 border-t border-[var(--rule-subtle)] flex flex-wrap items-center justify-between gap-3">
-        <div
-          class="flex items-center gap-3 text-[var(--text-dim)]"
-          aria-label="Supports Claude Code, Codex CLI, Cursor, Linux, macOS, and native Windows"
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 1.5l1.55 6.95 5.08-4.98-3.03 6.45 6.9 1.65-6.6 2.53 3.92 5.95-5.72-4.24L12 22.5l-1.55-6.95-5.08 4.98 3.03-6.45-6.9-1.65 6.6-2.53-3.92-5.95 5.72 4.24L12 1.5z" />
-          </svg>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3.2a4.4 4.4 0 0 1 3.8 2.2l3.8 6.6a4.4 4.4 0 0 1-2.2 6l-5.4 2.8a4.4 4.4 0 0 1-6-1.6l-3.8-6.6a4.4 4.4 0 0 1 2.2-6L10 3.8A4.4 4.4 0 0 1 12 3.2z" />
-            <polygon points="12,8 15.5,10 15.5,14 12,16 8.5,14 8.5,10" />
-          </svg>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 2L3.5 6.9v10.2L12 22l8.5-4.9V6.9L12 2zm0 2.3l6.4 3.7-6.4 3.7L5.6 8 12 4.3z" />
-          </svg>
-          <span class="h-3 w-px bg-[var(--rule-strong)]" aria-hidden="true"></span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M16.37 12.66c-.02-2.06 1.68-3.05 1.76-3.1-.96-1.4-2.45-1.59-2.98-1.61-1.26-.13-2.47.74-3.11.74-.64 0-1.63-.72-2.68-.7-1.38.02-2.65.8-3.36 2.04-1.44 2.5-.37 6.2 1.03 8.23.69.99 1.5 2.11 2.58 2.07 1.04-.04 1.43-.67 2.68-.67 1.25 0 1.61.67 2.7.65 1.12-.02 1.82-1.01 2.5-2 .79-1.15 1.11-2.26 1.13-2.32-.03-.01-2.23-.86-2.25-3.33zM14.31 6.59c.57-.69.95-1.65.85-2.61-.82.03-1.82.55-2.41 1.24-.53.61-.99 1.59-.86 2.53.91.07 1.85-.47 2.42-1.16z" />
-          </svg>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M3 3h8.5v8.5H3V3zm9.5 0H21v8.5h-8.5V3zM3 12.5h8.5V21H3v-8.5zm9.5 0H21V21h-8.5v-8.5z" />
-          </svg>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="4 17 10 11 4 5" />
-            <line x1="12" y1="19" x2="20" y2="19" />
-          </svg>
+        <div class="font-mono text-[11px] text-[var(--text-dim)] leading-relaxed">
+          <span class="text-[var(--text-muted)]">clients:</span> claude-code · codex-cli · cursor<br />
+          <span class="text-[var(--text-muted)]">targets:</span> linux · macos · win32
         </div>
 
         <a
@@ -111,29 +100,20 @@ const quickTryCmd =
     </div>
   </div>
 
-  <!-- Col 2: Steel-Navy Cairnmind Stage + Live Typewriter MCP Gate Terminal -->
+  <!-- Col 2: Orthographic Blueprint Stage + Live Typewriter MCP Gate Terminal -->
   <div
-    class="lg:col-span-6 hero-stage-steel p-4 sm:p-6 lg:p-8 flex flex-col justify-between gap-4"
+    class="lg:col-span-5 hero-stage-steel p-4 sm:p-6 lg:p-7 flex flex-col justify-center gap-4"
     data-hero-stage-pane
   >
-    <div aria-hidden="true" class="hidden lg:block h-4"></div>
     <HeroAutoDemo />
-    <div class="flex justify-center">
-      <a
-        href="#product-video"
-        aria-label="Scroll to product demonstration"
-        class="cm-bob inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 5v14M5 12l7 7 7-7" />
-        </svg>
-      </a>
-    </div>
+    <p class="text-center font-mono text-[11px] text-[var(--text-dim)]">
+      stdio referee · sha256 tree check · 0 files added to git
+    </p>
   </div>
 
-  <!-- Col 3: Deep Slate Stage + Live-Synced Engineer Cockpit Window -->
+  <!-- Col 3: Dot-Matrix Slate Stage + Live-Synced Engineer Cockpit Window -->
   <div class="lg:col-span-3 hero-stage-slate p-4 sm:p-5 lg:p-6 flex flex-col justify-center">
-    <div class="app-window cm-tilt-cockpit font-mono text-xs divide-y divide-[rgba(241,245,249,0.08)]" data-hero-cockpit>
+    <div class="app-window font-mono text-xs divide-y divide-[rgba(241,245,249,0.08)]" data-hero-cockpit>
       <div class="px-4 py-3 flex items-center justify-between gap-2 bg-[rgba(241,245,249,0.02)]">
         <span class="text-[var(--text-strong)] font-medium">Engineer Cockpit</span>
         <span class="text-[11px] text-[var(--text-dim)]">127.0.0.1:4310</span>
@@ -164,14 +144,14 @@ const quickTryCmd =
             <span class="text-[var(--text-primary)]">checkout-tax</span>
             <span
               data-cockpit-gate-badge
-              class="px-2 py-0.5 rounded-full bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] text-[11px] transition-colors"
+              class="px-1.5 py-0.5 rounded-[4px] bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] text-[11px] transition-colors"
             >
               STALE · 915d108
             </span>
           </div>
           <div class="flex items-center justify-between gap-2">
             <span class="text-[var(--text-primary)]">quote-verify</span>
-            <span class="px-2 py-0.5 rounded-full bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] text-[11px]">
+            <span class="px-1.5 py-0.5 rounded-[4px] bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] text-[11px]">
               PASS · cf37974
             </span>
           </div>
@@ -183,7 +163,7 @@ const quickTryCmd =
           <span class="text-[11px] text-[var(--text-dim)]">Citation Provenance</span>
           <span class="text-[11px] text-[var(--ok)]">VERIFIED</span>
         </div>
-        <div class="rounded-lg bg-black/35 border border-[rgba(241,245,249,0.07)] p-2.5 text-[11px] text-[var(--text-muted)] leading-snug">
+        <div class="rounded-[4px] bg-black/35 border border-[rgba(241,245,249,0.07)] p-2.5 text-[11px] text-[var(--text-muted)] leading-snug">
           <code class="text-[var(--accent)]">money.py:18</code> · sha256 <code class="text-[var(--text-strong)]">cf37974</code>
           <span class="block mt-1 text-[var(--ok)]">“ROUND_HALF_EVEN quantize”</span>
         </div>
@@ -204,19 +184,19 @@ const quickTryCmd =
       if (stage === 'blocked') {
         cockpitBadge.textContent = 'STALE · 915d108';
         cockpitBadge.className =
-          'px-2 py-0.5 rounded-full bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] text-[11px] transition-colors cm-hit-pulse';
+          'px-1.5 py-0.5 rounded-[4px] bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] text-[11px] transition-colors cm-hit-pulse';
       } else if (stage === 'verified') {
         cockpitBadge.textContent = 'FRESH · cf37974';
         cockpitBadge.className =
-          'px-2 py-0.5 rounded-full bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] text-[11px] transition-colors cm-land';
+          'px-1.5 py-0.5 rounded-[4px] bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] text-[11px] transition-colors cm-land';
       } else if (stage === 'edit') {
         cockpitBadge.textContent = 'MODIFIED · dirty';
         cockpitBadge.className =
-          'px-2 py-0.5 rounded-full bg-[var(--warn-surface)] border border-[var(--warn-border)] text-[var(--warn)] text-[11px] transition-colors';
+          'px-1.5 py-0.5 rounded-[4px] bg-[var(--warn-surface)] border border-[var(--warn-border)] text-[var(--warn)] text-[11px] transition-colors';
       } else if (stage === 'claim') {
         cockpitBadge.textContent = 'CHECKING · ack ok';
         cockpitBadge.className =
-          'px-2 py-0.5 rounded-full bg-[var(--accent-surface)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] transition-colors';
+          'px-1.5 py-0.5 rounded-[4px] bg-[var(--accent-surface)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] transition-colors';
       }
     });
   }

@@ -48,15 +48,17 @@ const PRIMITIVES = [
   <!-- Left Bento Pane: Interactive CLI/MCP Primitives Accordion -->
   <div class="lg:col-span-5 bento-pane flex flex-col justify-between gap-6">
     <div>
-      <h2 id="primitives-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-        Five local primitives.
-        <span class="two-tone-muted"> Enforced outside the prompt against live files on disk.</span>
+      <p class="section-index">03 // Local Primitives</p>
+      <h2 id="primitives-heading" class="mt-1.5 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+        Five primitives enforced outside the prompt
       </h2>
+      <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+        Checked directly against live files on disk, never inside assistant instructions.
+      </p>
 
-      <div class="mt-6 divide-y divide-[var(--rule-subtle)] border-y border-[var(--rule-subtle)]">
+      <div class="mt-5 divide-y divide-[var(--rule-subtle)] border-y border-[var(--rule-subtle)]">
         {PRIMITIVES.map((item) => (
           <details
-            name="cm-primitives"
             open={item.defaultOpen}
             class="cm-acc-item py-1.5"
           >
@@ -68,13 +70,13 @@ const PRIMITIVES = [
             </summary>
             <div class="pl-6 pb-3.5 pt-1 space-y-2.5">
               <p class="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">{item.detail}</p>
-              <div class="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-code)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
+              <div class="flex items-center justify-between gap-2 rounded-[6px] bg-[var(--bg-code)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
                 <code class="min-w-0 flex-1 text-xs text-[var(--text-strong)] overflow-x-auto whitespace-nowrap">{item.command}</code>
                 <button
                   type="button"
                   data-cm-copy={item.command}
                   aria-label={`Copy command ${item.command}`}
-                  class="min-h-[36px] px-2.5 rounded-full text-[11px] font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
+                  class="min-h-[34px] px-2.5 rounded-[4px] text-[11px] font-mono border border-[rgba(241,245,249,0.12)] bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
                 >
                   <span data-cm-copy-label>Copy</span>
                 </button>
@@ -96,21 +98,3 @@ const PRIMITIVES = [
     <CaptureShowcase />
   </div>
 </section>
-
-<script>
-  // Progressive fallback for browsers without exclusive <details name="..."> support
-  if (!Object.hasOwn(HTMLDetailsElement.prototype, 'name')) {
-    document.addEventListener(
-      'toggle',
-      (event) => {
-        const details = event.target;
-        if (!(details instanceof HTMLDetailsElement) || !details.open || !details.hasAttribute('name')) return;
-        const name = CSS.escape(details.getAttribute('name') || '');
-        for (const other of document.querySelectorAll<HTMLDetailsElement>(`details[name="${name}"]`)) {
-          if (other !== details) other.open = false;
-        }
-      },
-      { capture: true }
-    );
-  }
-</script>

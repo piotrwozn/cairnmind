@@ -65,7 +65,7 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
   };
 
   return (
-    <div className="rounded-xl border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden">
+    <div className="rounded-[6px] border border-[var(--glass-border)] bg-[var(--bg-code)] overflow-hidden">
       <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
         <span className="inline-flex items-center gap-1.5 font-mono text-xs text-[var(--text-muted)]">
           <Terminal size={12} aria-hidden="true" />
@@ -75,7 +75,7 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
           type="button"
           onClick={handleCopy}
           aria-label={`Copy commands for ${label}`}
-          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-full text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer transition-colors"
         >
           {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy'}
@@ -127,7 +127,7 @@ export default function InstallSwitcher() {
               tabIndex={selected ? 0 : -1}
               onClick={() => setActiveId(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs sm:text-sm cursor-pointer transition-colors border ${
+              className={`min-h-[40px] px-4 py-1.5 rounded-[5px] text-xs sm:text-sm cursor-pointer transition-colors border ${
                 selected
                   ? 'bg-[#f1f5f9] text-[#060709] border-[#f1f5f9] font-medium'
                   : 'bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] border-transparent hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)]'
