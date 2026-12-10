@@ -391,17 +391,34 @@ try {
 
     End-Upgrade
 
+    function Invoke-Utf8Pipe {
+        param([scriptblock]$Action)
+        $prevOutEnc = $OutputEncoding
+        $prevConOutEnc = [Console]::OutputEncoding
+        $prevPyUtf8 = $env:PYTHONUTF8
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        try {
+            $OutputEncoding = $utf8NoBom
+            [Console]::OutputEncoding = $utf8NoBom
+            $env:PYTHONUTF8 = "1"
+            & $Action
+        } finally {
+            $OutputEncoding = $prevOutEnc
+            [Console]::OutputEncoding = $prevConOutEnc
+            if ($null -eq $prevPyUtf8) {
+                Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+            } else {
+                $env:PYTHONUTF8 = $prevPyUtf8
+            }
+        }
+    }
+
     function Show-InitMarks {
         param([string]$InitJson)
         if (-not $InitJson) { return }
-        $pyCode = @"
-import json, sys
-from cairnmind.cli_cmds.first_start import INIT_MARKED
-marks = json.load(sys.stdin).get("confirmations_before_rule")
-if marks:
-    print(INIT_MARKED.format(marked=marks["marked_as_a_persons"], left=marks["still_before_the_rule"]))
-"@
-        Invoke-Native { $InitJson | & $cairnmindPython -I -c $pyCode }
+        Invoke-Utf8Pipe {
+            Invoke-Native { $InitJson | & $cairnmindPython -I -m cairnmind.cli_cmds.doctor_attention --init-marks }
+        }
         if ($LASTEXITCODE -ne 0) {
             Write-Err "The result of init could not be read; it said:"
             Write-Err $InitJson
@@ -490,10 +507,13 @@ if marks:
 
     Write-Output ""
     Write-Output "Checking the installation..."
-    $doctorJson = (Invoke-Native { & $cairnmindBin doctor }) -join "`n"
-    $doctorExit = $LASTEXITCODE
-    Invoke-Native { $doctorJson | & $cairnmindPython -I -m cairnmind.cli_cmds.doctor_attention }
-    exit $doctorExit
+    $doctorExit = 1
+    Invoke-Utf8Pipe {
+        $doctorJson = (Invoke-Native { & $cairnmindBin doctor }) -join "`n"
+        $script:doctorExit = $LASTEXITCODE
+        Invoke-Native { $doctorJson | & $cairnmindPython -I -m cairnmind.cli_cmds.doctor_attention }
+    }
+    exit $script:doctorExit
 } finally {
     End-Upgrade
     Remove-Item -LiteralPath $constraintsFile -Force -ErrorAction SilentlyContinue

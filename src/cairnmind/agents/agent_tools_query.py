@@ -72,9 +72,9 @@ directly state the fact it supports.
 Only citation_catalog[].source_id or a source_id explicitly read through a tool is citable.
 Record IDs, task IDs, plan IDs and search-hit/chunk IDs are NOT source IDs. A source reference
 in project_state is a pointer, not inspected source text: call read_source before citing it.
-The initial_evidence text and citation_catalog quote_excerpt are inspected source excerpts;
-you may cite their source_id without an additional read. Copy quotes exactly, including
-JSON punctuation and whitespace; do not quote a structured record as though it were source text.
+Chunk text and record source_excerpt (or citation_catalog quote_excerpt) are inspected verbatim
+passages; cite their source_id without extra reads from them, never from structured record text.
+Copy quotes verbatim, including JSON punctuation and whitespace.
 Return at most 8 citations with quotes of at most 900 characters each.
 Do not output thinking or analysis. Do not manufacture a citation to satisfy the schema.
 """
@@ -419,8 +419,16 @@ class _KnowledgeQueryMixin:
                     value["line_start"], value["line_end"] = hit["line_start"] + first, hit["line_start"] + last
             value["source_sha256"] = source["sha256"]
             shown_text = value.get("text")
-            if register and isinstance(shown_text, str) and shown_text in source_text(source):
-                _show(source, shown_text, item_id=value.get("id"))
+            src_content = source_text(source)
+            if isinstance(shown_text, str) and shown_text in src_content:
+                if register:
+                    _show(source, shown_text, item_id=value.get("id"))
+            else:
+                src_excerpt, _, _ = question_excerpt(src_content, query, size)
+                if src_excerpt.strip() and src_excerpt in src_content:
+                    value["source_excerpt"] = src_excerpt
+                    if register:
+                        _show(source, src_excerpt, item_id=value.get("id"))
             # The source checked just above, not the chunk, says whether an external session wrote it.
             result.append(with_source_origin(value, source))
         return result
