@@ -12,6 +12,8 @@ export const CANONICAL_CLIENTS = [
   { id: 'zed', name: 'Zed' },
   { id: 'cline', name: 'Cline' },
   { id: 'antigravity-cli', name: 'Antigravity CLI' },
+  { id: 'roo-code', name: 'Roo Code' },
+  { id: 'claude-desktop', name: 'Claude Desktop' },
 ] as const;
 
 export const SITE = {

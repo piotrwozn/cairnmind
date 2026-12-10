@@ -60,7 +60,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'Which coding assistants and editors work with Cairnmind?',
     answer:
-      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise on `main`).',
+      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, Antigravity CLI, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise on `main`).',
     docHref: '/docs/external-clients/',
     docLabel: 'External clients documentation',
   },
@@ -69,7 +69,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Verification & Safety',
     question: 'How does Cairnmind prevent agents from hallucinating answers or lying about "done"?',
     answer:
-      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pair deterministic subject checks with LLM support and product-names verification (refusing 23 to 24 of 24 questions about absent technologies in four measured runs, none answered wrongly), otherwise returning `partial` or `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
+      'Two separate mechanisms enforced in the local service, never by prompts alone. First, every `ask` answer must quote live source text verbatim and pair deterministic subject checks with LLM support and product-names verification (refusing 23–24 of 24 questions about absent technologies in four measured runs, none answered wrongly), otherwise returning `partial` or `unknown`. Second, tasks marked `requires_test` cannot transition to `done` without fresh local `cairnmind check run` evidence tied to the current worktree code fingerprint. Any one-line code edit immediately marks earlier test passes as stale.',
     docHref: '/benchmarks/',
     docLabel: 'See measured evaluation figures',
   },

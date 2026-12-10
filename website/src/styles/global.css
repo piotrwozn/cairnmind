@@ -245,7 +245,15 @@
     margin: 0;
     padding: 0.9rem 1.05rem;
     border-radius: 6px;
-    background: var(--bg-code);
+    background:
+      linear-gradient(to right, var(--bg-code) 30%, rgba(15, 17, 21, 0)),
+      linear-gradient(to right, rgba(15, 17, 21, 0), var(--bg-code) 70%) 100% 0,
+      radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.55), transparent),
+      radial-gradient(farthest-side at 100% 50%, rgba(52, 211, 153, 0.24), transparent) 100% 0;
+    background-repeat: no-repeat;
+    background-color: var(--bg-code);
+    background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%;
+    background-attachment: local, local, scroll, scroll;
     border: 1px solid var(--glass-border);
     color: var(--text-strong);
     font-size: 0.8125rem;

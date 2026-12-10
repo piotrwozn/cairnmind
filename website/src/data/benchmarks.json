@@ -201,8 +201,8 @@
         "detail": "In v2, Q4_K_M lost quote fidelity on Go const blocks and Ubuntu version text (15/20 failed). In v3, Q4_K_M matched Q8_0 identically across every suite while using 1.63 GB less peak RAM (5.19 GB vs 6.82 GB) and keeping the download at ~3.3 GB with qwen3-embedding:0.6b."
       },
       {
-        "title": "1.5x to 2.5x faster than 9B on local hardware",
-        "detail": "On Apple M3 Pro, v3:Q4_K_M finished eval memory 2.47x faster (99.3 s vs 245.3 s), holdouts 2.05x faster (301.2 s vs 616.2 s), and golden recall 1.57x faster (425.0 s vs 668.1 s)."
+        "title": "1.5–2.5× faster than 9B on local hardware",
+        "detail": "On Apple M3 Pro, v3:Q4_K_M finished eval memory 2.47× faster (99.3 s vs 245.3 s), holdouts 2.05× faster (301.2 s vs 616.2 s), and golden recall 1.57× faster (425.0 s vs 668.1 s)."
       }
     ]
   },
@@ -247,7 +247,7 @@
         "detail": "Trained over 3,839 domain-disjoint pairs (zero Cairnmind/holdout overlap), jumping from 42.0% to 99.33% contradiction recall while dropping stress false positives from 2.33% to 0.00%."
       },
       {
-        "title": "2.3x faster CPU inference in FP32 ONNX (why not INT8)",
+        "title": "2.3× faster CPU inference in FP32 ONNX (why not INT8)",
         "detail": "Dynamic INT8 quantization broke DeBERTa-v3 disentangled attention (max prob diff 0.8336), so we keep clean FP32 ONNX (704.43 MB) which already cuts M3 Pro CPU latency to 25 to 31 ms p50."
       }
     ]
@@ -267,7 +267,7 @@
     "highlights": [
       {
         "value": "-19.4%",
-        "baseline": "1.99M vs 2.47M tokens (lower cost)",
+        "baseline": "1.99M vs 2.47M cache tokens",
         "label": "Prompt cache tokens re-read",
         "tone": "ok"
       },

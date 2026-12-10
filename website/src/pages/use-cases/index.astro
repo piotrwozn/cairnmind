@@ -33,22 +33,26 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
 
     <div class="mt-10 grid grid-cols-1 md:grid-cols-2 gap-6">
       {USE_CASE_PAGES.map((uc) => (
-        <a
-          href={`/use-cases/${uc.slug}/`}
-          class="glass-surface glass-interactive p-6 sm:p-7 no-underline flex flex-col justify-between gap-5"
-        >
+        <article class="relative glass-surface glass-interactive p-6 sm:p-7 flex flex-col justify-between gap-5">
           <div>
             <span class="eyebrow">
               {uc.eyebrow}
             </span>
-            <h2 class="mt-2.5 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">{uc.title}</h2>
+            <h2 class="mt-2.5 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+              <a
+                href={`/use-cases/${uc.slug}/`}
+                class="no-underline text-inherit after:content-[''] after:absolute after:inset-0 focus-visible:outline-none"
+              >
+                {uc.title}
+              </a>
+            </h2>
             <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">{uc.problemStatement}</p>
           </div>
           <div class="pt-4 border-t border-[var(--glass-border)] flex items-center justify-between text-xs font-mono">
             <span class="text-[var(--text-dim)]">{uc.workflowSteps.length} documented CLI steps</span>
-            <span class="text-[var(--accent)]">Read workflow →</span>
+            <span aria-hidden="true" class="text-[var(--accent)]">Read workflow →</span>
           </div>
-        </a>
+        </article>
       ))}
     </div>
   </div>

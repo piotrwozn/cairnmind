@@ -26,7 +26,7 @@ const jsonLd = [
 
 <BaseLayout
   title="Cairnmind Benchmarks: Recall, Refusal & Injection Evals"
-  description="Litestar 3.0 A/B benchmark with Antigravity CLI (100.0% reuse vs 91.7%), fine-tuned 4B LoRA v3 (17/20 Q&A), CPU ONNX NLI v3 (99.33%), and 20/20 golden recall."
+  description="Litestar 3.0 benchmark (Antigravity CLI): 13.3% fewer tool calls, 12/12 API reuse, plus fine-tuned 4B LoRA v3 (17/20 Q&A) and CPU ONNX NLI v3 (99.33%)."
   pathname={pathname}
   ogType="article"
   jsonLd={jsonLd}
@@ -40,7 +40,7 @@ const jsonLd = [
         Measured evaluations and real-model results
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
-        Cairnmind ships six explicit evaluation commands (including <code class="code-inline">eval run --clients</code> for cross-assistant handoffs) that run against real local models (<code class="code-inline">eval extraction</code> needs only the chat model server, with no database). Every number below comes from <a href="/docs/evaluation/">Explicit Evaluations</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
+        Cairnmind ships six explicit evaluation commands (including <code class="code-inline">eval run --clients</code> for cross-assistant handoffs and the 24-session Litestar A/B suite showing 100.0% reuse vs 91.7%) that run against real local models (<code class="code-inline">eval extraction</code> needs only the chat model server, with no database). Every number below comes from <a href="/docs/evaluation/">Explicit Evaluations</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
       </p>
     </header>
 

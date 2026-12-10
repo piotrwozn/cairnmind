@@ -2,68 +2,62 @@
 const STAGES = [
   {
     id: '01',
-    code: 'QUOTE_SPAN',
+    stage: 'Line citations',
     title: 'Line-Anchored Citations',
     detail:
       'Every non-trivial claim binds to a file path, exact line range, and verified excerpt hash checked against the repository.',
     schematic: 'src/auth.py:L11-L22 [sha:9f41] -> verified or unknown',
-    tone: 'ok',
     href: '/features/#verified-knowledge',
   },
   {
     id: '02',
-    code: 'COLD_HANDOFF',
-    title: 'Read-Before-Write ACK',
+    stage: 'Session handoff',
+    title: 'Read-Before-Write Confirmation',
     detail:
-      'New sessions echo the exact active plan and task revision via mcp.resume_context before modifying repository state.',
-    schematic: '[Codex v2] --handoff--> [Claude ack_resume v2]',
-    tone: 'ok',
+      'Fresh agent sessions read and confirm the active plan version and open task state before modifying repository files.',
+    schematic: 'Session 1 (v2) --handoff--> Session 2 confirmed v2',
     href: '/features/#handoffs-and-occ',
   },
   {
     id: '03',
-    code: 'SHA256_LATCH',
+    stage: 'Worktree pin',
     title: 'Live Worktree Pin',
     detail:
       'Blocks unverified done writes whenever any file changed after the last passing check run or profile exit failed.',
     schematic: 'disk: a4f891e != pinned: cf37974 -> BLOCKED',
-    tone: 'warn',
     href: '/features/#test-gates-and-ci',
   },
   {
     id: '04',
-    code: 'GRAPH_BLAST',
+    stage: 'Code map',
     title: 'Code Graph (3 built-in + 9 opt-in SCIP)',
     detail:
-      'Maps call sites, imports, and blast radius for Python/JS/TS out of the box and 9 optional SCIP languages in SQLite or ArcadeDB.',
+      'Maps call sites, imports, and blast radius for Python, JS, and TS out of the box plus 9 optional SCIP languages.',
     schematic: 'Tree-sitter (3) + SCIP (9 opt-in) -> ArcadeDB / SQLite',
-    tone: 'neutral',
     href: '/features/#code-graph-and-storage',
   },
   {
     id: '05',
-    code: 'ONNX_NLI_V3',
+    stage: 'CPU NLI gate',
     title: '30.5 ms CPU Contradiction Gate',
     detail:
       'Runs an optional CPU ONNX NLI verifier on plain-text answers with 99.33% contradiction accuracy and zero false refusals.',
     schematic: 'ONNX NLI v3 p50: 30.5ms | stress: 149/150 caught',
-    tone: 'ok',
     href: '/benchmarks/#nli-v3-heading',
   },
   {
     id: '06',
-    code: 'HUMAN_KEY',
-    title: 'Owner Confirmation Boundary',
+    stage: 'Owner approval',
+    title: 'Human Confirmation Boundary',
     detail:
-      'Agents propose claims and run test checks, while only an interactive human owner key confirms durable project rules.',
-    schematic: 'agent: PROPOSED ---> owner terminal: CONFIRMED',
-    tone: 'neutral',
+      'Agents propose claims and run test checks, while only the interactive person key confirms durable project rules.',
+    schematic: 'agent: PROPOSED ---> person terminal: CONFIRMED',
     href: '/features/#human-sovereignty-security',
   },
 ] as const;
 ---
 
-<section class="cm-band cm-reveal" aria-labelledby="primitives-heading">
+<section class="cm-band-alt cm-reveal" aria-labelledby="primitives-heading">
   <div class="cm-frame py-12 sm:py-16">
     <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-8 border-b border-white/[0.08]">
       <div class="max-w-2xl">
@@ -92,39 +86,20 @@ const STAGES = [
         >
           <div class="space-y-2.5">
             <div class="flex items-center justify-between gap-2 font-mono text-xs">
-              <span class="text-[#34d399] font-medium">{stage.id} · {stage.code}</span>
+              <span class="text-[#34d399] font-medium">{stage.id} · {stage.stage}</span>
               <a
                 href={stage.href}
                 aria-label={`Inspect ${stage.title} specification`}
-                class="inline-flex items-center min-h-[44px] sm:min-h-[32px] px-2 -mr-2 text-[#a1a1aa] hover:text-[#fafafa] no-underline transition-colors"
+                class="inline-flex items-center min-h-[44px] sm:min-h-[32px] px-2.5 -mr-2 text-[#a1a1aa] hover:text-[#fafafa] no-underline transition-colors"
               >
                 Spec →
               </a>
             </div>
             <h3 class="text-base font-medium text-[#fafafa] leading-snug">{stage.title}</h3>
-            <p class="text-xs sm:text-[13px] text-[#a1a1aa] leading-relaxed">{stage.detail}</p>
+            <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">{stage.detail}</p>
           </div>
-
-          <div
-            role="region"
-            tabindex="0"
-            aria-label={`${stage.title} signal trace`}
-            class="cm-cmd-box border-white/[0.06] bg-[#0c0c0f] px-2.5 py-1.5"
-          >
-            <div class="cm-cmd-scroll font-mono text-[11px]">
-              <code
-                class:list={[
-                  'shrink-0',
-                  stage.tone === 'ok'
-                    ? 'text-[#34d399]'
-                    : stage.tone === 'warn'
-                      ? 'text-[#fbbf24]'
-                      : 'text-[#e4e4e7]',
-                ]}
-              >
-                {stage.schematic}
-              </code>
-            </div>
+          <div class="rounded-[5px] bg-[#0c0c0f] border border-white/[0.07] px-3 py-2 font-mono text-[11px] text-[#e4e4e7] overflow-x-auto whitespace-nowrap">
+            {stage.schematic}
           </div>
         </article>
       ))}

@@ -97,7 +97,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         command: 'cairnmind check run my-app unit --task TASK_ID',
       },
       {
-        name: 'Memory Pulse micro-audit (< 500 ms)',
+        name: 'Memory Pulse micro-audit (under 500 ms)',
         detail:
           'Read-only consistency check inspecting code drift, stale test tasks, degraded entities, and snapshot integrity with exit codes 0 (healthy), 1 (drift with --strict), and 2 (broken) for CI and pre-push hooks.',
         command: 'cairnmind pulse my-app --strict --json',

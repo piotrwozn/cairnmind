@@ -11,6 +11,15 @@ const { compact = false, headingTag = 'h2', embedded = false } = Astro.props;
 const ab = benchmarks.abLitestarAgy;
 const headingId = compact ? 'home-ab-benchmark-heading' : 'litestar-ab-benchmark-heading';
 const rows = ab.metrics;
+
+function formatBarValue(raw: string, isCompact: boolean): string {
+  if (!isCompact) return raw;
+  const match = /^([0-9,]+)\s+tok$/.exec(raw.trim());
+  if (!match) return raw;
+  const num = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(num) || num < 1_000_000) return raw;
+  return `${(num / 1_000_000).toFixed(2)}M tok`;
+}
 ---
 
 <div
@@ -28,20 +37,26 @@ const rows = ab.metrics;
       </p>
       {headingTag === 'h3' ? (
         <h3 id={headingId} class="mt-2 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          19.4% fewer cache tokens re-read and 13.3% fewer tool calls
+          Same tasks, 13.3% fewer tool calls, and 12/12 canonical API reuse
         </h3>
       ) : (
         <h2 id={headingId} class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          19.4% fewer cache tokens re-read and 13.3% fewer tool calls
+          Same tasks, 13.3% fewer tool calls, and 12/12 canonical API reuse
         </h2>
       )}
-      <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
-        {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) reaching 12/12 vs 11/12 (100.0% vs 91.7%) canonical API reuse. Trade-off: +47.50 s (~7% slower wall time per 4-task run) to run local verification, plus 289.64 s one-time indexing and -1.5% median (-8.0% mean) uncached tokens.
-      </p>
+      {compact ? (
+        <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
+          {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) reached 12/12 vs 11/12 (100.0% vs 91.7%) canonical API reuse while cutting median cache re-reads by 19.4% and uncached billable tokens by 1.5%. Trade-off: about +48 s (~7% longer wall time per 4-task run) for local verification, plus ~5 min one-time indexing.
+        </p>
+      ) : (
+        <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
+          {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) reaching 12/12 vs 11/12 (100.0% vs 91.7%) canonical API reuse, -13.3% tool calls, -19.4% cache token re-reads, and -1.5% median (-8.0% mean) uncached billable tokens. Trade-off: +47.50 s (~7% longer wall time per 4-task run) to run local verification, plus 289.64 s one-time indexing.
+        </p>
+      )}
     </div>
 
     {compact ? (
-      <a href="/benchmarks/#litestar-ab-benchmark" class="btn-secondary shrink-0 self-start lg:self-auto">
+      <a href="/benchmarks/#litestar-ab-benchmark" class="btn-secondary min-h-[44px] sm:min-h-[36px] shrink-0 self-start lg:self-auto">
         Full 24-session breakdown →
       </a>
     ) : (
@@ -49,7 +64,7 @@ const rows = ab.metrics;
         href={ab.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="btn-secondary shrink-0 self-start lg:self-auto"
+        class="btn-secondary min-h-[44px] sm:min-h-[36px] shrink-0 self-start lg:self-auto"
       >
         Litestar @ {ab.commit} ↗
       </a>
@@ -86,7 +101,7 @@ const rows = ab.metrics;
     ))}
   </div>
 
-  <!-- Interactive View Switcher (compact tabs fit 390px cleanly) -->
+  <!-- Interactive View Switcher -->
   <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
       <div role="tablist" aria-label="Benchmark telemetry view" class="flex flex-nowrap overflow-x-auto gap-5 p-1.5 -mx-1.5 -mb-px">
@@ -98,7 +113,7 @@ const rows = ab.metrics;
           aria-controls={`${headingId}-panel-agg`}
           tabindex="0"
           data-ab-tab="agg"
-          class="min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-[#34d399] text-[#fafafa] font-medium rounded-none transition-colors"
+          class="min-h-[44px] sm:min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-[#34d399] text-[#fafafa] font-medium rounded-none transition-colors"
         >
           Summary (8)
         </button>
@@ -111,14 +126,14 @@ const rows = ab.metrics;
             aria-controls={`${headingId}-panel-tasks`}
             tabindex="-1"
             data-ab-tab="tasks"
-            class="min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-transparent text-[#8e8e98] hover:text-[#fafafa] rounded-none transition-colors"
+            class="min-h-[44px] sm:min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-transparent text-[#8e8e98] hover:text-[#fafafa] rounded-none transition-colors"
           >
             Per task
           </button>
         )}
       </div>
       <span class="font-mono text-[11px] text-[#8e8e98] pb-2 sm:pb-0">
-        One-time index: {ab.oneTimeIndexSeconds} · Seeds 101, 202, 303
+        One-time index: {compact ? '~5 min (290 s)' : ab.oneTimeIndexSeconds} · Seeds 101, 202, 303
       </span>
     </div>
 
@@ -160,7 +175,7 @@ const rows = ab.metrics;
                       style={`width: ${bar.armAPct}%;`}
                     ></div>
                   </div>
-                  <span class="w-28 text-right text-[#8e8e98] tabular shrink-0">{bar.armAValue}</span>
+                  <span class="w-28 text-right text-[#8e8e98] tabular shrink-0">{formatBarValue(bar.armAValue, compact)}</span>
                 </div>
                 <div class="flex items-center gap-2.5">
                   <div class="flex-1 h-2 rounded-[2px] border border-white/[0.1] bg-white/[0.06] overflow-hidden forced-colors:border-[CanvasText]">
@@ -169,7 +184,7 @@ const rows = ab.metrics;
                       style={`width: ${bar.armBPct}%;`}
                     ></div>
                   </div>
-                  <span class="w-28 text-right text-[#fafafa] tabular shrink-0">{bar.armBValue}</span>
+                  <span class="w-28 text-right text-[#fafafa] tabular shrink-0">{formatBarValue(bar.armBValue, compact)}</span>
                 </div>
               </div>
             </div>

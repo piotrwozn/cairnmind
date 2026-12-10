@@ -23,7 +23,7 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
             <span class="tracking-tight">{SITE.name}</span>
           </a>
           <p class="text-xs text-[var(--text-muted)] leading-relaxed max-w-xs">
-            A cairn is a stack of stones hikers leave to mark a verified trail. Cairnmind does the same for your coding agents.
+            Local referee for AI coding agents. Tests must pass on the current code, answers cite real lines or say “unknown”, and confirmed rules stay human-owned.
           </p>
         </div>
 
@@ -39,7 +39,7 @@ import { FOOTER_COLUMNS, SITE } from '@/data/site';
                     href={link.href}
                     target={'external' in link && link.external ? '_blank' : undefined}
                     rel={'external' in link && link.external ? 'noopener noreferrer' : undefined}
-                    class="inline-flex items-center gap-1.5 min-h-[38px] py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
+                    class="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
                   >
                     {'star' in link && link.star && <span aria-hidden="true" class="text-[var(--warn)]">★</span>}
                     <span>{link.label}{'external' in link && link.external ? ' ↗' : ''}</span>
