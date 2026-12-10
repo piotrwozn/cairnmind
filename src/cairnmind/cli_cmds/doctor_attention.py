@@ -538,8 +538,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--language", choices=("en", "pl"), default=None)
     parser.add_argument("--init-marks", action="store_true")
     args, _unknown = parser.parse_known_args(argv)
-    with suppress(AttributeError, ValueError):
-        sys.stdout.reconfigure(errors="replace")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        with suppress(AttributeError, ValueError):
+            reconfigure(errors="replace")
     language = args.language or "en"
     raw = _read_stdin_utf8()
     if args.init_marks:

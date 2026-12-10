@@ -1,6 +1,7 @@
 """Regression tests for v1.0.0-rc3 #159 Major Release Gate findings (B1, B2, C1, C2, C3, C4)."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -8,10 +9,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from cairnmind.agents.agent import KnowledgeAgent
 from cairnmind.agents.extraction_input import source_text
+from cairnmind.cli_cmds import doctor_attention
 from cairnmind.config import Settings
 from cairnmind.mcp.mcp_server import ServiceClient, resolve_running_service_settings
 from cairnmind.pal.file_locks import lock_exclusive, open_lock_file, unlock
@@ -186,6 +189,13 @@ def test_doctor_attention_handles_utf8_bom_on_cp1250_stdio() -> None:
     assert b"could not be read" not in doctor.stdout
 
 
+def test_doctor_attention_init_marks_rejects_invalid_and_nondict_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{not-json"))
+    assert doctor_attention.main(["--init-marks"]) == 1
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\ufeff[]"))
+    assert doctor_attention.main(["--init-marks"]) == 1
+
+
 # ---------------------------------------------------------------------------
 # C1: Active service.json port discovery when PORT env var is omitted by MCP
 # ---------------------------------------------------------------------------
@@ -215,6 +225,60 @@ def test_service_client_discovers_locked_service_json_port_only_when_active(
             monkeypatch.setenv("CAIRNMIND_PORT", "29999")
             explicit = Settings.load(data_dir, create=False)
             assert resolve_running_service_settings(explicit).port == 29999
+        finally:
+            unlock(lock)
+
+
+def test_resolve_running_service_settings_handles_invalid_files_and_origin_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("CAIRNMIND_PORT", "DEVBRAIN_PORT"):
+        monkeypatch.delenv(key, raising=False)
+    data_dir = tmp_path / "home"
+    ensure_private_dir(data_dir)
+    settings = Settings.load(data_dir, create=True)
+    with_origin = Settings.load(data_dir, create=False)
+    with_origin._origin["environment"]["port"] = "CAIRNMIND_PORT"
+    assert resolve_running_service_settings(with_origin).port == with_origin.port
+
+    address_file = data_dir / "service.json"
+    with open_lock_file(data_dir / "service.lock") as lock:
+        lock_exclusive(lock, blocking=False)
+        try:
+            for payload in ("{not-json", "[]", json.dumps({"host": "0.0.0.0", "port": 29865})):
+                address_file.write_text(payload, encoding="utf-8")
+                assert resolve_running_service_settings(settings).port == settings.port
+        finally:
+            unlock(lock)
+
+
+async def test_service_client_relocates_on_connect_error_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("CAIRNMIND_PORT", "DEVBRAIN_PORT", "CAIRNMIND_SESSION_ID", "CAIRNMIND_PACKET_ID"):
+        monkeypatch.delenv(key, raising=False)
+    data_dir = tmp_path / "home"
+    ensure_private_dir(data_dir)
+    settings = Settings.load(data_dir, create=True)
+    client = ServiceClient(settings, session_id="s-1", packet_id="p-1")
+    seen_ports: list[str] = []
+
+    class FakeHttp:
+        async def request(self, method, url, **kwargs):
+            seen_ports.append(url)
+            if f":{settings.port}/" in url:
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, json={"ok": True}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(client, "_client", lambda: FakeHttp())
+    (data_dir / "service.json").write_text(json.dumps({"host": "127.0.0.1", "port": 29865}), encoding="utf-8")
+    with open_lock_file(data_dir / "service.lock") as lock:
+        lock_exclusive(lock, blocking=False)
+        try:
+            result = await client._send("GET", "/health", None, {})
+            assert result == {"ok": True}
+            assert client.settings.port == 29865
+            assert len(seen_ports) == 2 and ":29865/health" in seen_ports[1]
         finally:
             unlock(lock)
 
