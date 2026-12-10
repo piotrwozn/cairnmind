@@ -282,7 +282,7 @@ class ArcadeClient:
             if not isinstance(last, str) or not last.startswith("#"):
                 raise ValueError(f"ArcadeDB returned a row of {collection} without a record id")
             del rows
-            gc.collect()
+            gc.collect(0)
             limit = (
                 max(1, limit // 2)
                 if size > page_bytes
@@ -323,7 +323,10 @@ class ArcadeClient:
         """Every row of ``collection`` as canonical JSON text, streamed directly by bucket RID."""
         import gc
 
-        from cairnmind.storage.sql import clean_row, json_text
+        from cairnmind.storage.sql import clean_row, json_text, quote_name
+
+        if not self.query(f"SELECT @rid FROM {quote_name(collection)} LIMIT 1"):
+            return
 
         buckets = self._collection_buckets(collection)
         if buckets is None:
@@ -332,10 +335,11 @@ class ArcadeClient:
             )
             return
 
-        max_rows = max(1, min(page_rows, 500))
+        max_rows = max(1, min(page_rows, 1000))
         limit = max_rows
         for fid, expected_records in buckets:
             offset, seen, empty_streak = 0, 0, 0
+            refreshed = False
             while True:
                 if page_rows < 256:
                     span = limit
@@ -360,7 +364,7 @@ class ArcadeClient:
                     seen += len(rows)
                     empty_streak = 0
                     del rows
-                    gc.collect()
+                    gc.collect(0)
                     limit = (
                         max(1, limit // 2)
                         if size > page_bytes
@@ -372,7 +376,10 @@ class ArcadeClient:
                     if seen >= expected_records:
                         break
                     empty_streak += span
-                    if empty_streak >= 50_000:
+                    if empty_streak >= 10_000:
+                        if refreshed:
+                            break
+                        refreshed = True
                         try:
                             fresh = self.query(
                                 "SELECT records FROM schema:buckets WHERE fileId = :fid",

@@ -120,6 +120,31 @@ const isHome = pathname === '/';
         } catch {}
       });
 
+      // Scroll-timeline fallback for horizontal command scrollers lacking native CSS scroll() timeline
+      if (!CSS.supports('animation-timeline', 'scroll()') && 'IntersectionObserver' in window) {
+        document.querySelectorAll<HTMLElement>('.cm-cmd-scroll').forEach((scroller) => {
+          const sentinelStart = document.createElement('span');
+          const sentinelEnd = document.createElement('span');
+          for (const el of [sentinelStart, sentinelEnd]) {
+            el.setAttribute('aria-hidden', 'true');
+            el.style.cssText = 'flex:none;min-inline-size:1px;min-block-size:1px;width:1px;height:1px;pointer-events:none;';
+          }
+          scroller.prepend(sentinelStart);
+          scroller.append(sentinelEnd);
+          const obs = new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                const prop = entry.target === sentinelStart ? '--fade-start' : '--fade-end';
+                scroller.style.setProperty(prop, entry.isIntersecting ? '0px' : '1.5rem');
+              }
+            },
+            { root: scroller, threshold: 0 }
+          );
+          obs.observe(sentinelStart);
+          obs.observe(sentinelEnd);
+        });
+      }
+
       const noReducedMotion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
 
       // Progressive scroll-reveal fallback for browsers lacking CSS ViewTimeline + entry range

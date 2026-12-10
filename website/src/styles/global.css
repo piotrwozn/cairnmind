@@ -2,6 +2,19 @@
 @import "./tokens.css";
 @import "./glass.css" layer(components);
 
+/* Root-level custom property registrations (invalid inside @layer per CSS spec) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 @layer base {
   html {
     background-color: var(--bg-void);

@@ -1,111 +1,149 @@
 ---
-import CaptureShowcase from '@/components/astro/CaptureShowcase.astro';
-
-const PRIMITIVES = [
+const STAGES = [
   {
-    id: 'try-sandbox',
-    num: '01',
-    title: 'Run a 15-second ephemeral sandbox',
-    detail: 'Executes in a temporary folder with zero Git files, zero accounts, and zero external DBs or GPUs.',
-    command: 'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try',
-    defaultOpen: true,
+    id: '01',
+    code: 'QUOTE_SPAN',
+    title: 'Line-Anchored Citations',
+    detail:
+      'Every non-trivial claim binds to a file path, exact line range, and verified excerpt hash checked against the repository.',
+    schematic: 'src/auth.py:L11-L22 [sha:9f41] -> verified or unknown',
+    tone: 'ok',
+    href: '/features/#verified-knowledge',
   },
   {
-    id: 'test-gates',
-    num: '02',
-    title: 'Bind Done to live code-fingerprint tests',
-    detail: 'If any tracked file changes after checks ran, Cairnmind flags checks stale and rejects done until tests re-pass.',
-    command: 'cairnmind check run my-app unit --task checkout-tax && cairnmind scan --diff HEAD',
-    defaultOpen: false,
+    id: '02',
+    code: 'COLD_HANDOFF',
+    title: 'Read-Before-Write ACK',
+    detail:
+      'New sessions echo the exact active plan and task revision via mcp.resume_context before modifying repository state.',
+    schematic: '[Codex v2] --handoff--> [Claude ack_resume v2]',
+    tone: 'ok',
+    href: '/features/#handoffs-and-occ',
   },
   {
-    id: 'cross-agent',
-    num: '03',
-    title: 'Carry plans across Claude, Codex & Cursor',
-    detail: 'Every writing session must acknowledge the exact plan version before saving to prevent silent overwrites.',
-    command: 'cairnmind mcp generate --client cursor --write && cairnmind doctor --check-mcp',
-    defaultOpen: false,
+    id: '03',
+    code: 'SHA256_LATCH',
+    title: 'Live Worktree Pin',
+    detail:
+      'Blocks unverified done writes whenever any file changed after the last passing check run or profile exit failed.',
+    schematic: 'disk: a4f891e != pinned: cf37974 -> BLOCKED',
+    tone: 'warn',
+    href: '/features/#test-gates-and-ci',
   },
   {
-    id: 'code-graph',
-    num: '04',
-    title: 'Trace callers and decisions across 12 languages',
-    detail: 'Combines 3 built-in Tree-sitter parsers with 9 SCIP indexers to trace downstream tests and ADRs locally.',
-    command: 'cairnmind impact my-app --since HEAD --json',
-    defaultOpen: false,
+    id: '04',
+    code: 'GRAPH_BLAST',
+    title: '12-Language SCIP Graph',
+    detail:
+      'Maps call sites, imports, and blast radius across 12 languages in SQLite or ArcadeDB with deterministic lookup.',
+    schematic: 'Tree-sitter + SCIP -> ArcadeDB 26.12 / SQLite',
+    tone: 'neutral',
+    href: '/features/#code-graph-and-storage',
   },
   {
-    id: 'human-key',
-    num: '05',
-    title: 'Keep final confirmation strictly human-only',
-    detail: 'Agents can only propose rules. Only your workspace key confirms decisions or publishes secret-scanned team memory.',
-    command: 'cairnmind memory publish my-app --preview',
-    defaultOpen: false,
+    id: '05',
+    code: 'ONNX_NLI_V3',
+    title: '30.5ms CPU Contradiction Gate',
+    detail:
+      'Scores natural-language answers strictly locally on CPU with 99.33% contradiction accuracy and zero false refusals.',
+    schematic: 'ONNX NLI v3 p50: 30.5ms | stress: 149/150 caught',
+    tone: 'ok',
+    href: '/benchmarks/#nli-v3-heading',
+  },
+  {
+    id: '06',
+    code: 'HUMAN_KEY',
+    title: 'Owner Confirmation Boundary',
+    detail:
+      'Agents can propose claims and run test checks, while only an interactive human owner key confirms durable project rules.',
+    schematic: 'agent: PROPOSED ---> owner terminal: CONFIRMED',
+    tone: 'neutral',
+    href: '/features/#human-sovereignty-security',
   },
 ] as const;
 ---
 
-<!-- Retool-style Open Editorial Split + Live Dot-Grid Product Stage -->
-<section
-  id="demo"
-  class="cm-band-alt cm-reveal py-14 sm:py-20"
-  aria-labelledby="primitives-heading"
->
-  <div class="cm-container">
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-      <!-- Left 5 cols: Open editorial hairline accordion (zero outer Bento box) -->
-      <div class="lg:col-span-5 flex flex-col justify-between gap-6">
-        <div>
-          <p class="eyebrow">Core Local Primitives</p>
-          <h2 id="primitives-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-            Five primitives enforced outside the prompt
-          </h2>
-          <p class="mt-2 text-sm text-[#a1a1aa]">
-            Checked directly against live files on disk, never inside assistant instructions.
-          </p>
+<section class="cm-band-alt cm-reveal" aria-labelledby="primitives-heading">
+  <div class="cm-frame py-12 sm:py-16">
+    <div class="cm-coord-strip pb-6 border-b border-white/[0.08]">
+      <span>[ 03 // VERIFICATION PIPELINE ]</span>
+      <span>SIX ENFORCEMENT STAGES · ZERO EXTERNAL SERVICES</span>
+    </div>
 
-          <div class="mt-6 divide-y divide-white/[0.08] border-y border-white/[0.08]">
-            {PRIMITIVES.map((item) => (
-              <details
-                open={item.defaultOpen}
-                class="cm-acc-item py-1.5"
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 py-6 border-b border-white/[0.08]">
+      <div class="max-w-2xl">
+        <h2 id="primitives-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Six deterministic stages between an agent claim and memory
+        </h2>
+      </div>
+      <a href="/features/" class="btn-secondary shrink-0 self-start lg:self-auto">
+        Explore full architecture →
+      </a>
+    </div>
+
+    <!-- Signal Header Strip (metic. numbered schematic layout) -->
+    <div class="hidden lg:flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-[#09090b] font-mono text-[10.5px] text-[#8e8e98]" aria-hidden="true">
+      {STAGES.map((stage, idx) => (
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-[#34d399] font-medium">{stage.id}</span>
+          <span class="text-[#fafafa] truncate">{stage.code}</span>
+          {idx < STAGES.length - 1 && (
+            <svg viewBox="0 0 36 10" class="w-8 h-2.5 shrink-0" fill="none">
+              <line x1="0" y1="5" x2="34" y2="5" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.2" class="cm-wire-flow" />
+            </svg>
+          )}
+        </div>
+      ))}
+    </div>
+
+    <!-- 3x2 Hairline Blueprint Grid (explicit internal borders without outer-edge bleed) -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 border-b border-white/[0.08]">
+      {STAGES.map((stage, idx) => (
+        <article
+          class:list={[
+            'p-5 sm:p-6 flex flex-col justify-between gap-4 bg-[#09090b] hover:bg-[#0d0d11] transition-colors',
+            idx > 0 && 'border-t border-white/[0.08]',
+            idx < 2 && 'md:border-t-0',
+            idx % 2 === 1 && 'md:border-l md:border-white/[0.08]',
+            idx < 3 ? 'lg:border-t-0' : 'lg:border-t lg:border-white/[0.08]',
+            idx % 3 !== 0 ? 'lg:border-l lg:border-white/[0.08]' : 'lg:border-l-0',
+          ]}
+        >
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
+              <span class="text-[#34d399] font-medium">{stage.id} // {stage.code}</span>
+              <a
+                href={stage.href}
+                aria-label={`Inspect ${stage.title} specification`}
+                class="inline-flex items-center min-h-[24px] text-[#8e8e98] hover:text-[#fafafa] no-underline transition-colors"
               >
-                <summary class="cm-acc-summary text-sm sm:text-[0.95rem] font-normal text-[#fafafa] hover:text-[#34d399] transition-colors">
-                  <svg class="cm-acc-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="4 6 8 10 12 6" />
-                  </svg>
-                  <span class="font-mono text-xs text-[#34d399] mr-1.5">{item.num}</span>
-                  <span>{item.title}</span>
-                </summary>
-                <div class="pl-6 pb-3.5 pt-1 space-y-2.5">
-                  <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">{item.detail}</p>
-                  <div class="flex items-start justify-between gap-2 rounded-[6px] bg-[#09090b] border border-white/[0.08] px-3 py-2 min-w-0">
-                    <code class="min-w-0 flex-1 text-xs text-[#fafafa] whitespace-pre-wrap break-words">{item.command}</code>
-                    <button
-                      type="button"
-                      data-cm-copy={item.command}
-                      aria-label={`Copy command ${item.command}`}
-                      class="min-h-[32px] px-2.5 rounded-[4px] text-[11px] font-mono border border-white/[0.12] bg-white/[0.07] text-[#e4e4e7] hover:bg-white/[0.15] cursor-pointer shrink-0 transition-colors"
-                    >
-                      <span data-cm-copy-label>Copy</span>
-                    </button>
-                  </div>
-                </div>
-              </details>
-            ))}
+                Spec →
+              </a>
+            </div>
+            <h3 class="text-base font-medium text-[#fafafa] leading-snug">{stage.title}</h3>
+            <p class="text-xs sm:text-[13px] text-[#a1a1aa] leading-relaxed">{stage.detail}</p>
           </div>
-        </div>
 
-        <div class="flex flex-wrap items-center gap-2.5 pt-1">
-          <a href="/install/" class="btn-secondary">Install &amp; MCP presets →</a>
-          <a href="/features/" class="btn-secondary">All capabilities →</a>
-        </div>
-      </div>
-
-      <!-- Right 7 cols: Clean 20px Dot-Grid Architectural Stage with 4-Tab Captures -->
-      <div class="lg:col-span-7 dot-stage border border-white/[0.08] p-4 sm:p-6 lg:p-7">
-        <CaptureShowcase />
-      </div>
+          <div
+            role="region"
+            tabindex="0"
+            aria-label={`${stage.title} signal trace`}
+            class="pt-3 border-t border-white/[0.06] font-mono text-[11px] overflow-x-auto whitespace-nowrap"
+          >
+            <code
+              class:list={[
+                stage.tone === 'ok'
+                  ? 'text-[#34d399]'
+                  : stage.tone === 'warn'
+                    ? 'text-[#fbbf24]'
+                    : 'text-[#e4e4e7]',
+              ]}
+            >
+              {stage.schematic}
+            </code>
+          </div>
+        </article>
+      ))}
     </div>
   </div>
 </section>
