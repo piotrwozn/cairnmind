@@ -13,10 +13,12 @@
 
 .cm-band {
   background-color: var(--bg-canvas);
+  overflow-x: clip;
 }
 
 .cm-band-alt {
   background-color: var(--bg-band);
+  overflow-x: clip;
 }
 
 .cm-container {
@@ -36,7 +38,7 @@
   padding-inline: clamp(1.25rem, 3vw, 2.5rem);
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 1296px) {
   .cm-frame {
     border-inline: 1px solid rgba(255, 255, 255, 0.08);
   }
@@ -47,7 +49,7 @@
   position: relative;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 1296px) {
   .cm-frame::before,
   .cm-frame::after {
     content: "";

@@ -276,7 +276,8 @@ const grouped = DOC_GROUPS.map((group) => ({
     pre.setAttribute('role', 'region');
 
     let headingText = '';
-    let prevEl: Element | null = wrap.previousElementSibling;
+    const outerBlock = wrap.parentElement?.classList.contains('cm-pre-scroll-wrap') ? wrap.parentElement : wrap;
+    let prevEl: Element | null = outerBlock.previousElementSibling;
     while (prevEl) {
       if (/^H[1-6]$/.test(prevEl.tagName)) {
         headingText = (prevEl.textContent || '').replace(/#/g, '').trim();
@@ -293,9 +294,9 @@ const grouped = DOC_GROUPS.map((group) => ({
     const context = headingText
       ? `${headingText.replace(/[\u2014;]/g, ' ')} (${firstLine || `snippet ${idx + 1}`})`
       : firstLine || `snippet ${idx + 1}`;
-    pre.setAttribute('aria-label', `Code example: ${context}`);
-    const copyLabel = `Copy code snippet for ${context}`;
-    const copiedLabel = `Copied code snippet for ${context}`;
+    pre.setAttribute('aria-label', `Code example ${idx + 1}: ${context}`);
+    const copyLabel = `Copy code snippet ${idx + 1} for ${context}`;
+    const copiedLabel = `Copied code snippet ${idx + 1} for ${context}`;
 
     const btn = document.createElement('button');
     btn.type = 'button';

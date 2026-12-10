@@ -387,6 +387,8 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       const marked = new Marked({ gfm: true, breaks: false });
       const renderer = new marked.Renderer();
       const defaultTable = renderer.table;
+      let tableRegionCount = 0;
+      let codeRegionCount = 0;
 
       renderer.heading = function (this: unknown, token: Tokens.Heading) {
         const innerHtml = (this as { parser: { parseInline: (t: Tokens.Generic[]) => string } }).parser.parseInline(
@@ -407,11 +409,25 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         if (safeDepth === 2 || safeDepth === 3) {
           toc.push({ id, text: plainLabel, depth: safeDepth });
         }
-        return `<h${safeDepth} id="${escapeHtml(id)}">${innerHtml} <a class="doc-anchor" href="#${escapeHtml(id)}" aria-label="Permalink to ${escapeHtml(plainLabel)}">#</a></h${safeDepth}>\n`;
+        return `<h${safeDepth} id="${escapeHtml(id)}">${innerHtml} <a class="doc-anchor" href="#${escapeHtml(id)}"><span aria-hidden="true">#</span><span class="sr-only">Permalink to ${escapeHtml(plainLabel)}</span></a></h${safeDepth}>\n`;
       };
 
       renderer.table = function (this: unknown, token: Tokens.Table) {
-        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">${defaultTable.call(this as InstanceType<typeof marked.Renderer>, token)}</div>\n`;
+        let tableHtml = defaultTable.call(this as InstanceType<typeof marked.Renderer>, token);
+        if (/<thead>\s*<tr>\s*<th(?:\s+[^>]*)?>\s*<\/th>/i.test(tableHtml)) {
+          tableHtml = tableHtml
+            .replace(/(<thead>\s*<tr>\s*)<th(\s+[^>]*)?>\s*<\/th>/i, '$1<td$2></td>')
+            .replace(/<tbody>([\s\S]*?)<\/tbody>/i, (_m: string, tbodyInner: string) => {
+              const fixedRows = tbodyInner.replace(
+                /(<tr>\s*)<td(\s+[^>]*)?>([\s\S]*?)<\/td>/gi,
+                (_rm: string, trOpen: string, attrs = '', cellInner: string) =>
+                  `${trOpen}<th scope="row"${attrs}>${cellInner}</th>`
+              );
+              return `<tbody>${fixedRows}</tbody>`;
+            });
+        }
+        tableHtml = tableHtml.replace(/<th(\s+[^>]*)?>\s*<\/th>/gi, '<td$1></td>');
+        return `<div class="table-wrap" tabindex="0" role="region" aria-label="Data table ${++tableRegionCount}">${tableHtml}</div>\n`;
       };
 
       renderer.link = function (this: unknown, token: Tokens.Link) {
@@ -434,6 +450,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         const rawLang = (token.lang || '').trim().toLowerCase().split(/\s+/)[0] || '';
         const mapped = LANG_ALIASES[rawLang] ?? rawLang;
         const lang = loadedLangs.has(mapped) ? mapped : 'text';
+        const codeLabel = `Code example ${++codeRegionCount}`;
         try {
           const highlighted = highlighter.codeToHtml(token.text, {
             lang,
@@ -445,10 +462,10 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
           });
           return highlighted.replace(
             '<pre class="',
-            '<pre tabindex="0" role="region" aria-label="Code example" class="',
+            `<pre tabindex="0" role="region" aria-label="${codeLabel}" class="`,
           );
         } catch {
-          return `<pre class="code-block" tabindex="0" role="region" aria-label="Code example"><code>${escapeHtml(token.text)}</code></pre>`;
+          return `<pre class="code-block" tabindex="0" role="region" aria-label="${codeLabel}"><code>${escapeHtml(token.text)}</code></pre>`;
         }
       };
 

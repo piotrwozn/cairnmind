@@ -34,7 +34,7 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
 
     <section class="mt-10" aria-labelledby="matrix-heading">
       <h2 id="matrix-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Overview matrix</h2>
-      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="matrix-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Cairnmind overview comparison matrix table">
         <table class="cm-table">
           <thead>
             <tr>
@@ -81,7 +81,6 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
           return (
             <a
               href={`/compare/${page.slug}/`}
-              aria-labelledby={titleId}
               class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4"
             >
               <div>

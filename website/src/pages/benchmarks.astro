@@ -84,7 +84,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         <strong class="text-[var(--warn)]">Timings are not comparable across columns:</strong> the 0.13.0 gate ran on an Apple M3 Pro (<code class="code-inline">ask_timeout</code> 120 s), the 0.12.0 gate on an RTX 4080 Super (<code class="code-inline">ask_timeout</code> 60 s). Compare results, not seconds.
       </p>
-      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="suite-table-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Release-gate evaluations table">
         <table class="cm-table">
           <thead>
             <tr>
@@ -139,7 +139,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         {benchmarks.fineTunedModels100.environment}. Training and validation sets used domain-disjoint synthetic repositories with zero Cairnmind or holdout files.
       </p>
-      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="lora-v3-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Fine-tuned 4B LoRA v3 model comparison table">
         <table class="cm-table">
           <thead>
             <tr>
@@ -203,7 +203,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         Compares <code class="code-inline text-xs">{benchmarks.nliVerifier100.modelId}</code> against <code class="code-inline text-xs">{benchmarks.nliVerifier100.baselineId}</code> through the production <code class="code-inline text-xs">cairnmind ask --verifier nli</code> path on Apple M3 Pro CPU.
       </p>
-      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="nli-v3-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Fine-tuned CPU ONNX NLI v3 comparison table">
         <table class="cm-table">
           <thead>
             <tr>
