@@ -103,7 +103,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
                 setExpandedJson(false);
               }}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[40px] px-0.5 py-2 text-xs font-mono cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
+              className={`min-h-[44px] sm:min-h-[40px] px-0.5 py-2 text-xs font-mono cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
                 isSelected
                   ? 'border-[#34d399] text-[#fafafa] font-medium'
                   : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]'
@@ -172,16 +172,18 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               type="button"
               onClick={copyCommand}
               aria-label={`Copy ${active.command}`}
-              className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border border-white/[0.12] bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.14] cursor-pointer shrink-0 transition-colors"
+              className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border border-white/[0.12] bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.14] cursor-pointer shrink-0 transition-colors"
             >
               {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
           <div className="relative">
-            <pre tabIndex={0} role="region" aria-label={`Frozen contract payload for ${active.command}`} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
-              <code>{displayedJson}</code>
-            </pre>
+            <div className="cm-pre-scroll-wrap">
+              <pre tabIndex={0} role="region" aria-label={`Frozen contract payload for ${active.command}`} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
+                <code>{displayedJson}</code>
+              </pre>
+            </div>
             {isLongJson && (
               <div className="px-4 py-2.5 border-t border-[var(--glass-border)] bg-[#09090b] flex items-center justify-between gap-2">
                 <span className="font-mono text-[11px] text-[#8e8e98]">
@@ -190,7 +192,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
                 <button
                   type="button"
                   onClick={() => setExpandedJson((prev) => !prev)}
-                  className="min-h-[36px] px-3 rounded-[5px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-xs text-[#fafafa] cursor-pointer transition-colors"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[5px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-xs text-[#fafafa] cursor-pointer transition-colors"
                 >
                   {expandedJson ? 'Collapse JSON' : `Show full JSON (${jsonLines.length} lines)`}
                 </button>

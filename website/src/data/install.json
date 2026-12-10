@@ -126,6 +126,7 @@
     "claude-code",
     "claude-desktop",
     "cursor",
+    "copilot",
     "windsurf",
     "vscode",
     "cline",
@@ -133,6 +134,7 @@
     "codex",
     "gemini-cli",
     "zed",
+    "antigravity-cli",
     "generic"
   ]
 }

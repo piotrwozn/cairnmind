@@ -145,7 +145,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
     slug: 'vs-mcp-memory-servers',
     shortTitle: 'vs. Vector & MCP Memory Layers',
     seoTitle: 'Cairnmind vs. Vector & MCP Memory Servers',
-    title: 'Cairnmind vs. Generic Vector & MCP Memory Layers (Mem0, Zep, RAG MCPs)',
+    title: 'Cairnmind vs. Vector & MCP Memory Servers',
     metaDescription:
       'Compare Cairnmind with Mem0, Zep, and RAG MCP layers: verbatim verification, 12-language SCIP code graph, test-gated tasks, and OCC plans.',
     eyebrow: 'Comparison · Memory Plugins & RAG MCPs',

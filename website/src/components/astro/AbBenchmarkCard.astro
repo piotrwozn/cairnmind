@@ -37,20 +37,20 @@ function formatBarValue(raw: string, isCompact: boolean): string {
       </p>
       {headingTag === 'h3' ? (
         <h3 id={headingId} class="mt-2 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          Same tasks, 13.3% fewer tool calls, and 12/12 canonical API reuse
+          Same tasks, 13.3% fewer tool calls, and 12/12 existing-helper reuse
         </h3>
       ) : (
         <h2 id={headingId} class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          Same tasks, 13.3% fewer tool calls, and 12/12 canonical API reuse
+          Same tasks, 13.3% fewer tool calls, and 12/12 existing-helper reuse
         </h2>
       )}
       {compact ? (
         <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
-          {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) reached 12/12 vs 11/12 (100.0% vs 91.7%) canonical API reuse while cutting median cache re-reads by 19.4% and uncached billable tokens by 1.5%. Trade-off: about +48 s (~7% longer wall time per 4-task run) for local verification, plus ~5 min one-time indexing.
+          In all 12 cases the agent reused Litestar’s existing helpers instead of writing new ones (11/12 without Cairnmind). {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) also cut median cache re-reads by 19.4% and uncached billable tokens by 1.5%. Trade-off: about +48 s (~7% longer wall time per 4-task run) for local verification, plus ~5 min one-time indexing.
         </p>
       ) : (
         <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
-          {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) reaching 12/12 vs 11/12 (100.0% vs 91.7%) canonical API reuse, -13.3% tool calls, -19.4% cache token re-reads, and -1.5% median (-8.0% mean) uncached billable tokens. Trade-off: +47.50 s (~7% longer wall time per 4-task run) to run local verification, plus 289.64 s one-time indexing.
+          In all 12 cases the agent reused Litestar’s existing helpers instead of writing new ones (12/12 vs 11/12, or 100.0% vs 91.7%). {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) cut exploration tool calls by 13.3%, cache token re-reads by 19.4%, and uncached billable tokens by 1.5% median (-8.0% mean). Trade-off: +47.50 s (~7% longer wall time per 4-task run) to run local verification, plus 289.64 s one-time indexing.
         </p>
       )}
     </div>

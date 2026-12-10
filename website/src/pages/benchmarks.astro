@@ -40,7 +40,7 @@ const jsonLd = [
         Measured evaluations and real-model results
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
-        Cairnmind ships six explicit evaluation commands (including <code class="code-inline">eval run --clients</code> for cross-assistant handoffs and the 24-session Litestar A/B suite showing 100.0% reuse vs 91.7%) that run against real local models (<code class="code-inline">eval extraction</code> needs only the chat model server, with no database). Every number below comes from <a href="/docs/evaluation/">Explicit Evaluations</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
+        Cairnmind ships six explicit evaluation commands (including <code class="code-inline">eval run --clients</code> for cross-assistant handoffs and the 24-session Litestar 3.0 A/B benchmark showing 13.3% fewer tool calls and 12/12 existing-helper reuse) that run against real local models (<code class="code-inline">eval extraction</code> needs only the chat model server, with no database). Every number below comes from <a href="/docs/evaluation/">Explicit Evaluations</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
       </p>
     </header>
 
@@ -263,8 +263,8 @@ const jsonLd = [
           </div>
         ))}
       </div>
-      <p class="mt-3 text-xs text-[var(--text-muted)]">
-        Also in 0.13.0: records anchored to an AST symbol survive formatting and moved lines, with {RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking ({RELEASE.symbolAnchoring.symbolEvaluations} vs {RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations over {RELEASE.symbolAnchoring.commits} commits on Cairnmind’s src/ history, {RELEASE.symbolAnchoring.issue}), and {RELEASE.soak.runs} consecutive load-suite runs gave {RELEASE.soak.executions} executions with {RELEASE.soak.productFailures} product failures ({RELEASE.soak.issue}). Sources: <a href="/docs/changelog/">Changelog</a> and <a href="/docs/evaluation/results/">Measured Results</a>.
+      <p class="mt-3 text-xs text-[var(--text-muted)] leading-relaxed">
+        Also in 0.13.0: Litestar 3.0 A/B summary achieved 12/12 vs 11/12 existing-helper reuse (100.0% reuse vs 91.7%) with 13.3% fewer tool calls, records anchored to an AST symbol survive formatting and moved lines with {RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking ({RELEASE.symbolAnchoring.symbolEvaluations} vs {RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations over {RELEASE.symbolAnchoring.commits} commits on Cairnmind’s src/ history, {RELEASE.symbolAnchoring.issue}), and {RELEASE.soak.runs} consecutive load-suite runs gave {RELEASE.soak.executions} executions with {RELEASE.soak.productFailures} product failures ({RELEASE.soak.issue}). Sources: <a href="/docs/changelog/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Changelog</a> and <a href="/docs/evaluation/results/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Measured Results</a>.
       </p>
     </section>
 

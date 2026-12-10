@@ -367,13 +367,20 @@ const initial = SCENES[1];
     const footerMeta = root.querySelector('[data-demo-footer-meta]');
 
     const reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const isReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let index = 1;
-    let paused = reducedMq.matches;
+    let pausedByUser = isReduced();
+    let inViewport = true;
     let timer = null;
 
+    function isPaused() {
+      return pausedByUser || isReduced();
+    }
+
     function syncPauseUi() {
-      root.classList.toggle('cm-wire-paused', paused);
-      if (pauseBtn) pauseBtn.textContent = paused ? 'Play' : 'Pause';
+      const effectivePaused = isPaused() || !inViewport;
+      root.classList.toggle('cm-wire-paused', effectivePaused);
+      if (pauseBtn) pauseBtn.textContent = isPaused() ? 'Play' : 'Pause';
     }
 
     function applyScene(i, userTriggered) {
@@ -497,8 +504,15 @@ const initial = SCENES[1];
 
     function startTimer() {
       stopTimer();
-      if (paused) return;
-      timer = window.setInterval(() => applyScene(index + 1, false), 3800);
+      if (isPaused() || !inViewport) return;
+      timer = window.setInterval(() => {
+        if (isPaused() || !inViewport) {
+          stopTimer();
+          syncPauseUi();
+          return;
+        }
+        applyScene(index + 1, false);
+      }, 3800);
     }
 
     function stopTimer() {
@@ -511,16 +525,29 @@ const initial = SCENES[1];
     if (typeof reducedMq.addEventListener === 'function') {
       reducedMq.addEventListener('change', (ev) => {
         if (ev.matches) {
-          paused = true;
-          syncPauseUi();
+          pausedByUser = true;
           stopTimer();
         }
+        syncPauseUi();
       });
+    }
+
+    if ('IntersectionObserver' in window) {
+      const visObs = new IntersectionObserver(
+        (entries) => {
+          inViewport = entries.some((entry) => entry.isIntersecting);
+          if (!inViewport) stopTimer();
+          else startTimer();
+          syncPauseUi();
+        },
+        { threshold: 0.2 }
+      );
+      visObs.observe(root);
     }
 
     stepBtns.forEach((btn, idx) => {
       btn.addEventListener('click', () => {
-        paused = true;
+        pausedByUser = true;
         syncPauseUi();
         stopTimer();
         applyScene(idx, true);
@@ -528,9 +555,9 @@ const initial = SCENES[1];
     });
 
     pauseBtn?.addEventListener('click', () => {
-      paused = !paused;
+      pausedByUser = !isPaused();
       syncPauseUi();
-      if (paused) stopTimer();
+      if (pausedByUser) stopTimer();
       else startTimer();
     });
 

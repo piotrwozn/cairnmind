@@ -237,6 +237,14 @@
   animation-play-state: paused !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .cm-wire-flow,
+  .cm-radar-ring,
+  .cm-header-laser {
+    animation: none !important;
+  }
+}
+
 .cm-window {
   position: relative;
   border-radius: 8px;

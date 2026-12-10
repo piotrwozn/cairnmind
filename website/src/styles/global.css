@@ -122,6 +122,10 @@
   top: -120px;
   left: 16px;
   z-index: 100;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0.6rem 1rem;
   border-radius: var(--radius-md);
   background: #fafafa;
@@ -259,6 +263,30 @@
     font-size: 0.8125rem;
     line-height: 1.6;
     overflow-x: auto;
+  }
+
+  .cm-pre-scroll-wrap {
+    position: relative;
+    min-width: 0;
+  }
+
+  .cm-pre-scroll-wrap::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 42px;
+    border-radius: 0 5px 5px 0;
+    background: linear-gradient(to right, rgba(12, 12, 15, 0), rgba(12, 12, 15, 0.94) 82%);
+    border-right: 2px solid rgba(52, 211, 153, 0.45);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .cm-pre-scroll-wrap[data-overflow-right="true"]::after {
+    opacity: 1;
   }
 }
 

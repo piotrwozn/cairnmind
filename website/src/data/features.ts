@@ -67,9 +67,9 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         command: 'cairnmind plan next my-app',
       },
       {
-        name: 'First-class & external coding assistants (MCP presets)',
+        name: 'All 12 supported editors & CLI agents (MCP presets)',
         detail:
-          'Works with Claude Code, Codex CLI, Cursor, GitHub Copilot, Windsurf, VS Code, Gemini CLI, Zed, Cline, Antigravity CLI, and any MCP client using atomic, backed-up configs.',
+          'Works across all 12 supported clients (Claude Code, Codex CLI, Cursor, GitHub Copilot, Windsurf, VS Code, Gemini CLI, Zed, Cline, Antigravity CLI, Roo Code, and Claude Desktop) plus any stdio MCP client using atomic, backed-up configs.',
         command: 'cairnmind mcp generate --client claude-code --write',
       },
       {
@@ -156,16 +156,16 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
   },
   {
     id: 'human-sovereignty-security',
-    eyebrow: '05 · Human Sovereignty & Zero-Plugin Security',
-    title: 'Only a person confirms, enforced outside the model',
+    eyebrow: '05 · Only You Confirm & Zero-Plugin Security',
+    title: 'Only you confirm, enforced outside the model',
     summary:
       'Trust boundaries live in the OS and storage service, never in polite prompt instructions. Neither an MCP tool nor a CLI call can confirm a record, approve a plan, or bypass the secrets gate.',
     stability: 'Stable 1.0',
     capabilities: [
       {
-        name: 'OS-enforced person-confirmation key',
+        name: 'OS-enforced confirmation boundary',
         detail:
-          'Confirming/disputing records, resolving conflicts, confirming plans, releasing secrets, or deleting project memory requires the live workspace key (a tmux server on POSIX, an owner-only Named Pipe on native Windows).',
+          'Only you confirm or dispute records, resolve conflicts, confirm plans, release secrets, or delete project memory through your open terminal (a tmux session on POSIX, an owner-only Named Pipe on native Windows).',
         command: 'cairnmind brief my-app',
       },
       {
@@ -234,9 +234,9 @@ export const WHAT_IT_DOES_NOT_DO = [
       'Codex CLI, Claude Code, Copilot, Cursor, and API agents still write code under their own billing and tool permissions. Cairnmind is the local memory, verification, and handoff service beside them.',
   },
   {
-    claim: 'Does not guarantee an LLM understood what it acknowledged',
+    claim: 'Does not guarantee an LLM understood the handoff',
     detail:
-      'Read-before-write ACK proves a session received and echoed the exact plan, task, and state_hash versions. It does not prove the model reasoned flawlessly about them.',
+      'Session handoffs prove an agent received and confirmed the current plan and open task version before editing. They do not prove the model reasoned flawlessly about them.',
   },
   {
     claim: 'Does not stage, commit, or push Git changes',
@@ -283,8 +283,8 @@ export const SUPPORTED_MATRIX = [
   },
   {
     component: 'Coding Assistants',
-    supported: 'Codex CLI, Claude Code (≥ 2.1.238 for cairnmind-recorder), GitHub Copilot SDK (cairnmind[copilot]), OpenAI/Anthropic/Ollama API agents',
-    notes: 'External MCP presets for Cursor, Cline, Windsurf, VS Code, Roo Code, Gemini CLI, Zed, Claude Desktop, and generic.',
+    supported: 'Codex CLI, Claude Code (≥ 2.1.238 for cairnmind-recorder), GitHub Copilot SDK (cairnmind[copilot]), Antigravity CLI, OpenAI/Anthropic/Ollama API agents',
+    notes: 'All 12 supported editors & CLIs plus generic stdio MCP: Cursor, Cline, Windsurf, VS Code, Roo Code, Gemini CLI, Zed, Claude Desktop.',
   },
   {
     component: 'Code Graph Languages',

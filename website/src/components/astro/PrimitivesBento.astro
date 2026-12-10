@@ -3,7 +3,7 @@ const STAGES = [
   {
     id: '01',
     stage: 'Line citations',
-    title: 'Line-Anchored Citations',
+    title: 'Line-anchored citations',
     detail:
       'Every non-trivial claim binds to a file path, exact line range, and verified excerpt hash checked against the repository.',
     schematic: 'src/auth.py:L11-L22 [sha:9f41] -> verified or unknown',
@@ -12,7 +12,7 @@ const STAGES = [
   {
     id: '02',
     stage: 'Session handoff',
-    title: 'Read-Before-Write Confirmation',
+    title: 'Read-before-write handoffs',
     detail:
       'Fresh agent sessions read and confirm the active plan version and open task state before modifying repository files.',
     schematic: 'Session 1 (v2) --handoff--> Session 2 confirmed v2',
@@ -21,7 +21,7 @@ const STAGES = [
   {
     id: '03',
     stage: 'Worktree pin',
-    title: 'Live Worktree Pin',
+    title: 'Live worktree test pin',
     detail:
       'Blocks unverified done writes whenever any file changed after the last passing check run or profile exit failed.',
     schematic: 'disk: a4f891e != pinned: cf37974 -> BLOCKED',
@@ -30,7 +30,7 @@ const STAGES = [
   {
     id: '04',
     stage: 'Code map',
-    title: 'Code Graph (3 built-in + 9 opt-in SCIP)',
+    title: 'Code graph (3 built-in + 9 opt-in SCIP)',
     detail:
       'Maps call sites, imports, and blast radius for Python, JS, and TS out of the box plus 9 optional SCIP languages.',
     schematic: 'Tree-sitter (3) + SCIP (9 opt-in) -> ArcadeDB / SQLite',
@@ -39,7 +39,7 @@ const STAGES = [
   {
     id: '05',
     stage: 'CPU NLI gate',
-    title: '30.5 ms CPU Contradiction Gate',
+    title: '30.5 ms CPU contradiction check',
     detail:
       'Runs an optional CPU ONNX NLI verifier on plain-text answers with 99.33% contradiction accuracy and zero false refusals.',
     schematic: 'ONNX NLI v3 p50: 30.5ms | stress: 149/150 caught',
@@ -47,11 +47,11 @@ const STAGES = [
   },
   {
     id: '06',
-    stage: 'Owner approval',
-    title: 'Human Confirmation Boundary',
+    stage: 'Only you confirm',
+    title: 'Only you confirm project rules',
     detail:
-      'Agents propose claims and run test checks, while only the interactive person key confirms durable project rules.',
-    schematic: 'agent: PROPOSED ---> person terminal: CONFIRMED',
+      'Agents propose findings and run test checks, while only you confirm durable project rules in your terminal.',
+    schematic: 'agent: proposed ---> terminal: only you confirm',
     href: '/features/#human-sovereignty-security',
   },
 ] as const;
@@ -71,7 +71,7 @@ const STAGES = [
       </a>
     </div>
 
-    <!-- 3x2 Hairline Blueprint Grid (explicit internal borders without outer-edge bleed) -->
+    <!-- 3x2 Hairline Blueprint Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 border-b border-white/[0.08]">
       {STAGES.map((stage, idx) => (
         <article

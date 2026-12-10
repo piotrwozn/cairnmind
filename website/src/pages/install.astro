@@ -4,6 +4,7 @@ import Breadcrumbs from '@/components/astro/Breadcrumbs.astro';
 import SupportedMatrix from '@/components/astro/SupportedMatrix.astro';
 import InstallSwitcher from '@/components/islands/InstallSwitcher';
 import installData from '@/data/install.json';
+import { CANONICAL_CLIENTS } from '@/data/site';
 import { breadcrumbListJsonLd, softwareApplicationJsonLd } from '@/lib/seo';
 
 const pathname = '/install/';
@@ -32,13 +33,13 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
         Start in 15 seconds with zero external services using the v0.13.0 release wheel, or install the full pinned ArcadeDB 26.12.1 stack locally with Java 21, Docker, or a remote connect-only server. Platform and workflow commands below are synced against <a href="/docs/install/">Install Guide</a> and repository tests.
       </p>
       <nav aria-label="Jump to section" class="mt-6 flex flex-wrap gap-2">
-        <a href="#try" class="btn-secondary text-xs min-h-[40px]">
+        <a href="#try" class="btn-secondary text-xs min-h-[44px]">
           Platform Switcher
         </a>
-        <a href="#mcp-presets" class="btn-secondary text-xs min-h-[40px]">
+        <a href="#mcp-presets" class="btn-secondary text-xs min-h-[44px]">
           First Project &amp; MCP Presets
         </a>
-        <a href="#supported-matrix" class="btn-secondary text-xs min-h-[40px]">
+        <a href="#supported-matrix" class="btn-secondary text-xs min-h-[44px]">
           Supported Matrix
         </a>
       </nav>
@@ -49,7 +50,7 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
       <h2 id="try-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Choose your platform</h2>
       <InstallSwitcher client:visible />
       <p class="mt-3 font-mono text-xs text-[var(--text-muted)] break-words">
-        Requires Python 3.12+. No <code class="code-inline">uv</code>? Use <code class="code-inline">pipx run --spec https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code>. For bare PyPI package names after release publishing, or remote/K8s setups, see the full install guide.
+        Requires Python 3.12+. No <code class="code-inline">uv</code>? Use <code class="code-inline">pipx run --spec https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code>. For bare PyPI package names after release publishing, or remote/K8s setups, see the <a href="/docs/install/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">full install guide</a>.
       </p>
     </section>
 
@@ -67,17 +68,18 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
       <div class="lg:col-span-6 lg:border-l lg:border-white/[0.08] lg:pl-8 flex flex-col justify-between gap-4">
         <div>
           <p class="eyebrow">Universal MCP Generator</p>
-          <h2 class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">Built-in MCP client presets</h2>
+          <h2 class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">All {CANONICAL_CLIENTS.length} coding assistants &amp; presets</h2>
           <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">
-            Generate or safely deep-merge JSON, JSONC, and TOML MCP entries with atomic writes, <code class="code-inline">.cairnmind.bak</code> backups, and zero auto-approval flags:
+            Generate or safely deep-merge JSON, JSONC, and TOML MCP entries for all {CANONICAL_CLIENTS.length} supported tools plus generic stdio MCP with atomic writes, <code class="code-inline">.cairnmind.bak</code> backups, and zero auto-approval flags:
           </p>
           <pre tabindex="0" role="region" aria-label="Built-in MCP client generator commands" class="code-block mt-4"><code>cairnmind mcp generate --client cursor --write
 cairnmind mcp test-connection
 cairnmind doctor --check-mcp</code></pre>
           <div class="mt-4 flex flex-wrap gap-1.5">
-            {installData.mcpClients.map((client) => (
-              <span class="px-2 py-1 rounded-[4px] bg-white/[0.04] border border-[var(--glass-border)] font-mono text-[11px] text-[var(--text-primary)]">{client}</span>
+            {CANONICAL_CLIENTS.map((client) => (
+              <span class="px-2 py-1 rounded-[4px] bg-white/[0.04] border border-[var(--glass-border)] font-mono text-[11px] text-[var(--text-primary)]">{client.name}</span>
             ))}
+            <span class="px-2 py-1 rounded-[4px] bg-white/[0.04] border border-[var(--glass-border)] font-mono text-[11px] text-[var(--text-muted)]">+ any stdio MCP</span>
           </div>
         </div>
         <div class="pt-3 border-t border-[var(--rule-subtle)] flex flex-wrap gap-4 text-xs font-mono">

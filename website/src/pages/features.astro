@@ -29,7 +29,7 @@ const jsonLd = [
 
 <BaseLayout
   title="Cairnmind Capabilities: Code Graph, Test Gates & MCP"
-  description="Local referee for AI coding agents: verbatim line citations, versioned handoffs, SHA-256 test gates, 3 built-in + 9 opt-in SCIP languages, and human keys."
+  description="Local referee for AI coding agents: verbatim line citations, versioned handoffs, SHA-256 test gates, 3 built-in + 9 SCIP languages, and rules only you confirm."
   pathname={pathname}
   jsonLd={jsonLd}
 >
@@ -42,7 +42,7 @@ const jsonLd = [
         Every capability in Cairnmind
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
-        Cairnmind combines verbatim citation checks, optimistic handoffs, machine-verified test gates, a local code graph (3 built-in + 9 opt-in SCIP languages), human-only confirmation security, and terminal/browser workspaces in one local referee.
+        Cairnmind combines verbatim citation checks, optimistic handoffs, machine-verified test gates, a local code graph (3 built-in + 9 opt-in SCIP languages), rules that only you confirm, and terminal/browser workspaces in one local referee.
       </p>
       <nav aria-label="Jump to subsystem" class="mt-5 flex flex-wrap gap-1.5">
         {FEATURE_PILLARS.map((p) => {
@@ -58,7 +58,7 @@ const jsonLd = [
           return (
             <a
               href={`#${p.id}`}
-              class="inline-flex items-center min-h-[36px] px-3 py-1 rounded-[5px] border border-[var(--glass-border-hi)] bg-white/[0.04] hover:bg-white/[0.09] text-xs font-mono text-[var(--text-primary)] hover:text-[var(--text-strong)] no-underline transition-colors"
+              class="inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 py-1 rounded-[5px] border border-[var(--glass-border-hi)] bg-white/[0.04] hover:bg-white/[0.09] text-xs font-mono text-[var(--text-primary)] hover:text-[var(--text-strong)] no-underline transition-colors"
             >
               {shortTitle}
             </a>

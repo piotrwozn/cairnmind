@@ -169,6 +169,60 @@ const isHome = pathname === '/';
           revealObs.observe(el);
         });
       }
+
+      // Add clear right-edge scroll fade on every horizontally scrollable <pre> block
+      function bindPreScrollIndicators() {
+        const updateWrap = (wrap: HTMLElement, pre: HTMLPreElement) => {
+          const hasOverflow =
+            pre.scrollWidth > pre.clientWidth + 2 &&
+            pre.scrollLeft + pre.clientWidth < pre.scrollWidth - 2;
+          wrap.dataset.overflowRight = hasOverflow ? 'true' : 'false';
+        };
+
+        const attachPre = (pre: HTMLPreElement) => {
+          if (pre.dataset.cmScrollBound === '1') return;
+          pre.dataset.cmScrollBound = '1';
+          let wrap = pre.parentElement;
+          if (!wrap || !wrap.classList.contains('cm-pre-scroll-wrap')) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'cm-pre-scroll-wrap';
+            const mt = window.getComputedStyle(pre).marginTop;
+            if (mt && mt !== '0px') {
+              wrapper.style.marginTop = mt;
+              pre.style.marginTop = '0';
+            }
+            pre.parentNode?.insertBefore(wrapper, pre);
+            wrapper.appendChild(pre);
+            wrap = wrapper;
+          }
+          const wrapEl = wrap as HTMLElement;
+          const refresh = () => updateWrap(wrapEl, pre);
+          pre.addEventListener('scroll', refresh, { passive: true });
+          window.addEventListener('resize', refresh, { passive: true });
+          if ('ResizeObserver' in window) {
+            new ResizeObserver(refresh).observe(pre);
+          }
+          refresh();
+        };
+
+        const scan = () => {
+          document.querySelectorAll<HTMLPreElement>('pre').forEach(attachPre);
+        };
+        scan();
+
+        if ('MutationObserver' in window) {
+          const mut = new MutationObserver(() => {
+            scan();
+            document.querySelectorAll<HTMLElement>('.cm-pre-scroll-wrap').forEach((wrap) => {
+              const pre = wrap.querySelector<HTMLPreElement>('pre');
+              if (pre) updateWrap(wrap, pre);
+            });
+          });
+          mut.observe(document.body, { childList: true, subtree: true, characterData: true });
+        }
+      }
+
+      bindPreScrollIndicators();
     </script>
   </body>
 </html>

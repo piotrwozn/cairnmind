@@ -75,15 +75,17 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
           type="button"
           onClick={handleCopy}
           aria-label={`Copy commands for ${label}`}
-          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border border-white/[0.12] bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.14] cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border border-white/[0.12] bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.14] cursor-pointer transition-colors"
         >
           {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre tabIndex={0} role="region" aria-label={`Install commands for ${label}`} className="m-0 p-3.5 text-xs sm:text-[0.83rem] leading-relaxed overflow-x-auto text-[var(--text-strong)]">
-        <code>{text}</code>
-      </pre>
+      <div className="cm-pre-scroll-wrap">
+        <pre tabIndex={0} role="region" aria-label={`Install commands for ${label}`} className="m-0 p-3.5 text-xs sm:text-[0.83rem] leading-relaxed overflow-x-auto text-[var(--text-strong)]">
+          <code>{text}</code>
+        </pre>
+      </div>
     </div>
   );
 }
@@ -128,7 +130,7 @@ export default function InstallSwitcher() {
               tabIndex={selected ? 0 : -1}
               onClick={() => setActiveId(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[42px] px-0.5 py-2 text-xs sm:text-sm cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
+              className={`min-h-[44px] min-w-[44px] sm:min-w-0 sm:min-h-[42px] px-1 py-2 text-xs sm:text-sm cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
                 selected
                   ? 'border-[#34d399] text-[#fafafa] font-medium'
                   : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]'
