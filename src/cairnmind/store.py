@@ -525,7 +525,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
                     del self._local.transaction
             return
         from cairnmind.storage.journal import JournalTransaction
-        from cairnmind.storage.store_writer import StoreWriterLost, check_head, recheck
+        from cairnmind.storage.store_writer import StoreWriterLost, check_head, check_live_head, recheck
         recheck(self)  # one read, only while the role is lost: a person may have taken it back
         if self._writer_lost:
             raise StoreWriterLost(self._writer_lost)
@@ -537,6 +537,7 @@ class Store(_StoreRecordsMixin, _StoreBackupMixin):
                 native,
                 writer=inst.id,
                 check=lambda head, reader: check_head(self, head, reader),
+                after_check=lambda head, reader: check_live_head(self, head, reader),
             )
             self._local.transaction = tx
             self._local.after_commit = pending = []

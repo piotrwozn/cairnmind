@@ -135,12 +135,14 @@ class JournalTransaction:
         *,
         writer: str | None = None,
         check: Callable[[dict[str, Any] | None, Any], Any] | None = None,
+        after_check: Callable[[dict[str, Any] | None, Any], Any] | None = None,
     ) -> None:
         self.native = native
         # The writing installation (#70): carried into a recreated journal head, and ``check(head, native)``
         # refuses the commit when the head read in flush names another writer (store_writer.check_head).
         self.writer = writer
         self.check = check
+        self.after_check = after_check
         self.changes: dict[tuple[str, str], list[dict[str, Any] | None]] = {}
         self.explicit: dict[tuple[str | None, str, str | None], str] = {}
         self.graph_resets: set[str | None] = set()
@@ -682,6 +684,8 @@ class JournalTransaction:
                         "journal_state",
                         {"id": "current", "epoch": str(uuid4()), "seq": 0, "first_seq": 1, "writer": self.writer},
                     )
+                if self.after_check is not None:
+                    self.after_check(state[0] if state else None, self.native)
             return
         state = db_find(self.native, "journal_state", {"id": "current"})
         if self.check is not None:
@@ -721,6 +725,8 @@ class JournalTransaction:
         db_update_where(self.native, "journal_state", set_fields={"seq": sequence, "first_seq": first}, where={"id": "current"})
         if first > 1:
             db_delete_where(self.native, "journal_events", [eq("epoch", epoch), lt("seq", first)])
+        if self.after_check is not None:
+            self.after_check(state[0] if state else None, self.native)
 
 
 class Journal:

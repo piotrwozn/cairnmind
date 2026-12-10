@@ -245,9 +245,9 @@ def test_a_write_in_flight_during_a_takeover_does_not_commit(tmp_path):
         tx.query("SELECT FROM journal_state WHERE id='current'")
         take_over(second)
         tx.command("UPDATE projects SET name='renamed' WHERE id=:project", {"project": pid})
-    # The head was read before the takeover, so the check passed on the old value: the engine refused the commit
-    # (on 26.11.1: "Slot rebase not possible ... concurrent change to the same record").
-    assert isinstance(refused.value, ArcadeError)
+    # Either check_live_head sees the committed takeover before commit (StoreWriterLost), or a takeover
+    # committing between check_live_head and /api/v1/commit fails on the modified page version (ArcadeError).
+    assert isinstance(refused.value, (StoreWriterLost, ArcadeError))
     assert [row["name"] for row in Store(second.data_dir).list_projects()] == ["demo"]
 
 
