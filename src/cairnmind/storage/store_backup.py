@@ -23,7 +23,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 
 from cairnmind.config import BACKUP_FORMATS
@@ -138,10 +138,11 @@ def _prepare_backup_destination(destination) -> Path:
     return dest
 
 
-def write_temporary(destination, payload: dict) -> Path:
-    """Compress ``payload`` into a new temporary file next to ``destination`` and return its path.
+def write_temporary(destination, payload, *, transaction=None) -> Path:
+    """Compress ``payload`` (or ``payload(tx)`` inside ``transaction()``) into a new temporary file next to ``destination``.
 
-    The caller moves it into place with ``publish`` or removes it. On any failure here it is removed.
+    Filesystem preparation, temp-file creation, DACL/mode hardening, and closing the file handle run outside
+    ``transaction()`` so a slow disk or Windows filter never idles an open ArcadeDB remote transaction (#196).
     """
     destination = _prepare_backup_destination(destination)
     try:
@@ -162,14 +163,17 @@ def write_temporary(destination, payload: dict) -> Path:
             digest = hashlib.sha256()
             compressed.write(('{"format":' + json_text(BACKUP_FORMATS[0]) + ',"payload":').encode())
             pending, size = [], 0
-            for chunk in payload_chunks(payload):
-                data = chunk.encode()
-                digest.update(data)
-                pending.append(data)
-                size += len(data)
-                if size >= WRITE_BYTES:
-                    compressed.write(b"".join(pending))
-                    pending, size = [], 0
+            scope = transaction() if transaction is not None else nullcontext(None)
+            with scope as tx:
+                active = payload(tx) if transaction is not None and callable(payload) else payload
+                for chunk in payload_chunks(active):
+                    data = chunk.encode()
+                    digest.update(data)
+                    pending.append(data)
+                    size += len(data)
+                    if size >= WRITE_BYTES:
+                        compressed.write(b"".join(pending))
+                        pending, size = [], 0
             compressed.write(b"".join(pending))
             compressed.write((',"sha256":' + json_text(digest.hexdigest()) + ',"version":1}').encode())
         return temporary
@@ -201,19 +205,16 @@ def write_backup(destination, payload: dict) -> Path:
 
 
 def streamed_backup(transaction, destination, collections: Iterable[str], format_version: int) -> Path:
-    """Read the store inside ``transaction()`` into a temporary file; move it into place only after the commit.
+    """Read the store inside ``transaction()`` into a prepared temporary file; move it into place after commit.
 
     A transaction that fails to commit leaves no file under ``destination``, and the transaction is not
-    held open while the file is synced to disk.
+    held open while the temporary file is created, hardened, closed, or synced to disk.
     """
-    temporary = None
-    try:
-        with transaction() as tx:
-            temporary = write_temporary(destination, streamed_export(tx, collections, format_version))
-    except BaseException:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-        raise
+    temporary = write_temporary(
+        destination,
+        lambda tx: streamed_export(tx, collections, format_version),
+        transaction=transaction,
+    )
     return publish(temporary, destination)
 
 

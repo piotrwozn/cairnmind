@@ -7,8 +7,10 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import tracemalloc
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -319,3 +321,37 @@ def test_backup_killed_midway_leaves_nothing_restore_accepts(store, tmp_path):
     with pytest.raises(ValueError, match="Invalid or corrupt"):
         store.restore(partial[0])
     assert comparable(store.export()) == before
+
+
+def test_backup_prepares_its_temporary_file_before_opening_the_server_transaction(store, tmp_path, monkeypatch):
+    """Slow temp-file setup or NTFS DACL hardening runs outside the remote transaction so it cannot expire."""
+    varied(store, tmp_path)
+    before = comparable(store.export())
+    depth = threading.local()
+    seen_depths = []
+    begin = ArcadeClient.transaction
+    real_make_private_fd = store_backup.make_private_fd
+
+    @contextmanager
+    def counted_transaction(self, *, commit=True, **more):
+        with begin(self, commit=commit, **more) as tx:
+            prior = getattr(depth, "value", 0)
+            depth.value = prior + 1
+            try:
+                yield tx
+            finally:
+                depth.value = prior
+
+    def slow_make_private_fd(fd, path):
+        seen_depths.append(getattr(depth, "value", 0))
+        time.sleep(11)
+        return real_make_private_fd(fd, path)
+
+    monkeypatch.setattr(ArcadeClient, "transaction", counted_transaction)
+    monkeypatch.setattr(store_backup, "make_private_fd", slow_make_private_fd)
+
+    backup_path = store.backup(tmp_path / "slow-fs.cairnmind.json.gz")
+    assert seen_depths == [0]
+    target = Store(tmp_path / "restored-after-slow-setup")
+    target.restore(backup_path)
+    assert comparable(target.export()) == before
