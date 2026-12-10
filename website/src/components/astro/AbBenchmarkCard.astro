@@ -19,25 +19,27 @@ const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
 >
   <div class="space-y-4">
     <div class="max-w-3xl">
-      <p class="eyebrow">A/B Handoff Benchmark · {ab.issueRef} · {ab.commit} · {ab.model}</p>
+      <p class="section-index">
+        {compact ? `04 // Benchmark ${ab.issueRef} · ${ab.model}` : `A/B Handoff Benchmark · ${ab.issueRef} · ${ab.commit}`}
+      </p>
       {headingTag === 'h3' ? (
         <h3 id={headingId} class="mt-1.5 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          10/10 vs. 7/10 across three sessions.
-          <span class="two-tone-muted"> Live Cairnmind MCP against static CLAUDE.md on qwen3.5:9b.</span>
+          10/10 vs. 7/10 across three cold handoff sessions
         </h3>
       ) : (
         <h2 id={headingId} class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          10/10 vs. 7/10 across three sessions.
-          <span class="two-tone-muted"> Live Cairnmind MCP against static CLAUDE.md on qwen3.5:9b.</span>
+          10/10 vs. 7/10 across three cold handoff sessions
         </h2>
       )}
+      <p class="mt-1.5 text-xs sm:text-sm text-[var(--text-muted)]">
+        Live Cairnmind MCP referee compared against static CLAUDE.md on {ab.model}.
+      </p>
     </div>
 
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+    <div class="spec-ledger grid-cols-2 sm:grid-cols-4">
       {ab.highlights.map((item) => (
-        <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-3 flex flex-col justify-between gap-1">
+        <div class="spec-cell flex flex-col justify-between gap-1">
           <span
-            data-count-spec
             class:list={[
               'font-mono text-base sm:text-lg font-medium tabular',
               item.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',
@@ -90,10 +92,10 @@ const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
       </table>
     </div>
 
-    <!-- Mobile stacked cards -->
-    <div class="sm:hidden grid grid-cols-1 gap-2">
+    <!-- Mobile stacked ledger -->
+    <div class="sm:hidden spec-ledger grid-cols-1">
       {rows.map((row) => (
-        <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-3 space-y-1">
+        <div class="spec-cell space-y-1">
           <div class="flex items-center justify-between gap-2">
             <p class="text-xs font-medium text-[var(--text-strong)]">{row.criterion}</p>
             <span

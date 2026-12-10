@@ -52,21 +52,21 @@ export function VerbatimCodeViewer({ claim }: VerbatimCodeViewerProps) {
       />
 
       {/* Verbatim Quote Box */}
-      <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-zinc-950/70 p-2.5">
+      <div className="flex flex-col gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5">
         <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-          <span className="text-zinc-400">Stored Verbatim Quote</span>
-          <span className="text-zinc-500">
-            L{claim.line_start}–L{claim.line_end}
+          <span className="text-[#8b98a9]">Stored Verbatim Quote</span>
+          <span className="text-[#7b889a]">
+            L{claim.line_start}-L{claim.line_end}
           </span>
         </div>
         <pre
           className={cn(
-            'overflow-x-auto rounded border p-2 text-[11px] leading-relaxed font-mono-tabular whitespace-pre-wrap',
-            claim.drift_kind === 'MATCH' && 'border-emerald-500/25 bg-emerald-500/[0.07] text-emerald-200',
+            'overflow-x-auto rounded-[4px] border p-2 text-[11px] leading-relaxed font-mono-tabular whitespace-pre-wrap',
+            claim.drift_kind === 'MATCH' && 'border-[rgba(143,208,138,0.28)] bg-[rgba(143,208,138,0.07)] text-[#8fd08a]',
             claim.drift_kind === 'FILE_DRIFT_QUOTE_INTACT' &&
-              'border-amber-500/25 bg-amber-500/[0.07] text-amber-200',
+              'border-[rgba(240,207,135,0.28)] bg-[rgba(240,207,135,0.07)] text-[#f0cf87]',
             (claim.drift_kind === 'QUOTE_MUTATED' || claim.drift_kind === 'FILE_MISSING') &&
-              'border-rose-500/25 bg-rose-500/[0.07] text-rose-200',
+              'border-[rgba(244,112,103,0.3)] bg-[rgba(244,112,103,0.07)] text-[#f47067]',
           )}
         >
           {claim.verbatim_quote || '(No verbatim quote stored on this claim)'}
@@ -74,35 +74,40 @@ export function VerbatimCodeViewer({ claim }: VerbatimCodeViewerProps) {
       </div>
 
       {/* Live Disk Code Snippet */}
-      <div className="flex flex-col overflow-hidden rounded-md border border-white/[0.08] bg-zinc-950/80 backdrop-blur-xl">
-        <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5 text-[11px] font-mono-tabular">
-          <span className="flex min-w-0 items-center gap-1.5 text-zinc-300">
-            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-400" strokeWidth={1.5} />
+      <div className="flex flex-col overflow-hidden rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13]">
+        <div className="flex items-center justify-between border-b border-[rgba(241,245,249,0.07)] bg-[#101318] px-2.5 py-1.5 text-[11px] font-mono-tabular">
+          <span className="flex min-w-0 items-center gap-1.5 text-[#d8dee6]">
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#87afd7]" strokeWidth={1.5} />
             <span className="truncate">{claim.source_path || 'No file path'}</span>
           </span>
           {data && (
-            <span className="shrink-0 text-zinc-500">
-              L{data.line_start}–{data.line_end} / {data.total_lines}
+            <span className="shrink-0 text-[#7b889a]">
+              L{data.line_start}-{data.line_end} / {data.total_lines}
             </span>
           )}
         </div>
 
         {!claim.source_path ? (
-          <div className="p-3 text-xs text-zinc-500 font-mono-tabular">
+          <div className="p-3 text-xs text-[#7b889a] font-mono-tabular">
             This claim is not backed by a repository file path.
           </div>
         ) : isLoading ? (
-          <div className="flex items-center justify-center gap-2 p-6 text-xs text-zinc-400 font-mono-tabular">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" strokeWidth={1.5} />
+          <div className="flex items-center justify-center gap-2 p-6 text-xs text-[#8b98a9] font-mono-tabular">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#87afd7]" strokeWidth={1.5} />
             <span>Loading disk snippet...</span>
           </div>
         ) : error ? (
-          <div className="flex items-center gap-2 p-3 text-xs text-rose-400 font-mono-tabular">
+          <div className="flex items-center gap-2 p-3 text-xs text-[#f47067] font-mono-tabular">
             <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
             <span>{error instanceof Error ? error.message : 'Unable to read file context'}</span>
           </div>
         ) : (
-          <div className="max-h-[320px] overflow-auto py-1 font-mono-tabular text-[11px] leading-5">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Live disk code snippet"
+            className="max-h-[320px] overflow-auto py-1 font-mono-tabular text-[11px] leading-5"
+          >
             {data?.lines.map((line) => {
               const highlighted = lineMatchesQuote(line.number);
               return (
@@ -112,23 +117,23 @@ export function VerbatimCodeViewer({ claim }: VerbatimCodeViewerProps) {
                     'flex px-2',
                     highlighted &&
                       claim.drift_kind === 'MATCH' &&
-                      'border-l-2 border-emerald-400 bg-emerald-500/[0.12]',
+                      'border-l-2 border-[#8fd08a] bg-[rgba(143,208,138,0.12)]',
                     highlighted &&
                       claim.drift_kind === 'FILE_DRIFT_QUOTE_INTACT' &&
-                      'border-l-2 border-amber-400 bg-amber-500/[0.12]',
+                      'border-l-2 border-[#f0cf87] bg-[rgba(240,207,135,0.12)]',
                     highlighted &&
                       claim.drift_kind === 'QUOTE_MUTATED' &&
-                      'border-l-2 border-rose-400 bg-rose-500/[0.12]',
+                      'border-l-2 border-[#f47067] bg-[rgba(244,112,103,0.12)]',
                     !highlighted && 'border-l-2 border-transparent',
                   )}
                 >
-                  <span className="w-9 shrink-0 select-none pr-2 text-right text-zinc-600">
+                  <span className="w-9 shrink-0 select-none pr-2 text-right text-[#7b889a]">
                     {line.number}
                   </span>
                   <span
                     className={cn(
                       'whitespace-pre',
-                      highlighted ? 'text-zinc-100' : 'text-zinc-400',
+                      highlighted ? 'text-[#f1f5f9]' : 'text-[#8b98a9]',
                     )}
                   >
                     {line.text || ' '}

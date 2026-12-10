@@ -2,7 +2,26 @@
 
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-void: #060709;
+  --bg-code: #0b0e13;
+  --pane-bg: #101318;
+  --pane-elevated: #141820;
+  --text-strong: #f1f5f9;
+  --text-primary: #d8dee6;
+  --text-muted: #8b98a9;
+  --text-dim: #7b889a;
+  --accent: #87afd7;
+  --accent-solid: #1e4a78;
+  --ok: #8fd08a;
+  --warn: #f0cf87;
+  --danger: #f47067;
+  --rule-subtle: rgba(241, 245, 249, 0.08);
+  --rule-strong: rgba(241, 245, 249, 0.15);
 }
 
 @layer base {
@@ -13,8 +32,8 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #060709;
-    color: #f4f4f5;
+    background-color: var(--bg-void);
+    color: var(--text-strong);
     font-family: var(--font-sans);
     font-size: 13px;
     overflow: hidden;
@@ -22,13 +41,34 @@
 
   * {
     box-sizing: border-box;
-    border-color: rgba(255, 255, 255, 0.08);
+    border-color: var(--rule-subtle);
+  }
+
+  :focus-visible {
+    outline: 2px solid #87afd7;
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 }
 
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Swiss ruled specification ledger (1px structural hairlines) */
+.spec-ledger {
+  display: grid;
+  gap: 1px;
+  background-color: var(--rule-subtle);
+  border: 1px solid var(--rule-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.spec-cell {
+  background-color: #0d1016;
+  padding: 0.5rem 0.65rem;
 }
 
 /* Precision hairline scrollbars */
@@ -42,12 +82,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(241, 245, 249, 0.12);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(241, 245, 249, 0.22);
 }
 
 /* Animated dashed stroke for Blast-Radius graph edges */
@@ -66,40 +106,132 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cm-edge-animated {
+  .cm-edge-animated,
+  .animate-spin {
     animation: none;
   }
 }
 
-/* React Flow Obsidian Glass overrides */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* React Flow Matte Swiss Industrial overrides */
 .react-flow__background {
   background-color: transparent !important;
 }
 
 .react-flow__controls {
-  background: rgba(9, 9, 11, 0.72) !important;
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: #101318 !important;
+  border: 1px solid rgba(241, 245, 249, 0.12) !important;
   border-radius: 6px !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  box-shadow: none !important;
 }
 
 .react-flow__controls-button {
   background: transparent !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
-  color: #a1a1aa !important;
-  fill: #a1a1aa !important;
+  border-bottom: 1px solid rgba(241, 245, 249, 0.08) !important;
+  color: #8b98a9 !important;
+  fill: #8b98a9 !important;
 }
 
 .react-flow__controls-button:hover {
-  background: rgba(255, 255, 255, 0.06) !important;
-  color: #f4f4f5 !important;
-  fill: #f4f4f5 !important;
+  background: rgba(241, 245, 249, 0.06) !important;
+  color: #f1f5f9 !important;
+  fill: #f1f5f9 !important;
 }
 
 .react-flow__minimap {
-  background: rgba(9, 9, 11, 0.72) !important;
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: #101318 !important;
+  border: 1px solid rgba(241, 245, 249, 0.12) !important;
   border-radius: 6px !important;
+  box-shadow: none !important;
+}
+
+.cm-progress {
+  appearance: none;
+  border: 1px solid rgba(241, 245, 249, 0.14);
+  border-radius: 2px;
+  overflow: clip;
+  background: rgba(241, 245, 249, 0.1);
+}
+
+.cm-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.cm-progress::-webkit-progress-value {
+  background: #87afd7;
+  border-radius: 2px;
+  transition: inline-size 0.2s;
+}
+
+.cm-progress::-moz-progress-bar {
+  background: #87afd7;
+  border-radius: 2px;
+  transition: inline-size 0.2s;
+}
+
+.cm-progress[data-tone='ok']::-webkit-progress-value {
+  background: var(--ok);
+}
+
+.cm-progress[data-tone='ok']::-moz-progress-bar {
+  background: var(--ok);
+}
+
+.cm-progress[data-tone='warn']::-webkit-progress-value {
+  background: var(--warn);
+}
+
+.cm-progress[data-tone='warn']::-moz-progress-bar {
+  background: var(--warn);
+}
+
+.cm-progress[data-tone='danger']::-webkit-progress-value {
+  background: var(--danger);
+}
+
+.cm-progress[data-tone='danger']::-moz-progress-bar {
+  background: var(--danger);
+}
+
+@media (forced-colors: active) {
+  .spec-ledger,
+  .spec-cell,
+  .react-flow__controls,
+  .react-flow__minimap {
+    border: 1px solid CanvasText !important;
+  }
+
+  .cm-progress {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .cm-progress::-webkit-progress-value {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .cm-progress::-moz-progress-bar {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .cm-progress[data-tone]::-webkit-progress-value {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .cm-progress[data-tone]::-moz-progress-bar {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
 }

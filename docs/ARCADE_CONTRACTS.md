@@ -4,7 +4,7 @@ Backend contracts below remain in force. DevBrain 0.3 adds the workflow contract
 [V03_CONTRACTS.md](V03_CONTRACTS.md): schema 2, portable payload 3 and unchanged
 checksummed backup envelope 1.
 
-ArcadeDB 26.12.1 (Apache 2.0), native Java 21 server, is the 1.x engine (SQLite remains available as the Preview lightweight/try backend).
+ArcadeDB 26.12.1 (Apache 2.0), native Java 21 server, is the server 1.x engine (alongside embedded SQLite as the zero-service local 1.x storage backend, with lossless migration via `cairnmind migrate`).
 Settings fields exist: `arcade_url` (loopback http default 2480), `arcade_user`,
 `arcade_password` (secret in 0600 config), `arcade_database` (derived per-data-dir hash),
 `arcade_version` 26.12.1. Test fixture root sets `CAIRNMIND_ARCADE_URL`/`PASSWORD` with an
@@ -55,7 +55,7 @@ StoreBusy instead of a mixed result. Jobs, sessions and other projects never rep
 ## Store
 
 Keep public methods from [CONTRACTS.md](CONTRACTS.md), plus `query`, `command`, `transaction`
-delegation. The legacy `connect()` SQLite helper is removed from the ArcadeDB path (embedded SQLite uses `SQLiteBackend` in Preview mode).
+delegation. The legacy `connect()` SQLite helper is removed from the ArcadeDB path (embedded SQLite uses `SQLiteBackend` behind the same sealed `StorageBackend` contract).
 
 Native document types exact names:
 projects,project_roots,sources,chunks,records,record_revisions,jobs,embeddings,

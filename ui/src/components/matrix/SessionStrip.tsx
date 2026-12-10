@@ -23,28 +23,28 @@ export function SessionStrip({
   readOnlyReason,
 }: SessionStripProps) {
   return (
-    <div className="shrink-0 border-b border-white/[0.06] px-3 py-2.5">
+    <div className="shrink-0 border-b border-[rgba(241,245,249,0.07)] px-3 py-2.5">
       <div className="mb-2 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Cpu className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          <Cpu className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+          <h2 className="text-[11px] font-semibold text-[#d8dee6]">
             Active Agent Sessions
-          </span>
-          <span className="text-[11px] text-zinc-500 font-mono-tabular">
+          </h2>
+          <span className="text-[11px] text-[#7b889a] font-mono-tabular">
             ({sessions.length} connected)
           </span>
         </div>
-        <span className="text-[11px] text-zinc-500 font-mono-tabular">
+        <span className="text-[11px] text-[#7b889a] font-mono-tabular">
           OCC write alignment vs state_rev
         </span>
       </div>
 
       {sessions.length === 0 ? (
-        <div className="flex h-16 items-center justify-center rounded-md border border-dashed border-white/[0.08] bg-white/[0.015] text-xs text-zinc-500 font-mono-tabular">
+        <div className="flex h-16 items-center justify-center rounded-[5px] border border-dashed border-[rgba(241,245,249,0.08)] bg-[#0b0e13] text-xs text-[#7b889a] font-mono-tabular">
           No active MCP sessions bound to this project.
         </div>
       ) : (
-        <div className="flex gap-2 overflow-x-auto pb-0.5">
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
           {sessions.map((session) => {
             const isSynced = session.sync_status === 'SYNCED';
             const isSelected = selectedSessionId === session.id;
@@ -53,84 +53,79 @@ export function SessionStrip({
             return (
               <div
                 key={session.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectSession(session)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectSession(session);
-                  }
-                }}
                 className={cn(
-                  'group flex min-w-[290px] max-w-[340px] shrink-0 cursor-pointer flex-col gap-1.5 rounded-md border p-2.5 transition-colors duration-150',
+                  'group flex min-w-[290px] max-w-[340px] shrink-0 flex-col gap-1.5 rounded-[5px] border p-2.5 transition-colors duration-150',
                   isSelected
-                    ? 'border-sky-500/40 bg-sky-500/[0.08]'
+                    ? 'border-[rgba(135,175,215,0.45)] bg-[rgba(30,74,120,0.24)] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]'
                     : isSynced
-                      ? 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.04]'
-                      : 'border-amber-500/25 bg-amber-500/[0.04] hover:bg-amber-500/[0.07]',
+                      ? 'border-[rgba(241,245,249,0.08)] bg-[#0b0e13] hover:bg-[#141820]'
+                      : 'border-[rgba(240,207,135,0.28)] bg-[rgba(240,207,135,0.06)] hover:bg-[rgba(240,207,135,0.1)]',
                 )}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <PlugZap
-                      className={cn(
-                        'h-3.5 w-3.5 shrink-0',
-                        isSynced ? 'text-emerald-400' : 'text-amber-400',
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectSession(session)}
+                    className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-[4px] text-left"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <PlugZap
+                        className={cn(
+                          'h-3.5 w-3.5 shrink-0',
+                          isSynced ? 'text-[#8fd08a]' : 'text-[#f0cf87]',
+                        )}
+                        strokeWidth={1.5}
+                      />
+                      <span className="truncate text-xs font-semibold text-[#f1f5f9] font-mono-tabular">
+                        {session.client}
+                      </span>
+                      {session.degraded && (
+                        <GlassBadge tone="zinc" className="text-[10px]">
+                          DEGRADED
+                        </GlassBadge>
                       )}
-                      strokeWidth={1.5}
-                    />
-                    <span className="truncate text-xs font-semibold text-zinc-100 font-mono-tabular">
-                      {session.client}
-                    </span>
-                    {session.degraded && (
-                      <GlassBadge tone="zinc" className="text-[10px]">
-                        DEGRADED
-                      </GlassBadge>
-                    )}
-                  </div>
+                    </div>
+
+                    <div className="flex w-full items-center justify-between gap-2 text-[11px] font-mono-tabular">
+                      <span className="truncate text-[#8b98a9]">{session.id}</span>
+                      <span className="shrink-0 text-[#7b889a]">
+                        ack_rev:{' '}
+                        <span className={isSynced ? 'text-[#8fd08a]' : 'text-[#f0cf87]'}>
+                          #{session.acknowledged_rev}
+                        </span>
+                        <span className="text-[#7b889a]"> / #{session.current_state_rev}</span>
+                      </span>
+                    </div>
+
+                    <div className="flex w-full items-center justify-between gap-2 pt-0.5">
+                      {isSynced ? (
+                        <GlassBadge tone="emerald">
+                          <CheckCircle2 className="h-3 w-3" strokeWidth={1.5} />
+                          <span>SYNCED</span>
+                        </GlassBadge>
+                      ) : (
+                        <GlassBadge tone="amber" className="max-w-full truncate">
+                          <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.5} />
+                          <span className="truncate">OUTDATED_ACK · Next write will reject</span>
+                        </GlassBadge>
+                      )}
+                      <span className="shrink-0 text-[10px] text-[#7b889a] font-mono-tabular">
+                        {formatShortTime(session.last_seen_at)}
+                      </span>
+                    </div>
+                  </button>
 
                   <button
                     type="button"
                     disabled={isDropping || !writable}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDropSession(session.id);
-                    }}
+                    onClick={() => onDropSession(session.id)}
                     title={!writable ? readOnlyReason || 'Read-only mode enabled' : 'Drop stale or orphaned session lock'}
-                    className="flex items-center gap-1 rounded border border-white/[0.08] bg-zinc-950/60 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 transition-colors duration-150 hover:border-rose-500/35 hover:bg-rose-500/15 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="flex h-6 shrink-0 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2 text-[10px] font-medium text-[#8b98a9] transition-colors duration-150 hover:border-[rgba(244,112,103,0.35)] hover:bg-[rgba(244,112,103,0.12)] hover:text-[#f47067] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Trash2 className="h-3 w-3" strokeWidth={1.5} />
                     <span>{isDropping ? 'Dropping…' : 'Drop Session'}</span>
                   </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular">
-                  <span className="truncate text-zinc-400">{session.id}</span>
-                  <span className="shrink-0 text-zinc-500">
-                    ack_rev:{' '}
-                    <span className={isSynced ? 'text-emerald-400' : 'text-amber-400'}>
-                      #{session.acknowledged_rev}
-                    </span>
-                    <span className="text-zinc-600"> / #{session.current_state_rev}</span>
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  {isSynced ? (
-                    <GlassBadge tone="emerald">
-                      <CheckCircle2 className="h-3 w-3" strokeWidth={1.5} />
-                      <span>SYNCED</span>
-                    </GlassBadge>
-                  ) : (
-                    <GlassBadge tone="amber" className="max-w-full truncate">
-                      <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.5} />
-                      <span className="truncate">OUTDATED_ACK — Next write will reject</span>
-                    </GlassBadge>
-                  )}
-                  <span className="shrink-0 text-[10px] text-zinc-500 font-mono-tabular">
-                    {formatShortTime(session.last_seen_at)}
-                  </span>
                 </div>
               </div>
             );

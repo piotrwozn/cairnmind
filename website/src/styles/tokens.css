@@ -21,8 +21,8 @@
   --pane-bg: #101318;
   --pane-deep: #080a0e;
   --pane-elevated: #141820;
-  --pane-gap: 6px;
-  --pane-radius: 20px;
+  --pane-gap: 4px;
+  --pane-radius: 8px;
   --pane-inset: clamp(1.35rem, 3.6vw, 3.5rem);
 
   /* Cairnmind steel-navy product stage palette */
@@ -75,10 +75,19 @@
   --focus-ring: #87afd7;
 
   /* Radii & shell metrics */
-  --radius-sm: 8px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
-  --radius-pill: 999px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 6px;
+  --radius-control: 6px;
   --header-h: 56px;
   --max-w: 1320px;
+
+  --in-oklab: ;
+}
+
+@supports (background: linear-gradient(in oklab, #000, #fff)) {
+  :root {
+    --in-oklab: in oklab;
+  }
 }

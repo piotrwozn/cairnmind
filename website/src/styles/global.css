@@ -27,9 +27,16 @@
     color: var(--text-strong);
     letter-spacing: -0.03em;
     line-height: 1.1;
-    font-weight: 430;
     margin: 0;
     text-wrap: balance;
+  }
+
+  h1 {
+    font-weight: 450;
+  }
+
+  h2, h3, h4 {
+    font-weight: 470;
   }
 
   p {
@@ -58,6 +65,8 @@
   }
 
   pre[tabindex="0"]:focus-visible,
+  code[tabindex="0"]:focus-visible,
+  [tabindex="0"].overflow-x-auto:focus-visible,
   .code-block:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -3px;
@@ -74,7 +83,7 @@
   left: 16px;
   z-index: 100;
   padding: 0.6rem 1rem;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: #f1f5f9;
   color: #060709;
   font-weight: 500;
@@ -119,11 +128,19 @@
     color: var(--text-dim);
   }
 
+  .section-index {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 
-  /* High-craft monochrome & matte pill buttons */
+  /* Machined rectangular engineering controls */
   .btn-primary,
   .btn-secondary {
     display: inline-flex;
@@ -131,8 +148,8 @@
     justify-content: center;
     gap: 0.45rem;
     min-height: 44px;
-    padding: 0.55rem 1.25rem;
-    border-radius: var(--radius-pill);
+    padding: 0.5rem 1rem;
+    border-radius: var(--radius-md);
     font-size: 0.875rem;
     text-decoration: none;
     cursor: pointer;
@@ -177,7 +194,7 @@
   .prose-cm :not(pre) > code {
     font-size: max(0.75rem, 0.88em);
     padding: 0.14em 0.42em;
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--bg-code);
     border: 1px solid var(--glass-border);
     color: var(--text-strong);
@@ -187,7 +204,7 @@
   .code-block {
     margin: 0;
     padding: 0.9rem 1.05rem;
-    border-radius: 10px;
+    border-radius: 6px;
     background: var(--bg-code);
     border: 1px solid var(--glass-border);
     color: var(--text-strong);
@@ -255,8 +272,9 @@ dialog::backdrop {
 @layer components {
   .table-wrap {
     width: 100%;
+    container-type: inline-size;
     overflow-x: auto;
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--glass-border);
     background: #0c0f14;
   }
@@ -353,14 +371,14 @@ dialog::backdrop {
   padding: 0.85rem 1.15rem;
   border-left: 3px solid var(--accent);
   background: var(--glass-bg-subtle);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 6px 6px 0;
   color: var(--text-primary);
 }
 
 .prose-cm pre {
   margin: 1.2rem 0;
   padding: 1rem 1.15rem;
-  border-radius: 10px;
+  border-radius: 6px;
   border: 1px solid var(--glass-border);
   background: var(--bg-code) !important;
   overflow-x: auto;
@@ -409,7 +427,7 @@ dialog::backdrop {
 .prose-cm img {
   max-width: 100%;
   height: auto;
-  border-radius: 12px;
+  border-radius: 6px;
   border: 1px solid var(--glass-border);
 }
 
@@ -426,10 +444,36 @@ dialog::backdrop {
 }
 
 @media (forced-colors: active) {
+  [role="tab"] {
+    border: 1px solid ButtonBorder !important;
+  }
+
   [role="tab"][aria-selected="true"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    border-color: Highlight !important;
     border-bottom-width: 3px !important;
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+
+  [role="option"][aria-selected="true"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    border-color: Highlight !important;
+  }
+
+  nav a[aria-current="page"],
+  header a[aria-current="page"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    outline: 1px solid Highlight;
+    text-decoration: underline !important;
+    text-underline-offset: 4px;
+  }
+
+  button:where([class*="border-0"]) {
+    border: 1px solid ButtonBorder !important;
   }
 }
 
@@ -447,17 +491,6 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes cm-stone-pulse {
-    0%, 100% {
-      transform: scale(1);
-      filter: drop-shadow(0 0 0 rgba(135, 175, 215, 0));
-    }
-    50% {
-      transform: scale(0.94);
-      filter: drop-shadow(0 0 10px rgba(135, 175, 215, 0.45));
-    }
-  }
-
   @keyframes cm-punch-in {
     from {
       opacity: 0;
@@ -491,26 +524,13 @@ dialog::backdrop {
   }
 
   @keyframes cm-land {
-    0% {
-      opacity: 0.3;
-      transform: scale(1.14);
+    from {
+      opacity: 0.65;
+      transform: scale(0.992);
     }
-    65% {
-      opacity: 1;
-      transform: scale(0.985);
-    }
-    100% {
+    to {
       opacity: 1;
       transform: scale(1);
-    }
-  }
-
-  @keyframes cm-bob {
-    0%, 100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(5px);
     }
   }
 
@@ -523,23 +543,6 @@ dialog::backdrop {
       background-color: rgba(244, 112, 103, 0.21);
       border-color: rgba(244, 112, 103, 0.56);
     }
-  }
-
-  @keyframes cm-burst {
-    0% {
-      opacity: 1;
-      transform: translate(0, 0) scale(1) rotate(0deg);
-    }
-    100% {
-      opacity: 0;
-      transform: translate(var(--bx, 0px), var(--by, -40px)) scale(0.6) rotate(var(--br, 90deg));
-    }
-  }
-
-  .cm-stone-pulse {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: cm-stone-pulse 2.8s ease-in-out infinite;
   }
 
   .cm-punch-1 { animation: cm-punch-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) 0.45s both; }
@@ -556,47 +559,11 @@ dialog::backdrop {
   }
 
   .cm-land {
-    animation: cm-land 0.48s cubic-bezier(0.2, 1.7, 0.35, 1) both;
-  }
-
-  .cm-bob {
-    animation: cm-bob 2.2s ease-in-out infinite;
+    animation: cm-land 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .cm-hit-pulse {
-    animation: cm-hit-pulse 1.6s ease-in-out infinite;
-  }
-
-  .cm-burst-particle {
-    position: absolute;
-    pointer-events: none;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--ok);
-    animation: cm-burst 0.85s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
-    z-index: 20;
-  }
-
-  @media (min-width: 1024px) {
-    .cm-tilt-window {
-      transform: rotate(0.85deg);
-      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s ease;
-    }
-
-    .cm-tilt-window:hover,
-    .cm-tilt-window:focus-within {
-      transform: rotate(0deg) scale(1.008);
-    }
-
-    .cm-tilt-cockpit {
-      transform: rotate(-0.6deg);
-      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s ease;
-    }
-
-    .cm-tilt-cockpit:hover,
-    .cm-tilt-cockpit:focus-within {
-      transform: rotate(0deg) translateY(-2px);
-    }
+    animation: cm-hit-pulse 0.7s ease-in-out 2;
   }
 
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
@@ -633,5 +600,16 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .btn-primary:active,
+  .btn-secondary:active,
+  [data-sim-btn]:active {
+    transform: none;
+  }
+
+  .skip-link,
+  [data-sim-bar] {
+    transition: none !important;
   }
 }

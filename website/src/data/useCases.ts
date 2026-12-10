@@ -188,10 +188,10 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
     problemStatement:
       'When one engineer discovers an undocumented production invariant with an AI assistant, that insight dies in their local session or gets pasted into a wiki that drifts out of date within a sprint.',
     howCairnmindSolvesIt: [
-      'Cairnmind exports person-confirmed decisions, constraints, and plans into a clean, reviewable directory inside the repository (.memory/cairnmind-published/, FORMAT v1) that moves through normal Git pull requests.',
+      'Cairnmind exports person-confirmed decisions, constraints, and plans into a reviewable directory inside the repository (.memory/cairnmind-published/, FORMAT v1) that moves through normal Git pull requests.',
       'Unconfirmed model proposals are automatically held back from publication until a human reviews and confirms them in the workspace inspector.',
       'A built-in secrets gate scans every candidate record against .cairnmind/publication.toml and high-entropy/well-known secret patterns, blocking leaks before a file is ever written.',
-      'Teammates validate, diff, and import published memory cleanly into their own local store. Imported confirmations stay clearly marked as confirmed elsewhere until adopted locally.',
+      'Teammates validate, diff, and import published memory into their own local store. Imported confirmations stay marked as confirmed elsewhere until adopted locally.',
     ],
     workflowSteps: [
       {
@@ -207,7 +207,7 @@ export const USE_CASE_PAGES: UseCasePageData[] = [
       {
         step: '3. Verify integrity in pull requests',
         command: 'cairnmind memory check-published .memory/cairnmind-published',
-        outcome: 'Validates published team memory FORMAT v1 files, hashes, and structure cleanly for CI and pull requests.',
+        outcome: 'Validates published team memory FORMAT v1 files, hashes, and structure for CI and pull requests.',
       },
       {
         step: '4. Import on a teammate’s workstation',

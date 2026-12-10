@@ -29,19 +29,22 @@ export function AppShell({
         {topBar}
 
         {/* Middle Resizable Workspace */}
-        <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
+        <div className="flex min-h-0 flex-1 gap-1 overflow-hidden">
           {navRail}
 
           <PanelGroup direction="horizontal" className="min-w-0 flex-1">
             <Panel defaultSize={showInspector ? 66 : 100} minSize={40}>
               <GlassPanel className="flex h-full w-full flex-col overflow-hidden">
-                {mainStage}
+                <main className="flex min-h-0 flex-1 flex-col overflow-hidden">{mainStage}</main>
               </GlassPanel>
             </Panel>
 
             {showInspector && (
               <>
-                <PanelResizeHandle className="mx-1 w-1 rounded-full bg-white/[0.06] transition-colors hover:bg-sky-400/50 active:bg-sky-400/70" />
+                <PanelResizeHandle
+                  aria-label="Resize inspector drawer"
+                  className="mx-1 w-1 rounded-[2px] bg-[rgba(241,245,249,0.08)] transition-colors hover:bg-[#87afd7]/60 active:bg-[#87afd7]/80 forced-colors:bg-[CanvasText]"
+                />
                 <Panel defaultSize={34} minSize={24} maxSize={52}>
                   {inspectorDrawer}
                 </Panel>
