@@ -38,8 +38,8 @@ export const RELEASE = {
 
   /** CHANGELOG 0.13.0 / docs/evaluation/RESULTS.md (#169): 10,000-record first `memory snapshot`. */
   snapshot10k: {
-    before: '160–186 s',
-    after: '7.0–7.3 s',
+    before: '160 to 186 s',
+    after: '7.0 to 7.3 s',
     speedup: '24×',
     environment: 'WSL 2, Intel Core i9-14900K, ArcadeDB 26.11.1, 3 runs each',
     issue: '#169',

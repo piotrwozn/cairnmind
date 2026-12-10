@@ -280,6 +280,7 @@ export function BlastRadiusGraph({
       type: 'glassNode',
       position: positions.get(node.id) ?? { x: node.column * COLUMN_X_STEP, y: 0 },
       draggable: false,
+      ariaLabel: `${node.label} (${node.status})`,
       data: {
         node,
         dimmed: hasBlast && !blast.nodes.has(node.id),
@@ -315,8 +316,8 @@ export function BlastRadiusGraph({
     }));
   }, [blast.edges, blast.nodes.size, blastRootId, filteredGraph.edges, previewDraftPlan]);
 
-  const handleNodeClick: NodeMouseHandler<CairnmindFlowNode> = useCallback(
-    (_, flowNode) => {
+  const activateNode = useCallback(
+    (flowNode: CairnmindFlowNode) => {
       const raw = flowNode.data.node;
       if (!flowNode.data.draftPreview) {
         onInspectNode(raw);
@@ -330,6 +331,28 @@ export function BlastRadiusGraph({
     [blastRootId, onInspectNode, onSelectBlastRoot],
   );
 
+  const handleNodeClick: NodeMouseHandler<CairnmindFlowNode> = useCallback(
+    (_, flowNode) => {
+      activateNode(flowNode);
+    },
+    [activateNode],
+  );
+
+  const handleCanvasKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const target = event.target as HTMLElement | null;
+      const nodeEl = target?.closest?.('.react-flow__node') as HTMLElement | null;
+      const nodeId = nodeEl?.getAttribute('data-id');
+      if (!nodeId) return;
+      const matched = flowNodes.find((item) => item.id === nodeId);
+      if (!matched) return;
+      event.preventDefault();
+      activateNode(matched);
+    },
+    [activateNode, flowNodes],
+  );
+
   const affectedCount = previewDraftPlan
     ? Math.max(0, blast.nodes.size - augmentedGraph.draftRootIds.length)
     : blastRootId
@@ -339,17 +362,17 @@ export function BlastRadiusGraph({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Header bar with 4-column taxonomy legend & Blast Radius indicator */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <GitFork className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />
-          <h2 className="text-xs font-semibold text-[#f1f5f9]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <GitFork className="h-4 w-4 text-[#34d399]" strokeWidth={1.6} />
+          <h2 className="text-[14px] font-semibold tracking-tight text-[#fafafa]">
             Dependency &amp; Blast-Radius Graph
           </h2>
-          <div className="hidden items-center gap-1.5 text-[10px] text-[#7b889a] font-mono-tabular xl:flex">
+          <div className="hidden items-center gap-1.5 text-[10px] text-[#8e8e98] font-mono-tabular xl:flex">
             {COLUMN_LABELS.map((label, idx) => (
               <span key={label} className="flex items-center gap-1.5">
-                {idx > 0 && <span className="text-[#7b889a]">-&gt;</span>}
-                <span className="rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-1.5 py-0.5 text-[#8b98a9]">
+                {idx > 0 && <span aria-hidden="true" className="text-[#71717a]">-&gt;</span>}
+                <span className="rounded-[4px] border border-white/[0.08] bg-[#131317] px-1.5 py-0.5 text-[#a1a1aa]">
                   {label}
                 </span>
               </span>
@@ -357,10 +380,10 @@ export function BlastRadiusGraph({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {previewDraftPlan ? (
             <>
-              <GlassBadge tone="sky">
+              <GlassBadge tone="emerald">
                 <Eye className="h-3 w-3" strokeWidth={1.5} />
                 <span>
                   Draft Preview: {previewDraftPlan.external_ref || previewDraftPlan.title} ·{' '}
@@ -370,7 +393,7 @@ export function BlastRadiusGraph({
               <button
                 type="button"
                 onClick={onClearDraftPreview}
-                className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-2 text-[11px] text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.18)]"
+                className="flex h-6 items-center gap-1 rounded-[4px] border border-white/[0.1] bg-[#131317] px-2 text-[11px] text-[#e4e4e7] transition-colors hover:border-white/[0.2]"
               >
                 <X className="h-3 w-3" strokeWidth={1.5} />
                 <span>Exit Preview</span>
@@ -385,24 +408,24 @@ export function BlastRadiusGraph({
               <button
                 type="button"
                 onClick={() => onSelectBlastRoot(null)}
-                className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-2 text-[11px] text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.18)]"
+                className="flex h-6 items-center gap-1 rounded-[4px] border border-white/[0.1] bg-[#131317] px-2 text-[11px] text-[#e4e4e7] transition-colors hover:border-white/[0.2]"
               >
                 <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
                 <span>Reset</span>
               </button>
             </>
           ) : (
-            <span className="text-[11px] text-[#7b889a] font-mono-tabular">
+            <span className="text-[11px] text-[#8e8e98] font-mono-tabular">
               Click any Source File or Evidence node to illuminate downstream blast radius
             </span>
           )}
         </div>
       </div>
 
-      {/* Interactive React Flow Canvas */}
-      <div className="relative min-h-0 flex-1">
+      {/* Interactive React Flow Canvas (Railway-style dot grid scoped ONLY to graph canvas) */}
+      <div className="relative min-h-0 flex-1 bg-[#09090b]" onKeyDown={handleCanvasKeyDown}>
         {flowNodes.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-xs text-[#7b889a] font-mono-tabular">
+          <div className="flex h-full items-center justify-center text-xs text-[#8e8e98] font-mono-tabular">
             No dependency nodes match the active filter.
           </div>
         ) : (
@@ -421,9 +444,9 @@ export function BlastRadiusGraph({
           >
             <Background
               variant={BackgroundVariant.Dots}
-              gap={24}
+              gap={22}
               size={1}
-              color="rgba(241, 245, 249, 0.08)"
+              color="rgba(255, 255, 255, 0.12)"
             />
             <Controls showInteractive={false} />
           </ReactFlow>

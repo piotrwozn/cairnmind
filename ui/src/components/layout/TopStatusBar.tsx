@@ -2,7 +2,6 @@ import {
   Activity,
   Cpu,
   Download,
-  FolderGit2,
   GitBranch,
   Lock,
   RefreshCw,
@@ -11,9 +10,7 @@ import {
 } from 'lucide-react';
 import { getCockpitAdapter } from '@/api/client';
 import type { ConnectionState } from '@/api/events';
-import { CairnMark } from '@/components/glass/CairnMark';
 import { GlassBadge } from '@/components/glass/GlassBadge';
-import { GlassPanel } from '@/components/glass/GlassPanel';
 import { StatusDot } from '@/components/glass/StatusPulse';
 import { cn } from '@/lib/utils';
 import type { ReindexProgressState, UiSnapshot } from '@/types/contracts';
@@ -53,49 +50,52 @@ export function TopStatusBar({
   const isMock = adapter.mode === 'mock';
 
   return (
-    <header className="shrink-0">
-      <GlassPanel className="flex h-10 items-center justify-between gap-2 px-3">
-        {/* Left: Cairn mark + Project identity + repo root path */}
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex items-center gap-1.5 text-[#f1f5f9]">
-            <CairnMark size={18} className="shrink-0" />
-            <h1 className="text-xs font-semibold tracking-tight">cairnmind</h1>
-          </div>
-
-        <span className="h-3.5 w-px bg-[rgba(241,245,249,0.1)]" />
-
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-[#d8dee6]">
+    <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-white/[0.08] bg-[#09090b] px-3 sm:px-4 py-1.5 sm:py-0">
+      {/* Left: Project Breadcrumb & Live Git Context */}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs">
+          <h1 className="sr-only">cairnmind</h1>
+          <span aria-hidden="true" className="text-[#8e8e98] font-mono-tabular">
+            workspace
+          </span>
+          <span aria-hidden="true" className="text-[#52525b]">/</span>
+          <span className="truncate font-medium text-[#fafafa]">
             {project?.name ?? 'Connecting…'}
           </span>
-          <span className="hidden items-center gap-1 truncate text-[11px] text-[#7b889a] font-mono-tabular 2xl:inline-flex">
-            <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[#7b889a]" strokeWidth={1.5} />
-            <span className="truncate max-w-[200px]">{project?.root ?? '—'}</span>
-          </span>
-          {project?.branch && (
-            <GlassBadge tone="zinc" className="hidden xl:inline-flex">
-              <GitBranch className="h-3 w-3 text-[#8b98a9]" strokeWidth={1.5} />
-              <span>{project.branch}</span>
-              {project.head && <span className="text-[#7b889a]">@ {project.head.slice(0, 7)}</span>}
-            </GlassBadge>
-          )}
-          {project?.mode === 'mock' && <GlassBadge tone="sky">MOCK</GlassBadge>}
-          {!writable && (
-            <GlassBadge tone="amber">
-              <Lock className="h-2.5 w-2.5" strokeWidth={1.75} />
-              <span>READ-ONLY</span>
-            </GlassBadge>
-          )}
         </div>
+
+        {project?.branch && (
+          <GlassBadge tone="zinc" className="hidden xl:inline-flex">
+            <GitBranch className="h-3 w-3 text-[#a1a1aa]" strokeWidth={1.5} />
+            <span>{project.branch}</span>
+            {project.head && <span className="text-[#8e8e98]">@{project.head.slice(0, 7)}</span>}
+          </GlassBadge>
+        )}
+
+        <span className="hidden items-center gap-1.5 text-[11px] text-[#8e8e98] font-mono-tabular sm:inline-flex">
+          <StatusDot tone={connection === 'LIVE' ? 'emerald' : 'amber'} pulse />
+          <span className={connection === 'LIVE' ? 'text-[#34d399]' : 'text-[#fbbf24]'}>
+            {connection}
+          </span>
+          <span aria-hidden="true" className="text-[#52525b]">·</span>
+          <span>rev #{stateRev}</span>
+        </span>
+
+        {project?.mode === 'mock' && <GlassBadge tone="sky">MOCK</GlassBadge>}
+        {!writable && (
+          <GlassBadge tone="amber">
+            <Lock className="h-2.5 w-2.5" strokeWidth={1.75} />
+            <span>READ-ONLY</span>
+          </GlassBadge>
+        )}
       </div>
 
-      {/* Center / Right Quick Actions + Live Status + Ctrl+K */}
+      {/* Right: Re-index Telemetry, Actions, Command Palette */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {/* Live SSE Re-index Progress Bar */}
         {reindexProgress && (
-          <div className="hidden items-center gap-2 rounded-[5px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2 py-0.5 text-[10px] text-[#d8dee6] font-mono-tabular lg:flex">
+          <div className="hidden items-center gap-2 rounded-[5px] border border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.08)] px-2 py-0.5 text-[10px] text-[#e4e4e7] font-mono-tabular lg:flex">
             <RefreshCw
-              className={cn('h-3 w-3 text-[#87afd7]', reindexProgress.active && 'animate-spin')}
+              className={cn('h-3 w-3 text-[#34d399]', reindexProgress.active && 'animate-spin')}
               strokeWidth={1.5}
             />
             <span className="max-w-[110px] truncate">{reindexProgress.stage}</span>
@@ -109,15 +109,20 @@ export function TopStatusBar({
           </div>
         )}
 
-        {/* Quick Actions Bar */}
-        <div className="flex items-center gap-1 border-r border-[rgba(241,245,249,0.08)] pr-1.5">
+        <GlassBadge tone={outdatedSessions > 0 ? 'amber' : 'emerald'} className="hidden lg:inline-flex">
+          <Cpu className="h-3 w-3" strokeWidth={1.5} />
+          <span>{activeSessions}</span>
+          {outdatedSessions > 0 && <span className="text-[#fbbf24]">({outdatedSessions} stale)</span>}
+        </GlassBadge>
+
+        <div className="flex items-center gap-1 border-l border-white/[0.08] pl-2">
           <button
             type="button"
             onClick={onOpenAskDrawer}
             title="Open Quick Ask Drawer from any view"
-            className="flex h-7 items-center gap-1 rounded-[5px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2 text-[11px] font-medium text-[#87afd7] transition-colors hover:bg-[rgba(30,74,120,0.4)] hover:text-[#f1f5f9]"
+            className="flex h-7 items-center gap-1.5 rounded-[5px] border border-[rgba(52,211,153,0.3)] bg-[rgba(52,211,153,0.1)] px-2.5 text-xs font-medium text-[#34d399] transition-colors hover:bg-[rgba(52,211,153,0.18)] hover:text-[#fafafa]"
           >
-            <Terminal className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <Terminal className="h-3.5 w-3.5" strokeWidth={1.6} />
             <span className="sr-only sm:not-sr-only">Ask</span>
           </button>
 
@@ -130,9 +135,12 @@ export function TopStatusBar({
                 ? 'Re-index repository (POST /api/actions/reindex with SSE progress)'
                 : readOnlyReason || 'Read-only mode: re-index disabled'
             }
-            className="flex h-7 items-center gap-1 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#141820] px-2 text-[11px] font-medium text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.15)] hover:text-[#f1f5f9] disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-7 items-center gap-1.5 rounded-[5px] border border-white/[0.08] bg-[#131317] px-2 text-xs font-medium text-[#e4e4e7] transition-colors hover:border-white/[0.16] hover:text-[#fafafa] disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <RefreshCw className={cn('h-3.5 w-3.5', reindexing && 'animate-spin text-[#87afd7]')} strokeWidth={1.5} />
+            <RefreshCw
+              className={cn('h-3.5 w-3.5', reindexing && 'animate-spin text-[#34d399]')}
+              strokeWidth={1.6}
+            />
             <span className="sr-only xl:not-sr-only">Re-index</span>
           </button>
 
@@ -140,9 +148,9 @@ export function TopStatusBar({
             type="button"
             onClick={onOpenDoctor}
             title="Run Doctor / Healthcheck (GET /api/doctor)"
-            className="flex h-7 items-center gap-1 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#141820] px-2 text-[11px] font-medium text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.15)] hover:text-[#f1f5f9]"
+            className="flex h-7 items-center gap-1.5 rounded-[5px] border border-white/[0.08] bg-[#131317] px-2 text-xs font-medium text-[#e4e4e7] transition-colors hover:border-white/[0.16] hover:text-[#fafafa]"
           >
-            <Activity className="h-3.5 w-3.5 text-[#8fd08a]" strokeWidth={1.5} />
+            <Activity className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.6} />
             <span className="sr-only xl:not-sr-only">Doctor</span>
           </button>
 
@@ -150,25 +158,26 @@ export function TopStatusBar({
             type="button"
             onClick={onOpenExport}
             title="Export Safe Snapshot (team) with Redaction Gate"
-            className="flex h-7 items-center gap-1 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#141820] px-2 text-[11px] font-medium text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.15)] hover:text-[#f1f5f9]"
+            className="flex h-7 items-center gap-1.5 rounded-[5px] border border-white/[0.08] bg-[#131317] px-2 text-xs font-medium text-[#e4e4e7] transition-colors hover:border-white/[0.16] hover:text-[#fafafa]"
           >
-            <Download className="h-3.5 w-3.5 text-[#8b98a9]" strokeWidth={1.5} />
+            <Download className="h-3.5 w-3.5 text-[#a1a1aa]" strokeWidth={1.6} />
             <span className="sr-only xl:not-sr-only">Export</span>
           </button>
 
           {isMock && adapter.mockControls && (
             <button
               type="button"
+              aria-pressed={!writable}
               onClick={() => {
                 const flags = adapter.mockControls!.getMockFlags();
                 adapter.mockControls!.setReadOnly(!flags.readOnly);
               }}
               title="Toggle simulated --read-only capability in ?mock=1"
               className={cn(
-                'flex h-7 items-center gap-1 rounded-[5px] border px-1.5 text-[10px] font-mono-tabular transition-colors',
+                'flex h-7 items-center gap-1 rounded-[5px] border px-2 text-[10px] font-mono-tabular transition-colors',
                 !writable
-                  ? 'border-[rgba(240,207,135,0.35)] bg-[rgba(240,207,135,0.12)] text-[#f0cf87]'
-                  : 'border-[rgba(241,245,249,0.08)] bg-[#0b0e13] text-[#7b889a] hover:text-[#d8dee6]',
+                  ? 'border-[rgba(251,191,36,0.34)] bg-[rgba(251,191,36,0.12)] text-[#fbbf24]'
+                  : 'border-white/[0.08] bg-[#111114] text-[#8e8e98] hover:text-[#fafafa]',
               )}
             >
               <Lock className="h-3 w-3" strokeWidth={1.5} />
@@ -177,36 +186,18 @@ export function TopStatusBar({
           )}
         </div>
 
-        {/* Status indicators */}
-        <GlassBadge tone={connection === 'LIVE' ? 'emerald' : 'amber'}>
-          <StatusDot tone={connection === 'LIVE' ? 'emerald' : 'amber'} pulse />
-          <span>{connection}</span>
-        </GlassBadge>
-
-        <GlassBadge tone="zinc" className="hidden sm:inline-flex">
-          <span className="text-[#7b889a]">rev:</span>
-          <span className="text-[#f1f5f9]">#{stateRev}</span>
-        </GlassBadge>
-
-        <GlassBadge tone={outdatedSessions > 0 ? 'amber' : 'sky'} className="hidden lg:inline-flex">
-          <Cpu className="h-3 w-3" strokeWidth={1.5} />
-          <span>{activeSessions}</span>
-          {outdatedSessions > 0 && <span className="text-[#f0cf87]">({outdatedSessions} stale)</span>}
-        </GlassBadge>
-
         <button
           type="button"
           onClick={onOpenPalette}
-          className="flex h-7 items-center gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-2 text-xs text-[#8b98a9] transition-colors duration-150 hover:border-[rgba(241,245,249,0.16)] hover:text-[#f1f5f9]"
+          className="flex h-7 items-center gap-2 rounded-[5px] border border-white/[0.08] bg-[#111114] px-2.5 text-xs text-[#a1a1aa] transition-colors hover:border-white/[0.16] hover:text-[#fafafa]"
         >
-          <Search className="h-3.5 w-3.5 text-[#7b889a]" strokeWidth={1.5} />
-          <span className="sr-only 2xl:not-sr-only">Ask, drafts, hashes…</span>
-          <kbd className="rounded-[3px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-1 py-0.5 text-[10px] text-[#8b98a9] font-mono-tabular">
+          <Search className="h-3.5 w-3.5 text-[#8e8e98]" strokeWidth={1.6} />
+          <span className="sr-only 2xl:not-sr-only">Search…</span>
+          <kbd className="rounded-[3px] border border-white/[0.12] bg-[#18181d] px-1 py-0.25 text-[10px] text-[#a1a1aa] font-mono-tabular">
             Ctrl+K
           </kbd>
         </button>
       </div>
-      </GlassPanel>
     </header>
   );
 }

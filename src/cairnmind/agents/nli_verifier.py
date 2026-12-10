@@ -196,7 +196,8 @@ class OnnxNliScorer:
         if "token_type_ids" in self._input_names:
             feeds["token_type_ids"] = [encoded.type_ids]
         outputs = self._session.run(None, feeds)
-        raw_logits = [float(value) for value in outputs[0][0]]
+        first_output: Any = outputs[0]
+        raw_logits = [float(value) for value in first_output[0]]
         probs = _softmax(raw_logits)
         return NliScores(
             entailment=probs[self._label_map["entailment"]],

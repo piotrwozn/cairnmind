@@ -1,51 +1,262 @@
 /*
- * Cairnmind Matte Bento Surface System
- * Flat matte architectural slabs on #060709 gutters; visual depth & glass reserved
- * strictly for floating navigation chrome and framed product windows.
+ * Cairnmind Architectural Drafting Grid, Live Wire Stage & Token System
+ * Alternates deep Carbon-Zinc bands (#09090b / #0c0c0f) divided by 1px rules
+ * with 1280px architectural blueprint rails and compositor-only signal motion.
  */
 
-.bento-shell {
+.cm-band,
+.cm-band-alt {
+  position: relative;
   width: 100%;
-  max-width: 1680px;
+  border-bottom: 1px solid var(--rule-subtle);
+}
+
+.cm-band {
+  background-color: var(--bg-canvas);
+  overflow-x: clip;
+}
+
+.cm-band-alt {
+  background-color: var(--bg-band);
+  overflow-x: clip;
+}
+
+.cm-container {
+  position: relative;
+  width: 100%;
+  max-width: var(--max-w);
   margin-inline: auto;
-  padding: var(--pane-gap);
+  padding-inline: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+/* Blueprint vertical drafting rails + corner crosshair ticks */
+.cm-frame {
+  position: relative;
+  width: 100%;
+  max-width: var(--max-w);
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+@media (min-width: 1296px) {
+  .cm-frame {
+    border-inline: 1px solid rgba(255, 255, 255, 0.08);
+  }
+}
+
+.cm-crosshair-tl,
+.cm-crosshair-tr {
+  position: relative;
+}
+
+@media (min-width: 1296px) {
+  .cm-frame::before,
+  .cm-frame::after {
+    content: "";
+    position: absolute;
+    top: -4.5px;
+    width: 9px;
+    height: 9px;
+    pointer-events: none;
+    background:
+      linear-gradient(rgba(250, 250, 250, 0.34), rgba(250, 250, 250, 0.34)) center / 100% 1px no-repeat,
+      linear-gradient(rgba(250, 250, 250, 0.34), rgba(250, 250, 250, 0.34)) center / 1px 100% no-repeat;
+  }
+
+  .cm-frame::before {
+    left: -5px;
+  }
+
+  .cm-frame::after {
+    right: -5px;
+  }
+}
+
+.cm-coord-strip {
   display: flex;
-  flex-direction: column;
-  gap: var(--pane-gap);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  text-transform: uppercase;
 }
 
-.bento-pane,
-.bento-pane-deep {
-  position: relative;
-  border-radius: var(--pane-radius);
-  border: 1px solid rgba(241, 245, 249, 0.07);
-  padding: var(--pane-inset);
-  overflow: hidden;
-}
-
-.bento-pane {
-  background-color: var(--pane-bg);
-}
-
-.bento-pane-deep {
-  background-color: var(--pane-deep);
-}
-
-/* Cairnmind orthographic drafting stages for Hero product frames */
-.hero-stage-steel {
-  position: relative;
-  border-radius: var(--pane-radius);
-  border: 1px solid rgba(135, 175, 215, 0.14);
-  overflow: hidden;
-  background-color: #080c12;
+.cm-blueprint-grid {
   background-image:
-    linear-gradient(to right, rgba(135, 175, 215, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(135, 175, 215, 0.055) 1px, transparent 1px),
-    linear-gradient(180deg var(--in-oklab), rgba(30, 74, 120, 0.20) 0%, rgba(8, 12, 18, 0.92) 48%, #080b10 100%);
-  background-size: 24px 24px, 24px 24px, 100% 100%;
+    linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
-.hero-stage-steel::before {
+/* Single-line command scroller with Modern Web inline scrollability edge fade */
+.cm-cmd-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: #09090b;
+  padding: 0.35rem 0.5rem 0.35rem 0.75rem;
+  min-width: 0;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.cm-cmd-box:has(> .cm-cmd-scroll:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cm-cmd-scroll {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  scroll-padding-inline: 2rem;
+  padding-block: 0.25rem;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+}
+
+.cm-cmd-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.cm-cmd-scroll:focus-visible {
+  outline: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  @keyframes cm-reveal-fade-start {
+    0%,
+    2% {
+      --fade-start: 0px;
+    }
+    14%,
+    100% {
+      --fade-start: 1.25rem;
+    }
+  }
+
+  @keyframes cm-hide-fade-end {
+    0%,
+    86% {
+      --fade-end: 1.5rem;
+    }
+    98%,
+    100% {
+      --fade-end: 0px;
+    }
+  }
+
+  .cm-cmd-scroll {
+    animation-name: cm-reveal-fade-start, cm-hide-fade-end;
+    animation-duration: auto, auto;
+    animation-timing-function: linear, linear;
+    animation-fill-mode: both, both;
+    animation-timeline: scroll(self inline), scroll(self inline);
+  }
+}
+
+/* Scroll-driven header progress laser + live SVG wire pulse animations */
+.cm-header-laser {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 1.5px;
+  pointer-events: none;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(52, 211, 153, 0.28) 0%, #34d399 72%, #fafafa 100%);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes cm-scroll-grow {
+    from {
+      transform: scaleX(0);
+      opacity: 0.92;
+    }
+    to {
+      transform: scaleX(1);
+      opacity: 0.92;
+    }
+  }
+
+  @supports (animation-timeline: scroll()) {
+    .cm-header-laser {
+      opacity: 0.92;
+      animation: cm-scroll-grow linear both;
+      animation-timeline: scroll(root);
+    }
+  }
+
+  @keyframes cm-packet-dash {
+    to {
+      stroke-dashoffset: -28;
+    }
+  }
+
+  @keyframes cm-radar-ping {
+    0% {
+      transform: scale(0.95);
+      opacity: 0.72;
+    }
+    70% {
+      transform: scale(2.1);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(2.1);
+      opacity: 0;
+    }
+  }
+
+  .cm-wire-flow {
+    stroke-dasharray: 6 8;
+    animation: cm-packet-dash 1.25s linear infinite;
+  }
+
+  .cm-radar-ring {
+    transform-origin: center;
+    animation: cm-radar-ping 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+.cm-wire-paused .cm-wire-flow,
+.cm-wire-paused .cm-radar-ring {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-wire-flow,
+  .cm-radar-ring,
+  .cm-header-laser {
+    animation: none !important;
+  }
+}
+
+.cm-window {
+  position: relative;
+  border-radius: 8px;
+  background-color: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.78);
+  overflow: hidden;
+}
+
+.cm-window::before {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
@@ -56,76 +267,75 @@
   z-index: 2;
 }
 
-.hero-stage-steel[data-stage-alert="blocked"]::before {
+.cm-window[data-stage-alert="blocked"]::before {
   opacity: 1;
   background: var(--danger);
 }
 
-.hero-stage-steel[data-stage-alert="verified"]::before {
+.cm-window[data-stage-alert="verified"]::before {
   opacity: 1;
   background: var(--ok);
 }
 
-.hero-stage-steel > * {
+.hero-stage-steel {
   position: relative;
-  z-index: 1;
+  border-radius: var(--pane-radius);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  background-color: #0d0d10;
 }
 
 .hero-stage-slate {
   position: relative;
   border-radius: var(--pane-radius);
-  border: 1px solid rgba(241, 245, 249, 0.08);
+  border: 1px solid var(--rule-subtle);
   overflow: hidden;
-  background-color: #090d13;
-  background-image: radial-gradient(circle, rgba(135, 175, 215, 0.09) 1px, transparent 1.2px);
-  background-size: 24px 24px;
+  background-color: #0c0c0f;
 }
 
-/* 18px architectural dot grid stage for CLI / UI previews */
+/* Dot grid confined strictly to code/graph preview windows */
 .dot-stage {
   position: relative;
   border-radius: var(--pane-radius);
   overflow: hidden;
-  background-color: #0b0e13;
-  background-image: radial-gradient(circle, rgba(241, 245, 249, 0.11) 1px, transparent 1.3px);
-  background-size: 18px 18px;
+  background-color: #0b0b0e;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.1) 1px, transparent 1.2px);
+  background-size: 20px 20px;
 }
 
-/* Crisp framed product window inside hero or dot-grid stages */
 .app-window {
-  border-radius: 6px;
-  border: 1px solid rgba(241, 245, 249, 0.14);
-  background-color: #090c11;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: #0b0b0e;
+  box-shadow: 0 20px 52px -12px rgba(0, 0, 0, 0.65);
   overflow: hidden;
 }
 
-/* Flat matte surface classes used across subpages & islands */
 .glass-surface,
 .glass-elevated,
 .glass-floating {
   position: relative;
   border-radius: var(--pane-radius);
-  border: 1px solid rgba(241, 245, 249, 0.06);
+  border: 1px solid var(--rule-subtle);
   background-color: var(--pane-bg);
   transition: background-color 180ms ease, border-color 180ms ease;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .glass-elevated {
-  background-color: #12161d;
-  border-color: rgba(241, 245, 249, 0.09);
+  background-color: #131317;
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .glass-floating {
-  background-color: #131820;
+  background-color: #16161b;
   border-color: var(--glass-border-hi);
   box-shadow: var(--glass-shadow-elevated);
 }
 
 .glass-interactive:hover {
-  background-color: #141820;
-  border-color: rgba(241, 245, 249, 0.15);
+  background-color: #16161b;
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .obsidian-well {
@@ -134,36 +344,36 @@
   background: var(--bg-code);
 }
 
-/* Swiss ruled specification ledger (1px structural hairlines, zero nested rounded boxes) */
+/* 1px ruled specification ledger */
 .spec-ledger {
   display: grid;
   gap: 1px;
   background-color: var(--rule-subtle);
   border: 1px solid var(--rule-subtle);
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .spec-cell {
-  background-color: #0d1016;
+  min-width: 0;
+  background-color: #0c0c0f;
   padding: 0.95rem 1.05rem;
 }
 
-/* Sticky / floating header bar */
+/* Sticky carbon header bar */
 .glass-header {
-  background-color: rgba(6, 7, 9, 0.9);
-  box-shadow: 0 0.5px 0 rgba(241, 245, 249, 0.11);
+  background-color: rgba(9, 9, 11, 0.92);
+  box-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.1);
 }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .glass-header {
-    background-color: rgba(6, 7, 9, 0.82);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    backdrop-filter: blur(20px) saturate(1.4);
+    background-color: rgba(9, 9, 11, 0.84);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
   }
 }
 
-/* Scroll-triggered floating nav on homepage */
 .cm-float-nav {
   transition: opacity 200ms ease, transform 200ms ease;
 }
@@ -181,40 +391,39 @@
   pointer-events: auto;
 }
 
-/* 100% Opaque Mobile Drawer + Dimmed Backdrop */
-.mobile-nav-backdrop {
-  position: fixed;
-  inset: 0;
-  top: var(--header-h);
-  z-index: 55;
-  background-color: rgba(4, 6, 10, 0.78);
-}
-
+/* 100% Opaque Mobile Modal <dialog> Drawer */
 .mobile-nav-panel {
   position: fixed;
-  top: calc(var(--header-h) + 0.5rem);
-  right: 0.75rem;
-  left: 0.75rem;
-  max-width: 360px;
-  margin-left: auto;
-  z-index: 60;
+  inset: calc(var(--header-h) + 0.5rem) 0.75rem auto auto;
+  margin: 0;
+  width: min(360px, calc(100dvw - 1.5rem));
   border-radius: 8px;
   border: 1px solid var(--glass-border-hi);
-  background-color: #0d1016;
+  background-color: #0c0c0f;
+  color: var(--text-strong);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
   padding: 0.75rem;
   max-height: calc(100dvh - var(--header-h) - 1.25rem);
   overflow-y: auto;
 }
 
+.mobile-nav-panel::backdrop {
+  background-color: rgba(0, 0, 0, 0.78);
+  overscroll-behavior: contain;
+}
+
+.mobile-nav-panel:not([open]) {
+  display: none;
+}
+
 /* 100% Opaque Native <dialog> Search Modal */
 .cm-search-dialog {
-  margin: 10vh auto auto;
+  margin: 10dvh auto auto;
   width: calc(100% - 2rem);
   max-width: 38rem;
   border-radius: 8px;
   border: 1px solid var(--glass-border-hi);
-  background-color: #0d1016;
+  background-color: #0c0c0f;
   color: var(--text-strong);
   box-shadow: 0 28px 72px rgba(0, 0, 0, 0.88);
   padding: 0;
@@ -232,7 +441,7 @@
 }
 
 .cm-search-dialog::backdrop {
-  background-color: rgba(4, 6, 10, 0.82);
+  background-color: rgba(0, 0, 0, 0.82);
 }
 
 .glass-pill {
@@ -275,18 +484,19 @@
 }
 
 .cm-col-highlight {
-  background: rgba(30, 74, 120, 0.16);
+  background: rgba(52, 211, 153, 0.08);
   border-left: 1px solid var(--accent-border);
   border-right: 1px solid var(--accent-border);
 }
 
 @media (forced-colors: active) {
-  .glass-header {
+  .glass-header,
+  .cm-band,
+  .cm-band-alt {
     border-bottom: 1px solid CanvasText;
   }
 
-  .bento-pane,
-  .bento-pane-deep,
+  .cm-window,
   .spec-ledger,
   .spec-cell,
   .app-window,
@@ -302,18 +512,16 @@
   }
 
   [data-sim-bar] {
+    forced-color-adjust: none;
     background-color: Highlight !important;
   }
 
-  [data-demo-pill] {
-    border-right: 1px solid CanvasText;
+  [data-demo-step-btn] {
+    border: 1px solid CanvasText;
   }
 
-  [data-demo-pill]:last-child {
-    border-right: none;
-  }
-
-  [data-demo-pill][data-demo-active="true"] {
+  [data-demo-step-btn][data-demo-active="true"] {
+    forced-color-adjust: none;
     background-color: Highlight !important;
     color: HighlightText !important;
   }

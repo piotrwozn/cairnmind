@@ -433,3 +433,42 @@ async def test_nli_skips_structured_answer_schema_payloads(sqlite_workspace):
     assert res["diagnostics"]["nli_check"] == "skipped_schema"
     assert len(ollama.support_calls) == 1
 
+
+def test_ask_route_honors_cairnmind_verifier_env_and_explicit_override(sqlite_workspace, monkeypatch):
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from cairnmind.service import create_app
+
+    store, project, settings, _repo = sqlite_workspace
+    store.close()
+    settings = replace(settings, token="test-token-for-nli-route")
+    ollama = _DummyEmbeddingOllama([])
+    app = create_app(settings, start_worker=False, ollama=ollama)
+    seen_verifiers: list[str | None] = []
+
+    async def fake_ask(self, _project_id, _question, **kwargs):
+        seen_verifiers.append(kwargs.get("verifier"))
+        return {"status": "complete", "answer": "ok", "sources": [], "diagnostics": {}}
+
+    monkeypatch.setattr(KnowledgeAgent, "ask", fake_ask)
+    monkeypatch.setenv("CAIRNMIND_VERIFIER", "nli")
+    headers = {"Authorization": f"Bearer {settings.token}"}
+    with TestClient(app) as client:
+        r_env = client.post(
+            "/ask",
+            headers=headers,
+            json={"project": project["id"], "question": "What is DEFAULT_PORT?"},
+        )
+        assert r_env.status_code == 200, r_env.text
+
+        r_explicit = client.post(
+            "/ask",
+            headers=headers,
+            json={"project": project["id"], "question": "What is DEFAULT_PORT?", "verifier": "llm"},
+        )
+        assert r_explicit.status_code == 200, r_explicit.text
+
+    assert seen_verifiers == ["nli", "llm"]
+

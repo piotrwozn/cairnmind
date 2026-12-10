@@ -30,7 +30,7 @@ interface DraftModalsProps {
 }
 
 const INPUT_CLASS =
-  'h-8 rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2.5 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]';
+  'h-8 rounded-[5px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] px-2.5 text-xs text-[#fafafa] placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]';
 
 function parseLineNumber(value: string, fallback: number): number {
   const parsed = Number.parseInt(value, 10);
@@ -192,16 +192,16 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
       onClose={onClose}
       labelledBy="draft-modal-title"
       className="max-w-[680px]"
-      innerClassName="max-h-[88vh]"
+      innerClassName="max-h-[88dvh]"
     >
       {modal && (
         <>
           {/* Modal Header */}
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-[rgba(241,245,249,0.08)] px-4">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-[rgba(255,255,255,0.08)] px-4">
             <div className="flex items-center gap-2">
-              {modal.kind === 'task' && <ListPlus className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />}
-              {modal.kind === 'fact' && <BookmarkPlus className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />}
-              <h2 id="draft-modal-title" className="text-xs font-semibold text-[#f1f5f9]">
+              {modal.kind === 'task' && <ListPlus className="h-4 w-4 text-[#34d399]" strokeWidth={1.5} />}
+              {modal.kind === 'fact' && <BookmarkPlus className="h-4 w-4 text-[#34d399]" strokeWidth={1.5} />}
+              <h2 id="draft-modal-title" className="text-xs font-semibold text-[#fafafa]">
                 {modal.kind === 'task'
                   ? 'Quick Single Task (Proposal)'
                   : 'Add Decision / Fact (Proposal)'}
@@ -212,7 +212,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
               onClick={onClose}
               aria-label="Close modal"
               title="Close (Esc)"
-              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#8b98a9] transition-colors hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
+              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#a1a1aa] transition-colors hover:bg-[rgba(255,255,255,0.08)] hover:text-[#fafafa]"
             >
               <X className="h-4 w-4" strokeWidth={1.5} />
             </button>
@@ -232,7 +232,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
               <div
                 id="draft-modal-error"
                 role="alert"
-                className="rounded-[5px] border border-[rgba(244,112,103,0.3)] bg-[rgba(244,112,103,0.1)] px-3 py-1.5 text-xs text-[#f47067]"
+                className="rounded-[5px] border border-[rgba(248,113,113,0.3)] bg-[rgba(248,113,113,0.1)] px-3 py-1.5 text-xs text-[#f87171]"
               >
                 {errorMsg}
               </div>
@@ -242,7 +242,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
             {modal.kind === 'task' && (
               <div className="space-y-3">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[#8b98a9]">Task Title *</span>
+                  <span className="text-[11px] font-medium text-[#a1a1aa]">Task Title *</span>
                   <input
                     type="text"
                     autoFocus
@@ -263,7 +263,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#8b98a9]">Step Key</span>
+                    <span className="text-[11px] font-medium text-[#a1a1aa]">Step Key</span>
                     <input
                       type="text"
                       value={taskStepKey}
@@ -273,7 +273,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#8b98a9]">External ID</span>
+                    <span className="text-[11px] font-medium text-[#a1a1aa]">External ID</span>
                     <input
                       type="text"
                       value={taskExternalRef}
@@ -283,10 +283,10 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                     />
                   </label>
                 </div>
-                <p className="text-[11px] text-[#7b889a]">{WORKSPACE_PLAN_NOTE}</p>
+                <p className="text-[11px] text-[#8e8e98]">{WORKSPACE_PLAN_NOTE}</p>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[#8b98a9]">
+                  <span className="text-[11px] font-medium text-[#a1a1aa]">
                     Scope Files (comma separated)
                   </span>
                   <input
@@ -299,7 +299,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[#8b98a9]">
+                  <span className="text-[11px] font-medium text-[#a1a1aa]">
                     Acceptance Criteria (one per line)
                   </span>
                   <textarea
@@ -307,7 +307,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                     value={taskCriteria}
                     onChange={(e) => setTaskCriteria(e.target.value)}
                     placeholder="Unit tests pass on current worktree fingerprint"
-                    className="rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-2 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                    className="rounded-[5px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] p-2 text-xs text-[#fafafa] placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]"
                   />
                 </label>
               </div>
@@ -318,14 +318,14 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#8b98a9]">Kind</span>
+                    <span className="text-[11px] font-medium text-[#a1a1aa]">Kind</span>
                     <select
                       autoFocus
                       value={factKind}
                       onChange={(e) =>
                         setFactKind(e.target.value as 'fact' | 'decision' | 'constraint')
                       }
-                      className="h-8 rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-xs text-[#f1f5f9] focus:border-[rgba(135,175,215,0.5)]"
+                      className="h-8 rounded-[5px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] px-2 text-xs text-[#fafafa] focus:border-[rgba(52,211,153,0.5)]"
                     >
                       <option value="fact">fact</option>
                       <option value="decision">decision</option>
@@ -333,7 +333,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                     </select>
                   </label>
                   <label className="flex flex-col gap-1 sm:col-span-2">
-                    <span className="text-[11px] font-medium text-[#8b98a9]">Memory Key *</span>
+                    <span className="text-[11px] font-medium text-[#a1a1aa]">Memory Key *</span>
                     <input
                       type="text"
                       required
@@ -353,7 +353,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                 </div>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[#8b98a9]">Title *</span>
+                  <span className="text-[11px] font-medium text-[#a1a1aa]">Title *</span>
                   <input
                     type="text"
                     required
@@ -372,7 +372,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-medium text-[#8b98a9]">Detail / Rationale *</span>
+                  <span className="text-[11px] font-medium text-[#a1a1aa]">Detail / Rationale *</span>
                   <textarea
                     rows={3}
                     required
@@ -386,21 +386,21 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                       }
                     }}
                     placeholder="Document why this invariant holds or what engineers must know."
-                    className="rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-2 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                    className="rounded-[5px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] p-2 text-xs text-[#fafafa] placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]"
                   />
                 </label>
 
-                <div className="space-y-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-2.5">
+                <div className="space-y-2 rounded-[5px] border border-[rgba(255,255,255,0.08)] bg-[#0c0c0f] p-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9]">
-                      <FileCode2 className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                    <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#a1a1aa]">
+                      <FileCode2 className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                       <span>Optional Code Evidence Anchor</span>
                     </span>
                     <button
                       type="button"
                       disabled={!factSourcePath.trim() || loadingSnippet}
                       onClick={() => void handleLoadQuoteFromFile()}
-                      className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2 text-[10px] font-mono-tabular text-[#87afd7] hover:bg-[rgba(30,74,120,0.4)] hover:text-[#f1f5f9] disabled:opacity-40"
+                      className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.10)] px-2 text-[10px] font-mono-tabular text-[#34d399] hover:bg-[rgba(52,211,153,0.18)] hover:text-[#fafafa] disabled:opacity-40"
                     >
                       {loadingSnippet && <Loader2 className="h-3 w-3 animate-spin" />}
                       <span>Load quote from file</span>
@@ -409,7 +409,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
 
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                     <label className="flex flex-col gap-1 sm:col-span-2">
-                      <span className="text-[11px] font-medium text-[#8b98a9]">
+                      <span className="text-[11px] font-medium text-[#a1a1aa]">
                         Source File Path
                       </span>
                       <input
@@ -418,7 +418,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                         value={factSourcePath}
                         onChange={(e) => setFactSourcePath(e.target.value)}
                         placeholder="src/cairnmind/plans.py"
-                        className="h-7 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                        className="h-7 rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] px-2 text-[11px] text-[#d4d4d8] font-mono-tabular placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]"
                       />
                     </label>
                     <datalist id="cairnmind-known-files">
@@ -427,7 +427,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                       ))}
                     </datalist>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#8b98a9]">Start Line</span>
+                      <span className="text-[11px] font-medium text-[#a1a1aa]">Start Line</span>
                       <input
                         type="number"
                         min={1}
@@ -437,11 +437,11 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                           setFactLineStart((cur) => String(parseLineNumber(cur, 1)))
                         }
                         placeholder="1"
-                        className="h-7 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                        className="h-7 rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] px-2 text-[11px] text-[#d4d4d8] font-mono-tabular placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]"
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#8b98a9]">End Line</span>
+                      <span className="text-[11px] font-medium text-[#a1a1aa]">End Line</span>
                       <input
                         type="number"
                         min={1}
@@ -451,13 +451,13 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                           setFactLineEnd((cur) => String(parseLineNumber(cur, 20)))
                         }
                         placeholder="20"
-                        className="h-7 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                        className="h-7 rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] px-2 text-[11px] text-[#d4d4d8] font-mono-tabular placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]"
                       />
                     </label>
                   </div>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#8b98a9]">
+                    <span className="text-[11px] font-medium text-[#a1a1aa]">
                       Verbatim Code Quote
                     </span>
                     <textarea
@@ -465,7 +465,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
                       value={factQuote}
                       onChange={(e) => setFactQuote(e.target.value)}
                       placeholder="Verbatim code quote (optional · verified against disk SHA-256)"
-                      className="w-full rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                      className="w-full rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#09090b] p-2 text-[11px] text-[#d4d4d8] font-mono-tabular placeholder:text-[#8e8e98] focus:border-[rgba(52,211,153,0.5)]"
                     />
                   </label>
                 </div>
@@ -474,22 +474,22 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
           </div>
 
           {/* Footer */}
-          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-4 py-2">
-            <span className="min-w-0 flex-1 text-[11px] text-[#7b889a] font-mono-tabular">
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[rgba(255,255,255,0.08)] bg-[#09090b] px-4 py-2">
+            <span className="min-w-0 flex-1 text-[11px] text-[#8e8e98] font-mono-tabular">
               Saved as a proposal · {WORKSPACE_RECORD_NOTE}
             </span>
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="h-7 whitespace-nowrap rounded-[5px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-3 text-xs text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.2)] hover:text-[#f1f5f9]"
+                className="h-7 whitespace-nowrap rounded-[5px] border border-[rgba(255,255,255,0.12)] bg-[#131317] px-3 text-xs text-[#d4d4d8] transition-colors hover:border-[rgba(255,255,255,0.2)] hover:text-[#fafafa]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting || !writable}
-                className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[5px] border border-[rgba(135,175,215,0.35)] bg-[rgba(30,74,120,0.28)] px-3 text-xs font-medium text-[#f1f5f9] transition-colors hover:bg-[rgba(30,74,120,0.45)] disabled:opacity-45"
+                className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[5px] border border-[rgba(52,211,153,0.35)] bg-[rgba(52,211,153,0.12)] px-3 text-xs font-medium text-[#fafafa] transition-colors hover:bg-[rgba(52,211,153,0.22)] disabled:opacity-45"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>

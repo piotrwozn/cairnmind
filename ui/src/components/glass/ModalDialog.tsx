@@ -22,10 +22,6 @@ function isPointerOutsideDialog(event: PointerEvent<HTMLDialogElement>, dialog: 
   );
 }
 
-/**
- * Native modal <dialog> wrapper using showModal() for top-layer rendering,
- * inert background, Esc handling, and focus restoration (with jsdom fallback).
- */
 export function ModalDialog({
   open,
   onClose,
@@ -95,11 +91,11 @@ export function ModalDialog({
         pressedOutsideRef.current = false;
       }}
       className={cn(
-        'm-auto w-[calc(100vw-2rem)] overflow-hidden rounded-[6px] border border-[rgba(241,245,249,0.14)] bg-[#0d1016] p-0 text-[#f1f5f9] shadow-none',
+        'm-auto w-[calc(100dvw-2rem)] overflow-hidden rounded-[8px] border border-white/[0.14] bg-[#111114] p-0 text-[#fafafa] shadow-2xl',
         className,
       )}
     >
-      <div className={cn('flex max-h-[85vh] flex-col overflow-hidden', innerClassName)}>
+      <div className={cn('flex max-h-[85dvh] flex-col overflow-hidden', innerClassName)}>
         {children}
       </div>
     </dialog>

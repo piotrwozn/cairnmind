@@ -8,14 +8,15 @@ interface GlassBadgeProps {
   children: ReactNode;
   className?: string;
   mono?: boolean;
+  title?: string;
 }
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  emerald: 'text-[#8fd08a] bg-[rgba(143,208,138,0.11)] border-[rgba(143,208,138,0.28)]',
-  amber: 'text-[#f0cf87] bg-[rgba(240,207,135,0.11)] border-[rgba(240,207,135,0.28)]',
-  rose: 'text-[#f47067] bg-[rgba(244,112,103,0.11)] border-[rgba(244,112,103,0.30)]',
-  sky: 'text-[#87afd7] bg-[rgba(30,74,120,0.24)] border-[rgba(135,175,215,0.28)]',
-  zinc: 'text-[#d8dee6] bg-[rgba(241,245,249,0.04)] border-[rgba(241,245,249,0.08)]',
+  emerald: 'text-[#34d399] bg-[rgba(52,211,153,0.10)] border-[rgba(52,211,153,0.28)]',
+  amber: 'text-[#fbbf24] bg-[rgba(251,191,36,0.10)] border-[rgba(251,191,36,0.28)]',
+  rose: 'text-[#f87171] bg-[rgba(248,113,113,0.10)] border-[rgba(248,113,113,0.30)]',
+  sky: 'text-[#60a5fa] bg-[rgba(96,165,250,0.10)] border-[rgba(96,165,250,0.28)]',
+  zinc: 'text-[#d4d4d8] bg-white/[0.04] border-white/[0.1]',
 };
 
 export function GlassBadge({
@@ -23,9 +24,11 @@ export function GlassBadge({
   children,
   className,
   mono = true,
+  title,
 }: GlassBadgeProps) {
   return (
     <span
+      title={title}
       className={cn(
         'inline-flex items-center gap-1.5 rounded-[4px] border px-1.5 py-0.5 text-[11px] leading-4 font-medium tracking-tight',
         mono && 'font-mono-tabular',

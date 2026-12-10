@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 
+// Canonical Litestar 3.0 A/B telemetry: 100.0% reuse · -19.4% cache · -13.3% tools
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_PATH = path.resolve(__dirname, '..', 'public', 'og-image.png');
 
@@ -10,57 +11,65 @@ const svg = `
 <svg width="1200" height="630" viewBox="0 0 1200 630" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#87afd7" stroke-opacity="0.06" stroke-width="1"/>
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1"/>
     </pattern>
   </defs>
 
-  <!-- Void #060709 4px Gutter -->
-  <rect width="1200" height="630" fill="#060709"/>
+  <rect width="1200" height="630" fill="#09090b"/>
+  <rect x="40" y="34" width="1120" height="562" fill="#0c0c0f" stroke="#ffffff" stroke-opacity="0.1"/>
+  <rect x="40" y="34" width="1120" height="562" fill="url(#grid24)"/>
 
-  <!-- Left Matte Obsidian Pane -->
-  <rect x="20" y="20" width="548" height="590" rx="8" fill="#101318" stroke="#f1f5f9" stroke-opacity="0.08"/>
-  <text x="58" y="72" fill="#8b98a9" font-family="Consolas, monospace" font-size="16">Apache-2.0 · Local MCP Referee · Zero GPU</text>
+  <path d="M 33 34 H 47 M 40 27 V 41 M 1153 34 H 1167 M 1160 27 V 41 M 33 596 H 47 M 40 589 V 603 M 1153 596 H 1167 M 1160 589 V 603" stroke="#fafafa" stroke-opacity="0.45" stroke-width="1.5"/>
 
-  <!-- Cairn 3-stone mark -->
-  <rect x="58" y="196" width="52" height="52" rx="6" fill="#141820" stroke="#f1f5f9" stroke-opacity="0.09"/>
-  <rect x="72" y="229" width="24" height="6" rx="3" fill="#f1f5f9"/>
-  <rect x="75.5" y="221" width="17" height="5.8" rx="2.9" fill="#87afd7"/>
-  <rect x="79.5" y="213" width="9" height="5.5" rx="2.75" fill="#9fb0c2"/>
+  <line x1="40" y1="84" x2="1160" y2="84" stroke="#ffffff" stroke-opacity="0.1"/>
+  <text x="68" y="65" fill="#fafafa" font-family="Consolas, monospace" font-size="14">Local referee for AI coding agents</text>
+  <text x="860" y="65" fill="#34d399" font-family="Consolas, monospace" font-size="14">Free · Open source · Zero GPU</text>
 
-  <!-- Two-tone Swiss Headline -->
-  <text x="58" y="308" fill="#f1f5f9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="35" font-weight="500">Your agent says “Done”.</text>
-  <text x="58" y="354" fill="#8b98a9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="35" font-weight="400">Cairnmind makes it prove it.</text>
+  <rect x="68" y="132" width="46" height="46" rx="7" fill="#131317" stroke="#ffffff" stroke-opacity="0.14"/>
+  <rect x="79" y="161" width="24" height="5.5" rx="2.75" fill="#fafafa"/>
+  <rect x="82.5" y="153.5" width="17" height="5.5" rx="2.75" fill="#34d399"/>
+  <rect x="86.5" y="146" width="9" height="5.5" rx="2.75" fill="#a1a1aa"/>
 
-  <text x="58" y="422" fill="#8b98a9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18">Blocks stale completions, cites live repo lines,</text>
-  <text x="58" y="448" fill="#8b98a9" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18">and carries plans across Claude, Codex &amp; Cursor.</text>
+  <text x="68" y="246" fill="#fafafa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="38" font-weight="500">Your agent says “Done”.</text>
+  <line x1="366" y1="234" x2="486" y2="234" stroke="#f87171" stroke-width="3"/>
+  <text x="68" y="294" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="38" font-weight="400">Cairnmind makes it prove it.</text>
 
-  <!-- Rectangular CTA bar -->
-  <rect x="58" y="514" width="196" height="44" rx="6" fill="#f1f5f9"/>
-  <text x="156" y="542" text-anchor="middle" fill="#060709" font-family="Consolas, monospace" font-size="16" font-weight="600">$ cairnmind try</text>
-  <text x="276" y="542" fill="#8b98a9" font-family="Consolas, monospace" font-size="16">cairnmind.dev</text>
+  <text x="68" y="362" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">Tests must pass on current code, answers cite real lines,</text>
+  <text x="68" y="388" fill="#a1a1aa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="17">and plans carry cleanly across Claude, Codex, and Cursor.</text>
 
-  <!-- Right Orthographic Grid Stage -->
-  <rect x="572" y="20" width="608" height="590" rx="8" fill="#080c12" stroke="#87afd7" stroke-opacity="0.14"/>
-  <rect x="572" y="20" width="608" height="590" rx="8" fill="url(#grid24)"/>
+  <rect x="68" y="452" width="484" height="50" rx="6" fill="#09090b" stroke="#ffffff" stroke-opacity="0.16"/>
+  <text x="86" y="483" fill="#fafafa" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">Try in 15 s · No install · Python 3.12+ &amp; uv</text>
+  <rect x="68" y="518" width="484" height="46" rx="6" fill="#111114" stroke="#34d399" stroke-opacity="0.34"/>
+  <text x="86" y="546" fill="#34d399" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Litestar 3.0 A/B: 13.3% fewer tool calls · 12/12 helper reuse</text>
 
-  <!-- Framed Terminal App Window -->
-  <rect x="610" y="88" width="532" height="454" rx="6" fill="#090c11" stroke="#f1f5f9" stroke-opacity="0.14" stroke-width="1.5"/>
-  <line x1="610" y1="134" x2="1142" y2="134" stroke="#f1f5f9" stroke-opacity="0.10"/>
-  <text x="638" y="116" fill="#f1f5f9" font-family="Consolas, monospace" font-size="14">[pts/0] claude-code · cairnmind mcp:stdio</text>
+  <rect x="576" y="116" width="554" height="448" rx="8" fill="#09090b" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <line x1="576" y1="158" x2="1130" y2="158" stroke="#ffffff" stroke-opacity="0.1"/>
+  <circle cx="602" cy="137" r="4.5" fill="#f87171"/>
+  <text x="618" y="142" fill="#fafafa" font-family="Consolas, monospace" font-size="13">REFEREE GATE · src/checkout.py</text>
 
-  <text x="638" y="176" fill="#8b98a9" font-family="Consolas, monospace" font-size="15">14:12 Update src/checkout.py (+2/-1)</text>
-  <text x="638" y="208" fill="#87afd7" font-family="Consolas, monospace" font-size="15">mcp.remember({"task": "checkout-tax", "state": "done"})</text>
+  <rect x="602" y="182" width="144" height="58" rx="5" fill="#111114" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="614" y="204" fill="#8e8e98" font-family="Consolas, monospace" font-size="11">01 · AGENT</text>
+  <text x="614" y="225" fill="#fafafa" font-family="Consolas, monospace" font-size="12">claims "Done"</text>
 
-  <rect x="638" y="232" width="476" height="84" rx="4" fill="#f47067" fill-opacity="0.12" stroke="#f47067" stroke-opacity="0.34"/>
-  <text x="658" y="264" fill="#f47067" font-family="Consolas, monospace" font-size="16" font-weight="700">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</text>
-  <text x="658" y="294" fill="#d8dee6" font-family="Consolas, monospace" font-size="14">src/checkout.py changed after last unit test run</text>
+  <line x1="746" y1="211" x2="778" y2="211" stroke="#f87171" stroke-width="2" stroke-dasharray="4 4"/>
+  <rect x="780" y="182" width="148" height="58" rx="5" fill="#111114" stroke="#f87171" stroke-opacity="0.5"/>
+  <text x="792" y="204" fill="#f87171" font-family="Consolas, monospace" font-size="11">02 · REFEREE</text>
+  <text x="792" y="225" fill="#fafafa" font-family="Consolas, monospace" font-size="12">BLOCKED (sha)</text>
 
-  <rect x="638" y="336" width="476" height="84" rx="4" fill="#8fd08a" fill-opacity="0.12" stroke="#8fd08a" stroke-opacity="0.32"/>
-  <text x="658" y="368" fill="#f1f5f9" font-family="Consolas, monospace" font-size="15">$ cairnmind check run billing unit --task checkout-tax</text>
-  <text x="658" y="398" fill="#8fd08a" font-family="Consolas, monospace" font-size="16" font-weight="700">✓ PASS · sha256 pinned · task marked done</text>
+  <line x1="928" y1="211" x2="960" y2="211" stroke="#34d399" stroke-width="2" stroke-dasharray="4 4"/>
+  <rect x="962" y="182" width="144" height="58" rx="5" fill="#111114" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="974" y="204" fill="#34d399" font-family="Consolas, monospace" font-size="11">03 · CHECK</text>
+  <text x="974" y="225" fill="#fafafa" font-family="Consolas, monospace" font-size="12">pin a4f891e</text>
 
-  <rect x="638" y="446" width="476" height="62" rx="4" fill="#101318" stroke="#f1f5f9" stroke-opacity="0.10"/>
-  <text x="658" y="482" fill="#8fd08a" font-family="Consolas, monospace" font-size="15" font-weight="700">Issue #22 A/B: 10/10 with Cairnmind vs 7/10 CLAUDE.md</text>
+  <rect x="602" y="264" width="504" height="92" rx="6" fill="#f87171" fill-opacity="0.09" stroke="#f87171" stroke-opacity="0.34"/>
+  <text x="622" y="294" fill="#f87171" font-family="Consolas, monospace" font-size="15" font-weight="700">✕ BLOCKED (fingerprint_mismatch)</text>
+  <text x="622" y="324" fill="#e4e4e7" font-family="Consolas, monospace" font-size="13.5">disk digest a4f891e != pinned check cf37974</text>
+
+  <rect x="602" y="376" width="504" height="92" rx="6" fill="#34d399" fill-opacity="0.09" stroke="#34d399" stroke-opacity="0.32"/>
+  <text x="622" y="406" fill="#fafafa" font-family="Consolas, monospace" font-size="13.5">$ cairnmind check run checkout unit --task checkout-tax</text>
+  <text x="622" y="436" fill="#34d399" font-family="Consolas, monospace" font-size="15" font-weight="700">✓ PASS · sha256 a4f891e pinned · task marked done</text>
+
+  <text x="602" y="520" fill="#d4d4d8" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="15" font-weight="500">Works with Claude Code, Codex, Cursor, Copilot + 8 more</text>
 </svg>
 `;
 

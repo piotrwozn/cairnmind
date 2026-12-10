@@ -2,6 +2,19 @@
 @import "./tokens.css";
 @import "./glass.css" layer(components);
 
+/* Root-level custom property registrations (invalid inside @layer per CSS spec) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 @layer base {
   html {
     background-color: var(--bg-void);
@@ -13,11 +26,38 @@
     -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
     scroll-padding-top: calc(var(--header-h) + 24px);
+    scrollbar-color: #52525b transparent;
+    scrollbar-width: thin;
+  }
+
+  * {
+    scrollbar-color: #52525b transparent;
+    scrollbar-width: thin;
+  }
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #52525b;
+      border-radius: 3px;
+    }
   }
 
   body {
     margin: 0;
-    min-height: 100vh;
+    min-height: 100dvh;
     background-color: var(--bg-void);
     color: var(--text-primary);
     overflow-x: clip;
@@ -74,7 +114,7 @@
 }
 
 .cm-dark-surface {
-  --focus-ring: #87afd7;
+  --focus-ring: #34d399;
 }
 
 .skip-link {
@@ -82,10 +122,14 @@
   top: -120px;
   left: 16px;
   z-index: 100;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0.6rem 1rem;
   border-radius: var(--radius-md);
-  background: #f1f5f9;
-  color: #060709;
+  background: #fafafa;
+  color: #09090b;
   font-weight: 500;
   font-size: 0.875rem;
   text-decoration: none;
@@ -94,7 +138,7 @@
 
 .skip-link:focus {
   top: 16px;
-  color: #060709;
+  color: #09090b;
 }
 
 @layer components {
@@ -158,16 +202,16 @@
   }
 
   .btn-primary {
-    background: #f1f5f9;
-    color: #060709;
-    border: 1px solid #f1f5f9;
+    background: #fafafa;
+    color: #09090b;
+    border: 1px solid #fafafa;
     font-weight: 500;
   }
 
   .btn-primary:hover {
     background: #ffffff;
     border-color: #ffffff;
-    color: #060709;
+    color: #09090b;
   }
 
   .btn-primary:active,
@@ -177,15 +221,15 @@
   }
 
   .btn-secondary {
-    background: rgba(241, 245, 249, 0.06);
+    background: rgba(255, 255, 255, 0.05);
     color: var(--text-primary);
-    border: 1px solid rgba(241, 245, 249, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     font-weight: 450;
   }
 
   .btn-secondary:hover {
-    background: rgba(241, 245, 249, 0.11);
-    border-color: rgba(241, 245, 249, 0.18);
+    background: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.22);
     color: var(--text-strong);
   }
 
@@ -205,12 +249,44 @@
     margin: 0;
     padding: 0.9rem 1.05rem;
     border-radius: 6px;
-    background: var(--bg-code);
+    background:
+      linear-gradient(to right, var(--bg-code) 30%, rgba(15, 17, 21, 0)),
+      linear-gradient(to right, rgba(15, 17, 21, 0), var(--bg-code) 70%) 100% 0,
+      radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.55), transparent),
+      radial-gradient(farthest-side at 100% 50%, rgba(52, 211, 153, 0.24), transparent) 100% 0;
+    background-repeat: no-repeat;
+    background-color: var(--bg-code);
+    background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%;
+    background-attachment: local, local, scroll, scroll;
     border: 1px solid var(--glass-border);
     color: var(--text-strong);
     font-size: 0.8125rem;
     line-height: 1.6;
     overflow-x: auto;
+  }
+
+  .cm-pre-scroll-wrap {
+    position: relative;
+    min-width: 0;
+  }
+
+  .cm-pre-scroll-wrap::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 42px;
+    border-radius: 0 5px 5px 0;
+    background: linear-gradient(to right, rgba(12, 12, 15, 0), rgba(12, 12, 15, 0.94) 82%);
+    border-right: 2px solid rgba(52, 211, 153, 0.45);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .cm-pre-scroll-wrap[data-overflow-right="true"]::after {
+    opacity: 1;
   }
 }
 
@@ -276,7 +352,7 @@ dialog::backdrop {
     overflow-x: auto;
     border-radius: var(--radius-md);
     border: 1px solid var(--glass-border);
-    background: #0c0f14;
+    background: #0c0c0f;
   }
 
   .cm-table {
@@ -294,12 +370,12 @@ dialog::backdrop {
     letter-spacing: 0.01em;
     color: var(--text-muted);
     border-bottom: 1px solid var(--rule-strong);
-    background: rgba(241, 245, 249, 0.03);
+    background: rgba(255, 255, 255, 0.03);
     white-space: nowrap;
   }
 
   .cm-table thead th.cm-col-highlight {
-    background: rgba(30, 74, 120, 0.22);
+    background: rgba(52, 211, 153, 0.12);
     color: var(--text-strong);
   }
 
@@ -401,7 +477,7 @@ dialog::backdrop {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.88rem;
-  background: #0c0f14;
+  background: #0c0c0f;
 }
 
 .prose-cm th,
@@ -417,7 +493,7 @@ dialog::backdrop {
   font-size: 0.76rem;
   font-weight: 500;
   color: var(--text-muted);
-  background: rgba(241, 245, 249, 0.03);
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .prose-cm tr:last-child td {
@@ -481,13 +557,15 @@ dialog::backdrop {
   overflow-anchor: none;
 }
 
-.cm-caret {
-  display: inline-block;
-  width: 0.52em;
-  height: 1.05em;
-  vertical-align: -0.15em;
-  margin-left: 2px;
-  background-color: var(--accent);
+@layer components {
+  .cm-caret {
+    display: inline-block;
+    width: 0.52em;
+    height: 1.05em;
+    vertical-align: -0.15em;
+    margin-left: 2px;
+    background-color: var(--accent);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -536,12 +614,12 @@ dialog::backdrop {
 
   @keyframes cm-hit-pulse {
     0%, 100% {
-      background-color: rgba(244, 112, 103, 0.11);
-      border-color: rgba(244, 112, 103, 0.30);
+      background-color: rgba(248, 113, 113, 0.11);
+      border-color: rgba(248, 113, 113, 0.30);
     }
     50% {
-      background-color: rgba(244, 112, 103, 0.21);
-      border-color: rgba(244, 112, 103, 0.56);
+      background-color: rgba(248, 113, 113, 0.21);
+      border-color: rgba(248, 113, 113, 0.56);
     }
   }
 

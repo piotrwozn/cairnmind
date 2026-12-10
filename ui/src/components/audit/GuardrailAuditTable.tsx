@@ -41,27 +41,27 @@ export function GuardrailAuditTable({
       columnHelper.accessor('timestamp', {
         header: 'Time (HH:mm:ss.SSS)',
         cell: (info) => (
-          <span className="text-[#8b98a9] font-mono-tabular">{formatTimeMs(info.getValue())}</span>
+          <span className="text-[#8e8e98] font-mono-tabular">{formatTimeMs(info.getValue())}</span>
         ),
       }),
       columnHelper.accessor('session_id', {
         header: 'Session',
         cell: (info) => (
           <div className="font-mono-tabular">
-            <div className="text-[#d8dee6]">{info.getValue()}</div>
-            <div className="text-[10px] text-[#7b889a]">{info.row.original.client}</div>
+            <div className="text-[#e4e4e7]">{info.getValue()}</div>
+            <div className="text-[10px] text-[#8e8e98]">{info.row.original.client}</div>
           </div>
         ),
       }),
       columnHelper.display({
         id: 'origin',
         header: 'Origin',
-        cell: ({ row }) => <OriginBadge origin={row.original.origin} />,
+        cell: ({ row }) => <OriginBadge origin={row.original.origin} compact />,
       }),
       columnHelper.accessor('mcp_tool', {
         header: 'MCP Tool',
         cell: (info) => (
-          <span className="rounded-[4px] bg-[#0b0e13] border border-[rgba(241,245,249,0.08)] px-1.5 py-0.5 text-[#87afd7] font-mono-tabular">
+          <span className="rounded-[4px] border border-white/[0.08] bg-[#131317] px-1.5 py-0.5 text-[#34d399] font-mono-tabular">
             {info.getValue()}
           </span>
         ),
@@ -73,9 +73,9 @@ export function GuardrailAuditTable({
           return (
             <GlassBadge tone={statusToTone(verdict)}>
               {verdict === 'ACCEPTED' ? (
-                <CheckCircle2 className="h-3 w-3" strokeWidth={1.5} />
+                <CheckCircle2 className="h-3 w-3" strokeWidth={1.6} />
               ) : (
-                <XCircle className="h-3 w-3" strokeWidth={1.5} />
+                <XCircle className="h-3 w-3" strokeWidth={1.6} />
               )}
               <span>{verdict}</span>
             </GlassBadge>
@@ -92,18 +92,17 @@ export function GuardrailAuditTable({
                 type="button"
                 aria-label={`${code}: inspect ${info.row.original.mcp_tool} (${info.row.original.session_id})`}
                 aria-pressed={info.row.original.id === selectedAuditId}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectAudit(info.row.original);
-                }}
+                onClick={() => onSelectAudit(info.row.original)}
                 className={cn(
-                  'block w-full truncate rounded-[3px] text-left font-mono-tabular text-[11px] font-medium hover:underline',
-                  code === 'OK' ? 'text-[#8fd08a]' : 'text-[#f47067]',
+                  'block w-full truncate rounded-[3px] text-left font-mono-tabular text-[11px] font-medium hover:underline after:absolute after:inset-0',
+                  code === 'OK' ? 'text-[#34d399]' : 'text-[#f87171]',
                 )}
               >
                 {code}
               </button>
-              <div className="truncate text-[11px] text-[#8b98a9]">{info.row.original.message}</div>
+              <div className="line-clamp-2 whitespace-normal break-words text-[11px] leading-snug text-[#a1a1aa]">
+                {info.row.original.message}
+              </div>
             </div>
           );
         },
@@ -122,13 +121,13 @@ export function GuardrailAuditTable({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 text-[#f47067]" strokeWidth={1.5} />
-          <h2 className="text-xs font-semibold text-[#f1f5f9]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <ShieldAlert className="h-4 w-4 text-[#f87171]" strokeWidth={1.6} />
+          <h2 className="text-[14px] font-semibold tracking-tight text-[#fafafa]">
             Guardrail &amp; Rejection Audit Log
           </h2>
-          <span className="text-[11px] text-[#7b889a] font-mono-tabular">
+          <span className="text-[11px] text-[#8e8e98] font-mono-tabular">
             MCP Gate Enforcement
           </span>
         </div>
@@ -143,22 +142,22 @@ export function GuardrailAuditTable({
         tabIndex={0}
         role="region"
         aria-label="Guardrail audit log"
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
       >
         {filteredEntries.length === 0 ? (
-          <div className="flex h-40 items-center justify-center text-xs text-[#7b889a] font-mono-tabular">
+          <div className="flex h-40 items-center justify-center text-xs text-[#8e8e98] font-mono-tabular">
             No MCP guardrail events match the active filter.
           </div>
         ) : (
-          <table aria-label="Guardrail audit log" className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0d1016]">
+          <table aria-label="Guardrail audit log" className="w-full border-separate border-spacing-0 text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-[#0c0c0f]">
               {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id} className="border-b border-[rgba(241,245,249,0.12)]">
+                <tr key={headerGroup.id}>
                   {headerGroup.headers.map((header) => (
                     <th
                       key={header.id}
                       scope="col"
-                      className="px-3 py-2 text-[11px] font-medium text-[#8b98a9] font-mono-tabular"
+                      className="whitespace-nowrap border-b border-white/[0.08] px-3 py-2 text-[10px] font-medium uppercase tracking-[0.05em] text-[#8e8e98] font-mono-tabular"
                     >
                       {header.isPlaceholder
                         ? null
@@ -179,18 +178,23 @@ export function GuardrailAuditTable({
                     initial={isPulsing ? { opacity: 0, y: -6 } : false}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.16 }}
-                    onClick={() => onSelectAudit(entry)}
                     className={cn(
-                      'cursor-pointer border-b border-[rgba(241,245,249,0.06)] transition-colors duration-150',
+                      'relative cursor-pointer transition-colors duration-150',
                       isSelected
-                        ? 'bg-[rgba(30,74,120,0.22)] hover:bg-[rgba(30,74,120,0.28)] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]'
+                        ? 'bg-[rgba(52,211,153,0.08)] hover:bg-[rgba(52,211,153,0.12)] shadow-[inset_2px_0_0_#34d399] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]'
                         : isPulsing
-                          ? 'bg-[rgba(244,112,103,0.14)]'
-                          : 'hover:bg-[#141820]',
+                          ? 'bg-[rgba(248,113,113,0.14)]'
+                          : 'hover:bg-[#131317]',
                     )}
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="max-w-[360px] px-3 py-2 align-middle">
+                      <td
+                        key={cell.id}
+                        className={cn(
+                          'border-b border-white/[0.06] px-3 py-2.5 align-middle',
+                          cell.column.id === 'reason_code' ? 'min-w-[200px] max-w-[280px] xl:max-w-[340px]' : 'whitespace-nowrap',
+                        )}
+                      >
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     ))}

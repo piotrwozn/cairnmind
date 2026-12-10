@@ -34,10 +34,10 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
       labelledBy="doctor-modal-title"
       className="max-w-[640px]"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[rgba(241,245,249,0.08)] px-4">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[rgba(255,255,255,0.08)] px-4">
         <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />
-          <h2 id="doctor-modal-title" className="text-xs font-semibold text-[#f1f5f9]">
+          <Activity className="h-4 w-4 text-[#34d399]" strokeWidth={1.5} />
+          <h2 id="doctor-modal-title" className="text-xs font-semibold text-[#fafafa]">
             Doctor &amp; System Healthcheck
           </h2>
           {data && (
@@ -59,7 +59,7 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
             type="button"
             onClick={() => void refetch()}
             disabled={isFetching}
-            className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-2 text-[11px] text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.18)] hover:text-[#f1f5f9]"
+            className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#131317] px-2 text-[11px] text-[#d4d4d8] transition-colors hover:border-[rgba(255,255,255,0.18)] hover:text-[#fafafa]"
           >
             <RefreshCw className={cn('h-3 w-3', isFetching && 'animate-spin')} strokeWidth={1.5} />
             <span>Re-run</span>
@@ -69,7 +69,7 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
             onClick={onClose}
             aria-label="Close doctor modal"
             title="Close (Esc)"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#8b98a9] transition-colors hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#a1a1aa] transition-colors hover:bg-[rgba(255,255,255,0.08)] hover:text-[#fafafa]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -78,14 +78,14 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {isLoading ? (
-          <div className="flex h-40 items-center justify-center gap-2 text-xs text-[#8b98a9] font-mono-tabular">
-            <Loader2 className="h-4 w-4 animate-spin text-[#87afd7]" strokeWidth={1.5} />
+          <div className="flex h-40 items-center justify-center gap-2 text-xs text-[#a1a1aa] font-mono-tabular">
+            <Loader2 className="h-4 w-4 animate-spin text-[#34d399]" strokeWidth={1.5} />
             <span>Running GET /api/doctor…</span>
           </div>
         ) : isError || !data ? (
           <div
             role="alert"
-            className="flex flex-col items-start gap-2 rounded-[5px] border border-[rgba(244,112,103,0.3)] bg-[rgba(244,112,103,0.1)] p-3 text-xs text-[#f47067]"
+            className="flex flex-col items-start gap-2 rounded-[5px] border border-[rgba(248,113,113,0.3)] bg-[rgba(248,113,113,0.1)] p-3 text-xs text-[#f87171]"
           >
             <span>
               {error instanceof Error ? error.message : 'Unable to run Doctor healthcheck.'}
@@ -93,7 +93,7 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
             <button
               type="button"
               onClick={() => void refetch()}
-              className="flex h-7 items-center gap-1.5 rounded-[4px] border border-[rgba(244,112,103,0.35)] bg-[#141820] px-2.5 text-xs text-[#f1f5f9] hover:border-[rgba(244,112,103,0.55)]"
+              className="flex h-7 items-center gap-1.5 rounded-[4px] border border-[rgba(248,113,113,0.35)] bg-[#131317] px-2.5 text-xs text-[#fafafa] hover:border-[rgba(248,113,113,0.55)]"
             >
               Retry
             </button>
@@ -102,27 +102,27 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
           <>
             {/* Storage & LLM cards */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="space-y-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-3">
+              <div className="space-y-1.5 rounded-[5px] border border-[rgba(255,255,255,0.08)] bg-[#0c0c0f] p-3">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9]">
-                    <Database className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#a1a1aa]">
+                    <Database className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                     <span>Storage Backend</span>
                   </span>
                   <GlassBadge tone="sky">{data.backend_mode.toUpperCase()}</GlassBadge>
                 </div>
-                <div className="text-[11px] font-mono-tabular text-[#d8dee6]">
+                <div className="text-[11px] font-mono-tabular text-[#d4d4d8]">
                   Access:{' '}
-                  <span className={data.writable ? 'text-[#8fd08a]' : 'text-[#f0cf87]'}>
+                  <span className={data.writable ? 'text-[#34d399]' : 'text-[#fbbf24]'}>
                     {data.writable ? 'READ-WRITE' : 'READ-ONLY'}
                   </span>
                 </div>
-                <div className="text-[11px] font-mono-tabular text-[#7b889a]">
+                <div className="text-[11px] font-mono-tabular text-[#8e8e98]">
                   Index freshness:{' '}
                   <span
                     className={
                       data.index_freshness.status === 'FRESH'
-                        ? 'text-[#8fd08a]'
-                        : 'text-[#f0cf87]'
+                        ? 'text-[#34d399]'
+                        : 'text-[#fbbf24]'
                     }
                   >
                     {data.index_freshness.status}
@@ -131,20 +131,20 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
                 </div>
               </div>
 
-              <div className="space-y-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-3">
+              <div className="space-y-1.5 rounded-[5px] border border-[rgba(255,255,255,0.08)] bg-[#0c0c0f] p-3">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9]">
-                    <Server className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#a1a1aa]">
+                    <Server className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                     <span>Knowledge Models</span>
                   </span>
                   <GlassBadge tone={data.llm_status.configured ? 'emerald' : 'amber'}>
                     {data.llm_status.configured ? 'ENABLED' : 'TIER 0 FTS'}
                   </GlassBadge>
                 </div>
-                <div className="truncate text-[11px] font-mono-tabular text-[#d8dee6]">
+                <div className="truncate text-[11px] font-mono-tabular text-[#d4d4d8]">
                   chat: {data.llm_status.chat_model ?? 'disabled'}
                 </div>
-                <div className="truncate text-[11px] font-mono-tabular text-[#7b889a]">
+                <div className="truncate text-[11px] font-mono-tabular text-[#8e8e98]">
                   embed: {data.llm_status.embedding_model ?? 'disabled'} · fallback:{' '}
                   {data.llm_status.fallback}
                 </div>
@@ -152,8 +152,8 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
             </div>
 
             {/* Scaling Thresholds */}
-            <div className="space-y-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
-              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[#7b889a]">
+            <div className="space-y-2 rounded-[5px] border border-[rgba(255,255,255,0.08)] bg-[#09090b] p-3">
+              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[#8e8e98]">
                 Scaling Thresholds &amp; Capacity
               </h3>
               <div className="space-y-2">
@@ -162,9 +162,9 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
                   return (
                     <div key={item.metric} className="space-y-1 text-[11px] font-mono-tabular">
                       <div className="flex items-center justify-between">
-                        <span className="text-[#d8dee6]">{item.metric}</span>
+                        <span className="text-[#d4d4d8]">{item.metric}</span>
                         <span className="flex items-center gap-1.5">
-                          <span className="text-[#8b98a9]">
+                          <span className="text-[#a1a1aa]">
                             {item.current} / {item.threshold} {item.unit}
                           </span>
                           <GlassBadge
@@ -194,28 +194,28 @@ export function DoctorModal({ open, onClose }: DoctorModalProps) {
             </div>
 
             {/* Warnings */}
-            <div className="space-y-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
-              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[#7b889a]">
+            <div className="space-y-1.5 rounded-[5px] border border-[rgba(255,255,255,0.08)] bg-[#09090b] p-3">
+              <h3 className="text-[10px] font-semibold uppercase tracking-wider text-[#8e8e98]">
                 Diagnostics ({data.warnings.length})
               </h3>
               {data.warnings.length === 0 ? (
-                <div className="flex items-center gap-2 text-xs text-[#8fd08a]">
+                <div className="flex items-center gap-2 text-xs text-[#34d399]">
                   <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                   <span>All storage, index, and provenance checks passed.</span>
                 </div>
               ) : (
-                <ul className="space-y-1 text-xs text-[#f0cf87]">
+                <ul className="space-y-1 text-xs text-[#fbbf24]">
                   {data.warnings.map((w) => (
                     <li key={w} className="flex items-start gap-1.5">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f0cf87]" strokeWidth={1.5} />
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#fbbf24]" strokeWidth={1.5} />
                       <span>{w}</span>
                     </li>
                   ))}
                 </ul>
               )}
-              <div className="pt-1 text-[10px] text-[#7b889a] font-mono-tabular">
+              <div className="pt-1 text-[10px] text-[#8e8e98] font-mono-tabular">
                 checked at {formatShortTime(data.checked_at)} · worktree fp:{' '}
-                {data.index_freshness.worktree_fingerprint ?? '—'}
+                {data.index_freshness.worktree_fingerprint ?? '-'}
               </div>
             </div>
           </>

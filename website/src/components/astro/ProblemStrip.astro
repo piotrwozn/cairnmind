@@ -1,0 +1,64 @@
+---
+const PAINS = [
+  {
+    num: '01',
+    pain: 'Agent says “Done”, but tests do not pass on the new edit',
+    detail:
+      'Your assistant tweaks three files, skips re-running pytest or references a run from ten minutes ago, and declares the task finished.',
+    fix: 'Cairnmind hashes your working tree and refuses Done until a passing test run matches the exact current files.',
+  },
+  {
+    num: '02',
+    pain: 'Fresh session starts blank and repeats solved mistakes',
+    detail:
+      'Context compacts or you switch between Claude Code, Codex, Cursor, and Copilot, and yesterday’s constraints disappear.',
+    fix: 'Each new session reads and acknowledges the current plan revision and open tasks before modifying code.',
+  },
+  {
+    num: '03',
+    pain: 'Assistant invents flags, config keys, or helper APIs',
+    detail:
+      'Under pressure to sound helpful, agents guess plausible CLI flags or internal helpers that do not exist in your repository.',
+    fix: 'Every answer must quote a real file and line range verbatim, or answer “unknown” instead of guessing.',
+  },
+] as const;
+---
+
+<section class="cm-band-alt cm-reveal" aria-labelledby="problems-heading">
+  <div class="cm-frame py-12 sm:py-16">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-8 border-b border-white/[0.08]">
+      <div class="max-w-2xl">
+        <p class="eyebrow">Why add a local referee</p>
+        <h2 id="problems-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Built for three daily failures in AI-assisted coding
+        </h2>
+      </div>
+      <p class="max-w-md text-xs sm:text-sm text-[#a1a1aa] leading-relaxed lg:text-right">
+        Every assistant fails in the same three places across Claude Code, Codex, Cursor, and Copilot.
+      </p>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] pt-6">
+      {PAINS.map((item, idx) => (
+        <article
+          class:list={[
+            'py-6 lg:py-2 flex flex-col justify-between gap-4',
+            idx === 0 ? 'lg:pr-8' : idx === 1 ? 'lg:px-8' : 'lg:pl-8',
+          ]}
+        >
+          <div class="space-y-2.5">
+            <span class="font-mono text-xs text-[#f87171] font-medium">PROBLEM {item.num}</span>
+            <h3 class="text-base sm:text-lg font-medium text-[#fafafa] leading-snug">{item.pain}</h3>
+            <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">{item.detail}</p>
+          </div>
+          <div class="pt-3 border-t border-white/[0.06]">
+            <p class="text-xs sm:text-sm text-[#e4e4e7] leading-relaxed">
+              <strong class="font-mono text-[#34d399] font-medium mr-1.5">Fix:</strong>
+              {item.fix}
+            </p>
+          </div>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>

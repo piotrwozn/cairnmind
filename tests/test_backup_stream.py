@@ -237,7 +237,7 @@ def test_backup_that_fails_midway_leaves_no_file(store, tmp_path, monkeypatch):
     query, pages = ArcadeClient.query, []
 
     def failing(client, sql, params=None):
-        if "@rid > :rid" in sql:
+        if "@rid > :rid" in sql or "SELECT FROM [#" in sql:
             pages.append(sql)
             if len(pages) == 5:
                 raise OSError("disk went away")
@@ -355,3 +355,18 @@ def test_backup_prepares_its_temporary_file_before_opening_the_server_transactio
     target = Store(tmp_path / "restored-after-slow-setup")
     target.restore(backup_path)
     assert comparable(target.export()) == before
+
+
+def test_direct_rid_backup_recovers_tail_row_after_large_deleted_prefix(store, monkeypatch):
+    """Deleting a large prefix leaves surviving @rid offsets far above live bucket record count."""
+    store.client.command("CREATE DOCUMENT TYPE hole_probe BUCKETS 1")
+    for offset in range(0, 1200, 300):
+        store.client.command(
+            "INSERT INTO hole_probe CONTENT :rows",
+            {"rows": [{"n": n} for n in range(offset, offset + 300)]},
+        )
+    store.client.command("DELETE FROM hole_probe WHERE n < 1195")
+    monkeypatch.setattr(store_backup, "PAGE_ROWS", 100)
+    with store.transaction() as tx:
+        seen = [json.loads(text)["n"] for text in store_backup._pages(tx, "hole_probe")]
+    assert seen == [1195, 1196, 1197, 1198, 1199]

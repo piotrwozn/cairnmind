@@ -55,6 +55,7 @@ def test_website_benchmarks_trace_to_evaluation_docs():
         "qwen3.5:9b",
         "qwen3-embedding:0.6b",
         "ArcadeDB 26.11.1",
+        "26.12.1",
         "RTX 4080 Super",
         "29%",
         "20 of 21",
@@ -63,8 +64,34 @@ def test_website_benchmarks_trace_to_evaluation_docs():
         "cairnmind-nli-deberta-v3-base-v3",
         "99.33%",
         "0.9918",
-        "79,162",
-        "66,188",
+        "litestar-org/litestar",
+        "v3.0.0b0",
+        "7c307d3abb50",
+        "gemini-4-neon-medium",
+        "100.0%",
+        "91.7%",
+        "289.64",
+        "430",
+        "462",
+        "-6.9%",
+        "156",
+        "180",
+        "-13.3%",
+        "1,992,934",
+        "2,471,831",
+        "-19.4%",
+        "58,430",
+        "65,605",
+        "-10.9%",
+        "317,855",
+        "322,635",
+        "-1.5%",
+        "-8.0%",
+        "699.29",
+        "651.79",
+        "+47.50",
+        "16/20",
+        "create_test_client",
     ):
         assert token in combined, f"Expected evaluation token {token!r} in docs/EVALUATION.md or RESULTS.md"
 
@@ -72,11 +99,51 @@ def test_website_benchmarks_trace_to_evaluation_docs():
         base_cmd = " ".join(row["command"].split()[:3])  # e.g. 'cairnmind eval run'
         assert base_cmd in eval_doc, f"Benchmark command {base_cmd!r} not documented in docs/EVALUATION.md"
 
-    assert _normalize_ws(bench["environment"]["chatModel"]).startswith("qwen3.5:9b")
+    assert _normalize_ws(bench["environment"]["chatModel"]).startswith(
+        "hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M"
+    )
+    assert "ArcadeDB 26.12.1" in bench["environment"]["engine"]
+    assert "create_test_client" in bench["abLitestarAgy"]["scopeNote"]
+    assert "16/20" in bench["abLitestarAgy"]["scopeNote"]
     assert len(bench["fineTunedModels100"]["comparisonTable"]) >= 4
     assert len(bench["nliVerifier100"]["comparisonTable"]) >= 4
-    assert bench["abHandoff22"]["issueRef"] == "#22"
-    assert len(bench["abHandoff22"]["metrics"]) >= 5
+    assert bench["abLitestarAgy"]["repo"] == "litestar-org/litestar"
+    assert bench["abLitestarAgy"]["version"] == "v3.0.0b0"
+    assert bench["abLitestarAgy"]["commit"] == "7c307d3abb50"
+    assert "289.64 s" in bench["abLitestarAgy"]["oneTimeIndexSeconds"]
+    assert len(bench["abLitestarAgy"]["metrics"]) == 8
+    assert len(bench["abLitestarAgy"]["tasks"]) == 4
+    ab_json_str = json.dumps(bench["abLitestarAgy"])
+    for token in (
+        "100.0%", "91.7%", "430", "462", "-6.9%", "156", "180", "-13.3%",
+        "1,992,934", "2,471,831", "-19.4%", "58,430", "65,605", "-10.9%",
+        "317,855", "322,635", "-1.5%", "-8.0%", "699.29 s", "651.79 s", "+47.50 s",
+    ):
+        assert token in ab_json_str, f"abLitestarAgy JSON missing canonical token {token!r}"
+
+    ab_card_src = (WEBSITE / "src" / "components" / "astro" / "AbBenchmarkCard.astro").read_text(encoding="utf-8")
+    assert "ab.metrics.slice" not in ab_card_src, "Homepage AbBenchmarkCard must display all 8 A/B metrics without slicing"
+    assert "const rows = ab.metrics;" in ab_card_src
+    assert "{!compact && (" in ab_card_src
+    compact_section, _sep, _rest = ab_card_src.partition("{!compact && (")
+    assert "ab.oneTimeIndexSeconds" in compact_section, "One-time index time must render in compact mode too"
+
+    index_src = (WEBSITE / "src" / "pages" / "index.astro").read_text(encoding="utf-8")
+    benchmarks_src = (WEBSITE / "src" / "pages" / "benchmarks.astro").read_text(encoding="utf-8")
+    assert "AbBenchmarkCard compact={true}" in index_src
+    assert "AbBenchmarkCard compact={false}" in benchmarks_src
+    assert "100.0% reuse vs 91.7%" in benchmarks_src
+
+    search_idx_src = (WEBSITE / "src" / "pages" / "search-index.json.ts").read_text(encoding="utf-8")
+    for token in (
+        "v3.0.0b0", "100.0%", "91.7%", "430", "462", "-6.9%", "156", "180",
+        "-13.3%", "1,992,934", "2,471,831", "-19.4%", "58,430", "65,605", "-10.9%",
+        "317,855", "322,635", "-1.5%", "699.29", "651.79", "289.64", "16/20", "create_test_client",
+    ):
+        assert token in search_idx_src, f"search-index.json.ts missing {token!r}"
+
+    og_src = (WEBSITE / "scripts" / "generate-og.mjs").read_text(encoding="utf-8")
+    assert "100.0% reuse" in og_src and "-19.4% cache" in og_src and "-13.3% tools" in og_src
 
 
 def test_website_contract_fixtures_exist():
@@ -110,6 +177,16 @@ def test_website_seo_and_ai_crawler_files_present():
     llms_full_src = (WEBSITE / "src" / "pages" / "llms-full.txt.ts").read_text(encoding="utf-8")
     assert "cairnmind try" in llms_full_src
     assert "cairnmind-0.13.0-py3-none-any.whl" in llms_full_src
+    assert "Historical 0.13.0 9B gate" in llms_full_src
+    assert "## Release 0.13.0 Performance" in llms_full_src
+    assert "16/20" in llms_full_src and "create_test_client" in llms_full_src
+    for token in (
+        "v3.0.0b0", "7c307d3abb50", "100.0%", "91.7%", "430", "462", "-6.9%",
+        "156", "180", "-13.3%", "1,992,934", "2,471,831", "-19.4%", "58,430",
+        "65,605", "-10.9%", "317,855", "322,635", "-1.5%", "-8.0%", "699.29",
+        "651.79", "+47.50", "289.64",
+    ):
+        assert token in llms_full_src, f"llms-full.txt.ts missing {token!r}"
     assert "REPO_META" in llms_full_src
 
 

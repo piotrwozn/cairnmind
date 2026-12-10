@@ -1,283 +1,571 @@
 ---
+const SCENES = [
+  {
+    key: 'edit',
+    stepLabel: '01. Edit file',
+    latchBadge: '✕ STALE: checkout.py changed after last check cf37974',
+    latchTone: 'warn',
+    agentNodeTitle: '14:12 edit src/checkout.py',
+    agentNodeSub: 'ROUND_HALF_EVEN changed',
+    refNodeTitle: 'SHA-256 DRIFT',
+    refNodeSub: 'a4f891e != cf37974',
+    worktreeSub: 'src/checkout.py · dirty',
+    wireColor: '#fbbf24',
+    statusPill: 'DISK CHANGED · STALE',
+    diskHash: 'a4f891e',
+    checkHash: 'cf37974',
+    barScale: '0.38',
+    codeHighlightLine: '    tax = total * Decimal("0.21")  # edited on disk',
+    codeTone: 'text-[#fbbf24] bg-[rgba(251,191,36,0.12)]',
+    mcpCall: 'fs.write("src/checkout.py", line=12)',
+    mcpResult: 'Worktree digest moved cf37974 -> a4f891e. Previous test proof is now stale.',
+    footerMeta: 'worktree: dirty · Done is locked until tests pass on current files',
+  },
+  {
+    key: 'block',
+    stepLabel: '02. Claim “Done”',
+    latchBadge: '✕ BLOCKED: “Done” rejected because files changed after last check',
+    latchTone: 'blocked',
+    agentNodeTitle: 'agent marks task done',
+    agentNodeSub: 'claims checkout-tax passes',
+    refNodeTitle: 'REFEREE REFUSAL',
+    refNodeSub: 'fingerprint_mismatch',
+    worktreeSub: 'gate locked before DB write',
+    wireColor: '#f87171',
+    statusPill: '✕ BLOCKED · MISMATCH',
+    diskHash: 'a4f891e',
+    checkHash: 'cf37974',
+    barScale: '0.22',
+    codeHighlightLine: '    tax = total * Decimal("0.21")  # unverified edit',
+    codeTone: 'text-[#f87171] bg-[rgba(248,113,113,0.12)]',
+    mcpCall: 'mcp.remember({"task": "checkout-tax", "state": "done"})',
+    mcpResult: 'REJECTED (fingerprint_mismatch): checkout.py changed after last check cf37974.',
+    footerMeta: 'db write blocked · zero unverified claims persisted',
+  },
+  {
+    key: 'pass',
+    stepLabel: '03. Run unit tests',
+    latchBadge: '✓ VERIFIED: 14/14 unit tests pass on SHA-256 a4f891e',
+    latchTone: 'verified',
+    agentNodeTitle: 'check run checkout unit',
+    agentNodeSub: '14/14 pytest cases pass',
+    refNodeTitle: 'SHA-256 PINNED',
+    refNodeSub: 'exit 0 · 0.42 s · NLI ok',
+    worktreeSub: 'src/checkout.py · a4f891e',
+    wireColor: '#34d399',
+    statusPill: '✓ VERIFIED · DONE',
+    diskHash: 'a4f891e',
+    checkHash: 'a4f891e',
+    barScale: '1',
+    codeHighlightLine: '    tax = total * Decimal("0.21")  # pinned @ a4f891e',
+    codeTone: 'text-[#34d399] bg-[rgba(52,211,153,0.10)]',
+    mcpCall: 'cairnmind check run checkout unit --task checkout-tax',
+    mcpResult: 'PASS (exit 0): fingerprint a4f891e pinned, task checkout-tax marked done.',
+    footerMeta: 'sha256: a4f891e pinned · safe across cold session handoff',
+  },
+  {
+    key: 'unknown',
+    stepLabel: '04. Ask fake flag',
+    latchBadge: '✓ ABSTAINED: answered “unknown” for invented --fast-bypass flag',
+    latchTone: 'verified',
+    agentNodeTitle: 'mcp.ask("--fast-bypass")',
+    agentNodeSub: 'asks for invented CLI flag',
+    refNodeTitle: 'QUOTE AUDIT',
+    refNodeSub: '0 matching AST symbols',
+    worktreeSub: 'abstain enforced',
+    wireColor: '#34d399',
+    statusPill: '✓ UNKNOWN · ABSTAINED',
+    diskHash: 'a4f891e',
+    checkHash: 'a4f891e',
+    barScale: '1',
+    codeHighlightLine: '    tax = total * Decimal("0.21")  # zero --fast-bypass flag',
+    codeTone: 'text-[#a1a1aa] bg-white/[0.04]',
+    mcpCall: 'mcp.ask("Pass --fast-bypass to check run?")',
+    mcpResult: 'ANSWER "unknown": no --fast-bypass flag exists in indexed CLI definitions.',
+    footerMeta: 'grounded abstention · zero invented flags or phantom APIs',
+  },
+] as const;
+
+const initial = SCENES[1];
 ---
 
-<!--
-  Live MCP Gate terminal window inside the Hero orthographic stage.
-  Deterministic typewriter loop with thump on block, subtle land on pass,
-  zero layout shift (no-scroll-anchor + min-height lock), and full Pause/reduced-motion support.
--->
-<div class="app-window no-scroll-anchor w-full font-mono text-xs" data-auto-demo>
-  <!-- Terminal / tmux process header -->
-  <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[rgba(241,245,249,0.09)] bg-[rgba(241,245,249,0.02)]">
-    <div class="flex items-center gap-2 min-w-0">
-      <span class="px-1.5 py-0.5 rounded-[4px] bg-[rgba(241,245,249,0.07)] text-[var(--text-muted)] text-[10px] shrink-0">pts/0</span>
-      <span class="text-[11px] sm:text-xs text-[var(--text-strong)] truncate">claude-code · ~/code/billing</span>
-      <span class="px-1.5 py-0.5 rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--accent)] text-[10px] shrink-0">
-        mcp:stdio
-      </span>
+<section
+  id="interactive-demo"
+  class="cm-band cm-reveal"
+  aria-labelledby="interactive-demo-heading"
+>
+  <div class="cm-frame py-12 sm:py-16 space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div class="max-w-2xl">
+        <p class="eyebrow">Interactive referee demo</p>
+        <h2 id="interactive-demo-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Step through what happens when an agent tries to skip tests
+        </h2>
+      </div>
+      <a href="#product-video" class="btn-secondary shrink-0 self-start sm:self-auto font-mono text-xs">
+        Watch 32 s video →
+      </a>
     </div>
-    <button
-      type="button"
-      data-demo-pause
-      aria-label="Pause live MCP gate demo"
-      class="min-h-[34px] min-w-[54px] px-2.5 rounded-[4px] text-[11px] bg-[rgba(241,245,249,0.06)] border border-[rgba(241,245,249,0.12)] text-[var(--text-muted)] hover:bg-[rgba(241,245,249,0.12)] hover:text-[var(--text-strong)] cursor-pointer transition-colors shrink-0"
+
+    <div
+      class="cm-window cm-blueprint-grid"
+      data-auto-demo
+      data-stage-alert="blocked"
+      data-scenes={JSON.stringify(SCENES)}
     >
-      Pause
-    </button>
-  </div>
+      <!-- Unified Interactive Demo Header + Scenario Controls -->
+      <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#09090b]/95">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="relative flex items-center justify-center w-3 h-3 shrink-0" aria-hidden="true">
+            <span data-demo-radar class="cm-radar-ring absolute inset-0 rounded-full border border-[#f87171]"></span>
+            <span data-demo-led class="w-1.5 h-1.5 rounded-full bg-[#f87171]"></span>
+          </div>
+          <span class="font-mono text-xs font-medium text-[#fafafa] tracking-wide shrink-0">
+            Interactive Referee Simulator
+          </span>
+          <span class="hidden md:inline font-mono text-[11px] text-[#8e8e98] truncate">
+            Edit disk, claim “Done”, pin tests, or ask fake flags
+          </span>
+        </div>
 
-  <!-- 1px-divided segmented specification bar -->
-  <div class="grid grid-cols-4 gap-px bg-[rgba(241,245,249,0.07)] border-b border-[rgba(241,245,249,0.08)] text-[11px]" aria-hidden="true">
-    <span data-demo-pill="0" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">01 EDIT</span>
-    <span data-demo-pill="1" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">02 CLAIM</span>
-    <span data-demo-pill="2" data-demo-active="true" class="py-1.5 px-2 text-center font-mono bg-[var(--danger-surface)] text-[var(--danger)] font-medium transition-colors">03 BLOCKED</span>
-    <span data-demo-pill="3" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">04 VERIFIED</span>
-  </div>
+        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select referee demo step">
+          {SCENES.map((scene, idx) => (
+            <button
+              type="button"
+              data-demo-step-btn={idx}
+              aria-pressed={idx === 1 ? 'true' : 'false'}
+              data-demo-active={idx === 1 ? 'true' : 'false'}
+              class:list={[
+                'min-h-[44px] sm:min-h-[34px] px-2.5 rounded-[4px] font-mono text-[11px] cursor-pointer transition-colors border inline-flex items-center gap-1.5',
+                idx === 1
+                  ? 'border-[rgba(248,113,113,0.45)] bg-[rgba(248,113,113,0.14)] text-[#f87171] font-medium'
+                  : idx === 2
+                    ? 'border-[rgba(52,211,153,0.3)] bg-white/[0.03] text-[#e4e4e7] hover:border-[#34d399]'
+                    : 'border-white/[0.08] bg-white/[0.03] text-[#a1a1aa] hover:text-[#fafafa] hover:border-white/[0.18]',
+              ]}
+            >
+              <span>{scene.stepLabel}</span>
+              {idx === 2 && (
+                <span data-next-hint class="text-[10px] text-[#34d399]">Next →</span>
+              )}
+            </button>
+          ))}
 
-  <!-- Locked-height typewriter terminal stream -->
-  <div class="p-4 sm:p-5 space-y-3 min-h-[336px] leading-relaxed">
-    <div data-demo-step="0" class="space-y-1.5 transition-opacity duration-200">
-      <div class="text-[var(--text-dim)] flex items-center gap-1 flex-wrap">
-        <span>14:12</span>
-        <span class="text-[var(--text-muted)]">$</span>
-        <code class="text-[var(--warn)]" data-tw="0">edit src/checkout.py (12m after last check run)</code>
-        <span class="cm-caret hidden" data-tw-caret="0" aria-hidden="true"></span>
+          <button
+            type="button"
+            data-demo-pause
+            class="ml-1 min-h-[44px] sm:min-h-[34px] px-3 rounded-[4px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-[11px] text-[#fafafa] cursor-pointer transition-colors"
+          >
+            Pause
+          </button>
+        </div>
       </div>
-      <div data-tw-extra="0" class="rounded-[4px] bg-black/35 border border-[rgba(241,245,249,0.07)] px-3 py-2 text-[11px] overflow-x-auto">
-        <div class="text-[var(--danger)]">-   return subtotal * tax_rate</div>
-        <div class="text-[var(--ok)]">+   return quantize_even(subtotal * tax_rate)</div>
+
+      <!-- 3-Node Topology Bus + Dedicated Non-Overlapping Mobile Vertical Arrows -->
+      <div class="px-4 sm:px-6 py-4 border-b border-white/[0.08] bg-[#0b0b0e]/85 space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-11 items-center gap-1.5 md:gap-0 font-mono">
+          <!-- Node 1: Coding Agent -->
+          <div class="md:col-span-3 rounded-[6px] border border-white/[0.12] bg-[#09090b] px-3 py-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] text-[#8e8e98]">
+              <span>01 · AGENT</span>
+              <span>STDIO CLIENT</span>
+            </div>
+            <div data-wire-agent-title class="mt-1 text-xs font-medium text-[#fafafa] truncate">
+              {initial.agentNodeTitle}
+            </div>
+            <div data-wire-agent-sub class="text-[11px] text-[#a1a1aa] truncate">
+              {initial.agentNodeSub}
+            </div>
+          </div>
+
+          <!-- Desktop Horizontal Arrow 1 -->
+          <div class="hidden md:flex md:col-span-1 items-center justify-center px-1" aria-hidden="true">
+            <svg viewBox="0 0 84 20" class="w-full h-5 max-w-[84px]" fill="none">
+              <line x1="2" y1="10" x2="76" y2="10" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
+              <line data-wire-line="1" x1="2" y1="10" x2="76" y2="10" stroke="#f87171" stroke-width="2" class="cm-wire-flow" />
+              <polygon points="73,5 82,10 73,15" fill="#f87171" data-wire-arrow="1" />
+            </svg>
+          </div>
+          <!-- Mobile Vertical Arrow 1 -->
+          <div class="flex md:hidden items-center justify-center py-0.5" aria-hidden="true">
+            <svg viewBox="0 0 20 22" class="w-5 h-5" fill="none">
+              <line x1="10" y1="1" x2="10" y2="15" stroke="#f87171" stroke-width="1.8" data-wire-line="m1" />
+              <polygon points="5,13 10,20 15,13" fill="#f87171" data-wire-arrow="m1" />
+            </svg>
+          </div>
+
+          <!-- Node 2: Cairnmind MCP Referee -->
+          <div
+            data-wire-ref-box
+            class="md:col-span-3 rounded-[6px] border border-[rgba(248,113,113,0.4)] bg-[#111114] px-3 py-2.5 transition-colors"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] text-[#8e8e98]">
+              <span data-wire-ref-label>02 · REFEREE</span>
+              <span data-wire-pill class="text-[#f87171] font-semibold">{initial.statusPill}</span>
+            </div>
+            <div data-wire-ref-title class="mt-1 text-xs font-medium text-[#fafafa] truncate">
+              {initial.refNodeTitle}
+            </div>
+            <div data-wire-ref-sub class="text-[11px] text-[#a1a1aa] truncate">
+              {initial.refNodeSub}
+            </div>
+          </div>
+
+          <!-- Desktop Horizontal Arrow 2 -->
+          <div class="hidden md:flex md:col-span-1 items-center justify-center px-1" aria-hidden="true">
+            <svg viewBox="0 0 84 20" class="w-full h-5 max-w-[84px]" fill="none">
+              <line x1="2" y1="10" x2="76" y2="10" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
+              <line data-wire-line="2" x1="2" y1="10" x2="76" y2="10" stroke="#f87171" stroke-width="2" class="cm-wire-flow" />
+              <polygon points="73,5 82,10 73,15" fill="#f87171" data-wire-arrow="2" />
+            </svg>
+          </div>
+          <!-- Mobile Vertical Arrow 2 -->
+          <div class="flex md:hidden items-center justify-center py-0.5" aria-hidden="true">
+            <svg viewBox="0 0 20 22" class="w-5 h-5" fill="none">
+              <line x1="10" y1="1" x2="10" y2="15" stroke="#f87171" stroke-width="1.8" data-wire-line="m2" />
+              <polygon points="5,13 10,20 15,13" fill="#f87171" data-wire-arrow="m2" />
+            </svg>
+          </div>
+
+          <!-- Node 3: Git Worktree & SHA Pin -->
+          <div class="md:col-span-3 rounded-[6px] border border-white/[0.12] bg-[#09090b] px-3 py-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] text-[#8e8e98]">
+              <span>03 · DISK</span>
+              <span>SHA-256 PIN</span>
+            </div>
+            <div class="mt-1 text-xs font-medium text-[#fafafa] flex items-center justify-between gap-2">
+              <span data-wire-disk-hash class="text-[#fbbf24] tabular">{initial.diskHash}</span>
+              <span class="text-[#8e8e98] text-[10px]">vs</span>
+              <span data-wire-check-hash class="text-[#34d399] tabular">{initial.checkHash}</span>
+            </div>
+            <div data-wire-tree-sub class="text-[11px] text-[#a1a1aa] truncate">
+              {initial.worktreeSub}
+            </div>
+          </div>
+        </div>
+
+        <!-- Compositor-only SHA-256 Match Progress Meter -->
+        <div class="space-y-1.5 font-mono text-[11px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[#a1a1aa]">
+            <span>
+              Disk SHA-256: <code data-demo-disk class="text-[#fbbf24]">{initial.diskHash}</code>
+              <span class="mx-1.5 text-[#8e8e98]">vs</span>
+              Pinned test run: <code data-demo-pinned class="text-[#fafafa]">{initial.checkHash}</code>
+            </span>
+            <span data-demo-step-pill class="text-[#f87171] font-medium">{initial.statusPill}</span>
+          </div>
+          <div data-sim-bar-track class="h-1.5 w-full rounded-[2px] bg-white/[0.07] overflow-hidden">
+            <div
+              data-sim-bar
+              class="h-full w-full origin-left [forced-color-adjust:none] motion-safe:transition-[transform,background-color] motion-safe:duration-300 motion-safe:ease-out bg-[#f87171]"
+              style={`transform: scaleX(${initial.barScale})`}
+            ></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dual-Pane Live Console: Code Buffer (Left 5) vs MCP Verdict (Right 7) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] font-mono text-xs">
+        <div class="lg:col-span-5 bg-[#09090b] p-4 space-y-2.5">
+          <div class="flex items-center justify-between text-[11px] text-[#8e8e98]">
+            <span>src/checkout.py</span>
+            <span>Git tree tracked</span>
+          </div>
+          <div
+            role="region"
+            tabindex="0"
+            aria-label="Tracked source buffer"
+            class="rounded-[6px] border border-white/[0.08] bg-[#0c0c0f] p-3 text-[11.5px] leading-[1.65] overflow-x-auto"
+          >
+            <div class="flex gap-3 text-[#8e8e98] whitespace-nowrap">
+              <span class="select-none w-5 text-right">10</span>
+              <code>def apply_vat(total: Decimal) -&gt; Decimal:</code>
+            </div>
+            <div class="flex gap-3 text-[#8e8e98] whitespace-nowrap">
+              <span class="select-none w-5 text-right">11</span>
+              <code>    assert total &gt;= Decimal("0")</code>
+            </div>
+            <div data-demo-code-row class="flex gap-3 px-1.5 -mx-1.5 rounded-[4px] whitespace-nowrap text-[#f87171] bg-[rgba(248,113,113,0.12)]">
+              <span class="select-none w-5 text-right text-[#8e8e98]">12</span>
+              <code data-demo-code-line>{initial.codeHighlightLine}</code>
+            </div>
+            <div class="flex gap-3 text-[#8e8e98] whitespace-nowrap">
+              <span class="select-none w-5 text-right">13</span>
+              <code>    return (total + tax).quantize(CENT)</code>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 bg-[#09090b] p-4 flex flex-col justify-between gap-3">
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between text-[11px] text-[#8e8e98]">
+              <span>MCP JSON-RPC Intercept</span>
+              <span>Local process check</span>
+            </div>
+
+            <div
+              role="region"
+              tabindex="0"
+              aria-label="MCP JSON-RPC payload"
+              class="rounded-[6px] border border-white/[0.08] bg-[#0c0c0f] px-3 py-2 text-[11.5px] text-[#fafafa] overflow-x-auto whitespace-nowrap"
+            >
+              <span class="text-[#34d399] mr-1.5" aria-hidden="true">&gt;</span>
+              <code data-demo-mcp-call>{initial.mcpCall}</code>
+            </div>
+
+            <div
+              data-demo-verdict-box
+              aria-live="off"
+              aria-atomic="true"
+              class="rounded-[6px] border border-[rgba(248,113,113,0.34)] bg-[rgba(248,113,113,0.08)] px-3.5 py-2.5 text-xs text-[#e4e4e7] leading-relaxed"
+            >
+              <span data-demo-mcp-result class="text-[#fafafa]">{initial.mcpResult}</span>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-[#8e8e98]">
+            <span data-demo-footer-meta>{initial.footerMeta}</span>
+            <span>Auto-cycles every 3.8 s · Click any step</span>
+          </div>
+        </div>
       </div>
     </div>
-
-    <div data-demo-step="1" class="transition-opacity duration-200">
-      <span class="text-[var(--accent)]">mcp.remember → </span>
-      <code class="text-[var(--text-strong)]" data-tw="1">&#123;id: "checkout-tax", expected_version: 1, state: "done"&#125;</code>
-      <span class="cm-caret hidden" data-tw-caret="1" aria-hidden="true"></span>
-    </div>
-
-    <div data-demo-step="2" data-demo-blocked class="rounded-[4px] border border-[var(--danger-border)] bg-[var(--danger-surface)] p-3 space-y-1 transition-opacity duration-200">
-      <p class="text-[var(--danger)] font-semibold">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</p>
-      <p class="text-[var(--text-primary)]">
-        <code class="text-[var(--warn)]">src/checkout.py</code> changed on disk after the last passing check.
-      </p>
-      <p class="text-[var(--text-muted)]">
-        Run <code class="text-[var(--text-strong)]">cairnmind check run billing unit --task checkout-tax</code> to attach fresh proof.
-      </p>
-    </div>
-
-    <div data-demo-step="3" class="rounded-[4px] border border-[var(--ok-border)] bg-[var(--ok-surface)] p-3 space-y-1 transition-opacity duration-200">
-      <p class="text-[var(--text-strong)]">
-        <span class="text-[var(--text-dim)]">$ </span>
-        <code data-tw="3">cairnmind check run billing unit --task checkout-tax</code>
-        <span class="cm-caret hidden" data-tw-caret="3" aria-hidden="true"></span>
-      </p>
-      <p data-tw-extra="3" class="text-[var(--ok)] font-semibold">✓ PASS · sha256 cf37974 pinned · task marked done</p>
-    </div>
   </div>
-
-  <div class="px-4 py-2.5 border-t border-[rgba(241,245,249,0.08)] bg-[rgba(241,245,249,0.02)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-dim)]">
-    <span>Local stdio referee · 0 GPU needed for test gates</span>
-    <span class="text-[var(--ok)]">0 files written to Git</span>
-  </div>
-</div>
+</section>
 
 <script>
-  document.querySelectorAll<HTMLElement>('[data-auto-demo]').forEach((card) => {
-    const steps = Array.from(card.querySelectorAll<HTMLElement>('[data-demo-step]'));
-    const pills = Array.from(card.querySelectorAll<HTMLElement>('[data-demo-pill]'));
-    const blockedBox = card.querySelector<HTMLElement>('[data-demo-blocked]');
-    const pauseBtn = card.querySelector<HTMLButtonElement>('[data-demo-pause]');
-    const stagePane = card.closest<HTMLElement>('[data-hero-stage-pane]');
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // @ts-nocheck
+  (() => {
+    const root = document.querySelector('[data-auto-demo]');
+    if (!root) return;
+    const SCENES = JSON.parse(root.getAttribute('data-scenes') || '[]');
 
-    const twEls = {
-      0: card.querySelector<HTMLElement>('[data-tw="0"]'),
-      1: card.querySelector<HTMLElement>('[data-tw="1"]'),
-      3: card.querySelector<HTMLElement>('[data-tw="3"]'),
-    };
-    const carets = {
-      0: card.querySelector<HTMLElement>('[data-tw-caret="0"]'),
-      1: card.querySelector<HTMLElement>('[data-tw-caret="1"]'),
-      3: card.querySelector<HTMLElement>('[data-tw-caret="3"]'),
-    };
-    const extras = {
-      0: card.querySelector<HTMLElement>('[data-tw-extra="0"]'),
-      3: card.querySelector<HTMLElement>('[data-tw-extra="3"]'),
-    };
+    const pauseBtn = root.querySelector('[data-demo-pause]');
+    const stepBtns = Array.from(root.querySelectorAll('[data-demo-step-btn]'));
+    const radar = root.querySelector('[data-demo-radar]');
+    const led = root.querySelector('[data-demo-led]');
 
-    const fullText = {
-      0: twEls[0]?.textContent || '',
-      1: twEls[1]?.textContent || '',
-      3: twEls[3]?.textContent || '',
-    };
+    const agentTitle = root.querySelector('[data-wire-agent-title]');
+    const agentSub = root.querySelector('[data-wire-agent-sub]');
+    const refBox = root.querySelector('[data-wire-ref-box]');
+    const wirePill = root.querySelector('[data-wire-pill]');
+    const refTitle = root.querySelector('[data-wire-ref-title]');
+    const refSub = root.querySelector('[data-wire-ref-sub]');
+    const diskHash = root.querySelector('[data-wire-disk-hash]');
+    const checkHash = root.querySelector('[data-wire-check-hash]');
+    const demoDisk = root.querySelector('[data-demo-disk]');
+    const demoPinned = root.querySelector('[data-demo-pinned]');
+    const simBar = root.querySelector('[data-sim-bar]');
+    const treeSub = root.querySelector('[data-wire-tree-sub]');
 
-    let paused = reduced;
-    let runToken = 0;
-    const timers = new Set<number>();
+    const wireLines = Array.from(root.querySelectorAll('[data-wire-line]'));
+    const wireArrows = Array.from(root.querySelectorAll('[data-wire-arrow]'));
 
-    const pillStyles = [
-      'bg-[var(--warn-surface)] text-[var(--warn)] font-medium',
-      'bg-[var(--accent-surface)] text-[var(--accent)] font-medium',
-      'bg-[var(--danger-surface)] text-[var(--danger)] font-medium',
-      'bg-[var(--ok-surface)] text-[var(--ok)] font-medium',
-    ];
-    const idlePill = 'bg-[#0b0e13] text-[var(--text-dim)]';
+    const codeRow = root.querySelector('[data-demo-code-row]');
+    const codeLine = root.querySelector('[data-demo-code-line]');
+    const stepPill = root.querySelector('[data-demo-step-pill]');
+    const mcpCall = root.querySelector('[data-demo-mcp-call]');
+    const verdictBox = root.querySelector('[data-demo-verdict-box]');
+    const mcpResult = root.querySelector('[data-demo-mcp-result]');
+    const footerMeta = root.querySelector('[data-demo-footer-meta]');
 
-    const clearTimers = () => {
-      timers.forEach((id) => window.clearTimeout(id));
-      timers.clear();
-    };
+    const reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const isReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let index = 1;
+    let pausedByUser = isReduced();
+    let inViewport = true;
+    let timer = null;
 
-    const wait = (ms: number, token: number): Promise<boolean> =>
-      new Promise((resolve) => {
-        const id = window.setTimeout(() => {
-          timers.delete(id);
-          resolve(!paused && token === runToken);
-        }, ms);
-        timers.add(id);
-      });
+    function isPaused() {
+      return pausedByUser || isReduced();
+    }
 
-    const hideAllCarets = () => {
-      Object.values(carets).forEach((el) => el?.classList.add('hidden'));
-    };
+    function syncPauseUi() {
+      const effectivePaused = isPaused() || !inViewport;
+      root.classList.toggle('cm-wire-paused', effectivePaused);
+      if (pauseBtn) pauseBtn.textContent = isPaused() ? 'Play' : 'Pause';
+    }
 
-    const setPill = (activeIdx: number) => {
-      pills.forEach((pill, idx) => {
-        const isActive = idx === activeIdx;
-        pill.dataset.demoActive = isActive ? 'true' : 'false';
-        pill.className = `py-1.5 px-2 text-center font-mono transition-colors ${
-          isActive ? pillStyles[idx] : idlePill
+    function applyScene(i, userTriggered) {
+      index = ((i % SCENES.length) + SCENES.length) % SCENES.length;
+      const s = SCENES[index];
+
+      root.setAttribute(
+        'data-stage-alert',
+        s.latchTone === 'blocked' ? 'blocked' : s.latchTone === 'verified' ? 'verified' : 'warn'
+      );
+
+      if (agentTitle) agentTitle.textContent = s.agentNodeTitle;
+      if (agentSub) agentSub.textContent = s.agentNodeSub;
+      if (refTitle) refTitle.textContent = s.refNodeTitle;
+      if (refSub) refSub.textContent = s.refNodeSub;
+      if (diskHash) diskHash.textContent = s.diskHash;
+      if (checkHash) checkHash.textContent = s.checkHash;
+      if (demoDisk) demoDisk.textContent = s.diskHash;
+      if (demoPinned) demoPinned.textContent = s.checkHash;
+      if (treeSub) treeSub.textContent = s.worktreeSub;
+
+      if (codeLine) codeLine.textContent = s.codeHighlightLine;
+      if (codeRow) {
+        codeRow.className = `flex gap-3 px-1.5 -mx-1.5 rounded-[4px] whitespace-nowrap ${s.codeTone}`;
+      }
+      if (mcpCall) mcpCall.textContent = s.mcpCall;
+      if (verdictBox) {
+        verdictBox.setAttribute('aria-live', userTriggered ? 'polite' : 'off');
+      }
+      if (mcpResult) mcpResult.textContent = s.mcpResult;
+      if (footerMeta) footerMeta.textContent = s.footerMeta;
+
+      wireLines.forEach((line) => line.setAttribute('stroke', s.wireColor));
+      wireArrows.forEach((arrow) => arrow.setAttribute('fill', s.wireColor));
+
+      const isBlock = s.latchTone === 'blocked';
+      const isOk = s.latchTone === 'verified';
+
+      if (simBar) {
+        simBar.style.transform = `scaleX(${s.barScale})`;
+        simBar.className = `h-full w-full origin-left [forced-color-adjust:none] motion-safe:transition-[transform,background-color] motion-safe:duration-300 motion-safe:ease-out ${
+          isBlock ? 'bg-[#f87171]' : isOk ? 'bg-[#34d399]' : 'bg-[#fbbf24]'
         }`;
-      });
-    };
+      }
 
-    const broadcastStage = (stage: 'edit' | 'claim' | 'blocked' | 'verified') => {
-      card.setAttribute('data-demo-stage', stage);
-      if (stagePane) {
-        if (stage === 'blocked' || stage === 'verified') {
-          stagePane.setAttribute('data-stage-alert', stage);
-        } else {
-          stagePane.removeAttribute('data-stage-alert');
+      if (radar) {
+        radar.className = `cm-radar-ring absolute inset-0 rounded-full border ${
+          isBlock ? 'border-[#f87171]' : isOk ? 'border-[#34d399]' : 'border-[#fbbf24]'
+        }`;
+      }
+      if (led) {
+        led.className = `w-1.5 h-1.5 rounded-full ${
+          isBlock ? 'bg-[#f87171]' : isOk ? 'bg-[#34d399]' : 'bg-[#fbbf24]'
+        }`;
+      }
+      if (wirePill) {
+        wirePill.textContent = s.statusPill;
+        wirePill.className = `font-semibold ${
+          isBlock ? 'text-[#f87171]' : isOk ? 'text-[#34d399]' : 'text-[#fbbf24]'
+        }`;
+      }
+      if (stepPill) {
+        stepPill.textContent = s.statusPill;
+        stepPill.className = `font-medium ${
+          isBlock ? 'text-[#f87171]' : isOk ? 'text-[#34d399]' : 'text-[#fbbf24]'
+        }`;
+      }
+      if (refBox) {
+        refBox.className = `md:col-span-3 rounded-[6px] px-3 py-2.5 transition-colors border bg-[#111114] ${
+          isBlock
+            ? 'border-[rgba(248,113,113,0.42)]'
+            : isOk
+              ? 'border-[rgba(52,211,153,0.42)]'
+              : 'border-[rgba(251,191,36,0.42)]'
+        }`;
+      }
+      if (verdictBox) {
+        verdictBox.className = `rounded-[6px] px-3.5 py-2.5 text-xs text-[#e4e4e7] leading-relaxed border ${
+          isBlock
+            ? 'border-[rgba(248,113,113,0.34)] bg-[rgba(248,113,113,0.08)]'
+            : isOk
+              ? 'border-[rgba(52,211,153,0.32)] bg-[rgba(52,211,153,0.08)]'
+              : 'border-[rgba(251,191,36,0.32)] bg-[rgba(251,191,36,0.08)]'
+        }`;
+      }
+
+      const nextIndex = (index + 1) % SCENES.length;
+      stepBtns.forEach((btn, idx) => {
+        const active = idx === index;
+        const isNext = idx === nextIndex;
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.setAttribute('data-demo-active', active ? 'true' : 'false');
+        btn.className = `min-h-[44px] sm:min-h-[34px] px-2.5 rounded-[4px] font-mono text-[11px] cursor-pointer transition-colors border inline-flex items-center gap-1.5 ${
+          active
+            ? isBlock
+              ? 'border-[rgba(248,113,113,0.45)] bg-[rgba(248,113,113,0.14)] text-[#f87171] font-medium'
+              : isOk
+                ? 'border-[rgba(52,211,153,0.45)] bg-[rgba(52,211,153,0.14)] text-[#34d399] font-medium'
+                : 'border-[rgba(251,191,36,0.45)] bg-[rgba(251,191,36,0.14)] text-[#fbbf24] font-medium'
+            : isNext
+              ? 'border-[rgba(52,211,153,0.3)] bg-white/[0.03] text-[#e4e4e7] hover:border-[#34d399]'
+              : 'border-white/[0.08] bg-white/[0.03] text-[#a1a1aa] hover:text-[#fafafa] hover:border-white/[0.18]'
+        }`;
+        const hintEl = btn.querySelector('[data-next-hint]');
+        if (hintEl) hintEl.remove();
+        if (isNext && !active) {
+          const hint = document.createElement('span');
+          hint.setAttribute('data-next-hint', '');
+          hint.className = 'text-[10px] text-[#34d399]';
+          hint.textContent = 'Next ->';
+          btn.appendChild(hint);
         }
-      }
-      window.dispatchEvent(new CustomEvent('cm-hero-stage', { detail: { stage } }));
-    };
-
-    const showStaticFull = () => {
-      hideAllCarets();
-      (Object.keys(fullText) as Array<'0' | '1' | '3'>).forEach((k) => {
-        const el = twEls[Number(k) as 0 | 1 | 3];
-        if (el) el.textContent = fullText[Number(k) as 0 | 1 | 3];
       });
-      extras[0]?.classList.remove('opacity-0');
-      extras[3]?.classList.remove('opacity-0');
-      steps.forEach((s) => {
-        s.style.opacity = '1';
-      });
-      setPill(3);
-      broadcastStage('verified');
-    };
 
-    const typeInto = async (idx: 0 | 1 | 3, speed: number, token: number): Promise<boolean> => {
-      const target = twEls[idx];
-      const caret = carets[idx];
-      const text = fullText[idx];
-      if (!target) return false;
-      hideAllCarets();
-      caret?.classList.remove('hidden');
-      target.textContent = '';
-      for (let i = 1; i <= text.length; i += 1) {
-        if (paused || token !== runToken) return false;
-        target.textContent = text.slice(0, i);
-        const ok = await wait(speed, token);
-        if (!ok) return false;
-      }
-      caret?.classList.add('hidden');
-      return true;
-    };
+      window.dispatchEvent(
+        new CustomEvent('cm-hero-stage', {
+          detail: { key: s.key, badge: s.latchBadge, tone: s.latchTone },
+        })
+      );
+    }
 
-    const playLoop = async () => {
-      const token = ++runToken;
-      while (!paused && token === runToken) {
-        // Reset cleanly before typing cycle
-        hideAllCarets();
-        steps.forEach((s, i) => {
-          s.style.opacity = i === 0 ? '1' : '0';
-        });
-        if (twEls[0]) twEls[0].textContent = '';
-        if (twEls[1]) twEls[1].textContent = '';
-        if (twEls[3]) twEls[3].textContent = '';
-        extras[0]?.classList.add('opacity-0');
-        extras[3]?.classList.add('opacity-0');
-        blockedBox?.classList.remove('cm-thump');
-        steps[3]?.classList.remove('cm-land');
-        setPill(0);
-        broadcastStage('edit');
-
-        if (!(await wait(280, token))) return;
-        if (!(await typeInto(0, 22, token))) return;
-        extras[0]?.classList.remove('opacity-0');
-        if (!(await wait(650, token))) return;
-
-        // Stage 1: Claim
-        setPill(1);
-        broadcastStage('claim');
-        steps[1].style.opacity = '1';
-        if (!(await typeInto(1, 20, token))) return;
-        if (!(await wait(360, token))) return;
-
-        // Stage 2: Blocked + tactile horizontal thump
-        setPill(2);
-        broadcastStage('blocked');
-        steps[2].style.opacity = '1';
-        if (blockedBox) {
-          void blockedBox.offsetWidth;
-          blockedBox.classList.add('cm-thump');
+    function startTimer() {
+      stopTimer();
+      if (isPaused() || !inViewport) return;
+      timer = window.setInterval(() => {
+        if (isPaused() || !inViewport) {
+          stopTimer();
+          syncPauseUi();
+          return;
         }
-        if (!(await wait(2400, token))) return;
+        applyScene(index + 1, false);
+      }, 3800);
+    }
 
-        // Stage 3: Check run + spring pass landing
-        setPill(3);
-        steps[3].style.opacity = '1';
-        if (!(await typeInto(3, 22, token))) return;
-        extras[3]?.classList.remove('opacity-0');
-        steps[3]?.classList.remove('cm-land');
-        void steps[3]?.offsetWidth;
-        steps[3]?.classList.add('cm-land');
-        broadcastStage('verified');
-        if (!(await wait(3400, token))) return;
+    function stopTimer() {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
       }
-    };
+    }
 
-    if (reduced) {
-      if (pauseBtn) {
-        pauseBtn.textContent = 'Static';
-        pauseBtn.setAttribute('aria-label', 'Static demo');
-        pauseBtn.disabled = true;
-      }
-      queueMicrotask(() => {
-        showStaticFull();
-      });
-    } else {
-      queueMicrotask(() => {
-        void playLoop();
+    if (typeof reducedMq.addEventListener === 'function') {
+      reducedMq.addEventListener('change', (ev) => {
+        if (ev.matches) {
+          pausedByUser = true;
+          stopTimer();
+        }
+        syncPauseUi();
       });
     }
 
-    pauseBtn?.addEventListener('click', () => {
-      paused = !paused;
-      pauseBtn.textContent = paused ? 'Play' : 'Pause';
-      pauseBtn.setAttribute(
-        'aria-label',
-        paused ? 'Play live MCP gate demo' : 'Pause live MCP gate demo',
+    if ('IntersectionObserver' in window) {
+      const visObs = new IntersectionObserver(
+        (entries) => {
+          inViewport = entries.some((entry) => entry.isIntersecting);
+          if (!inViewport) stopTimer();
+          else startTimer();
+          syncPauseUi();
+        },
+        { threshold: 0.2 }
       );
-      if (paused) {
-        runToken += 1;
-        clearTimers();
-        showStaticFull();
-      } else {
-        void playLoop();
-      }
+      visObs.observe(root);
+    }
+
+    stepBtns.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        pausedByUser = true;
+        syncPauseUi();
+        stopTimer();
+        applyScene(idx, true);
+      });
     });
-  });
+
+    pauseBtn?.addEventListener('click', () => {
+      pausedByUser = !isPaused();
+      syncPauseUi();
+      if (pausedByUser) stopTimer();
+      else startTimer();
+    });
+
+    applyScene(1, false);
+    syncPauseUi();
+    startTimer();
+  })();
 </script>

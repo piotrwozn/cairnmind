@@ -43,7 +43,7 @@ function deriveReleaseHighlight(tag: string, releaseName?: string): string {
     // Strip boilerplate prefix like "Cairnmind 0.12.0", "v0.12.0:", or "Release 0.12.0 -"
     const stripped = sanitizeHeadlineText(
       releaseName
-        .replace(new RegExp(`^(?:cairnmind\\s+|release\\s+)?v?${version.replace(/\./g, '\\.')}\\s*[:\\-–—·]?\\s*`, 'i'), '')
+        .replace(new RegExp(`^(?:cairnmind\\s+|release\\s+)?v?${version.replace(/\./g, '\\.')}\\s*[:\\-\u2013\u2014·]?\\s*`, 'i'), '')
     );
     if (stripped.length >= 6) {
       return stripped.length > 52 ? `${stripped.slice(0, 49).replace(/\s+\S*$/, '')}…` : stripped;

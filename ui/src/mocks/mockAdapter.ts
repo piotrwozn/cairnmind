@@ -141,7 +141,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
   private assertWritable(): void {
     if (this.readOnly) {
       throw new ApiReadOnlyError(
-        'Cockpit is running in --read-only preview mode; write actions are disabled.',
+        'Cockpit is running in --read-only preview mode where write actions are disabled.',
       );
     }
   }
@@ -474,14 +474,14 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         query,
         status: 'UNKNOWN',
         answer:
-          'UNKNOWN — Brak zweryfikowanych dowodów w pamięci projektu ani w zindeksowanym kodzie dla tego pytania. Cairnmind nie generuje odpowiedzi bez dosłownych cytatów źródłowych.',
+          'UNKNOWN: Brak zweryfikowanych dowodów w pamięci projektu ani w zindeksowanym kodzie dla tego pytania. Cairnmind nie generuje odpowiedzi bez dosłownych cytatów źródłowych.',
         citations: [],
         tier_used: fallbackMode ? 'tier_0_fts_evidence' : 'tier_2_verified_llm',
         latency_ms: Math.round(performance.now() - started),
         cached: false,
         fallback_mode: fallbackMode,
         fallback_reason: fallbackMode
-          ? 'Brak skonfigurowanego LLM / tryb offline — zapytanie wykonane wyłącznie w trybie Poziom 0 (FTS).'
+          ? 'Brak skonfigurowanego LLM / tryb offline: zapytanie wykonane wyłącznie w trybie Poziom 0 (FTS).'
           : null,
         unknowns: ['Żaden zindeksowany plik ani potwierdzony rekord pamięci nie pokrywa tego tematu.'],
         timestamp: now,
@@ -503,7 +503,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         .filter((d) => d.status === 'pending')
         .slice(0, 3)
         .map((d) => d.title)
-        .join('; ');
+        .join(', ');
       answer = `Ostatnie zweryfikowane decyzje architektoniczne to rozróżnianie \`FILE_DRIFT_QUOTE_INTACT\` od \`QUOTE_MUTATED\` w \`evidence.py\` oraz podwójny CAS plan+task w \`plans.py\`. Wykryte oczekujące decyzje z repo/PR/CI: ${pendingTitles}.`;
     } else if (/(nieaktualn|stale|drift|blokuj|block)/.test(qLower)) {
       matchedClaims = this.data.claims.filter((c) => c.provenance_status !== 'VERIFIED');
@@ -530,14 +530,14 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
           query,
           status: 'UNKNOWN',
           answer:
-            'UNKNOWN — Nie znaleziono dosłownych dowodów w bazie Cairnminda dla tego pytania. Spróbuj podać nazwę modułu (np. `sessions.py`, `plans.py`, `verification.py`) albo ID zadania.',
+            'UNKNOWN: Nie znaleziono dosłownych dowodów w bazie Cairnminda dla tego pytania. Spróbuj podać nazwę modułu (np. `sessions.py`, `plans.py`, `verification.py`) albo ID zadania.',
           citations: [],
           tier_used: fallbackMode ? 'tier_0_fts_evidence' : 'tier_2_verified_llm',
           latency_ms: Math.round(performance.now() - started),
           cached: false,
           fallback_mode: fallbackMode,
           fallback_reason: fallbackMode
-            ? 'Brak LLM / tryb offline — Poziom 0 (FTS) zwrócił 0 dopasowań.'
+            ? 'Brak LLM / tryb offline: Poziom 0 (FTS) zwrócił 0 dopasowań.'
             : null,
           unknowns: ['Brak pasujących cytatów źródłowych w bieżącym indeksie projektu.'],
           timestamp: now,
@@ -552,7 +552,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
       query,
       status: fallbackMode ? 'PARTIAL' : 'VERIFIED',
       answer: fallbackMode
-        ? `[Poziom 0 / FTS — bez LLM] Zwrócono ${citations.length} dopasowane dowody źródłowe. ${answer}`
+        ? `[Poziom 0 / FTS: bez LLM] Zwrócono ${citations.length} dopasowane dowody źródłowe. ${answer}`
         : answer,
       citations,
       tier_used: fallbackMode ? 'tier_0_fts_evidence' : 'tier_2_verified_llm',
@@ -560,7 +560,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
       cached: false,
       fallback_mode: fallbackMode,
       fallback_reason: fallbackMode
-        ? 'Brak skonfigurowanego LLM / tryb offline — przełączono automatycznie w tryb wyszukiwania czystych dowodów i cytatów (Poziom 0 / FTS).'
+        ? 'Brak skonfigurowanego LLM / tryb offline: przełączono automatycznie w tryb wyszukiwania czystych dowodów i cytatów (Poziom 0 / FTS).'
         : null,
       unknowns: [],
       timestamp: now,
@@ -586,7 +586,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         origin: c.origin ?? ORIGIN_HUMAN_REPO(),
         recorded_sha256: c.recorded_sha256,
         current_sha256: c.current_disk_sha256,
-        summary: `${c.key}: ${c.drift_kind} — impacts ${c.task_ids.length} task(s).`,
+        summary: `${c.key}: ${c.drift_kind}: impacts ${c.task_ids.length} task(s).`,
         impacted_task_ids: [...c.task_ids],
         impacted_claim_ids: [c.id],
         detected_at: c.updated_at,
@@ -597,7 +597,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
         (a) => a.target_id === task.id && a.verdict === 'REJECTED',
       );
       let freshness: TestFreshnessItem['freshness'] = 'STALE';
-      let reason = `${task.test_gate.status} — code changed after last verified run`;
+      let reason = `${task.test_gate.status}: code changed after last verified run`;
       if (task.test_gate.status === 'FAIL' || (rejected && task.state === 'blocked')) {
         freshness = 'REJECTED';
         reason = rejected?.reason_code ?? 'TEST_GATE_FAIL';
@@ -923,7 +923,7 @@ export class MockCockpitAdapter implements CockpitApiAdapter {
     );
     const warnings: string[] = [];
     if (staleClaims > 0) warnings.push(`${staleClaims} claim(s) have stale file fingerprints or mutated quotes.`);
-    if (this.llmOffline) warnings.push('LLM offline/disabled — Ask runs in Tier 0 FTS verbatim evidence mode.');
+    if (this.llmOffline) warnings.push('LLM offline/disabled: Ask runs in Tier 0 FTS verbatim evidence mode.');
     if (this.readOnly) warnings.push('Running in simulated --read-only preview mode.');
 
     return {

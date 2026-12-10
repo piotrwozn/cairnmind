@@ -201,8 +201,10 @@ Additional Store methods:
   for the current chunks whose embed job failed (`retry-jobs`); the text ranking answers. `retrieval.last_warnings` keeps
   these warnings when an answer cuts its warnings to the last few.
 - whole-database backup (`Store.backup`, the daily backup and the `before-*` safety copies, `store_backup.py`, #196):
-  written as a stream inside one transaction under the writer lock. Each type is read in record id order
-  (`WHERE @rid > :rid ORDER BY @rid LIMIT n`, the page size adapting to the row size), each row serialized
+  written as a stream inside one transaction under the writer lock. Each type is streamed across its
+  schema buckets in direct record id batches (`SELECT FROM [#bucket:offset, ...]`, using `FetchFromRidsStep`
+  instead of full-type scans or `ORDER BY @rid`, with fallback to `WHERE @rid > :rid ORDER BY @rid LIMIT n`
+  only when bucket metadata is absent), each row serialized
   with `json_text`, hashed and compressed as it comes; Python memory stays bounded by a page, not by the store.
   The file is unchanged: envelope 1, keys in `json_text` order (`format`, `payload`, `sha256`, `version`),
   the bytes the in-memory writer produced, so every earlier restore reads it. It is written under a temporary

@@ -36,13 +36,13 @@ export function AskDrawer({
       open={open}
       onClose={onClose}
       labelledBy="ask-drawer-title"
-      className="my-1.5 mr-1.5 ml-auto h-[calc(100vh-12px)] max-h-[calc(100vh-12px)] w-[calc(100vw-12px)] max-w-[600px]"
+      className="my-1.5 mr-1.5 ml-auto h-[calc(100dvh-12px)] max-h-[calc(100dvh-12px)] w-[calc(100dvw-12px)] max-w-[600px]"
       innerClassName="h-full max-h-full"
     >
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[rgba(241,245,249,0.08)] px-3">
+      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[rgba(255,255,255,0.08)] px-3">
         <h2
           id="ask-drawer-title"
-          className="text-[11px] font-medium text-[#8b98a9] font-mono-tabular"
+          className="text-[11px] font-medium text-[#a1a1aa] font-mono-tabular"
         >
           Quick Ask Drawer · Esc to close
         </h2>
@@ -54,7 +54,7 @@ export function AskDrawer({
               onExpandToTab();
             }}
             title="Open full Interactive Ask tab"
-            className="flex h-6 items-center gap-1 rounded-[4px] px-2 text-[11px] text-[#8b98a9] hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
+            className="flex h-6 items-center gap-1 rounded-[4px] px-2 text-[11px] text-[#a1a1aa] hover:bg-[rgba(255,255,255,0.08)] hover:text-[#fafafa]"
           >
             <Maximize2 className="h-3 w-3" strokeWidth={1.5} />
             <span>Full View</span>
@@ -64,7 +64,7 @@ export function AskDrawer({
             onClick={onClose}
             aria-label="Close Ask drawer"
             title="Close Ask drawer"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#8b98a9] hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#a1a1aa] hover:bg-[rgba(255,255,255,0.08)] hover:text-[#fafafa]"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.5} />
           </button>

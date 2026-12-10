@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from cairnmind import __version__
 from cairnmind.cli_cmds.service_version import instance_id
-from cairnmind.config import SERVICE_NAMES, Settings
+from cairnmind.config import SERVICE_NAMES, Settings, env_value
 from cairnmind.mcp.service_models import (
     AgentArchiveBody,
     AskBody,
@@ -1581,7 +1581,8 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
         index_errors = indexed.get("errors", [])
         pending = await asyncio.to_thread(index_pending_sources, ctx.store)
         index_errors.extend(pending.get("errors", []))
-        verifier = body.verifier or "llm"
+        env_verifier = (env_value("VERIFIER") or "").strip().lower()
+        verifier = body.verifier or ("nli" if env_verifier == "nli" else "llm")
         stamp = await asyncio.to_thread(ctx.store.cache_stamp, pid)
         key = (pid, body.question, scope, stamp, identity, contract_key, also_held, verifier)
         hit = ctx.cache.get(key)

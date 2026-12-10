@@ -1,0 +1,83 @@
+---
+const STEPS = [
+  {
+    num: '01',
+    tag: 'Register & wire',
+    title: 'Index repository and attach MCP presets',
+    detail:
+      'Attaches to all 12 supported editors and CLI agents (Claude Code, Codex, Cursor, Copilot, Antigravity CLI, and more) with atomic backups and zero Git commits.',
+    command: 'cairnmind project add my-app . && cairnmind install my-app',
+  },
+  {
+    num: '02',
+    tag: 'Cold handoff',
+    title: 'Carry verified state across cold restarts',
+    detail:
+      'Every fresh agent session reads and confirms the exact active plan revision and open task state before modifying code.',
+    command: 'cairnmind brief my-app',
+  },
+  {
+    num: '03',
+    tag: 'Fingerprint gate',
+    title: 'Pin Done to your live worktree SHA-256',
+    detail:
+      'Runs your real check profile and binds exit status to current file digests. Any edit on disk invalidates Done automatically.',
+    command: 'cairnmind check run my-app unit --task checkout-tax',
+  },
+] as const;
+---
+
+<section class="cm-band cm-reveal" data-quickstart aria-labelledby="quickstart-heading">
+  <div class="cm-frame py-12 sm:py-16">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-8 border-b border-white/[0.08]">
+      <div class="max-w-2xl">
+        <p class="eyebrow">Three-step setup</p>
+        <h2 id="quickstart-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Attach Cairnmind to any repository in three commands
+        </h2>
+      </div>
+      <a href="/install/" class="btn-secondary shrink-0 self-start lg:self-auto">
+        All platforms &amp; Docker →
+      </a>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] pt-6">
+      {STEPS.map((step, idx) => (
+        <div
+          class:list={[
+            'flex flex-col justify-between gap-5 py-6 lg:py-2 min-w-0',
+            idx === 0 ? 'lg:pr-7' : idx === 1 ? 'lg:px-7' : 'lg:pl-7',
+          ]}
+        >
+          <div class="space-y-2">
+            <div class="flex items-center gap-2 font-mono text-xs text-[#34d399]">
+              <span class="font-medium">{step.num}</span>
+              <span aria-hidden="true" class="text-[#52525b]">/</span>
+              <span class="text-[#a1a1aa]">{step.tag}</span>
+            </div>
+            <h3 class="text-base font-medium text-[#fafafa] leading-snug">{step.title}</h3>
+            <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">{step.detail}</p>
+          </div>
+
+          <div class="rounded-[6px] border border-white/[0.1] bg-[#09090b] p-3 space-y-2.5 min-w-0">
+            <div class="flex items-start gap-2 font-mono text-[11.5px] leading-[1.5] min-w-0">
+              <span class="text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
+              <code class="text-[#fafafa] whitespace-pre-wrap [overflow-wrap:break-word] min-w-0 flex-1">{step.command}</code>
+            </div>
+            <div class="flex justify-end">
+              <button
+                type="button"
+                data-cm-copy={step.command}
+                data-cm-copy-done="Copied"
+                aria-label={`Copy step ${step.num} command`}
+                class="min-h-[44px] sm:min-h-[32px] px-3 rounded-[4px] font-mono text-[11px] border border-white/[0.12] bg-white/[0.06] text-[#e4e4e7] hover:bg-white/[0.14] cursor-pointer shrink-0 transition-colors"
+              >
+                <span data-cm-copy-label>Copy</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

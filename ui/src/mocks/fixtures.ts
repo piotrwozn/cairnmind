@@ -56,7 +56,7 @@ export const ORIGIN_MCP_DEGRADED = (client = 'external'): OriginMetadata => ({
   origin_client: client,
   source_label: `${client} (degraded)`,
   detail:
-    'origin_evidence: degraded — written by an external MCP agent whose conversation history is unarchived and not directly verified by the engine.',
+    'origin_evidence: degraded: written by an external MCP agent whose conversation history is unarchived and not directly verified by the engine.',
 });
 
 export const INITIAL_MOCK_FILES: Record<string, string> = {
@@ -224,7 +224,7 @@ export function createInitialMockDataset(): MockDatasetBundle {
       key: 'sessions.require_ack.occ_guard',
       title: 'OCC write gate rejects sessions with acknowledged_rev < state_rev',
       content:
-        'Every shared-memory write must pass SessionManager.require_ack; outdated resume packets raise OCC_STALE_RESUME_PACKET.',
+        'Every shared-memory write must pass SessionManager.require_ack because outdated resume packets raise OCC_STALE_RESUME_PACKET.',
       status: 'confirmed',
       provenance_status: 'STALE',
       source_path: 'src/cairnmind/sessions.py',
@@ -637,7 +637,7 @@ export function createInitialMockDataset(): MockDatasetBundle {
         rule: 'VERBATIM_QUOTE_NOT_FOUND',
         source_path: 'src/cairnmind/verification.py',
         disk_sha256: shaVerification,
-        reason: 'Verbatim passage missing from current file revision; hallucinated or deleted quote blocked.',
+        reason: 'Verbatim passage missing from current file revision, so the hallucinated or deleted quote was blocked.',
       },
       origin: ORIGIN_MCP_DEGRADED('external'),
     },
@@ -760,7 +760,7 @@ export function createInitialMockDataset(): MockDatasetBundle {
       id: 'det-pr-465',
       title: 'PR #465: Opt-in code decision ingestion defaults to off',
       summary:
-        'Code comments, ADRs, and Git trailers remain disabled per project until explicitly enabled; ingested items start as proposed.',
+        'Code comments, ADRs, and Git trailers remain disabled per project until explicitly enabled, and ingested items start as proposed.',
       kind: 'constraint',
       source_type: 'github',
       source_ref: 'GitHub PR #465',
@@ -1027,7 +1027,7 @@ export function createInitialMockDataset(): MockDatasetBundle {
         actor_label: 'codex-cli',
         origin: ORIGIN_ENGINE_VERIFIED('codex-cli'),
         audit_entry_id: 'aud-9007',
-        summary: 'Recorded SHA-256 drifted after sessions.py edit; quote remains intact.',
+        summary: 'Recorded SHA-256 drifted after sessions.py edit while the quote remained intact.',
         snapshot: structuredClone(claims[0]) as unknown as Record<string, unknown>,
       },
     ],
@@ -1056,7 +1056,7 @@ export function createInitialMockDataset(): MockDatasetBundle {
         actor_label: 'codex-cli',
         origin: ORIGIN_ENGINE_VERIFIED('codex-cli'),
         audit_entry_id: 'aud-9007',
-        summary: 'Test gate transitioned to STALE_CODE; outdated Codex completion rejected.',
+        summary: 'Test gate transitioned to STALE_CODE and outdated Codex completion was rejected.',
         snapshot: structuredClone(tasks[0]) as unknown as Record<string, unknown>,
       },
     ],

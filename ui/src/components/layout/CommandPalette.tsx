@@ -40,10 +40,10 @@ interface CommandPaletteProps {
 }
 
 const GROUP_HEADING_CLASS =
-  '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-[#7b889a]';
+  '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-[#8e8e98]';
 
 const ITEM_CLASS =
-  'flex cursor-pointer items-center justify-between rounded-[5px] border border-transparent px-2.5 py-1.5 text-xs text-[#d8dee6] aria-selected:border-[rgba(135,175,215,0.35)] aria-selected:bg-[rgba(241,245,249,0.08)] aria-selected:text-[#f1f5f9] forced-colors:aria-selected:outline forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-[Highlight]';
+  'flex cursor-pointer items-center justify-between rounded-[5px] border border-transparent px-2.5 py-1.5 text-xs text-[#d4d4d8] aria-selected:border-[rgba(52,211,153,0.35)] aria-selected:bg-[rgba(255,255,255,0.08)] aria-selected:text-[#fafafa] forced-colors:aria-selected:outline forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-[Highlight]';
 
 export function CommandPalette({
   open,
@@ -72,22 +72,22 @@ export function CommandPalette({
       open={open}
       onClose={closeAndReset}
       labelledBy="command-palette-title"
-      className="mt-[10vh] mb-auto max-w-[660px]"
+      className="mt-[10dvh] mb-auto max-w-[660px]"
     >
       <h2 id="command-palette-title" className="sr-only">
         Cairnmind Command Palette
       </h2>
       <Command label="Cairnmind Command Palette" className="flex flex-col">
-        <div className="flex items-center gap-2 border-b border-[rgba(241,245,249,0.08)] px-3 py-2.5 transition-colors focus-within:border-[rgba(135,175,215,0.45)]">
-          <Search className="h-4 w-4 text-[#7b889a]" strokeWidth={1.5} />
+        <div className="flex items-center gap-2 border-b border-[rgba(255,255,255,0.08)] px-3 py-2.5 transition-colors focus-within:border-[rgba(52,211,153,0.45)]">
+          <Search className="h-4 w-4 text-[#8e8e98]" strokeWidth={1.5} />
           <Command.Input
             autoFocus
             value={searchText}
             onValueChange={setSearchText}
             placeholder="Ask Cairnmind, create draft/task/fact, or search quotes, hashes, tasks..."
-            className="w-full bg-transparent text-sm text-[#f1f5f9] placeholder:text-[#7b889a] focus-visible:outline-2 focus-visible:outline-[#87afd7] focus-visible:outline-offset-[-2px]"
+            className="w-full bg-transparent text-sm text-[#fafafa] placeholder:text-[#8e8e98] focus-visible:outline-2 focus-visible:outline-[#34d399] focus-visible:outline-offset-[-2px]"
           />
-          <kbd className="rounded-[4px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-1.5 py-0.5 text-[10px] text-[#8b98a9] font-mono-tabular">
+          <kbd className="rounded-[4px] border border-[rgba(255,255,255,0.12)] bg-[#131317] px-1.5 py-0.5 text-[10px] text-[#a1a1aa] font-mono-tabular">
             Esc
           </kbd>
           <button
@@ -95,14 +95,14 @@ export function CommandPalette({
             onClick={closeAndReset}
             aria-label="Close command palette"
             title="Close command palette (Esc)"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[#8b98a9] transition-colors hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[#a1a1aa] transition-colors hover:bg-[rgba(255,255,255,0.08)] hover:text-[#fafafa]"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
 
               <Command.List className="max-h-[420px] overflow-y-auto p-1.5">
-                <Command.Empty className="py-6 text-center text-xs text-[#7b889a] font-mono-tabular">
+                <Command.Empty className="py-6 text-center text-xs text-[#8e8e98] font-mono-tabular">
                   {searchText.trim() ? (
                     <button
                       type="button"
@@ -111,9 +111,9 @@ export function CommandPalette({
                         closeAndReset();
                         onAskQuestion(q);
                       }}
-                      className="inline-flex items-center gap-2 rounded-[5px] border border-[rgba(135,175,215,0.35)] bg-[rgba(30,74,120,0.24)] px-3 py-1.5 text-xs text-[#f1f5f9] hover:bg-[rgba(30,74,120,0.38)]"
+                      className="inline-flex items-center gap-2 rounded-[5px] border border-[rgba(52,211,153,0.35)] bg-[rgba(52,211,153,0.10)] px-3 py-1.5 text-xs text-[#fafafa] hover:bg-[rgba(52,211,153,0.18)]"
                     >
-                      <Terminal className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                      <Terminal className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                       <span>Ask Cairnmind: &ldquo;{searchText.trim()}&rdquo;</span>
                     </button>
                   ) : (
@@ -134,13 +134,13 @@ export function CommandPalette({
                         closeAndReset();
                         onAskQuestion(q);
                       }}
-                      className="flex cursor-pointer items-center justify-between rounded-[5px] border border-transparent px-2.5 py-1.5 text-xs text-[#f1f5f9] aria-selected:border-[rgba(135,175,215,0.35)] aria-selected:bg-[rgba(30,74,120,0.24)] forced-colors:aria-selected:outline forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-[Highlight]"
+                      className="flex cursor-pointer items-center justify-between rounded-[5px] border border-transparent px-2.5 py-1.5 text-xs text-[#fafafa] aria-selected:border-[rgba(52,211,153,0.35)] aria-selected:bg-[rgba(52,211,153,0.10)] forced-colors:aria-selected:outline forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-[Highlight]"
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <Terminal className="h-3.5 w-3.5 shrink-0 text-[#87afd7]" strokeWidth={1.5} />
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-[#34d399]" strokeWidth={1.5} />
                         <span className="truncate">Ask Cairnmind: &ldquo;{searchText.trim()}&rdquo;</span>
                       </span>
-                      <span className="shrink-0 text-[10px] text-[#87afd7] font-mono-tabular">POST /api/ask</span>
+                      <span className="shrink-0 text-[10px] text-[#34d399] font-mono-tabular">POST /api/ask</span>
                     </Command.Item>
                   )}
 
@@ -153,10 +153,10 @@ export function CommandPalette({
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      <Terminal className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                      <Terminal className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                       <span>Open Quick Ask Drawer</span>
                     </span>
-                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">Ask</span>
+                    <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">Ask</span>
                   </Command.Item>
 
                   {writable && (
@@ -170,10 +170,10 @@ export function CommandPalette({
                         className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <ListPlus className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                          <ListPlus className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                           <span>Quick Single Task</span>
                         </span>
-                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /api/tasks</span>
+                        <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">POST /api/tasks</span>
                       </Command.Item>
 
                       <Command.Item
@@ -185,10 +185,10 @@ export function CommandPalette({
                         className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <BookmarkPlus className="h-3.5 w-3.5 text-[#8fd08a]" strokeWidth={1.5} />
+                          <BookmarkPlus className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                           <span>Add Decision / Fact</span>
                         </span>
-                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /api/facts</span>
+                        <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">POST /api/facts</span>
                       </Command.Item>
                     </>
                   )}
@@ -210,10 +210,10 @@ export function CommandPalette({
                         className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <RefreshCw className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                          <RefreshCw className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                           <span>Re-index Repository (SSE progress)</span>
                         </span>
-                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /api/actions/reindex</span>
+                        <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">POST /api/actions/reindex</span>
                       </Command.Item>
 
                       <Command.Item
@@ -225,10 +225,10 @@ export function CommandPalette({
                         className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <RefreshCw className="h-3.5 w-3.5 text-[#8b98a9]" strokeWidth={1.5} />
+                          <RefreshCw className="h-3.5 w-3.5 text-[#a1a1aa]" strokeWidth={1.5} />
                           <span>Re-verify Fingerprints</span>
                         </span>
-                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /actions/reverify</span>
+                        <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">POST /actions/reverify</span>
                       </Command.Item>
                     </>
                   )}
@@ -242,10 +242,10 @@ export function CommandPalette({
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      <Activity className="h-3.5 w-3.5 text-[#8fd08a]" strokeWidth={1.5} />
+                      <Activity className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                       <span>Run Doctor / Healthcheck</span>
                     </span>
-                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">GET /api/doctor</span>
+                    <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">GET /api/doctor</span>
                   </Command.Item>
 
                   <Command.Item
@@ -257,10 +257,10 @@ export function CommandPalette({
                     className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      <Download className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                      <Download className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.5} />
                       <span>Export Safe Snapshot (team)</span>
                     </span>
-                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">Redaction Gate</span>
+                    <span className="text-[10px] text-[#a1a1aa] font-mono-tabular">Redaction Gate</span>
                   </Command.Item>
 
                   {[
@@ -284,10 +284,10 @@ export function CommandPalette({
                         className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <Icon className="h-3.5 w-3.5 text-[#8b98a9]" strokeWidth={1.5} />
+                          <Icon className="h-3.5 w-3.5 text-[#a1a1aa]" strokeWidth={1.5} />
                           <span>Switch to {v.label}</span>
                         </span>
-                        <kbd className="text-[10px] text-[#7b889a] font-mono-tabular">{v.key}</kbd>
+                        <kbd className="text-[10px] text-[#a1a1aa] font-mono-tabular">{v.key}</kbd>
                       </Command.Item>
                     );
                   })}
@@ -309,7 +309,7 @@ export function CommandPalette({
                         className={`${ITEM_CLASS} gap-2`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 text-[#87afd7] font-mono-tabular">{task.id}</span>
+                          <span className="shrink-0 text-[#34d399] font-mono-tabular">{task.id}</span>
                           <span className="truncate">{task.title}</span>
                         </span>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -339,9 +339,9 @@ export function CommandPalette({
                         className={`${ITEM_CLASS} gap-2`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#8b98a9]" strokeWidth={1.5} />
-                          <span className="truncate font-mono-tabular text-[#d8dee6]">{claim.key}</span>
-                          <span className="truncate text-[11px] text-[#7b889a] font-mono-tabular">
+                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" strokeWidth={1.5} />
+                          <span className="truncate font-mono-tabular text-[#d4d4d8]">{claim.key}</span>
+                          <span className="truncate text-[11px] text-[#a1a1aa] font-mono-tabular">
                             {shortHash(claim.current_disk_sha256, 8)}
                           </span>
                         </span>
@@ -372,8 +372,8 @@ export function CommandPalette({
                         className={`${ITEM_CLASS} gap-2`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 font-mono-tabular text-[#8b98a9]">{entry.mcp_tool}</span>
-                          <span className="truncate text-[#d8dee6]">{entry.reason_code}</span>
+                          <span className="shrink-0 font-mono-tabular text-[#a1a1aa]">{entry.mcp_tool}</span>
+                          <span className="truncate text-[#d4d4d8]">{entry.reason_code}</span>
                         </span>
                         <GlassBadge tone={statusToTone(entry.verdict)}>{entry.verdict}</GlassBadge>
                       </Command.Item>

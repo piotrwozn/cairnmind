@@ -5,7 +5,7 @@ interface CairnMarkProps {
 }
 
 /**
- * Cairnmind 3-stone Cairn brand mark.
+ * Cairnmind 3-stone Cairn brand mark (Crisp White + Verification Emerald + Zinc).
  */
 export function CairnMark({ size = 18, className, mono = false }: CairnMarkProps) {
   return (
@@ -24,8 +24,8 @@ export function CairnMark({ size = 18, className, mono = false }: CairnMarkProps
         width="20"
         height="5"
         rx="1.5"
-        fill={mono ? 'currentColor' : '#f1f5f9'}
-        fillOpacity={mono ? 0.95 : 0.95}
+        fill={mono ? 'currentColor' : '#fafafa'}
+        fillOpacity={0.96}
       />
       <rect
         x="7"
@@ -33,7 +33,7 @@ export function CairnMark({ size = 18, className, mono = false }: CairnMarkProps
         width="14"
         height="4.8"
         rx="1.5"
-        fill={mono ? 'currentColor' : '#87afd7'}
+        fill={mono ? 'currentColor' : '#34d399'}
         fillOpacity={mono ? 0.85 : 1}
       />
       <rect
@@ -42,7 +42,7 @@ export function CairnMark({ size = 18, className, mono = false }: CairnMarkProps
         width="7.6"
         height="4.6"
         rx="1.5"
-        fill={mono ? 'currentColor' : '#9fb0c2'}
+        fill={mono ? 'currentColor' : '#a1a1aa'}
         fillOpacity={mono ? 0.7 : 1}
       />
     </svg>
