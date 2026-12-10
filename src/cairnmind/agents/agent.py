@@ -380,8 +380,16 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                 # Only now is it known which hits the model gets: register those, in their order.
                 for position, item in enumerate(initial):
                     source = evidence.get(item["source_id"])
-                    if source is not None and isinstance(item.get("text"), str) and item["text"] in source_text(source):
-                        _show(source, item["text"], position, item.get("id"))
+                    if source is None:
+                        continue
+                    src_content = source_text(source)
+                    passage = (
+                        item.get("text")
+                        if isinstance(item.get("text"), str) and item["text"] in src_content
+                        else item.get("source_excerpt")
+                    )
+                    if isinstance(passage, str) and passage.strip() and passage in src_content:
+                        _show(source, passage, position, item.get("id"))
                 prompt = {"project": project_id, "question": question,
                           "project_state": context, "initial_evidence": initial,
                           "citation_catalog": self._citation_catalog(

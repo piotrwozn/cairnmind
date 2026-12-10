@@ -619,23 +619,34 @@ def register(apps: dict[str, typer.Typer]) -> None:
         """Run the local service (the single owner of the GPU and the queue)."""
         if _io.session_value("SESSION_ID"):
             raise typer.BadParameter("A model session cannot start the shared service; a person runs this command.")
+        import json
+
         import uvicorn
 
         from cairnmind.pal import memory_release
+        from cairnmind.pal.private_files import write_durable_private
         from cairnmind.service import create_app
         memory_release.limit_arenas()  # before the first worker thread: one arena per thread kept every thread's peak (#410)
         settings = ctx.obj
+        address_file = settings.data_dir / "service.json"
         with open_lock_file(settings.data_dir / "service.lock") as lock:
             try:
                 lock_exclusive(lock, blocking=False)
             except BlockingIOError:
                 _io.refuse("The service is already running for this store.")
             try:
+                write_durable_private(
+                    address_file,
+                    json.dumps({"host": settings.host, "port": settings.port, "pid": os.getpid()}),
+                    prefix=".service-",
+                )
                 api = create_app(settings, background_inference=not defer_background_inference)
                 server = uvicorn.Server(uvicorn.Config(api, host=settings.host, port=settings.port, log_level="info"))
                 api.state.shutdown = lambda: setattr(server, "should_exit", True)
                 server.run()
             finally:
+                with suppress(OSError):
+                    address_file.unlink(missing_ok=True)
                 with suppress(OSError):
                     unlock(lock)
 
