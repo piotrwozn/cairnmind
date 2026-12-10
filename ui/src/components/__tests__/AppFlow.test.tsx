@@ -239,6 +239,14 @@ describe('App live authentication, lazy views, SSE, and CSRF flow', () => {
       expect(screen.getByText('Cockpit views load lazily')).toBeInTheDocument();
     });
 
+    // Open a claim inspector drawer, then switch to Plan & Drift Monitor and verify stale drawer closes
+    await user.click(screen.getByText('Cockpit views load lazily'));
+    await screen.findByRole('button', { name: /Close inspector/i });
+    await user.click(screen.getByRole('button', { name: /Plan & Drift Monitor/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Close inspector/i })).not.toBeInTheDocument();
+    });
+
     // Navigate to lazily-loaded Guardrail Audit view
     await user.click(screen.getByRole('button', { name: /Guardrail Audit/i }));
     await waitFor(() => {

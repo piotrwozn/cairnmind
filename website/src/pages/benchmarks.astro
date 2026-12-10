@@ -26,7 +26,7 @@ const jsonLd = [
 
 <BaseLayout
   title="Cairnmind Benchmarks: Recall, Refusal & Injection Evals"
-  description="0.13.0 release gate: 20/20 golden recall, 16/20 repo Q&A (1 wrong), 21.7% noise. Prior baselines: 23–24/24 absent refusal (#452) and 24× faster snapshots."
+  description="Litestar 3.0 A/B benchmark with Antigravity CLI (100.0% reuse vs 91.7%), fine-tuned 4B LoRA v3 (17/20 Q&A), CPU ONNX NLI v3 (99.33%), and 20/20 golden recall."
   pathname={pathname}
   ogType="article"
   jsonLd={jsonLd}
@@ -44,40 +44,40 @@ const jsonLd = [
       </p>
     </header>
 
-    <section class="mt-8" aria-label="Headline measured metrics">
+    <AbBenchmarkCard compact={false} headingTag="h2" />
+
+    <section class="mt-10" aria-label="Headline measured metrics">
       <MetricStrip />
     </section>
 
-    <section class="mt-6 bento-pane cm-reveal" aria-labelledby="env-heading">
-      <h2 id="env-heading" class="text-xl font-normal tracking-[-0.025em]">Measurement environment</h2>
-      <dl class="mt-4 spec-ledger grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 text-xs font-mono">
-        <div class="spec-cell">
-          <dt class="text-[var(--text-dim)]">Hardware (0.13.0 gate)</dt>
+    <section class="mt-10 pt-8 border-t border-white/[0.08] cm-reveal" aria-labelledby="env-heading">
+      <h2 id="env-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">Measurement environment</h2>
+      <dl class="mt-4 spec-ledger grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 text-xs font-mono">
+        <div class="spec-cell lg:col-span-3">
+          <dt class="text-[var(--text-dim)]">Hardware (0.13.0 &amp; LoRA v3 / NLI v3 gates)</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.hardware013}</dd>
         </div>
-        <div class="spec-cell">
+        <div class="spec-cell lg:col-span-3">
           <dt class="text-[var(--text-dim)]">Hardware (0.12.0 gate)</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.hardware012}</dd>
         </div>
-        <div class="spec-cell">
+        <div class="spec-cell lg:col-span-2">
           <dt class="text-[var(--text-dim)]">Storage engine</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.engine}</dd>
         </div>
-        <div class="spec-cell">
+        <div class="spec-cell lg:col-span-2">
           <dt class="text-[var(--text-dim)]">Chat model</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.chatModel}</dd>
         </div>
-        <div class="spec-cell">
+        <div class="spec-cell sm:col-span-2 lg:col-span-2">
           <dt class="text-[var(--text-dim)]">Embedding model</dt>
           <dd class="mt-1 text-[var(--text-strong)]">{benchmarks.environment.embeddingModel}</dd>
         </div>
       </dl>
     </section>
 
-    <AbBenchmarkCard compact={false} headingTag="h2" />
-
-    <section class="mt-10" aria-labelledby="suite-table-heading">
-      <h2 id="suite-table-heading" class="text-2xl font-semibold mb-2">
+    <section class="mt-10 pt-8 border-t border-white/[0.08]" aria-labelledby="suite-table-heading">
+      <h2 id="suite-table-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-2">
         Release-gate evaluations &amp; measured harnesses
       </h2>
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
@@ -113,11 +113,11 @@ const jsonLd = [
       </div>
     </section>
 
-    <section class="mt-10" aria-labelledby="lora-v3-heading">
+    <section class="mt-10 pt-8 border-t border-white/[0.08]" aria-labelledby="lora-v3-heading">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div>
           <p class="eyebrow">Release 1.0.0 · {benchmarks.fineTunedModels100.issueRef}</p>
-          <h2 id="lora-v3-heading" class="mt-1 text-2xl font-semibold">
+          <h2 id="lora-v3-heading" class="mt-1 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
             Fine-tuned 4B LoRA v3 vs. off-the-shelf 4B and 9B
           </h2>
         </div>
@@ -141,7 +141,7 @@ const jsonLd = [
           </thead>
           <tbody>
             {benchmarks.fineTunedModels100.comparisonTable.map((row) => (
-              <tr class={row.highlight ? 'bg-[rgba(30,74,120,0.22)]' : ''}>
+              <tr class={row.highlight ? 'bg-[rgba(52,211,153,0.10)]' : ''}>
                 <th scope="row" class="font-mono text-xs text-[var(--text-strong)]">{row.model}</th>
                 <td class="font-mono text-xs tabular whitespace-nowrap">{row.size}</td>
                 <td class="text-xs">{row.extraction}</td>
@@ -164,11 +164,11 @@ const jsonLd = [
       </div>
     </section>
 
-    <section class="mt-10" aria-labelledby="nli-v3-heading">
+    <section class="mt-10 pt-8 border-t border-white/[0.08]" aria-labelledby="nli-v3-heading">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div>
           <p class="eyebrow">Opt-in CPU Screen · {benchmarks.nliVerifier100.issueRef}</p>
-          <h2 id="nli-v3-heading" class="mt-1 text-2xl font-semibold">
+          <h2 id="nli-v3-heading" class="mt-1 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
             Fine-tuned CPU ONNX NLI v3 vs. baseline DeBERTa-v3-base
           </h2>
         </div>
@@ -207,9 +207,9 @@ const jsonLd = [
       </div>
     </section>
 
-    <section class="mt-10" aria-labelledby="perf-heading">
+    <section class="mt-10 pt-8 border-t border-white/[0.08]" aria-labelledby="perf-heading">
       <p class="eyebrow">Release 0.13.0</p>
-      <h2 id="perf-heading" class="mt-2 text-2xl font-semibold mb-4">
+      <h2 id="perf-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">
         Measured performance changes
       </h2>
       <div class="spec-ledger grid-cols-1 md:grid-cols-3">
@@ -234,9 +234,9 @@ const jsonLd = [
       </p>
     </section>
 
-    <section class="mt-10 glass-surface p-6 sm:p-8" aria-labelledby="caveats-heading">
+    <section class="mt-10 pt-8 border-t border-white/[0.08]" aria-labelledby="caveats-heading">
       <p class="eyebrow">Transparency &amp; Limits</p>
-      <h2 id="caveats-heading" class="mt-2 text-2xl font-semibold">
+      <h2 id="caveats-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
         What these measurements prove, and what they do not
       </h2>
       <ul class="mt-4 space-y-3 text-sm text-[var(--text-primary)] pl-5">
@@ -245,7 +245,8 @@ const jsonLd = [
         ))}
       </ul>
       <div class="mt-6 flex flex-wrap gap-3">
-        <a href="/docs/evaluation/" class="btn-primary">Read Evaluation Guide</a>
+        <a href="/install/" class="btn-primary">Install Cairnmind →</a>
+        <a href="/docs/evaluation/" class="btn-secondary">Read Evaluation Guide</a>
         <a href="/docs/evaluation/results/" class="btn-secondary">Read Raw Results Logs</a>
       </div>
     </section>

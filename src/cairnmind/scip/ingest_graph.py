@@ -612,10 +612,14 @@ def _build_graph(
             previous_nodes = db_find_paged(
                 tx,
                 "nodes",
-                [eq("project_id", project_id), is_in("kind", GRAPH_NODE_KINDS)],
-                columns=("id",),
+                [eq("project_id", project_id)],
+                columns=("id", "kind"),
             )
-            doomed = [row["id"] for row in previous_nodes if row["id"] not in digests]
+            doomed = [
+                row["id"]
+                for row in previous_nodes
+                if row.get("kind") in GRAPH_NODE_KINDS and row["id"] not in digests
+            ]
         # Knowledge-record relationships referencing a removed code node must not silently
         # become dangling: such a node is retained. The rest go in groups (issue #167).
         kept_nodes, extra_copies = set(carried), 0

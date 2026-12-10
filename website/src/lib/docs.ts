@@ -402,7 +402,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         const plainLabel = token.text
           .replace(/`([^`]+)`/g, '$1')
           .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-          .replace(/\s*—\s*/g, ' - ')
+          .replace(/\s*\u2014\s*/g, ' - ')
           .replace(/;/g, ',');
         if (safeDepth === 2 || safeDepth === 3) {
           toc.push({ id, text: plainLabel, depth: safeDepth });
@@ -435,7 +435,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
         const mapped = LANG_ALIASES[rawLang] ?? rawLang;
         const lang = loadedLangs.has(mapped) ? mapped : 'text';
         try {
-          return highlighter.codeToHtml(token.text, {
+          const highlighted = highlighter.codeToHtml(token.text, {
             lang,
             themes: {
               dark: 'github-dark-default',
@@ -443,8 +443,12 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
             },
             defaultColor: false,
           });
+          return highlighted.replace(
+            '<pre class="',
+            '<pre tabindex="0" role="region" aria-label="Code example" class="',
+          );
         } catch {
-          return `<pre class="code-block"><code>${escapeHtml(token.text)}</code></pre>`;
+          return `<pre class="code-block" tabindex="0" role="region" aria-label="Code example"><code>${escapeHtml(token.text)}</code></pre>`;
         }
       };
 

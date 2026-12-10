@@ -37,7 +37,7 @@ const categories = Array.from(new Set(FAQ_ITEMS.map((item) => item.category)));
         <section aria-labelledby={`cat-${category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>
           <h2
             id={`cat-${category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-            class="text-xl font-semibold pb-3 border-b border-[var(--glass-border)] mb-4"
+            class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] pb-3 border-b border-[var(--glass-border)] mb-4"
           >
             {category}
           </h2>

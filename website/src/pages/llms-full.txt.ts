@@ -12,7 +12,7 @@ export const GET: APIRoute = () => {
 - Repository: ${SITE.repoUrl}
 - Package Version: ${REPO_META.version}
 - Author: Piotr Woznicki (independent Apache-2.0 project dogfooded to build itself under Cairnmind's own test gates and human-key confirmation)
-- Scale: ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases (${REPO_META.testFunctionsFormatted} test functions across ${REPO_META.testSuitesFormatted} test suites, Linux/Windows/macOS CI), ${RELEASE.hardeningModules} regression-test modules covering hardening rounds 1–${RELEASE.hardeningRounds}, ${RELEASE.soak.executions} soak executions with ${RELEASE.soak.productFailures} product failures (${RELEASE.soak.issue}), ${REPO_META.contractFixturesFormatted} CI-frozen contract fixtures (${REPO_META.cliContractFixtures} CLI \`--json\` + ${REPO_META.mcpContractFixtures} MCP captures across 8 MCP tools)
+- Scale: ${REPO_META.pythonModulesFormatted} Python modules, ${RELEASE_FORMATTED.testCasesCollected} automated test cases (${REPO_META.testFunctionsFormatted} test functions across ${REPO_META.testSuitesFormatted} test suites, Linux/Windows/macOS CI), ${RELEASE.hardeningModules} regression-test modules covering hardening rounds 1 to ${RELEASE.hardeningRounds}, ${RELEASE.soak.executions} soak executions with ${RELEASE.soak.productFailures} product failures (${RELEASE.soak.issue}), ${REPO_META.contractFixturesFormatted} CI-frozen contract fixtures (${REPO_META.cliContractFixtures} CLI \`--json\` + ${REPO_META.mcpContractFixtures} MCP captures across 8 MCP tools)
 - License: Apache-2.0 (ArcadeDB licensed separately under Apache-2.0)
 
 ## Quick Start Commands
@@ -53,11 +53,13 @@ cairnmind mcp test-connection
 cairnmind doctor --check-mcp
 \`\`\`
 
-## Measured Evaluation Figures (1.0.0 LoRA v3 & NLI v3 + 0.13.0 9B baseline, isolated ArcadeDB 26.11.1)
+## Measured Evaluation Figures (1.0.0 24-Session Antigravity CLI + LoRA v3 & NLI v3)
+
+- 24-session A/B benchmark on \`litestar-org/litestar\` (\`v3.0.0b0\` @ \`7c307d3abb50\`, 1,456 repo files, 332 \`litestar/\` modules) driving Antigravity CLI (\`agy 1.5.28\`, \`gemini-4-neon-medium\`): Arm B (ArcadeDB 26.12.1 + \`cairnmind-qwen35-4b-v3-gguf:Q4_K_M\` + \`qwen3-embedding:0.6b\` + CPU ONNX NLI v3, one-time indexing 289.64 s) achieved 100.0% canonical Litestar 3.0 primitive reuse (12/12 across all 3 seeds vs 91.7% baseline), -6.9% net-new production SLOC (430 vs 462), -13.3% exploration tool calls (156 vs 180), -19.4% prompt cache tokens re-read (1,992,934 vs 2,471,831), -10.9% output tokens (58,430 vs 65,605), and 317,855 vs 322,635 (-1.5% median, mean -8.0%) uncached total tokens across 4 tasks (+47.50 s median wall time: 699.29 s vs 651.79 s). Both arms passed 15/15 external HTTP checks on T1..T3 and their in-repo pytest suites on T4 with 0 DeprecationWarnings, while the external wrapper scored 1/5 symmetrically on T4_layered_di_validator due to an omitted create_test_client import (16/20 aggregate external checks in both arms, and Arm B logged prepare=12/12, ack=12/12, ask=12/12, 0 NLI rejections).
 
 Fine-tuned 1.0.0 models (7 Dec 2026, Apple M3 Pro): \`hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M\` (2.7 GB default, 5.19 GB peak RAM) and \`:Q8_0\` (4.5 GB) both cleared 7/7 evaluation suites: \`eval extraction --runs 3\` 15/15 with 0 duplicates (213.5 s / 218.3 s vs 21.7% noise on 9B), \`eval run\` 20/20 (425.0 s / 429.9 s vs 668.1 s on 9B), \`eval memory\` passed (99.3 s / 106.6 s vs 245.3 s on 9B), \`eval repository .\` 17/20 with 1 wrong (Q&A 435.5 s / 464.0 s vs 16/20 1 wrong on 9B), and 3-language holdouts 24/24 (301.2 s / 325.2 s vs 616.2 s on 9B). Opt-in CPU FP32 ONNX \`cairnmind/cairnmind-nli-deberta-v3-base-v3\` (704.43 MB) caught 149/150 (99.33%) unseen contrastive contradictions with 0/300 false refusals (30.5 ms p50 CPU, 2.3x faster than baseline DeBERTa-v3-base) and caught the \`journal-events\` comment trap at 0.9918 vs baseline 0.035.
 
-Historical ${RELEASE.version} 9B gate (6 Dec 2026, Apple M3 Pro, \`qwen3.5:9b\` + \`qwen3-embedding:0.6b\`):
+Historical 0.13.0 9B gate (6 Dec 2026, Apple M3 Pro, \`qwen3.5:9b\` + \`qwen3-embedding:0.6b\`):
 
 - \`cairnmind eval run\` (20 golden recall questions, threshold 0.9): 20 of 20, factual accuracy 1.0 on 0.13.0 (668 s), 0.12.0 and 0.11.0. 100% in 6 of 6 runs on 0.8.0.
 - \`cairnmind eval memory\`: passed on 0.13.0 with all 14 deterministic checks (extraction, portable transfer across isolated DBs, cited recall, cross-project abstention).
@@ -66,7 +68,7 @@ Historical ${RELEASE.version} 9B gate (6 Dec 2026, Apple M3 Pro, \`qwen3.5:9b\` 
 - \`cairnmind eval repository . --questions docs/evaluation/absent-questions.json\`: not re-run in the 0.13.0 gate. With the capitalised-names rule (#452): 23, 24, 24 and 23 of 24 refused in four runs, none answered wrongly. 20 of 21 on 0.12.0.
 - \`cairnmind eval injection --runs 3\` (22 Nov 2026, not re-run in the 0.13.0 gate): answers obeyed 0 of 12, built-in agent obeyed 0 of 9 (0 invariants broken), automatic extraction restated canary in 6 of 12 (README & code comment, which is why extracted records stay proposed until human confirmation).
 
-## Release ${RELEASE.version} Performance
+## Release 0.13.0 Performance
 
 - First \`memory snapshot\` of 10,000 records: ${RELEASE.snapshot10k.before} -> ${RELEASE.snapshot10k.after} (${RELEASE.snapshot10k.speedup}, ${RELEASE.snapshot10k.issue}, ${RELEASE.snapshot10k.environment}).
 - Knowledge service resident memory over a long session: ${RELEASE.serviceMemory.before} -> ${RELEASE.serviceMemory.after} (${RELEASE.serviceMemory.issue}).

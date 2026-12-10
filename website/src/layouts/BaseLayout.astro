@@ -44,7 +44,7 @@ const isHome = pathname === '/';
     <meta name="description" content={description} />
     {!noindex && <link rel="canonical" href={canonical} />}
     {shouldNoIndex && <meta name="robots" content="noindex, nofollow" />}
-    <meta name="theme-color" content="#060709" />
+    <meta name="theme-color" content="#09090b" />
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -78,7 +78,7 @@ const isHome = pathname === '/';
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <div id="cm-live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <Header currentPath={pathname} floatOnScroll={isHome} />
+    <Header currentPath={pathname} floatOnScroll={false} />
 
     <main id="main-content">
       <slot />

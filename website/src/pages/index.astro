@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import HeroBento from '@/components/astro/HeroBento.astro';
+import QuickstartSteps from '@/components/astro/QuickstartSteps.astro';
 import ProductVideo from '@/components/astro/ProductVideo.astro';
 import InteractiveGateSim from '@/components/astro/InteractiveGateSim.astro';
 import PrimitivesBento from '@/components/astro/PrimitivesBento.astro';
@@ -33,100 +34,95 @@ const quickTryCmd =
   pathname="/"
   jsonLd={jsonLd}
 >
-  <div class="bento-shell">
-    <!-- ROW 1: 3-Panel Full-Bleed Hero Bento -->
-    <HeroBento repoStats={repoStats} />
+  <!-- BAND 1: Open 2-Column Developer Install Hero + Live Referee Stage Above the Fold (Vercel / Stripe) -->
+  <HeroBento repoStats={repoStats} />
 
-    <!-- ROW 2: Dark Full-Width 32s Cinema Card -->
-    <ProductVideo />
+  <!-- BAND 2: Open 3-Column Hairline Repository Quickstart Strip (Stripe) -->
+  <QuickstartSteps />
 
-    <!-- ROW 2.5: Interactive Fingerprint & Citation Gate Simulator -->
-    <InteractiveGateSim />
+  <!-- BAND 3: Unified 2-Pane Interactive Gate Simulator (Anchor / Antimetal) -->
+  <InteractiveGateSim />
 
-    <!-- ROW 3: 50/50 Five Local Primitives Accordion + 18px Dot-Grid Interface Captures -->
-    <PrimitivesBento />
+  <!-- BAND 4: Retool-Style Open 5-Primitive Split + Dot-Grid Capture Stage -->
+  <PrimitivesBento />
 
-    <!-- ROW 4: 50/50 Measured Proof — Issue #22 A/B Benchmark + Local Evals & Scale -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-[var(--pane-gap)]">
-      <div class="lg:col-span-6 flex">
-        <AbBenchmarkCard compact={true} headingTag="h2" />
-      </div>
+  <!-- BAND 5: Open Dark Cinema 32s Walkthrough -->
+  <ProductVideo />
 
-      <section
-        class="lg:col-span-6 bento-pane cm-reveal flex flex-col justify-between gap-5"
-        aria-labelledby="benchmarks-heading"
-      >
-        <div class="space-y-4">
-          <div>
-            <p class="section-index">05 // Release Gate &amp; Local Models</p>
-            <h2 id="benchmarks-heading" class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+  <!-- BAND 6: Full-Width Litestar 3.0 + Antigravity CLI Benchmark & Local Model Qualification (Grok / Manus) -->
+  <section class="cm-band-alt cm-reveal py-14 sm:py-20" aria-labelledby="home-ab-benchmark-heading">
+    <div class="cm-container space-y-10">
+      <AbBenchmarkCard compact={true} headingTag="h2" embedded={true} />
+
+      <div class="pt-8 border-t border-white/[0.08] space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div class="max-w-2xl">
+            <p class="eyebrow">Release Qualification &amp; Local Models</p>
+            <h2 id="benchmarks-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
               Measured on real code, including what failed
             </h2>
-            <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+            <p class="mt-1.5 text-sm text-[#a1a1aa]">
               Deterministic test gates need zero GPU. Optional local models fit in 2.7 GB.
             </p>
           </div>
-
-          <MetricStrip columns={2} />
-
-          <div class="spec-ledger grid-cols-1 sm:grid-cols-2 text-xs">
-            <div class="spec-cell">
-              <p class="font-mono text-[var(--ok)] font-medium">4B LoRA v3 (:Q4_K_M · 2.7 GB)</p>
-              <p class="mt-1 text-[var(--text-muted)] leading-relaxed">
-                Clears 7/7 suites: 20/20 golden recall, 17/20 real-repo Q&amp;A, 0 duplicate proposals, 1.5x–2.5x faster than 9B.
-              </p>
-            </div>
-            <div class="spec-cell">
-              <p class="font-mono text-[var(--accent)] font-medium">CPU ONNX NLI v3 (99.33%)</p>
-              <p class="mt-1 text-[var(--text-muted)] leading-relaxed">
-                Catches 149/150 unseen stress contradictions with 0.00% false refusals at 30.5 ms p50 on CPU.
-              </p>
-            </div>
-          </div>
-
-          <div class="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs text-[var(--text-dim)]">
-            <span><strong class="text-[var(--text-strong)] tabular">{RELEASE_FORMATTED.testCasesCollected}</strong> test cases ({REPO_META.testSuitesFormatted} suites)</span>
-            <span>·</span>
-            <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.hardeningModules}</strong> hardening modules (rounds 1–{RELEASE.hardeningRounds})</span>
-            <span>·</span>
-            <span><strong class="text-[var(--text-strong)] tabular">{RELEASE.soak.executions}</strong> soak runs, {RELEASE.soak.productFailures} product failures</span>
-            <span>·</span>
-            <span>{REPO_META.cliContractFixtures} CLI + {REPO_META.mcpContractFixtures} MCP fixtures</span>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <a href="/features/#contracts" class="btn-secondary">CI-frozen outputs →</a>
+            <a href="/benchmarks/" class="btn-secondary">All benchmarks →</a>
           </div>
         </div>
 
-        <div class="pt-3.5 border-t border-[var(--rule-subtle)] flex flex-wrap items-center justify-between gap-3">
-          <a href="/features/#contracts" class="font-mono text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline min-h-[36px] inline-flex items-center">
-            Inspect CI-frozen outputs →
-          </a>
-          <a href="/benchmarks/" class="btn-secondary">
-            All benchmarks &amp; caveats →
-          </a>
+        <MetricStrip columns={4} />
+
+        <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-white/[0.08] border border-white/[0.08] rounded-[6px] bg-[#09090b]">
+          <div class="p-4 sm:p-5 space-y-1.5">
+            <p class="font-mono text-xs text-[#34d399] font-medium">4B LoRA v3 (:Q4_K_M · 2.7 GB)</p>
+            <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">
+              Clears 7/7 suites: 20/20 golden recall, 17/20 real-repo Q&amp;A, 0 duplicate proposals, 1.5x to 2.5x faster than 9B.
+            </p>
+          </div>
+          <div class="p-4 sm:p-5 space-y-1.5">
+            <p class="font-mono text-xs text-[#34d399] font-medium">CPU ONNX NLI v3 (99.33%)</p>
+            <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">
+              Catches 149/150 unseen stress contradictions with 0.00% false refusals at 30.5 ms p50 on CPU.
+            </p>
+          </div>
         </div>
-      </section>
+
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-xs text-[#8e8e98]">
+          <span><strong class="text-[#fafafa] tabular">{RELEASE_FORMATTED.testCasesCollected}</strong> test cases ({REPO_META.testSuitesFormatted} suites)</span>
+          <span>·</span>
+          <span><strong class="text-[#fafafa] tabular">{RELEASE.hardeningModules}</strong> hardening modules (rounds 1 to {RELEASE.hardeningRounds})</span>
+          <span>·</span>
+          <span><strong class="text-[#fafafa] tabular">{RELEASE.soak.executions}</strong> soak runs, {RELEASE.soak.productFailures} product failures</span>
+          <span>·</span>
+          <span>{REPO_META.cliContractFixtures} CLI + {REPO_META.mcpContractFixtures} MCP fixtures</span>
+        </div>
+      </div>
     </div>
+  </section>
 
-    <!-- ROW 5: 50/50 Comparison vs Alternatives + Author Dogfooding, Limits & FAQ -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-[var(--pane-gap)]">
-      <section class="lg:col-span-6 bento-pane cm-reveal flex flex-col justify-between gap-5" aria-labelledby="compare-heading">
-        <div class="space-y-4">
+  <!-- BAND 7: Comparison Matrix & Explicit Limits / FAQ Split -->
+  <section class="cm-band cm-reveal py-14 sm:py-20" aria-labelledby="compare-heading">
+    <div class="cm-container">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+        <!-- Left 7 cols: Open Comparison Matrix -->
+        <div class="lg:col-span-7 space-y-6">
           <div>
-            <p class="section-index">06 // Alternatives</p>
-            <h2 id="compare-heading" class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+            <p class="eyebrow">Comparison vs Alternatives</p>
+            <h2 id="compare-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
               Why not just CLAUDE.md or built-in memory?
             </h2>
-            <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+            <p class="mt-2 text-sm text-[#a1a1aa]">
               Markdown instructions cannot inspect disk state or reject stale completions.
             </p>
           </div>
 
-          <!-- Desktop 5-col table -->
           <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Comparison matrix table">
             <table class="cm-table">
               <thead>
                 <tr>
                   <th scope="col">Capability</th>
-                  <th scope="col" class="cm-col-highlight text-[var(--text-strong)]">Cairnmind</th>
+                  <th scope="col" class="cm-col-highlight text-[#fafafa]">Cairnmind</th>
                   <th scope="col">CLAUDE.md</th>
                   <th scope="col">Built-in</th>
                   <th scope="col">MCP RAG</th>
@@ -135,160 +131,155 @@ const quickTryCmd =
               <tbody>
                 {HOME_COMPARISON_MATRIX.map((row) => (
                   <tr>
-                    <th scope="row" class="text-xs font-medium text-[var(--text-strong)]">{row.criterion}</th>
-                    <td class="cm-col-highlight text-xs font-medium text-[var(--text-strong)]" set:html={renderInlineCode(row.cairnmind)} />
-                    <td class="text-xs text-[var(--text-muted)]" set:html={renderInlineCode(row.files)} />
-                    <td class="text-xs text-[var(--text-muted)]" set:html={renderInlineCode(row.builtin)} />
-                    <td class="text-xs text-[var(--text-muted)]" set:html={renderInlineCode(row.plugin)} />
+                    <th scope="row" class="text-xs font-medium text-[#fafafa]">{row.criterion}</th>
+                    <td class="cm-col-highlight text-xs font-medium text-[#fafafa]" set:html={renderInlineCode(row.cairnmind)} />
+                    <td class="text-xs text-[#a1a1aa]" set:html={renderInlineCode(row.files)} />
+                    <td class="text-xs text-[#a1a1aa]" set:html={renderInlineCode(row.builtin)} />
+                    <td class="text-xs text-[#a1a1aa]" set:html={renderInlineCode(row.plugin)} />
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          <!-- Mobile comparison ledger -->
           <div class="md:hidden spec-ledger grid-cols-1">
             {HOME_COMPARISON_MATRIX.map((row) => (
               <div class="spec-cell space-y-1">
-                <p class="font-mono text-[11px] text-[var(--text-dim)]">{row.criterion}</p>
-                <p class="text-xs font-medium text-[var(--text-strong)]">
-                  <span class="text-[var(--ok)]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
+                <p class="font-mono text-[11px] text-[#8e8e98]">{row.criterion}</p>
+                <p class="text-xs font-medium text-[#fafafa]">
+                  <span class="text-[#34d399]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
                 </p>
-                <p class="text-[11px] text-[var(--text-muted)]">
+                <p class="text-[11px] text-[#a1a1aa]">
                   CLAUDE.md: {row.files} · Built-in: {row.builtin} · MCP RAG: {row.plugin}
                 </p>
               </div>
             ))}
           </div>
-        </div>
 
-        <div class="pt-3.5 border-t border-[var(--rule-subtle)] flex flex-wrap items-center justify-between gap-2.5">
-          <div class="flex flex-wrap gap-1.5">
-            {COMPARISON_PAGES.map((c) => (
-              <a
-                href={`/compare/${c.slug}/`}
-                class="inline-flex items-center min-h-[36px] px-3 rounded-[5px] bg-[rgba(241,245,249,0.05)] border border-[var(--glass-border)] hover:bg-[rgba(241,245,249,0.11)] text-xs font-mono text-[var(--text-primary)] no-underline transition-colors"
-              >
-                {c.shortTitle} →
-              </a>
-            ))}
+          <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+            <div class="flex flex-wrap gap-2">
+              {COMPARISON_PAGES.map((c) => (
+                <a
+                  href={`/compare/${c.slug}/`}
+                  class="inline-flex items-center min-h-[36px] px-3 rounded-[5px] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.1] text-xs font-mono text-[#e4e4e7] no-underline transition-colors"
+                >
+                  {c.shortTitle} →
+                </a>
+              ))}
+            </div>
+            <a href="/compare/" class="btn-secondary">Full guides →</a>
           </div>
-          <a href="/compare/" class="btn-secondary">Full guides →</a>
         </div>
-      </section>
 
-      <section class="lg:col-span-6 bento-pane cm-reveal flex flex-col justify-between gap-5" aria-labelledby="why-built-heading">
-        <div class="space-y-5">
+        <!-- Right 5 cols: Author Provenance, Limits & Compact FAQ -->
+        <div class="lg:col-span-5 space-y-6">
           <div>
-            <p class="section-index">07 // Provenance &amp; Limits</p>
-            <h2 id="why-built-heading" class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
+            <p class="eyebrow">Provenance &amp; Limits</p>
+            <h2 id="why-built-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
               Built under its own test gates
             </h2>
-            <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+            <p class="mt-2 text-sm text-[#a1a1aa]">
               Explicit about what a local referee can and cannot verify.
             </p>
           </div>
 
-          <div class="flex items-start gap-3.5 rounded-[6px] bg-[#0d1016] border border-[var(--rule-subtle)] p-4">
+          <div class="flex items-start gap-3.5 rounded-[8px] bg-[#0c0c0f] border border-white/[0.08] p-4">
             <img
               src="/media/author-avatar.webp"
               alt="Avatar of Piotr Woźnicki, creator of Cairnmind"
               width="44"
               height="44"
-              class="w-11 h-11 rounded-[6px] border border-[var(--glass-border-hi)] object-cover shrink-0"
+              class="w-11 h-11 rounded-[6px] border border-white/[0.12] object-cover shrink-0"
             />
             <div class="min-w-0 space-y-1.5">
-              <p class="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
+              <p class="text-xs sm:text-sm text-[#e4e4e7] leading-relaxed">
                 Cairnmind’s own {REPO_META.pythonModulesFormatted} Python modules, {RELEASE_FORMATTED.testCasesCollected} test cases, and {REPO_META.contractFixturesFormatted} frozen contracts are built under its own test gates and human-only confirmation key.
               </p>
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-[var(--text-dim)]">
-                <a href={SITE.authorUrl} target="_blank" rel="noopener noreferrer" class="no-underline hover:text-[var(--text-strong)]">{SITE.authorHandle} ↗</a>
-                <a href={SITE.discussionsUrl} target="_blank" rel="noopener noreferrer" class="no-underline hover:text-[var(--text-strong)]">Discussions ↗</a>
-                <a href={SITE.goodFirstIssuesUrl} target="_blank" rel="noopener noreferrer" class="no-underline hover:text-[var(--text-strong)]">Good first issues ↗</a>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-[#a1a1aa]">
+                <a href={SITE.authorUrl} target="_blank" rel="noopener noreferrer" class="no-underline text-[#34d399] hover:text-[#6ee7b7]">{SITE.authorHandle} ↗</a>
+                <a href={SITE.discussionsUrl} target="_blank" rel="noopener noreferrer" class="no-underline hover:text-[#fafafa]">Discussions ↗</a>
+                <a href={SITE.goodFirstIssuesUrl} target="_blank" rel="noopener noreferrer" class="no-underline hover:text-[#fafafa]">Good first issues ↗</a>
               </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {WHAT_IT_DOES_NOT_DO.slice(0, 4).map((item) => (
-              <div class="border-l border-[var(--warn-border)] pl-3">
-                <p class="text-xs font-medium text-[var(--text-strong)]">{item.claim}</p>
-                <p class="mt-1 text-[11px] text-[var(--text-muted)] leading-snug">{item.detail}</p>
+              <div class="border-l-2 border-[#fbbf24]/50 pl-3">
+                <p class="text-xs font-medium text-[#fafafa]">{item.claim}</p>
+                <p class="mt-1 text-[11px] text-[#a1a1aa] leading-snug">{item.detail}</p>
               </div>
             ))}
           </div>
 
-          <!-- Compact Accessible FAQ -->
-          <div class="divide-y divide-[var(--rule-subtle)] border-y border-[var(--rule-subtle)]">
+          <div class="divide-y divide-white/[0.08] border-y border-white/[0.08]">
             {INLINE_FAQ.map((item) => (
               <details class="cm-acc-item py-1">
-                <summary class="cm-acc-summary text-xs sm:text-sm font-normal text-[var(--text-strong)] hover:text-white transition-colors">
+                <summary class="cm-acc-summary text-xs sm:text-sm font-normal text-[#fafafa] hover:text-[#34d399] transition-colors">
                   <svg class="cm-acc-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="4 6 8 10 12 6" />
                   </svg>
                   <span>{item.question}</span>
                 </summary>
-                <p class="pl-6 pb-3 pt-0.5 text-xs text-[var(--text-muted)] leading-relaxed" set:html={renderInlineCode(item.answer)} />
+                <p class="pl-6 pb-3 pt-0.5 text-xs text-[#a1a1aa] leading-relaxed" set:html={renderInlineCode(item.answer)} />
               </details>
             ))}
           </div>
-        </div>
 
-        <div class="pt-1 flex flex-wrap items-center justify-between gap-2.5">
-          <a href="/install/#supported-matrix" class="font-mono text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline min-h-[36px] inline-flex items-center">
-            OS &amp; backend matrix →
-          </a>
-          <a href="/faq/" class="btn-secondary">All {FAQ_ITEMS.length} FAQs →</a>
-        </div>
-      </section>
-    </div>
-  </div>
-
-  <!-- ROW 6: Borderless Horizontal Closing CTA on #060709 -->
-  <section id="get-started" class="cm-reveal max-w-[1600px] mx-auto px-4 sm:px-6 pt-12 pb-6" aria-labelledby="closing-cta-heading">
-    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-      <div class="flex items-start sm:items-center gap-4 max-w-2xl">
-        <div class="w-11 h-11 rounded-[6px] bg-[var(--pane-bg)] border border-[rgba(241,245,249,0.08)] flex items-center justify-center shrink-0">
-          <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect x="4" y="19" width="20" height="5" rx="2.5" fill="#f1f5f9" />
-            <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="#87afd7" />
-            <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="#9fb0c2" />
-          </svg>
-        </div>
-        <div>
-          <h2 id="closing-cta-heading" class="text-xl sm:text-2xl font-normal tracking-[-0.03em] text-[var(--text-strong)]">
-            Stop taking an agent’s word for “Done”
-          </h2>
-          <p class="mt-1 text-sm text-[var(--text-muted)]">
-            Apache-2.0 · 100% local · {allDocs.length} engineering guides.
-          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <a href="/install/#supported-matrix" class="font-mono text-xs text-[#a1a1aa] hover:text-[#fafafa] no-underline min-h-[36px] inline-flex items-center">
+              OS &amp; backend matrix →
+            </a>
+            <a href="/faq/" class="btn-secondary">All {FAQ_ITEMS.length} FAQs →</a>
+          </div>
         </div>
       </div>
+    </div>
+  </section>
 
-      <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-        <div class="rounded-[6px] bg-[var(--bg-code)] border border-[var(--glass-border-hi)] pl-3 pr-1.5 py-1 flex items-center gap-2 max-w-full">
-          <span class="font-mono text-xs text-[var(--accent)] shrink-0" aria-hidden="true">$</span>
-          <code class="font-mono text-xs text-[var(--text-strong)] max-w-[210px] sm:max-w-[260px] truncate" title={quickTryCmd}>{quickTryCmd}</code>
-          <button
-            type="button"
-            data-cm-copy={quickTryCmd}
-            data-cm-copy-done="Copied ✓"
-            aria-label="Copy quick try command for uvx"
-            class="min-h-[34px] px-2.5 rounded-[4px] font-mono text-xs border border-[rgba(241,245,249,0.14)] bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer transition-colors"
-          >
-            <span data-cm-copy-label>Copy</span>
-          </button>
+  <!-- BAND 8: Minimal High-Contrast Closing Install CTA Band (Giga pattern) -->
+  <section id="get-started" class="cm-band-alt cm-reveal py-14 sm:py-16" aria-labelledby="closing-cta-heading">
+    <div class="cm-container">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div class="flex items-start gap-4 max-w-2xl">
+          <div class="w-11 h-11 rounded-[8px] bg-[#131317] border border-white/[0.12] flex items-center justify-center shrink-0">
+            <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect x="4" y="19" width="20" height="5" rx="2.5" fill="#fafafa" />
+              <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="#34d399" />
+              <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="#a1a1aa" />
+            </svg>
+          </div>
+          <div>
+            <h2 id="closing-cta-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] text-[#fafafa]">
+              Stop taking an agent’s word for “Done”
+            </h2>
+            <p class="mt-1.5 text-sm text-[#a1a1aa]">
+              Apache-2.0 open source · Runs locally on Linux, macOS, and Windows · {allDocs.length} engineering guides.
+            </p>
+          </div>
         </div>
-        <a href="/install/" class="btn-primary">Install</a>
-        <a
-          href={SITE.repoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn-secondary font-mono text-xs"
-        >
-          <span aria-hidden="true" class="text-[var(--warn)]">★</span>
-          <span>GitHub</span>
-        </a>
+
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 lg:max-w-xl w-full lg:w-auto">
+          <div class="rounded-[6px] bg-[#09090b] border border-white/[0.12] px-3 py-2 flex items-center justify-between gap-2 min-w-0 flex-1">
+            <div class="min-w-0 flex-1 flex items-start gap-1.5 font-mono text-[11px] leading-[1.45]">
+              <span class="text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
+              <code class="text-[#fafafa] whitespace-pre-wrap break-all min-w-0" title={quickTryCmd}>{quickTryCmd}</code>
+            </div>
+            <button
+              type="button"
+              data-cm-copy={quickTryCmd}
+              data-cm-copy-done="Copied ✓"
+              aria-label="Copy quick try command for uvx"
+              class="min-h-[34px] px-2.5 rounded-[4px] font-mono text-xs border border-white/[0.14] bg-white/[0.08] text-[#fafafa] hover:bg-white/[0.16] cursor-pointer shrink-0 transition-colors"
+            >
+              <span data-cm-copy-label>Copy</span>
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <a href="/install/" class="btn-primary">Install Cairnmind →</a>
+            <a href="/docs/" class="btn-secondary">Docs</a>
+          </div>
+        </div>
       </div>
     </div>
   </section>

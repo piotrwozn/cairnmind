@@ -156,7 +156,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       'You specifically want a hosted SaaS memory API rather than a local-first developer workbench.',
     ],
     whenCairnmindWins: [
-      'You are engineering real software repositories and need verbatim citations checked against disk, high abstention on absent technologies (23–24 of 24 refused across four #452 runs), and measured repository Q&A (16 of 20 on 0.13.0, 19 of 20 on 0.12.0).',
+      'You are engineering real software repositories and need verbatim citations checked against disk, high abstention on absent technologies (23 to 24 of 24 refused across four #452 runs), and measured repository Q&A (16 of 20 on 0.13.0, 19 of 20 on 0.12.0).',
       'You want unified code intelligence (Tree-sitter + opt-in SCIP graph across 12 languages + BM25 + HNSW vectors) rather than flat text chunks or conversation entity graphs alone.',
       'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `<500 ms` CI `pulse`, and serverless `scan --diff`.',
       'You need hard provenance boundaries where external MCP writes stamp `origin_history: unarchived` (`degraded` in v0.13.0, promoting to `anchored` on `main` post-v0.13.0 when backed by live files or passing check runs) and never self-confirm.',

@@ -8,171 +8,229 @@ interface Props {
 }
 
 const { repoStats } = Astro.props;
-const quickTryCmd =
-  'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try';
+
+const INSTALL_TABS = [
+  {
+    id: 'try',
+    label: '15s Sandbox',
+    command:
+      'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try',
+    note: 'Ephemeral in-memory demo. Zero files written to Git, zero Java or Docker needed.',
+  },
+  {
+    id: 'unix',
+    label: 'macOS & Linux',
+    command:
+      'git clone https://github.com/piotrwozn/cairnmind.git ~/src/cairnmind && cd ~/src/cairnmind && bash scripts/install-wsl.sh',
+    note: 'Installs Cairnmind CLI, ArcadeDB 26.12.1 engine, and the local Textual workspace.',
+  },
+  {
+    id: 'windows',
+    label: 'Windows',
+    command:
+      'git clone https://github.com/piotrwozn/cairnmind.git && cd cairnmind && pwsh -File scripts/install-windows.ps1',
+    note: 'Runs natively on Windows 10 and 11 with owner-only Named Pipe confirmations. No WSL2 needed.',
+  },
+  {
+    id: 'sqlite',
+    label: 'SQLite',
+    command:
+      'uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl && cairnmind init --backend sqlite',
+    note: 'Persistent SQLite store in seconds. Migrate to ArcadeDB anytime via cairnmind migrate --to server.',
+  },
+] as const;
+
+const defaultTab = INSTALL_TABS[0];
 ---
 
-<section
-  class="grid grid-cols-1 lg:grid-cols-12 gap-[var(--pane-gap)] lg:min-h-[calc(100svh-12px)]"
-  aria-label="Cairnmind overview"
->
-  <!-- Col 1: Matte Obsidian Identity, Visible Command & Primary Actions -->
-  <div class="lg:col-span-4 bento-pane flex flex-col justify-between gap-8 min-h-[460px] lg:min-h-0">
-    <div class="flex items-center justify-between gap-2">
-      <a
-        href="/docs/changelog/"
-        class="inline-flex items-center gap-2 min-h-[44px] font-mono text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
-      >
-        <span class="h-1.5 w-1.5 rounded-[2px] bg-[var(--ok)]" aria-hidden="true"></span>
-        <span>{repoStats.releaseTag} · {repoStats.releaseHighlight} →</span>
-      </a>
-    </div>
-
-    <div>
-      <div class="w-11 h-11 rounded-[6px] bg-[#141820] border border-[rgba(241,245,249,0.09)] flex items-center justify-center">
-        <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <rect x="4" y="19" width="20" height="5" rx="2.5" fill="#f1f5f9" />
-          <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="#87afd7" />
-          <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="#9fb0c2" />
-        </svg>
-      </div>
-
-      <h1 class="mt-5 text-[1.95rem] sm:text-[2.2rem] xl:text-[2.35rem] font-normal tracking-[-0.035em] leading-[1.06] text-[var(--text-strong)]">
-        Your agent says “Done”.
-        <span class="two-tone-muted block mt-1">Cairnmind makes it prove it.</span>
-      </h1>
-
-      <p class="mt-4 text-sm text-[var(--text-muted)] leading-relaxed">
-        Local MCP referee and fingerprint test gate for Claude Code, Codex, and Cursor. Real repo quotes or “unknown”, zero GPU.
-      </p>
-
-      <!-- Visible inline quick-try command bar -->
-      <div class="mt-5 rounded-[6px] bg-[var(--bg-code)] border border-[var(--glass-border-hi)] px-3 py-2 flex items-center justify-between gap-2 min-w-0">
-        <div
-          tabindex="0"
-          role="region"
-          aria-label="Quick try command"
-          class="min-w-0 flex-1 flex items-center gap-1.5 font-mono text-xs overflow-x-auto whitespace-nowrap rounded-[4px]"
-        >
-          <span class="text-[var(--accent)] shrink-0" aria-hidden="true">$</span>
-          <code class="text-[var(--text-strong)]" title={quickTryCmd}>{quickTryCmd}</code>
-        </div>
-        <button
-          type="button"
-          data-cm-copy={quickTryCmd}
-          data-cm-copy-done="Copied ✓"
-          aria-label="Copy quick try command for uvx"
-          class="min-h-[34px] px-2.5 rounded-[4px] font-mono text-[11px] border border-[rgba(241,245,249,0.14)] bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer shrink-0 transition-colors"
-        >
-          <span data-cm-copy-label>Copy</span>
-        </button>
-      </div>
-      <p class="mt-1.5 font-mono text-[11px] text-[var(--text-dim)]">
-        15s ephemeral sandbox · zero git files written · zero database setup
-      </p>
-
-      <div class="mt-5 flex flex-wrap items-center gap-2.5">
-        <a href="/install/" class="btn-primary font-sans">Install</a>
-        <a href="/docs/" class="btn-secondary">Docs</a>
-      </div>
-
-      <!-- Honest monospace compatibility spec + GitHub stars -->
-      <div class="mt-6 pt-4 border-t border-[var(--rule-subtle)] flex flex-wrap items-center justify-between gap-3">
-        <div class="font-mono text-[11px] text-[var(--text-dim)] leading-relaxed">
-          <span class="text-[var(--text-muted)]">clients:</span> claude-code · codex-cli · cursor<br />
-          <span class="text-[var(--text-muted)]">targets:</span> linux · macos · win32
-        </div>
-
-        <a
-          href={SITE.repoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex items-center gap-1 min-h-[36px] font-mono text-xs text-[var(--text-muted)] hover:text-[var(--text-strong)] no-underline"
-        >
-          <span aria-hidden="true" class="text-[var(--warn)]">★</span>
-          <span>Star</span>
-          {repoStats.starsFormatted && <span class="tabular">({repoStats.starsFormatted})</span>}
-        </a>
-      </div>
-    </div>
-  </div>
-
-  <!-- Col 2: Orthographic Blueprint Stage + Live Typewriter MCP Gate Terminal -->
+<!-- Full-Bleed Open Split Hero (Vercel / Stripe / Webflow) -->
+<section class="cm-band relative overflow-hidden py-10 sm:py-14 lg:py-16" aria-label="Cairnmind overview">
   <div
-    class="lg:col-span-5 hero-stage-steel p-4 sm:p-6 lg:p-7 flex flex-col justify-center gap-4"
-    data-hero-stage-pane
-  >
-    <HeroAutoDemo />
-    <p class="text-center font-mono text-[11px] text-[var(--text-dim)]">
-      stdio referee · sha256 tree check · 0 files added to git
-    </p>
-  </div>
+    aria-hidden="true"
+    class="pointer-events-none absolute -top-28 right-0 h-[420px] w-[580px] rounded-full opacity-25 blur-3xl"
+    style="background: radial-gradient(circle, rgba(52,211,153,0.18) 0%, rgba(9,9,11,0) 70%);"
+  ></div>
 
-  <!-- Col 3: Dot-Matrix Slate Stage + Live-Synced Engineer Cockpit Window -->
-  <div class="lg:col-span-3 hero-stage-slate p-4 sm:p-5 lg:p-6 flex flex-col justify-center">
-    <div class="app-window font-mono text-xs divide-y divide-[rgba(241,245,249,0.08)]" data-hero-cockpit>
-      <div class="px-4 py-3 flex items-center justify-between gap-2 bg-[rgba(241,245,249,0.02)]">
-        <span class="text-[var(--text-strong)] font-medium">Engineer Cockpit</span>
-        <span class="text-[11px] text-[var(--text-dim)]">127.0.0.1:4310</span>
-      </div>
-
-      <div class="p-4 space-y-2.5">
-        <p class="text-[11px] text-[var(--text-dim)]">Sessions · Plan rev 42</p>
-        <div class="space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[var(--text-primary)] truncate">claude-code · 9f2a</span>
-            <span class="text-[var(--ok)] text-[11px] shrink-0">SYNCED</span>
-          </div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[var(--text-primary)] truncate">codex-cli · 3c81</span>
-            <span class="text-[var(--warn)] text-[11px] shrink-0">OUTDATED_ACK</span>
-          </div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[var(--text-primary)] truncate">cursor · 7d04</span>
-            <span class="text-[var(--accent)] text-[11px] shrink-0">proposals only</span>
-          </div>
+  <div class="cm-container relative">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+      <!-- Left 6 Columns: Headline, Install Tabs, Primary CTAs -->
+      <div class="lg:col-span-6 space-y-6">
+        <div class="flex flex-wrap items-center gap-3">
+          <a
+            href="/docs/changelog/"
+            class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] border border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.08)] font-mono text-xs text-[#34d399] hover:bg-[rgba(52,211,153,0.15)] no-underline transition-colors"
+          >
+            <span class="h-1.5 w-1.5 rounded-full bg-[#34d399] shrink-0" aria-hidden="true"></span>
+            <span>{repoStats.releaseTag} · {repoStats.releaseHighlight} →</span>
+          </a>
+          <span class="font-mono text-[11px] text-[#8e8e98]">Apache-2.0 · Local MCP Referee · Zero GPU for gates</span>
         </div>
-      </div>
 
-      <div class="p-4 space-y-2.5">
-        <p class="text-[11px] text-[var(--text-dim)]">Test &amp; Drift Gates</p>
-        <div class="space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[var(--text-primary)]">checkout-tax</span>
-            <span
-              data-cockpit-gate-badge
-              class="px-1.5 py-0.5 rounded-[4px] bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] text-[11px] transition-colors"
+        <div class="space-y-4">
+          <h1 class="text-[clamp(2.25rem,1.4rem+2.2vw,3.35rem)] font-normal tracking-[-0.036em] leading-[1.06] text-[#fafafa]">
+            Your coding agent says “Done”.
+            <span class="block mt-1.5 text-[#a1a1aa]">Cairnmind makes it prove it.</span>
+          </h1>
+          <p class="text-sm sm:text-base text-[#a1a1aa] leading-relaxed max-w-xl">
+            Blocks unverified completions when files changed, binds <code class="code-inline text-xs">done</code> to live SHA-256 test runs, quotes real repository lines or answers <code class="code-inline text-xs">unknown</code>.
+          </p>
+        </div>
+
+        <!-- Compact Webflow-style Tabbed Terminal Installer -->
+        <div
+          id="try"
+          class="rounded-[8px] bg-[#0c0c0f] border border-white/[0.12] overflow-hidden"
+          data-hero-installer
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 px-4 border-b border-white/[0.08] bg-white/[0.02]">
+            <div
+              role="tablist"
+              aria-label="Choose installation method"
+              class="flex flex-nowrap overflow-x-auto gap-5 -mb-px"
             >
-              STALE · 915d108
-            </span>
+              {INSTALL_TABS.map((tab, idx) => (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`hero-install-tab-${tab.id}`}
+                  tabindex={idx === 0 ? 0 : -1}
+                  aria-selected={idx === 0 ? 'true' : 'false'}
+                  aria-controls="hero-install-panel"
+                  data-install-tab={tab.id}
+                  data-install-cmd={tab.command}
+                  data-install-note={tab.note}
+                  class:list={[
+                    'min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 transition-colors rounded-none',
+                    idx === 0
+                      ? 'border-[#34d399] text-[#fafafa] font-medium'
+                      : 'border-transparent text-[#a1a1aa] hover:text-[#fafafa]',
+                  ]}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <span class="hidden sm:inline font-mono text-[11px] text-[#8e8e98]">Python 3.12+</span>
           </div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[var(--text-primary)]">quote-verify</span>
-            <span class="px-1.5 py-0.5 rounded-[4px] bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] text-[11px]">
-              PASS · cf37974
-            </span>
+
+          <div
+            id="hero-install-panel"
+            role="tabpanel"
+            aria-labelledby={`hero-install-tab-${defaultTab.id}`}
+            data-hero-install-panel
+            class="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#09090b]"
+          >
+            <div
+              class="min-w-0 flex-1 flex items-start gap-2 font-mono text-[11.5px] leading-[1.5]"
+            >
+              <span class="text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
+              <code
+                data-hero-install-code
+                class="text-[#fafafa] whitespace-pre-wrap break-all min-w-0"
+                title={defaultTab.command}
+              >
+                {defaultTab.command}
+              </code>
+            </div>
+
+            <button
+              type="button"
+              data-hero-install-copy
+              data-cm-copy={defaultTab.command}
+              data-cm-copy-done="Copied ✓"
+              aria-label="Copy installation command"
+              class="min-h-[34px] px-3 rounded-[5px] font-mono text-xs font-medium bg-white/[0.08] text-[#fafafa] border border-white/[0.14] hover:bg-white/[0.15] cursor-pointer shrink-0 transition-colors self-start sm:self-center"
+            >
+              <span data-cm-copy-label>Copy</span>
+            </button>
+          </div>
+
+          <div class="px-4 py-2 border-t border-white/[0.07] bg-[#0c0c0f] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#a1a1aa]">
+            <span data-hero-install-note>{defaultTab.note}</span>
+            <a href="/install/" class="font-mono text-[#34d399] hover:text-[#6ee7b7] whitespace-nowrap no-underline">
+              Docker &amp; Remote DB →
+            </a>
           </div>
         </div>
+
+        <!-- Primary CTA Row -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <a href="/install/" class="btn-primary">Install Cairnmind →</a>
+          <a href="/docs/" class="btn-secondary">Read the Docs</a>
+          <a
+            href={SITE.repoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-secondary font-mono text-xs"
+          >
+            <span aria-hidden="true" class="text-[#fbbf24]">★</span>
+            <span>GitHub</span>
+            {repoStats.starsFormatted && <span class="tabular text-[#8e8e98]">({repoStats.starsFormatted})</span>}
+          </a>
+        </div>
+
+        <p class="font-mono text-[11px] text-[#8e8e98]">
+          Works natively with <span class="text-[#e4e4e7]">Claude Code · Codex CLI · Antigravity CLI · Cursor · VS Code</span>
+        </p>
       </div>
 
-      <div class="p-4 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] text-[var(--text-dim)]">Citation Provenance</span>
-          <span class="text-[11px] text-[var(--ok)]">VERIFIED</span>
-        </div>
-        <div class="rounded-[4px] bg-black/35 border border-[rgba(241,245,249,0.07)] p-2.5 text-[11px] text-[var(--text-muted)] leading-snug">
-          <code class="text-[var(--accent)]">money.py:18</code> · sha256 <code class="text-[var(--text-strong)]">cf37974</code>
-          <span class="block mt-1 text-[var(--ok)]">“ROUND_HALF_EVEN quantize”</span>
-        </div>
-        <p class="text-[11px] text-[var(--text-dim)] pt-1">
-          Only your workspace key confirms decisions.
-        </p>
+      <!-- Right 6 Columns: Live MCP Gate Stage Above the Fold -->
+      <div class="lg:col-span-6">
+        <HeroAutoDemo />
       </div>
     </div>
   </div>
 </section>
 
 <script>
+  document.querySelectorAll<HTMLElement>('[data-hero-installer]').forEach((root) => {
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-install-tab]'));
+    const panelEl = root.querySelector<HTMLElement>('[data-hero-install-panel]');
+    const codeEl = root.querySelector<HTMLElement>('[data-hero-install-code]');
+    const noteEl = root.querySelector<HTMLElement>('[data-hero-install-note]');
+    const copyBtn = root.querySelector<HTMLButtonElement>('[data-hero-install-copy]');
+
+    const selectTab = (id: string, focusTab = false) => {
+      for (const tab of tabs) {
+        const active = tab.dataset.installTab === id;
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.tabIndex = active ? 0 : -1;
+        tab.className = active
+          ? 'min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-[#34d399] text-[#fafafa] font-medium transition-colors rounded-none'
+          : 'min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-transparent text-[#a1a1aa] hover:text-[#fafafa] transition-colors rounded-none';
+        if (active) {
+          const cmd = tab.dataset.installCmd || '';
+          const note = tab.dataset.installNote || '';
+          if (panelEl && tab.id) panelEl.setAttribute('aria-labelledby', tab.id);
+          if (codeEl) {
+            codeEl.textContent = cmd;
+            codeEl.title = cmd;
+          }
+          if (noteEl) noteEl.textContent = note;
+          if (copyBtn) copyBtn.dataset.cmCopy = cmd;
+          if (focusTab) tab.focus();
+        }
+      }
+    };
+
+    tabs.forEach((t, idx) => {
+      t.addEventListener('click', () => {
+        if (t.dataset.installTab) selectTab(t.dataset.installTab);
+      });
+      t.addEventListener('keydown', (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        let nextIdx = idx;
+        if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        const targetId = tabs[nextIdx]?.dataset.installTab;
+        if (targetId) selectTab(targetId, true);
+      });
+    });
+  });
+
   const cockpitBadge = document.querySelector<HTMLElement>('[data-cockpit-gate-badge]');
   if (cockpitBadge) {
     const applyStage = (stage: string | null | undefined, animate = true) => {
@@ -180,28 +238,26 @@ const quickTryCmd =
       if (stage === 'blocked') {
         cockpitBadge.textContent = 'STALE · 915d108';
         cockpitBadge.className =
-          `px-1.5 py-0.5 rounded-[4px] bg-[var(--danger-surface)] border border-[var(--danger-border)] text-[var(--danger)] text-[11px] transition-colors${animate ? ' cm-hit-pulse' : ''}`;
+          `px-1.5 py-0.5 rounded-[4px] bg-[rgba(248,113,113,0.1)] border border-[rgba(248,113,113,0.3)] text-[#f87171] text-[10px] font-medium transition-colors${animate ? ' cm-hit-pulse' : ''}`;
       } else if (stage === 'verified') {
         cockpitBadge.textContent = 'FRESH · cf37974';
         cockpitBadge.className =
-          `px-1.5 py-0.5 rounded-[4px] bg-[var(--ok-surface)] border border-[var(--ok-border)] text-[var(--ok)] text-[11px] transition-colors${animate ? ' cm-land' : ''}`;
+          `px-1.5 py-0.5 rounded-[4px] bg-[rgba(52,211,153,0.1)] border border-[rgba(52,211,153,0.28)] text-[#34d399] text-[10px] font-medium transition-colors${animate ? ' cm-land' : ''}`;
       } else if (stage === 'edit') {
         cockpitBadge.textContent = 'MODIFIED · dirty';
         cockpitBadge.className =
-          'px-1.5 py-0.5 rounded-[4px] bg-[var(--warn-surface)] border border-[var(--warn-border)] text-[var(--warn)] text-[11px] transition-colors';
+          'px-1.5 py-0.5 rounded-[4px] bg-[rgba(251,191,36,0.1)] border border-[rgba(251,191,36,0.28)] text-[#fbbf24] text-[10px] font-medium transition-colors';
       } else if (stage === 'claim') {
         cockpitBadge.textContent = 'CHECKING · ack ok';
         cockpitBadge.className =
-          'px-1.5 py-0.5 rounded-[4px] bg-[var(--accent-surface)] border border-[var(--accent-border)] text-[var(--accent)] text-[11px] transition-colors';
+          'px-1.5 py-0.5 rounded-[4px] bg-[rgba(52,211,153,0.1)] border border-[rgba(52,211,153,0.28)] text-[#34d399] text-[10px] font-medium transition-colors';
       }
     };
 
     const initialStage = document
       .querySelector<HTMLElement>('[data-auto-demo]')
       ?.getAttribute('data-demo-stage');
-    if (initialStage) {
-      applyStage(initialStage, false);
-    }
+    if (initialStage) applyStage(initialStage, false);
 
     window.addEventListener('cm-hero-stage', (e) => {
       const stage = (e as CustomEvent<{ stage: string }>).detail?.stage;

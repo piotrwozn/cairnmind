@@ -15,10 +15,9 @@ export function GlassPanel({
   return (
     <div
       className={cn(
-        'rounded-[6px] border',
         variant === 'surface'
-          ? 'border-[rgba(241,245,249,0.08)] bg-[#101318]'
-          : 'border-[rgba(241,245,249,0.13)] bg-[#141820]',
+          ? 'bg-[#09090b]'
+          : 'rounded-[6px] border border-white/[0.1] bg-[#131317]',
         className,
       )}
       {...rest}

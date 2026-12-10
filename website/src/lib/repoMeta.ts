@@ -47,7 +47,7 @@ function readPackageVersion(): string {
 export function sanitizeHeadlineText(text: string): string {
   return text
     .replace(/`/g, '')
-    .replace(/\s*—\s*/g, ', ')
+    .replace(/\s*\u2014\s*/g, ', ')
     .replace(/\s*;\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();

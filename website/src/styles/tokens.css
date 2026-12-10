@@ -1,7 +1,7 @@
 /*
- * Cairnmind Design Tokens — Matte Obsidian Bento & Steel-Navy Stages
- * Rooted directly in src/cairnmind/terminal/terminal_theme.py & ui/src/index.css.
- * Every text pairing meets or exceeds WCAG AA (>= 4.5:1 body on #101318 and #060709).
+ * Cairnmind Design Tokens: Carbon Zinc & Verification Emerald
+ * Rooted directly in ui/src/index.css so the Developer Website and Engineer Cockpit share one system.
+ * Every text pairing meets or exceeds WCAG AA (>= 4.5:1 body on #09090b, #0c0c0f, and #111114).
  */
 
 :root {
@@ -10,69 +10,65 @@
 
   color-scheme: dark;
 
-  /* Void gutters & matte architectural Bento slabs */
-  --bg-void: #060709;
-  --bg-canvas: #080a0e;
-  --bg-base: #101318;
-  --bg-panel: #141820;
-  --bg-raised: #1a202b;
-  --bg-code: #0b0e13;
+  /* Full-bleed Carbon-Zinc surfaces */
+  --bg-void: #09090b;
+  --bg-canvas: #09090b;
+  --bg-band: #0c0c0f;
+  --bg-base: #111114;
+  --bg-panel: #131317;
+  --bg-raised: #18181d;
+  --bg-code: #0b0b0e;
 
-  --pane-bg: #101318;
-  --pane-deep: #080a0e;
-  --pane-elevated: #141820;
-  --pane-gap: 4px;
+  --pane-bg: #111114;
+  --pane-deep: #0c0c0f;
+  --pane-elevated: #16161b;
+  --pane-gap: 12px;
   --pane-radius: 8px;
-  --pane-inset: clamp(1.35rem, 3.6vw, 3.5rem);
-
-  /* Cairnmind steel-navy product stage palette */
-  --stage-steel-a: #0a1420;
-  --stage-steel-b: #132b47;
-  --stage-steel-c: #1e4a78;
+  --pane-inset: clamp(1.35rem, 3vw, 2.5rem);
 
   /* Compatible surface aliases for subpages & React islands */
-  --glass-bg: #101318;
-  --glass-bg-elevated: #13171e;
-  --glass-bg-floating: rgba(6, 7, 9, 0.86);
-  --glass-bg-subtle: rgba(241, 245, 249, 0.045);
-  --glass-solid: #101318;
-  --glass-solid-elevated: #141922;
+  --glass-bg: #111114;
+  --glass-bg-elevated: #141418;
+  --glass-bg-floating: rgba(9, 9, 11, 0.88);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.04);
+  --glass-solid: #111114;
+  --glass-solid-elevated: #16161b;
 
-  /* Hairlines & borders (used sparingly on app frames, tables, rules) */
-  --glass-border: rgba(241, 245, 249, 0.08);
-  --glass-border-hi: rgba(241, 245, 249, 0.16);
-  --rule-subtle: rgba(241, 245, 249, 0.08);
-  --rule-strong: rgba(241, 245, 249, 0.15);
+  /* Hairlines & borders */
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-border-hi: rgba(255, 255, 255, 0.14);
+  --rule-subtle: rgba(255, 255, 255, 0.08);
+  --rule-strong: rgba(255, 255, 255, 0.15);
   --glass-shadow: none;
-  --glass-shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.58);
+  --glass-shadow-elevated: 0 24px 64px -16px rgba(0, 0, 0, 0.72);
 
-  /* Two-tone Swiss ink scale (>= 4.5:1 WCAG AA on #101318 & #060709) */
-  --text-strong: #f1f5f9;
-  --text-primary: #d8dee6;
-  --text-muted: #8b98a9;
-  --text-dim: #7b889a;
+  /* Crisp ink scale (>= 5.3:1 WCAG AA on #09090b / #111114) */
+  --text-strong: #fafafa;
+  --text-primary: #e4e4e7;
+  --text-muted: #a1a1aa;
+  --text-dim: #8e8e98;
 
-  /* Brand & semantic tokens from terminal_theme.py */
-  --accent: #87afd7;
-  --accent-hi: #a9cbe9;
-  --accent-solid: #1e4a78;
-  --accent-solid-hover: #255a91;
-  --accent-surface: rgba(30, 74, 120, 0.24);
-  --accent-border: rgba(135, 175, 215, 0.28);
+  /* Primary Verification Emerald + Semantic status accents */
+  --accent: #34d399;
+  --accent-hi: #6ee7b7;
+  --accent-solid: #10b981;
+  --accent-solid-hover: #059669;
+  --accent-surface: rgba(52, 211, 153, 0.10);
+  --accent-border: rgba(52, 211, 153, 0.28);
 
-  --ok: #8fd08a;
-  --ok-surface: rgba(143, 208, 138, 0.11);
-  --ok-border: rgba(143, 208, 138, 0.28);
+  --ok: #34d399;
+  --ok-surface: rgba(52, 211, 153, 0.10);
+  --ok-border: rgba(52, 211, 153, 0.28);
 
-  --warn: #f0cf87;
-  --warn-surface: rgba(240, 207, 135, 0.11);
-  --warn-border: rgba(240, 207, 135, 0.28);
+  --warn: #fbbf24;
+  --warn-surface: rgba(251, 191, 36, 0.10);
+  --warn-border: rgba(251, 191, 36, 0.28);
 
-  --danger: #f47067;
-  --danger-surface: rgba(244, 112, 103, 0.11);
-  --danger-border: rgba(244, 112, 103, 0.30);
+  --danger: #f87171;
+  --danger-surface: rgba(248, 113, 113, 0.10);
+  --danger-border: rgba(248, 113, 113, 0.30);
 
-  --focus-ring: #87afd7;
+  --focus-ring: #34d399;
 
   /* Radii & shell metrics */
   --radius-sm: 4px;
@@ -81,7 +77,7 @@
   --radius-pill: 6px;
   --radius-control: 6px;
   --header-h: 56px;
-  --max-w: 1320px;
+  --max-w: 1240px;
 
   --in-oklab: ;
 }

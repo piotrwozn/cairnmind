@@ -253,14 +253,13 @@ class ArcadeClient:
             raise ValueError("The database server gave no time; the writer row was not changed.")
         return milliseconds
 
-    def iter_backup_pages(
+    def _iter_backup_pages_fallback(
         self,
         collection: str,
         *,
         page_rows: int = 1000,
         page_bytes: int = 2 * 1024 * 1024,
     ) -> Iterator[str]:
-        """Every row of ``collection`` as canonical JSON text, paged by ArcadeDB ``@rid``."""
         import gc
 
         from cairnmind.storage.sql import clean_row, json_text, quote_name
@@ -291,6 +290,100 @@ class ArcadeClient:
                 if size < page_bytes // 4
                 else limit
             )
+
+    def _collection_buckets(self, collection: str) -> list[tuple[int, int]] | None:
+        try:
+            type_rows = self.query("SELECT buckets FROM schema:types WHERE name = :name", {"name": collection})
+            bucket_names = type_rows[0].get("buckets") if type_rows else None
+            if not isinstance(bucket_names, list) or not bucket_names:
+                return None
+            bucket_rows = self.query("SELECT name, fileId, records FROM schema:buckets")
+        except Exception:
+            return None
+        meta = {
+            str(row["name"]): (int(row["fileId"]), int(row.get("records") or 0))
+            for row in bucket_rows
+            if isinstance(row, dict) and row.get("name") is not None and row.get("fileId") is not None
+        }
+        resolved: list[tuple[int, int]] = []
+        for bucket_name in bucket_names:
+            entry = meta.get(str(bucket_name))
+            if entry is None:
+                return None
+            resolved.append(entry)
+        return resolved
+
+    def iter_backup_pages(
+        self,
+        collection: str,
+        *,
+        page_rows: int = 1000,
+        page_bytes: int = 2 * 1024 * 1024,
+    ) -> Iterator[str]:
+        """Every row of ``collection`` as canonical JSON text, streamed directly by bucket RID."""
+        import gc
+
+        from cairnmind.storage.sql import clean_row, json_text
+
+        buckets = self._collection_buckets(collection)
+        if buckets is None:
+            yield from self._iter_backup_pages_fallback(
+                collection, page_rows=page_rows, page_bytes=page_bytes
+            )
+            return
+
+        max_rows = max(1, min(page_rows, 500))
+        limit = max_rows
+        for fid, expected_records in buckets:
+            offset, seen, empty_streak = 0, 0, 0
+            while True:
+                if page_rows < 256:
+                    span = limit
+                elif empty_streak > 0 or seen >= expected_records:
+                    span = min(max(limit, 256), 500)
+                else:
+                    span = limit
+                rids = ",".join(f"#{fid}:{pos}" for pos in range(offset, offset + span))
+                rows = self.query(f"SELECT FROM [{rids}]")
+                offset += span
+                if rows:
+                    rows.sort(
+                        key=lambda row: int(str(row.get("@rid", "#0:0")).split(":", 1)[1])
+                        if isinstance(row.get("@rid"), str) and ":" in str(row.get("@rid"))
+                        else 0
+                    )
+                    size = 0
+                    for row in rows:
+                        text = json_text(clean_row(row))
+                        size += len(text)
+                        yield text
+                    seen += len(rows)
+                    empty_streak = 0
+                    del rows
+                    gc.collect()
+                    limit = (
+                        max(1, limit // 2)
+                        if size > page_bytes
+                        else min(max_rows, limit * 2)
+                        if size < page_bytes // 4
+                        else limit
+                    )
+                else:
+                    if seen >= expected_records:
+                        break
+                    empty_streak += span
+                    if empty_streak >= 50_000:
+                        try:
+                            fresh = self.query(
+                                "SELECT records FROM schema:buckets WHERE fileId = :fid",
+                                {"fid": fid},
+                            )
+                            expected_records = int(fresh[0].get("records") or 0) if fresh else 0
+                        except Exception:
+                            break
+                        empty_streak = 0
+                        if seen >= expected_records:
+                            break
 
     def server_info(self) -> dict:
         import sys

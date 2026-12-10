@@ -75,13 +75,13 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
           type="button"
           onClick={handleCopy}
           aria-label={`Copy commands for ${label}`}
-          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border-0 bg-[rgba(241,245,249,0.08)] text-[var(--text-primary)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-[5px] text-xs font-mono border border-white/[0.12] bg-white/[0.06] text-[var(--text-primary)] hover:bg-white/[0.14] cursor-pointer transition-colors"
         >
           {copied ? <Check size={12} className="text-[var(--ok)]" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre tabIndex={0} className="m-0 p-3.5 text-xs sm:text-[0.83rem] leading-relaxed overflow-x-auto text-[var(--text-strong)]">
+      <pre tabIndex={0} role="region" aria-label={`Install commands for ${label}`} className="m-0 p-3.5 text-xs sm:text-[0.83rem] leading-relaxed overflow-x-auto text-[var(--text-strong)]">
         <code>{text}</code>
       </pre>
     </div>
@@ -106,11 +106,11 @@ export default function InstallSwitcher() {
   };
 
   return (
-    <div className="bento-pane">
+    <div className="rounded-[8px] border border-white/[0.1] bg-[#0c0c0f] p-5 sm:p-6">
       <div
         role="tablist"
         aria-label="Installation platforms"
-        className="flex flex-wrap gap-2 pb-4 border-b border-[var(--rule-subtle)]"
+        className="flex flex-wrap gap-5 border-b border-white/[0.08]"
       >
         {TABS.map((tab, idx) => {
           const selected = tab.id === active.id;
@@ -124,13 +124,14 @@ export default function InstallSwitcher() {
               role="tab"
               id={`install-tab-${tab.id}`}
               aria-selected={selected}
+              aria-controls="install-panel"
               tabIndex={selected ? 0 : -1}
               onClick={() => setActiveId(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[40px] px-4 py-1.5 rounded-[5px] text-xs sm:text-sm cursor-pointer transition-colors border ${
+              className={`min-h-[42px] px-0.5 py-2 text-xs sm:text-sm cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
                 selected
-                  ? 'bg-[#f1f5f9] text-[#060709] border-[#f1f5f9] font-medium'
-                  : 'bg-[rgba(241,245,249,0.06)] text-[var(--text-muted)] border-transparent hover:bg-[rgba(241,245,249,0.11)] hover:text-[var(--text-strong)]'
+                  ? 'border-[#34d399] text-[#fafafa] font-medium'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]'
               }`}
             >
               {tab.label}
@@ -141,7 +142,7 @@ export default function InstallSwitcher() {
 
       <div
         role="tabpanel"
-        id={`install-panel-${active.id}`}
+        id="install-panel"
         aria-labelledby={`install-tab-${active.id}`}
         className="mt-5 space-y-4"
       >
@@ -172,7 +173,7 @@ export default function InstallSwitcher() {
                 {tab.label} ({tab.badge})
               </p>
               {tab.blocks.map((b) => (
-                <pre key={b.label} className="code-block">
+                <pre key={b.label} tabIndex={0} role="region" aria-label={`Install commands for ${b.label}`} className="code-block">
                   <code>{b.commands.join('\n')}</code>
                 </pre>
               ))}

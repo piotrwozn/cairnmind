@@ -2,17 +2,17 @@
 ---
 
 <!--
-  Live MCP Gate terminal window inside the Hero orthographic stage.
+  Live MCP Gate terminal window inside the Above-the-Fold Hero Split.
   Deterministic typewriter loop with thump on block, subtle land on pass,
   zero layout shift (no-scroll-anchor + min-height lock), and full Pause/reduced-motion support.
 -->
-<div class="app-window no-scroll-anchor w-full font-mono text-xs" data-auto-demo>
-  <!-- Terminal / tmux process header -->
-  <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[rgba(241,245,249,0.09)] bg-[rgba(241,245,249,0.02)]">
+<div class="cm-window no-scroll-anchor w-full font-mono text-xs" data-auto-demo data-hero-stage-pane>
+  <!-- Terminal process bar -->
+  <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-white/[0.02]">
     <div class="flex items-center gap-2 min-w-0">
-      <span class="px-1.5 py-0.5 rounded-[4px] bg-[rgba(241,245,249,0.07)] text-[var(--text-muted)] text-[10px] shrink-0">pts/0</span>
-      <span class="text-[11px] sm:text-xs text-[var(--text-strong)] truncate">claude-code · ~/code/billing</span>
-      <span class="px-1.5 py-0.5 rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--accent)] text-[10px] shrink-0">
+      <span class="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] text-[#a1a1aa] text-[10px] shrink-0">pts/0</span>
+      <span class="text-[11px] sm:text-xs text-[#fafafa] truncate">claude-code · ~/code/billing</span>
+      <span class="px-1.5 py-0.5 rounded-[4px] border border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.1)] text-[#34d399] text-[10px] shrink-0">
         mcp:stdio
       </span>
     </div>
@@ -20,64 +20,76 @@
       type="button"
       data-demo-pause
       aria-label="Pause live MCP gate demo"
-      class="min-h-[34px] min-w-[54px] px-2.5 rounded-[4px] text-[11px] bg-[rgba(241,245,249,0.06)] border border-[rgba(241,245,249,0.12)] text-[var(--text-muted)] hover:bg-[rgba(241,245,249,0.12)] hover:text-[var(--text-strong)] cursor-pointer transition-colors shrink-0"
+      class="min-h-[32px] min-w-[54px] px-2.5 rounded-[4px] text-[11px] bg-white/[0.05] border border-white/[0.12] text-[#a1a1aa] hover:bg-white/[0.1] hover:text-[#fafafa] cursor-pointer transition-colors shrink-0"
     >
       Pause
     </button>
   </div>
 
   <!-- 1px-divided segmented specification bar -->
-  <div class="grid grid-cols-4 gap-px bg-[rgba(241,245,249,0.07)] border-b border-[rgba(241,245,249,0.08)] text-[11px]" aria-hidden="true">
-    <span data-demo-pill="0" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">01 EDIT</span>
-    <span data-demo-pill="1" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">02 CLAIM</span>
-    <span data-demo-pill="2" data-demo-active="true" class="py-1.5 px-2 text-center font-mono bg-[var(--danger-surface)] text-[var(--danger)] font-medium transition-colors">03 BLOCKED</span>
-    <span data-demo-pill="3" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">04 VERIFIED</span>
+  <div class="grid grid-cols-4 gap-px bg-white/[0.08] border-b border-white/[0.08] text-[10px] sm:text-[11px]" aria-hidden="true">
+    <span data-demo-pill="0" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0b0e] text-[#8e8e98] transition-colors">01 EDIT</span>
+    <span data-demo-pill="1" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0b0e] text-[#8e8e98] transition-colors">02 CLAIM</span>
+    <span data-demo-pill="2" data-demo-active="true" class="py-1.5 px-2 text-center font-mono bg-[rgba(248,113,113,0.12)] text-[#f87171] font-medium transition-colors">03 BLOCKED</span>
+    <span data-demo-pill="3" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0b0e] text-[#8e8e98] transition-colors">04 VERIFIED</span>
   </div>
 
   <!-- Locked-height typewriter terminal stream -->
-  <div class="p-4 sm:p-5 space-y-3 min-h-[336px] leading-relaxed">
+  <div class="p-4 sm:p-5 space-y-3 min-h-[296px] leading-relaxed bg-[#09090b]">
     <div data-demo-step="0" class="space-y-1.5 transition-opacity duration-200">
-      <div class="text-[var(--text-dim)] flex items-center gap-1 flex-wrap">
+      <div class="text-[#8e8e98] flex items-center gap-1.5 flex-wrap">
         <span>14:12</span>
-        <span class="text-[var(--text-muted)]">$</span>
-        <code class="text-[var(--warn)]" data-tw="0">edit src/checkout.py (12m after last check run)</code>
+        <span class="text-[#34d399]">$</span>
+        <code class="text-[#fbbf24]" data-tw="0">edit src/checkout.py (12m after last check run)</code>
         <span class="cm-caret hidden" data-tw-caret="0" aria-hidden="true"></span>
       </div>
-      <div data-tw-extra="0" class="rounded-[4px] bg-black/35 border border-[rgba(241,245,249,0.07)] px-3 py-2 text-[11px] overflow-x-auto">
-        <div class="text-[var(--danger)]">-   return subtotal * tax_rate</div>
-        <div class="text-[var(--ok)]">+   return quantize_even(subtotal * tax_rate)</div>
+      <div data-tw-extra="0" tabindex="0" role="region" aria-label="Edited file diff" class="rounded-[4px] bg-[#111114] border border-white/[0.07] px-3 py-2 text-[11px] overflow-x-auto">
+        <div class="text-[#f87171]">-   return subtotal * tax_rate</div>
+        <div class="text-[#34d399]">+   return quantize_even(subtotal * tax_rate)</div>
       </div>
     </div>
 
     <div data-demo-step="1" class="transition-opacity duration-200">
-      <span class="text-[var(--accent)]">mcp.remember → </span>
-      <code class="text-[var(--text-strong)]" data-tw="1">&#123;id: "checkout-tax", expected_version: 1, state: "done"&#125;</code>
+      <span class="text-[#34d399]">mcp.remember → </span>
+      <code class="text-[#fafafa]" data-tw="1">&#123;id: "checkout-tax", expected_version: 1, state: "done"&#125;</code>
       <span class="cm-caret hidden" data-tw-caret="1" aria-hidden="true"></span>
     </div>
 
-    <div data-demo-step="2" data-demo-blocked class="rounded-[4px] border border-[var(--danger-border)] bg-[var(--danger-surface)] p-3 space-y-1 transition-opacity duration-200">
-      <p class="text-[var(--danger)] font-semibold">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</p>
-      <p class="text-[var(--text-primary)]">
-        <code class="text-[var(--warn)]">src/checkout.py</code> changed on disk after the last passing check.
+    <div data-demo-step="2" data-demo-blocked class="rounded-[4px] border border-[rgba(248,113,113,0.3)] bg-[rgba(248,113,113,0.09)] p-3 space-y-1 transition-opacity duration-200">
+      <p class="text-[#f87171] font-semibold">✕ BLOCKED BY CAIRNMIND (fingerprint_mismatch)</p>
+      <p class="text-[#e4e4e7]">
+        <code class="text-[#fbbf24]">src/checkout.py</code> changed on disk after the last passing check.
       </p>
-      <p class="text-[var(--text-muted)]">
-        Run <code class="text-[var(--text-strong)]">cairnmind check run billing unit --task checkout-tax</code> to attach fresh proof.
+      <p class="text-[#a1a1aa]">
+        Run <code class="text-[#fafafa]">cairnmind check run billing unit --task checkout-tax</code> for fresh proof.
       </p>
     </div>
 
-    <div data-demo-step="3" class="rounded-[4px] border border-[var(--ok-border)] bg-[var(--ok-surface)] p-3 space-y-1 transition-opacity duration-200">
-      <p class="text-[var(--text-strong)]">
-        <span class="text-[var(--text-dim)]">$ </span>
+    <div data-demo-step="3" class="rounded-[4px] border border-[rgba(52,211,153,0.28)] bg-[rgba(52,211,153,0.09)] p-3 space-y-1 transition-opacity duration-200">
+      <p class="text-[#fafafa]">
+        <span class="text-[#34d399]">$ </span>
         <code data-tw="3">cairnmind check run billing unit --task checkout-tax</code>
         <span class="cm-caret hidden" data-tw-caret="3" aria-hidden="true"></span>
       </p>
-      <p data-tw-extra="3" class="text-[var(--ok)] font-semibold">✓ PASS · sha256 cf37974 pinned · task marked done</p>
+      <p data-tw-extra="3" class="text-[#34d399] font-semibold">✓ PASS · sha256 cf37974 pinned · task marked done</p>
     </div>
   </div>
 
-  <div class="px-4 py-2.5 border-t border-[rgba(241,245,249,0.08)] bg-[rgba(241,245,249,0.02)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-dim)]">
-    <span>Local stdio referee · 0 GPU needed for test gates</span>
-    <span class="text-[var(--ok)]">0 files written to Git</span>
+  <!-- Live Sync Footer synced with Engineer Cockpit badge -->
+  <div class="px-4 py-2.5 border-t border-white/[0.08] bg-[#0c0c0f] flex flex-wrap items-center justify-between gap-2 text-[11px]" data-hero-cockpit>
+    <div class="flex flex-wrap items-center gap-3 text-[#a1a1aa]">
+      <span class="inline-flex items-center gap-1.5 text-[#fafafa]">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#34d399]" aria-hidden="true"></span>
+        claude-code: <span class="text-[#34d399]">SYNCED</span>
+      </span>
+      <span class="hidden sm:inline text-[#8e8e98]">codex-cli: <span class="text-[#fbbf24]">OUTDATED_ACK</span></span>
+    </div>
+    <span
+      data-cockpit-gate-badge
+      class="px-1.5 py-0.5 rounded-[4px] bg-[rgba(248,113,113,0.1)] border border-[rgba(248,113,113,0.3)] text-[#f87171] text-[10px] font-medium transition-colors"
+    >
+      STALE · 915d108
+    </span>
   </div>
 </div>
 
@@ -87,7 +99,6 @@
     const pills = Array.from(card.querySelectorAll<HTMLElement>('[data-demo-pill]'));
     const blockedBox = card.querySelector<HTMLElement>('[data-demo-blocked]');
     const pauseBtn = card.querySelector<HTMLButtonElement>('[data-demo-pause]');
-    const stagePane = card.closest<HTMLElement>('[data-hero-stage-pane]');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const twEls = {
@@ -116,12 +127,12 @@
     const timers = new Set<number>();
 
     const pillStyles = [
-      'bg-[var(--warn-surface)] text-[var(--warn)] font-medium',
-      'bg-[var(--accent-surface)] text-[var(--accent)] font-medium',
-      'bg-[var(--danger-surface)] text-[var(--danger)] font-medium',
-      'bg-[var(--ok-surface)] text-[var(--ok)] font-medium',
+      'bg-[rgba(251,191,36,0.12)] text-[#fbbf24] font-medium',
+      'bg-[rgba(52,211,153,0.12)] text-[#34d399] font-medium',
+      'bg-[rgba(248,113,113,0.12)] text-[#f87171] font-medium',
+      'bg-[rgba(52,211,153,0.14)] text-[#34d399] font-medium',
     ];
-    const idlePill = 'bg-[#0b0e13] text-[var(--text-dim)]';
+    const idlePill = 'bg-[#0b0b0e] text-[#8e8e98]';
 
     const clearTimers = () => {
       timers.forEach((id) => window.clearTimeout(id));
@@ -153,12 +164,10 @@
 
     const broadcastStage = (stage: 'edit' | 'claim' | 'blocked' | 'verified') => {
       card.setAttribute('data-demo-stage', stage);
-      if (stagePane) {
-        if (stage === 'blocked' || stage === 'verified') {
-          stagePane.setAttribute('data-stage-alert', stage);
-        } else {
-          stagePane.removeAttribute('data-stage-alert');
-        }
+      if (stage === 'blocked' || stage === 'verified') {
+        card.setAttribute('data-stage-alert', stage);
+      } else {
+        card.removeAttribute('data-stage-alert');
       }
       window.dispatchEvent(new CustomEvent('cm-hero-stage', { detail: { stage } }));
     };
@@ -199,7 +208,6 @@
     const playLoop = async () => {
       const token = ++runToken;
       while (!paused && token === runToken) {
-        // Reset cleanly before typing cycle
         hideAllCarets();
         steps.forEach((s, i) => {
           s.style.opacity = i === 0 ? '1' : '0';
@@ -219,14 +227,12 @@
         extras[0]?.classList.remove('opacity-0');
         if (!(await wait(650, token))) return;
 
-        // Stage 1: Claim
         setPill(1);
         broadcastStage('claim');
         steps[1].style.opacity = '1';
         if (!(await typeInto(1, 20, token))) return;
         if (!(await wait(360, token))) return;
 
-        // Stage 2: Blocked + tactile horizontal thump
         setPill(2);
         broadcastStage('blocked');
         steps[2].style.opacity = '1';
@@ -236,7 +242,6 @@
         }
         if (!(await wait(2400, token))) return;
 
-        // Stage 3: Check run + spring pass landing
         setPill(3);
         steps[3].style.opacity = '1';
         if (!(await typeInto(3, 22, token))) return;

@@ -4,141 +4,252 @@ import benchmarks from '@/data/benchmarks.json';
 interface Props {
   compact?: boolean;
   headingTag?: 'h2' | 'h3';
+  embedded?: boolean;
 }
 
-const { compact = false, headingTag = 'h2' } = Astro.props;
-const ab = benchmarks.abHandoff22;
-const headingId = compact ? 'home-ab-benchmark-heading' : 'ab-handoff-benchmark-heading';
-const rows = compact ? ab.metrics.slice(0, 5) : ab.metrics;
+const { compact = false, headingTag = 'h2', embedded = false } = Astro.props;
+const ab = benchmarks.abLitestarAgy;
+const headingId = compact ? 'home-ab-benchmark-heading' : 'litestar-ab-benchmark-heading';
+const rows = ab.metrics;
 ---
 
-<section
-  id={compact ? undefined : 'ab-handoff-benchmark'}
-  class={compact ? 'bento-pane cm-reveal no-scroll-anchor h-full w-full flex flex-col justify-between gap-5' : 'mt-6 bento-pane cm-reveal no-scroll-anchor flex flex-col gap-5'}
-  aria-labelledby={headingId}
+<!-- Open Evaluation & Horizontal Bar Benchmark Section -->
+<div
+  id={compact ? undefined : 'litestar-ab-benchmark'}
+  class:list={[
+    'no-scroll-anchor flex flex-col gap-6',
+    !compact && !embedded && 'mt-8 pt-8 border-t border-white/[0.08] cm-reveal',
+  ]}
 >
-  <div class="space-y-4">
+  <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
     <div class="max-w-3xl">
-      <p class="section-index">
-        {compact ? `04 // Benchmark ${ab.issueRef} · ${ab.model}` : `A/B Handoff Benchmark · ${ab.issueRef} · ${ab.commit}`}
+      <p class="eyebrow">
+        Measured Public-Repo Benchmark · {ab.repo} ({ab.version}) · {ab.commit}
       </p>
       {headingTag === 'h3' ? (
-        <h3 id={headingId} class="mt-1.5 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          10/10 vs. 7/10 across three cold handoff sessions
+        <h3 id={headingId} class="mt-2 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          100.0% primitive reuse across 24 Antigravity CLI sessions
         </h3>
       ) : (
-        <h2 id={headingId} class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          10/10 vs. 7/10 across three cold handoff sessions
+        <h2 id={headingId} class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          100.0% primitive reuse across 24 Antigravity CLI sessions
         </h2>
       )}
-      <p class="mt-1.5 text-xs sm:text-sm text-[var(--text-muted)]">
-        Live Cairnmind MCP referee compared against static CLAUDE.md on {ab.model}.
+      <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
+        {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}). Arm B adds {ab.stack}.
       </p>
     </div>
 
-    <div class="spec-ledger grid-cols-2 sm:grid-cols-4">
-      {ab.highlights.map((item) => (
-        <div class="spec-cell flex flex-col justify-between gap-1">
-          <span
-            class:list={[
-              'font-mono text-base sm:text-lg font-medium tabular',
-              item.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--accent)]',
-            ]}
-          >
-            {item.value}
-          </span>
-          <span class="text-xs font-medium text-[var(--text-strong)]">{item.label}</span>
-          <span class="font-mono text-[11px] text-[var(--text-dim)]">{item.baseline}</span>
-        </div>
-      ))}
-    </div>
-
-    <!-- Desktop table -->
-    <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-labelledby={headingId}>
-      <table class="cm-table">
-        <thead>
-          <tr>
-            <th scope="col">Metric</th>
-            <th scope="col">Arm A (CLAUDE.md)</th>
-            <th scope="col" class="cm-col-highlight text-[var(--text-strong)]">Arm B (Cairnmind)</th>
-            <th scope="col">Delta</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr>
-              <th scope="row" class="text-xs font-medium text-[var(--text-strong)]">
-                {row.criterion}
-              </th>
-              <td class:list={['font-mono text-xs', row.highlight === 'ok' ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]']}>{row.armA}</td>
-              <td class="cm-col-highlight font-mono text-xs font-medium text-[var(--text-strong)]">
-                {row.armB}
-              </td>
-              <td
-                class:list={[
-                  'font-mono text-xs font-medium tabular whitespace-nowrap',
-                  row.highlight === 'ok'
-                    ? 'text-[var(--ok)]'
-                    : row.highlight === 'accent'
-                      ? 'text-[var(--accent)]'
-                      : 'text-[var(--text-muted)]',
-                ]}
-              >
-                {row.delta}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Mobile stacked ledger -->
-    <div class="sm:hidden spec-ledger grid-cols-1">
-      {rows.map((row) => (
-        <div class="spec-cell space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <p class="text-xs font-medium text-[var(--text-strong)]">{row.criterion}</p>
-            <span
-              class:list={[
-                'font-mono text-xs font-medium tabular shrink-0',
-                row.highlight === 'ok'
-                  ? 'text-[var(--ok)]'
-                  : row.highlight === 'accent'
-                    ? 'text-[var(--accent)]'
-                    : 'text-[var(--text-muted)]',
-              ]}
-            >
-              {row.delta}
-            </span>
-          </div>
-          <p class="font-mono text-xs text-[var(--text-strong)]">
-            <span class="text-[var(--ok)]">Cairnmind:</span> {row.armB}
-          </p>
-          <p class="font-mono text-xs text-[var(--text-muted)]">
-            CLAUDE.md: {row.armA}
-          </p>
-        </div>
-      ))}
-    </div>
-  </div>
-
-  <div class="pt-3.5 border-t border-[var(--rule-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-    <p class="text-xs text-[var(--text-muted)] leading-relaxed max-w-2xl">
-      <strong class="text-[var(--text-strong)] font-medium">Scope:</strong> {ab.scopeNote}
-    </p>
     {compact ? (
-      <a href="/benchmarks/#ab-handoff-benchmark" class="btn-secondary shrink-0 self-start sm:self-auto">
-        Full #22 breakdown →
+      <a href="/benchmarks/#litestar-ab-benchmark" class="btn-secondary shrink-0 self-start lg:self-auto">
+        Full 24-session breakdown →
       </a>
     ) : (
       <a
-        href={ab.issueUrl}
+        href={ab.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="btn-secondary shrink-0 self-start sm:self-auto"
+        class="btn-secondary shrink-0 self-start lg:self-auto"
       >
-        Issue {ab.issueRef} thread ↗
+        Litestar @ {ab.commit} ↗
       </a>
     )}
   </div>
-</section>
+
+  <!-- 4 Big Open Tabular Callouts divided by vertical hairline -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 border-y border-white/[0.08] lg:divide-x divide-white/[0.08]">
+    {ab.highlights.map((item, idx) => (
+      <div
+        class:list={[
+          'py-5 flex flex-col justify-between gap-1.5',
+          idx >= 2 && 'border-t border-white/[0.08] lg:border-t-0',
+          idx === 0
+            ? 'pr-4 lg:pr-6'
+            : idx === 1
+              ? 'pl-4 border-l border-white/[0.08] lg:border-l-0 lg:px-6'
+              : idx === 2
+                ? 'pr-4 lg:px-6'
+                : 'pl-4 border-l border-white/[0.08] lg:border-l-0 lg:pl-6',
+        ]}
+      >
+        <span
+          class:list={[
+            'font-mono text-2xl sm:text-[1.75rem] font-medium tracking-tight tabular',
+            item.tone === 'ok' ? 'text-[#34d399]' : 'text-[#fafafa]',
+          ]}
+        >
+          {item.value}
+        </span>
+        <span class="text-xs sm:text-sm font-medium text-[#e4e4e7]">{item.label}</span>
+        <span class="font-mono text-[11px] text-[#8e8e98]">{item.baseline}</span>
+      </div>
+    ))}
+  </div>
+
+  <!-- Side-by-Side Grok Horizontal Bars + Comparative Data Table -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div class="lg:col-span-5 rounded-[8px] bg-[#09090b] border border-white/[0.08] p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+        <span class="text-[#8e8e98]">Median across 3 seeds ({ab.sessions}) · One-time index: {ab.oneTimeIndexSeconds}</span>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex items-center gap-1.5 text-[#a1a1aa]">
+            <span class="w-2 h-2 rounded-[2px] bg-white/30" aria-hidden="true"></span>
+            Baseline
+          </span>
+          <span class="inline-flex items-center gap-1.5 text-[#fafafa]">
+            <span class="w-2 h-2 rounded-[2px] bg-[#34d399]" aria-hidden="true"></span>
+            Cairnmind 1.0
+          </span>
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        {ab.visualBars.map((bar) => (
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="text-[#e4e4e7]">{bar.label}</span>
+              <span class="font-mono text-[11px] font-medium text-[#34d399] tabular shrink-0">{bar.delta}</span>
+            </div>
+            <div class="space-y-1.5 font-mono text-[11px]">
+              <div class="flex items-center gap-2.5">
+                <div class="flex-1 h-2 rounded-[2px] border border-white/[0.1] bg-white/[0.06] overflow-hidden forced-colors:border-[CanvasText]">
+                  <div class="h-full bg-white/30 [forced-color-adjust:none] forced-colors:bg-[GrayText]" style={`width: ${bar.armAPct}%;`}></div>
+                </div>
+                <span class="w-28 text-right text-[#8e8e98] tabular shrink-0">{bar.armAValue}</span>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <div class="flex-1 h-2 rounded-[2px] border border-white/[0.1] bg-white/[0.06] overflow-hidden forced-colors:border-[CanvasText]">
+                  <div class="h-full bg-[#34d399] [forced-color-adjust:none] forced-colors:bg-[Highlight]" style={`width: ${bar.armBPct}%;`}></div>
+                </div>
+                <span class="w-28 text-right text-[#fafafa] tabular shrink-0">{bar.armBValue}</span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="lg:col-span-7 min-w-0">
+      <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-labelledby={headingId}>
+        <table class="cm-table">
+          <thead>
+            <tr>
+              <th scope="col">Metric</th>
+              <th scope="col">Arm A (agy baseline)</th>
+              <th scope="col" class="cm-col-highlight text-[#fafafa]">Arm B (Cairnmind 1.0)</th>
+              <th scope="col">Delta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr>
+                <th scope="row" class="text-xs font-medium text-[#fafafa]">
+                  {row.criterion}
+                </th>
+                <td class="font-mono text-xs text-[#a1a1aa]">{row.armA}</td>
+                <td class="cm-col-highlight font-mono text-xs font-medium text-[#fafafa]">
+                  {row.armB}
+                </td>
+                <td
+                  class:list={[
+                    'font-mono text-xs font-medium tabular whitespace-nowrap',
+                    row.highlight === 'ok'
+                      ? 'text-[#34d399]'
+                      : row.highlight === 'accent'
+                        ? 'text-[#6ee7b7]'
+                        : 'text-[#a1a1aa]',
+                  ]}
+                >
+                  {row.delta}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Mobile stacked ledger -->
+      <div class="sm:hidden spec-ledger grid-cols-1">
+        {rows.map((row) => (
+          <div class="spec-cell space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-xs font-medium text-[#fafafa]">{row.criterion}</p>
+              <span
+                class:list={[
+                  'font-mono text-xs font-medium tabular shrink-0',
+                  row.highlight === 'ok' ? 'text-[#34d399]' : 'text-[#a1a1aa]',
+                ]}
+              >
+                {row.delta}
+              </span>
+            </div>
+            <p class="font-mono text-xs text-[#fafafa]">
+              <span class="text-[#34d399]">With Cairnmind:</span> {row.armB}
+            </p>
+            <p class="font-mono text-xs text-[#a1a1aa]">
+              Baseline: {row.armA}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+
+  <!-- Per-task case table shown on full /benchmarks/ page -->
+  {!compact && (
+    <div class="pt-2 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-medium text-[#fafafa]">
+          Per-task medians across 3 independent seeds (101, 202, 303)
+        </h3>
+        <span class="font-mono text-[11px] text-[#8e8e98]">
+          One-time index: {ab.oneTimeIndexSeconds}
+        </span>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
+        <table class="cm-table">
+          <thead>
+            <tr>
+              <th scope="col">Task</th>
+              <th scope="col">Reuse (A vs B)</th>
+              <th scope="col">Net SLOC (A vs B)</th>
+              <th scope="col">Tool calls (A vs B)</th>
+              <th scope="col">Total tokens (A vs B)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ab.tasks.map((t) => (
+              <tr>
+                <th scope="row" class="font-mono text-xs font-medium text-[#fafafa]">{t.label}</th>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.reuseA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#34d399] font-medium">{t.reuseB}</span>
+                </td>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.slocA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#fafafa]">{t.slocB}</span>
+                </td>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.toolsA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#6ee7b7]">{t.toolsB}</span>
+                </td>
+                <td class="font-mono text-xs tabular">
+                  <span class="text-[#a1a1aa]">{t.tokensA}</span>
+                  <span class="mx-1 text-[#8e8e98]">→</span>
+                  <span class="text-[#fafafa]">{t.tokensB}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )}
+
+  <p class="text-xs text-[#a1a1aa] leading-relaxed border-t border-white/[0.08] pt-4">
+    <strong class="text-[#fafafa] font-medium">Scope:</strong> {ab.scopeNote}
+  </p>
+</div>
