@@ -78,6 +78,14 @@ const isHome = pathname === '/';
     {jsonLd.map((schema) => (
       <script type="application/ld+json" set:html={JSON.stringify(schema).replace(/</g, '\\u003c')} />
     ))}
+    <noscript>
+      <style is:inline>
+        [data-cm-mobile-wrap] { display: none !important; }
+        .cm-float-nav { opacity: 1 !important; transform: none !important; pointer-events: auto !important; position: sticky !important; }
+        [data-try-output-pre] { max-height: none !important; overflow: visible !important; }
+        [data-try-output-toggle] { display: none !important; }
+      </style>
+    </noscript>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>

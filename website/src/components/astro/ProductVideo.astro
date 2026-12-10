@@ -34,7 +34,11 @@ const CLOSEUPS = [
 ] as const;
 
 function renderCode(text: string): string {
-  return text.replace(/`([^`]+)`/g, '<code class="code-inline">$1</code>');
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return escaped.replace(/`([^`]+)`/g, '<code class="code-inline">$1</code>');
 }
 ---
 
@@ -149,12 +153,12 @@ function renderCode(text: string): string {
             data-pv-seek={c.sec}
             class="text-left min-h-[44px] rounded-[6px] border border-white/[0.09] bg-[#09090b] hover:border-white/[0.22] hover:bg-[#101014] p-3 transition-colors cursor-pointer space-y-1"
           >
-            <div class="flex items-center justify-between gap-2 font-mono text-[10px]">
+            <span class="flex items-center justify-between gap-2 font-mono text-[10px]">
               <span class={c.tone}>{c.tag}</span>
               <span class="text-[#8e8e98] tabular">Jump {c.at} →</span>
-            </div>
-            <p class="text-xs font-medium text-[#fafafa]">{c.title}</p>
-            <p class="font-mono text-[11px] text-[#a1a1aa] leading-snug">{c.excerpt}</p>
+            </span>
+            <span class="block text-xs font-medium text-[#fafafa]">{c.title}</span>
+            <span class="block font-mono text-[11px] text-[#a1a1aa] leading-snug">{c.excerpt}</span>
           </button>
         ))}
       </div>

@@ -77,14 +77,15 @@ function formatBarValue(raw: string, isCompact: boolean): string {
       <div
         class:list={[
           'py-5 flex flex-col justify-between gap-1.5',
-          idx >= 2 && 'border-t border-white/[0.08] lg:border-t-0',
+          idx >= 1 && 'border-white/[0.08]',
+          idx >= 2 && 'border-t lg:border-t-0',
           idx === 0
             ? 'pr-4 lg:pr-6'
             : idx === 1
-              ? 'pl-4 border-l border-white/[0.08] lg:border-l-0 lg:px-6'
+              ? 'pl-4 border-l lg:border-l-0 lg:px-6'
               : idx === 2
                 ? 'pr-4 lg:px-6'
-                : 'pl-4 border-l border-white/[0.08] lg:border-l-0 lg:pl-6',
+                : 'pl-4 border-l lg:border-l-0 lg:pl-6',
         ]}
       >
         <span

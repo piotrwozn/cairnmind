@@ -375,7 +375,7 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       const absPath = path.join(REPO_ROOT, meta.sourceRelPath);
       if (!fs.existsSync(absPath)) continue;
 
-      const raw = applyDocAnnotations(meta.slug, fs.readFileSync(absPath, 'utf-8'));
+      const raw = applyDocAnnotations(meta.slug, fs.readFileSync(absPath, 'utf-8').replace(/\bQ&A;/g, 'Q&amp;A;'));
       const { body, extractedH1, extractedH1Id } = stripMarkdownTitle(raw);
 
       const seenAnchors = new Map<string, number>();
@@ -389,6 +389,16 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
       const defaultTable = renderer.table;
       let tableRegionCount = 0;
       let codeRegionCount = 0;
+
+      const KNOWN_HTML_TAG_RE =
+        /^<\/?(?:a|abbr|b|blockquote|br|button|caption|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|footer|h[1-6]|header|hr|i|img|ins|kbd|li|main|mark|nav|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strong|sub|summary|sup|svg|path|circle|rect|line|polyline|polygon|g|defs|table|tbody|td|tfoot|th|thead|tr|u|ul|var|video|wbr)(?:[\s/>]|$)/i;
+      renderer.html = function (token: Tokens.HTML | Tokens.Tag) {
+        const rawTag = token.text || '';
+        if (rawTag.startsWith('<!--') || KNOWN_HTML_TAG_RE.test(rawTag.trim())) {
+          return rawTag;
+        }
+        return escapeHtml(rawTag);
+      };
 
       renderer.heading = function (this: unknown, token: Tokens.Heading) {
         const innerHtml = (this as { parser: { parseInline: (t: Tokens.Generic[]) => string } }).parser.parseInline(
@@ -427,6 +437,9 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
             });
         }
         tableHtml = tableHtml.replace(/<th(\s+[^>]*)?>\s*<\/th>/gi, '<td$1></td>');
+        tableHtml = tableHtml.replace(/<thead>([\s\S]*?)<\/thead>/i, (_m: string, headInner: string) => {
+          return `<thead>${headInner.replace(/<th(?![^>]*\bscope=)(\s|>)/gi, '<th scope="col"$1')}</thead>`;
+        });
         return `<div class="table-wrap" tabindex="0" role="region" aria-label="Data table ${++tableRegionCount}">${tableHtml}</div>\n`;
       };
 
@@ -460,10 +473,9 @@ export async function getAllDocs(): Promise<RenderedDoc[]> {
             },
             defaultColor: false,
           });
-          return highlighted.replace(
-            '<pre class="',
-            `<pre tabindex="0" role="region" aria-label="${codeLabel}" class="`,
-          );
+          return highlighted
+            .replace(/\stabindex="0"/g, '')
+            .replace('<pre class="', `<pre tabindex="0" role="region" aria-label="${codeLabel}" class="`);
         } catch {
           return `<pre class="code-block" tabindex="0" role="region" aria-label="${codeLabel}"><code>${escapeHtml(token.text)}</code></pre>`;
         }

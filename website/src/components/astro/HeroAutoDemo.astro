@@ -111,6 +111,7 @@ const initial = SCENES[1];
       class="cm-window cm-blueprint-grid"
       data-auto-demo
       data-stage-alert="blocked"
+      data-scenes={JSON.stringify(SCENES)}
     >
       <!-- Unified Interactive Demo Header + Scenario Controls -->
       <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#09090b]/95">
@@ -332,10 +333,12 @@ const initial = SCENES[1];
   </div>
 </section>
 
-<script is:inline define:vars={{ SCENES }}>
+<script>
+  // @ts-nocheck
   (() => {
     const root = document.querySelector('[data-auto-demo]');
     if (!root) return;
+    const SCENES = JSON.parse(root.getAttribute('data-scenes') || '[]');
 
     const pauseBtn = root.querySelector('[data-demo-pause]');
     const stepBtns = Array.from(root.querySelectorAll('[data-demo-step-btn]'));

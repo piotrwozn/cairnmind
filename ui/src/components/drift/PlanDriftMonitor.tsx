@@ -136,8 +136,8 @@ export function PlanDriftMonitor({
                         type="button"
                         onClick={() => onOpenPlanVersions(drift.approved_plan!.id)}
                         title={`Open version history for plan ${drift.approved_plan.id} (v${drift.approved_plan.version})`}
-                        aria-label={`Open version history for plan ${drift.approved_plan.id} (v${drift.approved_plan.version})`}
-                        className="flex min-h-6 items-center gap-1 rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#131317] px-1.5 text-[10px] text-[#34d399] font-mono-tabular hover:border-[rgba(52,211,153,0.35)]"
+                        aria-label={`v${drift.approved_plan.version} version history for ${drift.approved_plan.id}`}
+                        className="flex min-h-[26px] items-center gap-1 rounded-[4px] border border-[rgba(255,255,255,0.1)] bg-[#131317] px-2 text-[10px] text-[#34d399] font-mono-tabular hover:border-[rgba(52,211,153,0.35)]"
                       >
                         <History className="h-3 w-3" strokeWidth={1.5} />
                         <span>v{drift.approved_plan.version}</span>

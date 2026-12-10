@@ -175,7 +175,7 @@ export default function InstallSwitcher() {
                 {tab.label} ({tab.badge})
               </p>
               {tab.blocks.map((b) => (
-                <pre key={b.label} tabIndex={0} role="region" aria-label={`Install commands for ${b.label}`} className="code-block">
+                <pre key={b.label} tabIndex={0} role="region" aria-label={`${tab.label}: ${b.label} commands`} className="code-block">
                   <code>{b.commands.join('\n')}</code>
                 </pre>
               ))}

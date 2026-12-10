@@ -76,12 +76,12 @@ const STAGES = [
       {STAGES.map((stage, idx) => (
         <article
           class:list={[
-            'p-5 sm:p-6 flex flex-col justify-between gap-4 bg-[#09090b] hover:bg-[#0d0d11] transition-colors',
-            idx > 0 && 'border-t border-white/[0.08]',
+            'p-5 sm:p-6 flex flex-col justify-between gap-4 border-white/[0.08] bg-[#09090b] hover:bg-[#0d0d11] transition-colors',
+            idx > 0 && 'border-t',
             idx < 2 && 'md:border-t-0',
-            idx % 2 === 1 && 'md:border-l md:border-white/[0.08]',
-            idx < 3 ? 'lg:border-t-0' : 'lg:border-t lg:border-white/[0.08]',
-            idx % 3 !== 0 ? 'lg:border-l lg:border-white/[0.08]' : 'lg:border-l-0',
+            idx % 2 === 1 && 'md:border-l',
+            idx < 3 ? 'lg:border-t-0' : 'lg:border-t',
+            idx % 3 !== 0 ? 'lg:border-l' : 'lg:border-l-0',
           ]}
         >
           <div class="space-y-2.5">

@@ -69,7 +69,7 @@ export function SessionStrip({
                       aria-pressed={isSelected}
                       onClick={() => onSelectSession(session)}
                       title={`${session.id} · last seen ${formatShortTime(session.last_seen_at)}`}
-                      className="flex items-center gap-2 px-2.5 py-1 text-left text-[11px]"
+                      className="flex min-h-[26px] items-center gap-2 px-2.5 py-1 text-left text-[11px]"
                     >
                       <StatusDot tone={isSynced ? 'emerald' : 'amber'} pulse={isSynced} />
                       <span className="font-medium text-[#fafafa] font-mono-tabular">
@@ -109,7 +109,7 @@ export function SessionStrip({
                           : 'Drop stale or orphaned session lock'
                       }
                       aria-label="Drop Session"
-                      className="flex h-full items-center gap-1 border-l border-white/[0.08] px-2 py-1 text-[10px] font-medium text-[#8e8e98] transition-colors hover:bg-[rgba(248,113,113,0.12)] hover:text-[#f87171] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="flex h-full min-h-[26px] min-w-[26px] items-center justify-center gap-1 border-l border-white/[0.08] px-2 py-1 text-[10px] font-medium text-[#8e8e98] transition-colors hover:bg-[rgba(248,113,113,0.12)] hover:text-[#f87171] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Trash2 className="h-3 w-3" strokeWidth={1.5} />
                       <span className="sr-only xl:not-sr-only">

@@ -63,8 +63,8 @@ export function EventDock({ open, onToggle, events, onClear }: EventDockProps) {
             type="button"
             onClick={onToggle}
             aria-expanded={open}
-            aria-controls="live-event-stream-panel"
-            className="flex shrink-0 items-center gap-2 text-[11px] font-medium text-[#e4e4e7] hover:text-[#fafafa]"
+            aria-controls={open ? 'live-event-stream-panel' : undefined}
+            className="flex min-h-[26px] shrink-0 items-center gap-2 text-[11px] font-medium text-[#e4e4e7] hover:text-[#fafafa]"
           >
             <Activity className="h-3.5 w-3.5 text-[#34d399]" strokeWidth={1.6} />
             <span>Live Event Stream</span>
@@ -96,7 +96,7 @@ export function EventDock({ open, onToggle, events, onClear }: EventDockProps) {
             <button
               type="button"
               onClick={onClear}
-              className="flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] text-[#8e8e98] transition-colors hover:bg-white/[0.06] hover:text-[#e4e4e7]"
+              className="flex min-h-[26px] items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] text-[#8e8e98] transition-colors hover:bg-white/[0.06] hover:text-[#e4e4e7]"
             >
               <Trash2 className="h-3 w-3" strokeWidth={1.5} />
               <span>Clear</span>

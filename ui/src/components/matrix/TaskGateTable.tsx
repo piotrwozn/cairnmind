@@ -188,8 +188,8 @@ export function TaskGateTable({
                   type="button"
                   onClick={() => onOpenPlanVersions(activePlan.id)}
                   title="Open plan version history & time-travel diff"
-                  aria-label={`Open version history for plan ${activePlan.title} (v${activePlan.version})`}
-                  className="flex h-6 items-center gap-1 rounded-[4px] border border-white/[0.1] bg-[#131317] px-1.5 text-[10px] font-medium text-[#d4d4d8] font-mono-tabular transition-colors hover:border-white/[0.2] hover:text-[#fafafa]"
+                  aria-label={`v${activePlan.version} version history for ${activePlan.title}`}
+                  className="flex min-h-[26px] items-center gap-1 rounded-[4px] border border-white/[0.1] bg-[#131317] px-2 text-[10px] font-medium text-[#d4d4d8] font-mono-tabular transition-colors hover:border-white/[0.2] hover:text-[#fafafa]"
                 >
                   <History className="h-3 w-3 text-[#34d399]" strokeWidth={1.5} />
                   <span>v{activePlan.version}</span>
