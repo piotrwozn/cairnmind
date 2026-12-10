@@ -12,6 +12,7 @@ import os
 import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote
@@ -26,6 +27,7 @@ from cairnmind.cli_cmds.service_version import refusal as other_version
 from cairnmind.cli_cmds.upgrade_mark import BRIDGE_UPGRADE, CODE_REPLACED, CODE_UNREADABLE
 from cairnmind.config import Settings, env_names, session_value, tls_verify
 from cairnmind.pal.path_spelling import canonical_disk_path, path_within, same_path
+from cairnmind.pal.private_files import is_link
 from cairnmind.pal.service_token import foreign_service_text, refused_token
 
 if TYPE_CHECKING:
@@ -284,6 +286,37 @@ def start_service(settings: Settings) -> None:
         raise RuntimeError(SERVICE_NOT_STARTED.format(reason=reason, command=command)) from None
 
 
+def resolve_running_service_settings(settings: Settings) -> Settings:
+    """Resolve the active local service port from ``service.json`` when ``PORT`` is omitted from MCP env_vars."""
+    if any(os.environ.get(key) for key in env_names("PORT")):
+        return settings
+    if "port" in ((getattr(settings, "_origin", None) or {}).get("environment") or {}):
+        return settings
+    address_file = settings.data_dir / "service.json"
+    if not address_file.is_file() or is_link(address_file):
+        return settings
+    from cairnmind.cli_cmds.io import service_lock_held
+
+    if not service_lock_held(settings):
+        return settings
+    try:
+        info = json.loads(address_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return settings
+    if not isinstance(info, dict):
+        return settings
+    host = info.get("host")
+    port = info.get("port")
+    if (
+        host in {"127.0.0.1", "localhost", "::1"}
+        and type(port) is int
+        and 1 <= port <= 65535
+        and (host, port) != (settings.host, settings.port)
+    ):
+        return replace(settings, host=host, port=port)
+    return settings
+
+
 # The service (uvicorn) closes an idle connection after 5 s. A client that reuses one at that very moment fails with
 # ReadError, and a retry could repeat a write; so the client drops its own idle connections sooner.
 KEEPALIVE_EXPIRY = 4.0
@@ -302,7 +335,7 @@ class ServiceClient:
         *,
         external: dict[str, str | None] | None = None,
     ) -> None:
-        self.settings = settings
+        self.settings = resolve_running_service_settings(settings)
         # Matched only when this process itself started or matched the service: the launcher's earlier match
         # does not hold if another directory's service took the port since (the workspace panels follow the same rule).
         self._matched = False
@@ -485,7 +518,7 @@ class ServiceClient:
 
     async def _send(self, method: str, endpoint: str, body: dict[str, Any] | None,
                     query: dict[str, Any], *, adopt: bool = False, allow_list: bool = False,
-                    started: bool = False) -> dict[str, Any]:
+                    started: bool = False, relocated: bool = False) -> dict[str, Any]:
         timeout = (self.settings.ask_timeout + 15 if endpoint == "/ask" else
                    45 if endpoint in {"/sessions/context", "/sessions/prepare"} else 15)
         try:
@@ -518,6 +551,21 @@ class ServiceClient:
                 raise RuntimeError(foreign_service_text(self.settings)) from None
             raise RuntimeError(f"Cairnmind service rejected the request ({code}): {detail}") from None
         except httpx.ConnectError:
+            if not relocated:
+                resolved = await asyncio.to_thread(resolve_running_service_settings, self.settings)
+                if (resolved.host, resolved.port) != (self.settings.host, self.settings.port):
+                    self.settings = resolved
+                    self._matched = False
+                    return await self._send(
+                        method,
+                        endpoint,
+                        body,
+                        query,
+                        adopt=adopt,
+                        allow_list=allow_list,
+                        started=started,
+                        relocated=True,
+                    )
             # Nothing listens: the request never reached a service, so sending it again cannot repeat a write.
             if self.external is None or started:
                 reason = upgrade_mark.refusal() if self.external is None else None

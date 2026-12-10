@@ -12,7 +12,7 @@ from cairnmind.scip import ingest
 from cairnmind.storage.storage_query import is_in
 from cairnmind.store import Store
 
-TECHNICAL_TYPES = {"world_state", "token_usage_record"}
+TECHNICAL_TYPES = {"world_state", "token_usage_record", "compacted"}
 
 
 def usage():
@@ -23,6 +23,8 @@ def usage():
 def technical(kind, root, number=1):
     if kind == "world_state":
         payload = {"full": True, "state": {"cwd": str(root), "opaque": {"text": "technical snapshot"}}}
+    elif kind == "compacted":
+        payload = {"message": "", "replacement_history": [{"role": "user", "content": f"compacted-{number}"}]}
     else:
         payload = {"thread_id": "00000000-0000-4000-8000-000000000001",
                    "turn_id": f"turn-{number}",

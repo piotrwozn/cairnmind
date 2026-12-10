@@ -26,7 +26,7 @@ from cairnmind.storage.storage_query import (
     is_null,
 )
 
-TRANSCRIPT_PARSER_REVISION = 3
+TRANSCRIPT_PARSER_REVISION = 4
 _DRAIN_CHUNK_BYTES = 64 * 1024
 
 
@@ -58,7 +58,7 @@ def _read_bounded_jsonl_line(handle, max_bytes: int = MAX_FILE_BYTES) -> tuple[b
             handle.seek(end)
             return b"", start, end, True
 UNKNOWN_TRANSCRIPT_WARNING = "Unknown transcript schema; raw record retained"
-CODEX_TECHNICAL_RECORDS = {"world_state", "token_usage_record"}
+CODEX_TECHNICAL_RECORDS = {"world_state", "token_usage_record", "compacted"}
 _CLAUDE_TECHNICAL_FIELDS = {
     "mode": {"mode": str},
     "permission-mode": {"permissionMode": str},
@@ -106,10 +106,10 @@ def _event_cwd(event: dict) -> str | None:
 
 
 def _codex_technical_metadata(event: dict) -> bool:
-    """Validate the two Codex 0.166 technical rollout payloads we understand.
+    """Validate the Codex 0.166 technical rollout payloads we understand.
 
-    These payloads carry accounting/state metadata, never user decisions. Keep
-    the original JSONL record rather than turning arbitrary state into text.
+    These payloads carry accounting/compaction/state metadata, never user decisions.
+    Keep the original JSONL record rather than turning arbitrary state into text.
     Unknown fields follow serde's forward-compatible handling; required fields
     and their actual wire types must still match the official schema.
     """
@@ -118,6 +118,11 @@ def _codex_technical_metadata(event: dict) -> bool:
         return False
     if kind == "world_state":
         return type(payload.get("full")) is bool and isinstance(payload.get("state"), dict)
+    if kind == "compacted":
+        return (
+            isinstance(payload.get("message"), str)
+            and ("replacement_history" not in payload or isinstance(payload.get("replacement_history"), list))
+        )
     if kind != "token_usage_record":
         return False
     for key in ("thread_id", "session_id"):

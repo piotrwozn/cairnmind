@@ -1069,13 +1069,16 @@ class Retriever:
                 ):
                     source = sources[qsid]
                 if source is None:
-                    primary = sources.get(ids[0]) if isinstance(ids[0], str) else None
-                    if (
-                        primary is not None
-                        and primary.get("kind") not in file_kinds
-                        and primary.get("is_current")
-                        and _record_source_in_scope(primary)
-                    ):
+                    non_file_cands = [
+                        sources[sid]
+                        for sid in ids
+                        if isinstance(sid, str)
+                        and sid in sources
+                        and sources[sid].get("kind") not in file_kinds
+                        and sources[sid].get("is_current")
+                        and _record_source_in_scope(sources[sid])
+                    ]
+                    if non_file_cands:
                         attached_files = [
                             sources[sid]
                             for sid in ids
@@ -1084,7 +1087,17 @@ class Retriever:
                             and sources[sid].get("kind") in file_kinds
                         ]
                         if worktree is None or not attached_files or any(_record_source_in_scope(c) for c in attached_files):
-                            source = primary
+                            if len(non_file_cands) == 1:
+                                source = non_file_cands[0]
+                            else:
+                                qwords = [w.casefold() for w in words]
+                                _, source = max(
+                                    enumerate(non_file_cands),
+                                    key=lambda item: (
+                                        sum(w in str(item[1].get("content", "")).casefold() for w in qwords),
+                                        item[0],
+                                    ),
+                                )
                 if source is None:
                     fsrcs = [
                         sources[sid]
