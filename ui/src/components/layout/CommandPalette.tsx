@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Command } from 'cmdk';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
   BookmarkPlus,
@@ -15,10 +14,12 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  Sparkles,
+  Terminal,
+  X,
 } from 'lucide-react';
 import type { DraftModalState } from '@/components/drafts/DraftModals';
 import { GlassBadge, statusToTone } from '@/components/glass/GlassBadge';
+import { ModalDialog } from '@/components/glass/ModalDialog';
 import { OriginBadge } from '@/components/glass/OriginBadge';
 import { shortHash } from '@/lib/utils';
 import type { ActiveView, InspectorSelection, UiSnapshot } from '@/types/contracts';
@@ -37,6 +38,12 @@ interface CommandPaletteProps {
   onOpenAskDrawer: () => void;
   onOpenDraftModal: (modal: DraftModalState) => void;
 }
+
+const GROUP_HEADING_CLASS =
+  '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-[#7b889a]';
+
+const ITEM_CLASS =
+  'flex cursor-pointer items-center justify-between rounded-[5px] border border-transparent px-2.5 py-1.5 text-xs text-[#d8dee6] aria-selected:border-[rgba(135,175,215,0.35)] aria-selected:bg-[rgba(241,245,249,0.08)] aria-selected:text-[#f1f5f9] forced-colors:aria-selected:outline forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-[Highlight]';
 
 export function CommandPalette({
   open,
@@ -61,42 +68,41 @@ export function CommandPalette({
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14 }}
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 pt-[10vh] backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) closeAndReset();
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.98, y: -8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: -8 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="w-full max-w-[660px] overflow-hidden rounded-lg border border-white/[0.12] bg-zinc-900/85 shadow-[0_16px_48px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.1)] backdrop-blur-2xl"
+    <ModalDialog
+      open={open}
+      onClose={closeAndReset}
+      labelledBy="command-palette-title"
+      className="mt-[10vh] mb-auto max-w-[660px]"
+    >
+      <h2 id="command-palette-title" className="sr-only">
+        Cairnmind Command Palette
+      </h2>
+      <Command label="Cairnmind Command Palette" className="flex flex-col">
+        <div className="flex items-center gap-2 border-b border-[rgba(241,245,249,0.08)] px-3 py-2.5 transition-colors focus-within:border-[rgba(135,175,215,0.45)]">
+          <Search className="h-4 w-4 text-[#7b889a]" strokeWidth={1.5} />
+          <Command.Input
+            autoFocus
+            value={searchText}
+            onValueChange={setSearchText}
+            placeholder="Ask Cairnmind, create draft/task/fact, or search quotes, hashes, tasks..."
+            className="w-full bg-transparent text-sm text-[#f1f5f9] placeholder:text-[#7b889a] focus-visible:outline-2 focus-visible:outline-[#87afd7] focus-visible:outline-offset-[-2px]"
+          />
+          <kbd className="rounded-[4px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-1.5 py-0.5 text-[10px] text-[#8b98a9] font-mono-tabular">
+            Esc
+          </kbd>
+          <button
+            type="button"
+            onClick={closeAndReset}
+            aria-label="Close command palette"
+            title="Close command palette (Esc)"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[#8b98a9] transition-colors hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
           >
-            <Command label="Cairnmind Command Palette" className="flex flex-col">
-              <div className="flex items-center gap-2 border-b border-white/[0.08] px-3 py-2.5">
-                <Search className="h-4 w-4 text-zinc-500" strokeWidth={1.5} />
-                <Command.Input
-                  autoFocus
-                  value={searchText}
-                  onValueChange={setSearchText}
-                  placeholder="Ask Cairnmind, create draft/task/fact, or search quotes, hashes, tasks..."
-                  className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
-                />
-                <kbd className="rounded border border-white/[0.1] bg-zinc-950/70 px-1.5 py-0.5 text-[10px] text-zinc-500 font-mono-tabular">
-                  Esc
-                </kbd>
-              </div>
+            <X className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        </div>
 
               <Command.List className="max-h-[420px] overflow-y-auto p-1.5">
-                <Command.Empty className="py-6 text-center text-xs text-zinc-500 font-mono-tabular">
+                <Command.Empty className="py-6 text-center text-xs text-[#7b889a] font-mono-tabular">
                   {searchText.trim() ? (
                     <button
                       type="button"
@@ -105,9 +111,9 @@ export function CommandPalette({
                         closeAndReset();
                         onAskQuestion(q);
                       }}
-                      className="inline-flex items-center gap-2 rounded-md border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-200 hover:bg-sky-500/25"
+                      className="inline-flex items-center gap-2 rounded-[5px] border border-[rgba(135,175,215,0.35)] bg-[rgba(30,74,120,0.24)] px-3 py-1.5 text-xs text-[#f1f5f9] hover:bg-[rgba(30,74,120,0.38)]"
                     >
-                      <Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <Terminal className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
                       <span>Ask Cairnmind: &ldquo;{searchText.trim()}&rdquo;</span>
                     </button>
                   ) : (
@@ -118,7 +124,7 @@ export function CommandPalette({
                 {/* Interactive Ask & Draft Creation */}
                 <Command.Group
                   heading="Interactive Ask & Draft Cockpit Actions"
-                  className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-zinc-500"
+                  className={GROUP_HEADING_CLASS}
                 >
                   {searchText.trim().length > 2 && (
                     <Command.Item
@@ -128,13 +134,13 @@ export function CommandPalette({
                         closeAndReset();
                         onAskQuestion(q);
                       }}
-                      className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-sky-200 aria-selected:bg-sky-500/15"
+                      className="flex cursor-pointer items-center justify-between rounded-[5px] border border-transparent px-2.5 py-1.5 text-xs text-[#f1f5f9] aria-selected:border-[rgba(135,175,215,0.35)] aria-selected:bg-[rgba(30,74,120,0.24)] forced-colors:aria-selected:outline forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-[Highlight]"
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-400" strokeWidth={1.5} />
+                        <Terminal className="h-3.5 w-3.5 shrink-0 text-[#87afd7]" strokeWidth={1.5} />
                         <span className="truncate">Ask Cairnmind: &ldquo;{searchText.trim()}&rdquo;</span>
                       </span>
-                      <span className="shrink-0 text-[10px] text-sky-400 font-mono-tabular">POST /api/ask</span>
+                      <span className="shrink-0 text-[10px] text-[#87afd7] font-mono-tabular">POST /api/ask</span>
                     </Command.Item>
                   )}
 
@@ -144,13 +150,13 @@ export function CommandPalette({
                       closeAndReset();
                       onOpenAskDrawer();
                     }}
-                    className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                    className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      <Sparkles className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
+                      <Terminal className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
                       <span>Open Quick Ask Drawer</span>
                     </span>
-                    <span className="text-[10px] text-zinc-500 font-mono-tabular">Ask</span>
+                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">Ask</span>
                   </Command.Item>
 
                   {writable && (
@@ -161,13 +167,13 @@ export function CommandPalette({
                           closeAndReset();
                           onOpenDraftModal({ kind: 'task' });
                         }}
-                        className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <ListPlus className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
+                          <ListPlus className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
                           <span>Quick Single Task</span>
                         </span>
-                        <span className="text-[10px] text-zinc-500 font-mono-tabular">POST /api/tasks</span>
+                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /api/tasks</span>
                       </Command.Item>
 
                       <Command.Item
@@ -176,13 +182,13 @@ export function CommandPalette({
                           closeAndReset();
                           onOpenDraftModal({ kind: 'fact' });
                         }}
-                        className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <BookmarkPlus className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.5} />
+                          <BookmarkPlus className="h-3.5 w-3.5 text-[#8fd08a]" strokeWidth={1.5} />
                           <span>Add Decision / Fact</span>
                         </span>
-                        <span className="text-[10px] text-zinc-500 font-mono-tabular">POST /api/facts</span>
+                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /api/facts</span>
                       </Command.Item>
                     </>
                   )}
@@ -191,7 +197,7 @@ export function CommandPalette({
                 {/* Operational Quick Actions */}
                 <Command.Group
                   heading="Operations & Views"
-                  className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-zinc-500"
+                  className={GROUP_HEADING_CLASS}
                 >
                   {writable && (
                     <>
@@ -201,13 +207,13 @@ export function CommandPalette({
                           closeAndReset();
                           onReindex();
                         }}
-                        className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <RefreshCw className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
+                          <RefreshCw className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
                           <span>Re-index Repository (SSE progress)</span>
                         </span>
-                        <span className="text-[10px] text-zinc-500 font-mono-tabular">POST /api/actions/reindex</span>
+                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /api/actions/reindex</span>
                       </Command.Item>
 
                       <Command.Item
@@ -216,13 +222,13 @@ export function CommandPalette({
                           closeAndReset();
                           onReverify();
                         }}
-                        className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <RefreshCw className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
+                          <RefreshCw className="h-3.5 w-3.5 text-[#8b98a9]" strokeWidth={1.5} />
                           <span>Re-verify Fingerprints</span>
                         </span>
-                        <span className="text-[10px] text-zinc-500 font-mono-tabular">POST /actions/reverify</span>
+                        <span className="text-[10px] text-[#7b889a] font-mono-tabular">POST /actions/reverify</span>
                       </Command.Item>
                     </>
                   )}
@@ -233,13 +239,13 @@ export function CommandPalette({
                       closeAndReset();
                       onOpenDoctor();
                     }}
-                    className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                    className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      <Activity className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.5} />
+                      <Activity className="h-3.5 w-3.5 text-[#8fd08a]" strokeWidth={1.5} />
                       <span>Run Doctor / Healthcheck</span>
                     </span>
-                    <span className="text-[10px] text-zinc-500 font-mono-tabular">GET /api/doctor</span>
+                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">GET /api/doctor</span>
                   </Command.Item>
 
                   <Command.Item
@@ -248,13 +254,13 @@ export function CommandPalette({
                       closeAndReset();
                       onOpenExport();
                     }}
-                    className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                    className={ITEM_CLASS}
                   >
                     <span className="flex items-center gap-2">
-                      <Download className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
+                      <Download className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
                       <span>Export Safe Snapshot (team)</span>
                     </span>
-                    <span className="text-[10px] text-zinc-500 font-mono-tabular">Redaction Gate</span>
+                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">Redaction Gate</span>
                   </Command.Item>
 
                   {[
@@ -262,7 +268,7 @@ export function CommandPalette({
                     { id: 'provenance' as const, label: 'Provenance & Staleness Inspector', key: '2', icon: FileSearch },
                     { id: 'graph' as const, label: 'Dependency & Blast-Radius Graph', key: '3', icon: GitFork },
                     { id: 'audit' as const, label: 'Guardrail & Rejection Audit Log', key: '4', icon: ShieldAlert },
-                    { id: 'ask' as const, label: 'Interactive Ask & Onboarding', key: '5', icon: Sparkles },
+                    { id: 'ask' as const, label: 'Interactive Ask & Onboarding', key: '5', icon: Terminal },
                     { id: 'drift' as const, label: 'Plan & Drift Monitor', key: '6', icon: Compass },
                     { id: 'drafts' as const, label: 'Draft State Manager', key: '7', icon: FilePlus2 },
                   ].map((v) => {
@@ -275,13 +281,13 @@ export function CommandPalette({
                           onSelectView(v.id);
                           closeAndReset();
                         }}
-                        className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={ITEM_CLASS}
                       >
                         <span className="flex items-center gap-2">
-                          <Icon className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.5} />
+                          <Icon className="h-3.5 w-3.5 text-[#8b98a9]" strokeWidth={1.5} />
                           <span>Switch to {v.label}</span>
                         </span>
-                        <kbd className="text-[10px] text-zinc-500 font-mono-tabular">{v.key}</kbd>
+                        <kbd className="text-[10px] text-[#7b889a] font-mono-tabular">{v.key}</kbd>
                       </Command.Item>
                     );
                   })}
@@ -290,7 +296,7 @@ export function CommandPalette({
                 {snapshot && snapshot.tasks.length > 0 && (
                   <Command.Group
                     heading="Plan Tasks"
-                    className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-zinc-500"
+                    className={GROUP_HEADING_CLASS}
                   >
                     {snapshot.tasks.map((task) => (
                       <Command.Item
@@ -300,10 +306,10 @@ export function CommandPalette({
                           onSelectEntity('matrix', { kind: 'task', id: task.id });
                           closeAndReset();
                         }}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={`${ITEM_CLASS} gap-2`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 text-sky-400 font-mono-tabular">{task.id}</span>
+                          <span className="shrink-0 text-[#87afd7] font-mono-tabular">{task.id}</span>
                           <span className="truncate">{task.title}</span>
                         </span>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -320,7 +326,7 @@ export function CommandPalette({
                 {snapshot && snapshot.claims.length > 0 && (
                   <Command.Group
                     heading="Claims, Verbatim Quotes & SHA-256 Hashes"
-                    className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-zinc-500"
+                    className={GROUP_HEADING_CLASS}
                   >
                     {snapshot.claims.map((claim) => (
                       <Command.Item
@@ -330,12 +336,12 @@ export function CommandPalette({
                           onSelectEntity('provenance', { kind: 'claim', id: claim.id });
                           closeAndReset();
                         }}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={`${ITEM_CLASS} gap-2`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.5} />
-                          <span className="truncate font-mono-tabular text-zinc-200">{claim.key}</span>
-                          <span className="truncate text-[11px] text-zinc-500 font-mono-tabular">
+                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#8b98a9]" strokeWidth={1.5} />
+                          <span className="truncate font-mono-tabular text-[#d8dee6]">{claim.key}</span>
+                          <span className="truncate text-[11px] text-[#7b889a] font-mono-tabular">
                             {shortHash(claim.current_disk_sha256, 8)}
                           </span>
                         </span>
@@ -353,7 +359,7 @@ export function CommandPalette({
                 {snapshot && snapshot.audit_log.length > 0 && (
                   <Command.Group
                     heading="Guardrail Audit Entries"
-                    className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-zinc-500"
+                    className={GROUP_HEADING_CLASS}
                   >
                     {snapshot.audit_log.map((entry) => (
                       <Command.Item
@@ -363,11 +369,11 @@ export function CommandPalette({
                           onSelectEntity('audit', { kind: 'audit', id: entry.id });
                           closeAndReset();
                         }}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-zinc-200 aria-selected:bg-white/[0.08]"
+                        className={`${ITEM_CLASS} gap-2`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 font-mono-tabular text-zinc-400">{entry.mcp_tool}</span>
-                          <span className="truncate text-zinc-300">{entry.reason_code}</span>
+                          <span className="shrink-0 font-mono-tabular text-[#8b98a9]">{entry.mcp_tool}</span>
+                          <span className="truncate text-[#d8dee6]">{entry.reason_code}</span>
                         </span>
                         <GlassBadge tone={statusToTone(entry.verdict)}>{entry.verdict}</GlassBadge>
                       </Command.Item>
@@ -375,10 +381,7 @@ export function CommandPalette({
                   </Command.Group>
                 )}
               </Command.List>
-            </Command>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </Command>
+    </ModalDialog>
   );
 }

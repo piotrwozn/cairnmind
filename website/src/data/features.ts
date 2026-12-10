@@ -49,7 +49,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
   {
     id: 'handoffs-and-occ',
     eyebrow: '02 · Cold Handoffs, OCC & Universal MCP',
-    title: 'Move work cleanly between assistants without silent overwrites',
+    title: 'Move work between assistants without silent overwrites',
     summary:
       'Every session reads and acknowledges a checksummed resume packet before writing. Concurrent agents coordinate through monotonic plan versions and optimistic concurrency checks.',
     stability: 'Stable 1.0',
@@ -123,8 +123,8 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
     eyebrow: '04 · Multi-Language Code Graph & Hybrid Retrieval',
     title: 'Tree-sitter + SCIP code graph fused with BM25 and HNSW vectors',
     summary:
-      'One local ArcadeDB engine holds documents, dependency edges, full-text indexes, and semantic vectors, plus a lightweight SQLite preview mode for 15-second trials.',
-    stability: 'Stable 1.0 + Preview',
+      'Store documents, dependency edges, full-text indexes, and vectors in either pinned ArcadeDB 26.12.1 (local Java 21, Docker, or remote HTTPS) or zero-service Embedded SQLite (WAL + FTS5), with lossless migration between them.',
+    stability: 'Stable 1.0',
     capabilities: [
       {
         name: 'Tree-sitter (Python/JS/TS) + opt-in SCIP (9 more languages)',
@@ -139,9 +139,9 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         command: 'cairnmind index my-app',
       },
       {
-        name: 'Pinned ArcadeDB 26.12.1 + lossless SQLite preview',
+        name: 'Dual storage engines: ArcadeDB 26.12.1 & Embedded SQLite',
         detail:
-          'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency SQLite WAL+FTS5 (Preview) with lossless upgrade (cairnmind engine install, then cairnmind migrate --to server).',
+          'Run managed native ArcadeDB (Java 21), digest-pinned Docker container, remote server/Kubernetes connect-only, or zero-dependency Embedded SQLite (WAL + FTS5 + optional sqlite-vec) with lossless migration (cairnmind engine install, then cairnmind migrate --to server).',
         command: 'cairnmind engine install && cairnmind migrate --to server',
       },
       {
@@ -241,7 +241,7 @@ export const WHAT_IT_DOES_NOT_DO = [
   {
     claim: 'Does not stage, commit, or push Git changes',
     detail:
-      'Cairnmind reads Git status, commits, and diffs to compute code fingerprints and impact, and writes published memory directories cleanly on disk, leaving every Git operation to you.',
+      'Cairnmind reads Git status, commits, and diffs to compute code fingerprints and impact, and writes published memory directories to disk, leaving every Git operation to you.',
   },
   {
     claim: 'Does not load third-party plugins inside its own processes',
@@ -273,12 +273,12 @@ export const SUPPORTED_MATRIX = [
   },
   {
     component: 'Database Backends',
-    supported: 'Pinned ArcadeDB 26.12.1 (Java 21 native, Docker image, or remote/K8s connect-only) · SQLite WAL+FTS5 (Preview)',
-    notes: 'Lossless upgrade from SQLite preview via cairnmind migrate --to server.',
+    supported: 'Pinned ArcadeDB 26.12.1 (Java 21 native, Docker image, or remote/K8s connect-only) · Embedded SQLite (WAL + FTS5 + optional sqlite-vec)',
+    notes: 'First-class dual backends behind one StorageBackend contract, with lossless cairnmind migrate.',
   },
   {
     component: 'Local / Remote Models',
-    supported: 'Optional: Ollama (4B LoRA v3 Q4_K_M default 2.7 GB / Q8_0 / qwen3.5:9b + qwen3-embedding:0.6b) or HTTPS OpenAI-compatible server',
+    supported: 'Optional: Ollama (4B LoRA v3 Q4_K_M default 2.7 GB / Q8_0 / qwen3.5:9b + qwen3-embedding:0.6b), CPU ONNX NLI v3 (--verifier nli), or HTTPS OpenAI-compatible server',
     notes: 'Deterministic-only mode works with zero models and zero GPU.',
   },
   {

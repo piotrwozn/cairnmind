@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -12,8 +12,8 @@ import {
   History,
   Loader2,
   Send,
-  Sparkles,
   Square,
+  Terminal,
   Trash2,
   WifiOff,
 } from 'lucide-react';
@@ -34,23 +34,23 @@ const ONBOARDING_PROMPTS: Array<{
   tag: string;
 }> = [
   {
-    title: 'Architektura i przepływ danych',
-    query: 'Jakie są główne komponenty i przepływ danych?',
+    title: 'Architecture & Data Flow',
+    query: 'What are the core components and data flow?',
     tag: 'Onboarding',
   },
   {
-    title: 'Ostatnie decyzje architektoniczne',
-    query: 'Jakie decyzje architektoniczne wykryto ostatnio w projekcie?',
+    title: 'Recent Architecture Decisions',
+    query: 'What architecture decisions were recently detected in this project?',
     tag: 'Decisions',
   },
   {
-    title: 'Nieaktualne zadania i dowody',
-    query: 'Które zadania lub dowody są teraz nieaktualne (stale)?',
+    title: 'Stale Tasks & Evidence',
+    query: 'Which tasks or evidence claims are currently stale?',
     tag: 'Staleness',
   },
   {
-    title: 'Test twardego UNKNOWN (bez halucynacji)',
-    query: 'Jak działa integracja z płatnościami Stripe i klastrem Kubernetes?',
+    title: 'Hard UNKNOWN Test (Zero Hallucination)',
+    query: 'How does the Stripe billing and Kubernetes cluster integration work?',
     tag: 'Zero-Hallucination',
   },
 ];
@@ -102,6 +102,7 @@ export function AskPanel({
   const [loading, setLoading] = useState(false);
   const [rawErrorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
+  const citationsListId = useId();
   const abortRef = useRef<AbortController | null>(null);
   const currentProjectIdRef = useRef<string | undefined>(projectId);
   const prevStorageKeyRef = useRef<string | null>(storageKey);
@@ -207,13 +208,13 @@ export function AskPanel({
           return;
         }
         if (err instanceof DOMException && err.name === 'AbortError') {
-          setErrorMsg('Zapytanie zostało anulowane (AbortController).');
+          setErrorMsg('Request canceled.');
         } else {
           // Graceful offline / Tier 0 FTS fallback hint instead of raw 500
           setErrorMsg(
             err instanceof Error
-              ? `Nie udało się połączyć z modelem (${err.message}). Spróbuj trybu Poziom 0 / FTS.`
-              : 'LLM niedostępny — przełącz na Poziom 0 / FTS.',
+              ? `Unable to reach model (${err.message}). Switch to Tier 0 FTS mode.`
+              : 'LLM unavailable · switch to Tier 0 FTS mode.',
           );
         }
       } finally {
@@ -262,13 +263,18 @@ export function AskPanel({
     return 'rose';
   };
 
+  const HeaderTag = compact ? 'h3' : 'h2';
+  const AnswerHeadingTag = compact ? 'h4' : 'h3';
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] px-3 py-2">
         <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-sky-400" strokeWidth={1.5} />
-          <span className="text-xs font-semibold text-zinc-100">Interactive Ask &amp; Onboarding</span>
+          <Terminal className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />
+          <HeaderTag className="text-xs font-semibold text-[#f1f5f9]">
+            Interactive Ask &amp; Onboarding
+          </HeaderTag>
           <GlassBadge tone={llmConfigured ? 'emerald' : 'amber'}>
             {llmConfigured ? 'VERIFIED EVIDENCE' : 'TIER 0 · FTS ONLY'}
           </GlassBadge>
@@ -285,10 +291,10 @@ export function AskPanel({
                 }}
                 title="Toggle simulated offline / no-LLM Tier 0 FTS fallback mode"
                 className={cn(
-                  'flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-medium font-mono-tabular transition-colors',
+                  'flex h-6 items-center gap-1 rounded-[4px] border px-2 text-[10px] font-medium font-mono-tabular transition-colors',
                   !llmConfigured
-                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                    : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-zinc-200',
+                    ? 'border-[rgba(240,207,135,0.35)] bg-[rgba(240,207,135,0.12)] text-[#f0cf87]'
+                    : 'border-[rgba(241,245,249,0.08)] bg-[#0b0e13] text-[#8b98a9] hover:text-[#f1f5f9]',
                 )}
               >
                 <WifiOff className="h-3 w-3" strokeWidth={1.5} />
@@ -301,7 +307,7 @@ export function AskPanel({
                   void adapter.mockControls!.simulateFileEdit(firstPath);
                 }}
                 title="Simulate a live IDE edit on the cited file to trigger STALE NOW via SSE"
-                className="flex h-6 items-center gap-1 rounded border border-amber-500/25 bg-amber-500/[0.08] px-2 text-[10px] font-medium text-amber-300 font-mono-tabular transition-colors hover:bg-amber-500/15"
+                className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(240,207,135,0.28)] bg-[rgba(240,207,135,0.1)] px-2 text-[10px] font-medium text-[#f0cf87] font-mono-tabular transition-colors hover:bg-[rgba(240,207,135,0.18)]"
               >
                 <AlertTriangle className="h-3 w-3" strokeWidth={1.5} />
                 <span>Sim File Edit (STALE NOW)</span>
@@ -313,7 +319,7 @@ export function AskPanel({
             aria-label="Ask verifier mode"
             value={verifierMode}
             onChange={(e) => setVerifierMode(e.target.value as AskVerifierMode)}
-            className="h-6 rounded border border-white/[0.08] bg-zinc-950/80 px-1.5 text-[11px] text-zinc-300 font-mono-tabular focus:border-sky-500/40 focus:outline-none"
+            className="h-6 rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-1.5 text-[11px] text-[#d8dee6] font-mono-tabular focus:border-[rgba(135,175,215,0.45)]"
           >
             <option value="auto">mode: auto</option>
             <option value="strict">mode: strict</option>
@@ -324,18 +330,18 @@ export function AskPanel({
 
       {/* Offline / No-LLM Notice */}
       {(!llmConfigured || verifierMode === 'fts_fallback') && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/[0.06] px-3 py-1.5 text-[11px] text-amber-200">
+        <div className="flex items-center justify-between gap-2 border-b border-[rgba(240,207,135,0.22)] bg-[rgba(240,207,135,0.08)] px-3 py-1.5 text-[11px] text-[#f0cf87]">
           <div className="flex items-center gap-2">
-            <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.5} />
+            <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#f0cf87]" strokeWidth={1.5} />
             <span>
-              Brak skonfigurowanego LLM / tryb offline — zapytania działają w trybie czystych dowodów i cytatów (Poziom 0 / FTS).
+              No LLM configured or offline mode active · answers run in evidence-and-quote mode (Tier 0 FTS).
             </span>
           </div>
         </div>
       )}
 
       {/* Main Content Area */}
-      <div className={cn('flex min-h-0 flex-1 overflow-hidden', !compact && 'divide-x divide-white/[0.06]')}>
+      <div className={cn('flex min-h-0 flex-1 overflow-hidden', !compact && 'divide-x divide-[rgba(241,245,249,0.07)]')}>
         {/* Left/Main Q&A Column */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Query Input Form */}
@@ -344,30 +350,33 @@ export function AskPanel({
               e.preventDefault();
               void runAsk(query);
             }}
-            className="flex flex-col gap-2 border-b border-white/[0.06] bg-white/[0.015] p-3"
+            className="flex flex-col gap-2 border-b border-[rgba(241,245,249,0.07)] bg-[#0d1016] p-3"
           >
             <div className="flex items-center gap-2">
               <input
                 type="text"
+                autoFocus={compact}
+                aria-label="Ask question"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Zapytaj o architekturę, decyzje, blokery lub kod (odpowiedź wyłącznie z dowodów lub UNKNOWN)…"
-                className="h-8 min-w-0 flex-1 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500/50 focus:outline-none"
+                placeholder="Ask about architecture, decisions, blockers, or code (grounded quotes or UNKNOWN)..."
+                className="h-8 min-w-0 flex-1 rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2.5 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
               />
               {!compact && (
                 <input
                   type="text"
+                  aria-label="Optional file scope filter"
                   value={scope}
                   onChange={(e) => setScope(e.target.value)}
-                  placeholder="scope (opcjonalnie, np. src/)"
-                  className="hidden h-8 w-44 rounded-md border border-white/[0.08] bg-zinc-950/70 px-2 text-xs text-zinc-300 font-mono-tabular placeholder:text-zinc-600 focus:border-sky-500/40 focus:outline-none lg:block"
+                  placeholder="scope (optional, e.g. src/)"
+                  className="hidden h-8 w-44 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-2 text-xs text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.45)] lg:block"
                 />
               )}
               {loading ? (
                 <button
                   type="button"
                   onClick={handleCancel}
-                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-rose-500/35 bg-rose-500/15 px-3 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/25"
+                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-[5px] border border-[rgba(244,112,103,0.35)] bg-[rgba(244,112,103,0.14)] px-3 text-xs font-medium text-[#f47067] transition-colors hover:bg-[rgba(244,112,103,0.24)]"
                 >
                   <Square className="h-3 w-3 fill-current" strokeWidth={1.5} />
                   <span>Cancel</span>
@@ -376,16 +385,19 @@ export function AskPanel({
                 <button
                   type="submit"
                   disabled={!query.trim()}
-                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-sky-500/35 bg-sky-500/15 px-3 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-40"
+                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-[5px] border border-[rgba(135,175,215,0.32)] bg-[rgba(30,74,120,0.28)] px-3 text-xs font-medium text-[#f1f5f9] transition-colors hover:bg-[rgba(30,74,120,0.45)] disabled:opacity-40"
                 >
-                  <Send className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <Send className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
                   <span>Ask</span>
                 </button>
               )}
             </div>
 
             {errorMsg && (
-              <div className="flex items-center justify-between gap-2 rounded border border-amber-500/25 bg-amber-500/[0.08] px-2.5 py-1.5 text-[11px] text-amber-200">
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-[4px] border border-[rgba(240,207,135,0.28)] bg-[rgba(240,207,135,0.09)] px-2.5 py-1.5 text-[11px] text-[#f0cf87]"
+              >
                 <span>{errorMsg}</span>
                 {verifierMode !== 'fts_fallback' && (
                   <button
@@ -394,7 +406,7 @@ export function AskPanel({
                       setVerifierMode('fts_fallback');
                       if (query.trim()) void runAsk(query, 'fts_fallback');
                     }}
-                    className="shrink-0 rounded border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-mono-tabular text-amber-200 hover:bg-amber-500/25"
+                    className="inline-flex min-h-6 shrink-0 items-center rounded-[4px] border border-[rgba(240,207,135,0.35)] bg-[rgba(240,207,135,0.15)] px-2 py-0.5 text-[10px] font-mono-tabular text-[#f0cf87] hover:bg-[rgba(240,207,135,0.25)]"
                   >
                     Switch to Tier 0 FTS
                   </button>
@@ -406,30 +418,31 @@ export function AskPanel({
           {/* Answer / Onboarding Body */}
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {loading && (
-              <div className="mb-3 flex items-center justify-between rounded-md border border-sky-500/25 bg-sky-500/[0.07] px-3 py-2.5 text-xs text-sky-200">
+              <div className="mb-3 flex items-center justify-between rounded-[5px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.2)] px-3 py-2.5 text-xs text-[#d8dee6]">
                 <span className="flex items-center gap-2 font-mono-tabular">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" strokeWidth={1.5} />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#87afd7]" strokeWidth={1.5} />
                   <span>Querying verified Cairnmind evidence &amp; checking file fingerprints…</span>
                 </span>
                 <button
                   type="button"
                   onClick={handleCancel}
-                  className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/20"
+                  className="inline-flex min-h-6 items-center rounded-[4px] border border-[rgba(244,112,103,0.32)] bg-[rgba(244,112,103,0.12)] px-2 py-0.5 text-[11px] text-[#f47067] hover:bg-[rgba(244,112,103,0.22)]"
                 >
                   Cancel
                 </button>
               </div>
             )}
 
-            {/* Onboarding Quick-Prompts (always prominent before first question, compact bar afterwards) */}
+            {/* Onboarding Quick-Prompts */}
             {!activeAnswer ? (
               <div className="flex flex-col gap-3">
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span className="text-[11px] font-semibold text-[#d8dee6]">
                     Onboarding Quick-Prompts
                   </span>
-                  <p className="text-xs text-zinc-400">
-                    Zadaj pytanie z pierwszego dnia w repozytorium — odpowiedź opiera się wyłącznie o zweryfikowane cytaty z kodu lub twarde <code className="font-mono-tabular text-rose-300">UNKNOWN</code>.
+                  <p className="text-xs text-[#8b98a9]">
+                    Ask a first-day repository question · answers rely exclusively on verified code quotes or a hard{' '}
+                    <code className="font-mono-tabular text-[#f47067]">UNKNOWN</code>.
                   </p>
                 </div>
 
@@ -440,17 +453,17 @@ export function AskPanel({
                       type="button"
                       disabled={loading}
                       onClick={() => void runAsk(item.query)}
-                      className="group flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.025] p-3 text-left transition-colors hover:border-sky-500/35 hover:bg-sky-500/[0.07] disabled:opacity-50"
+                      className="group flex flex-col gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3 text-left transition-colors hover:border-[rgba(135,175,215,0.35)] hover:bg-[#141820] disabled:opacity-50"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-zinc-100 group-hover:text-sky-200">
+                        <span className="text-xs font-semibold text-[#f1f5f9] group-hover:text-[#87afd7]">
                           {item.title}
                         </span>
                         <GlassBadge tone={item.tag === 'Zero-Hallucination' ? 'rose' : 'sky'}>
                           {item.tag}
                         </GlassBadge>
                       </div>
-                      <span className="text-xs text-zinc-400">„{item.query}”</span>
+                      <span className="text-xs text-[#8b98a9]">&ldquo;{item.query}&rdquo;</span>
                     </button>
                   ))}
                 </div>
@@ -465,7 +478,7 @@ export function AskPanel({
                       type="button"
                       disabled={loading}
                       onClick={() => void runAsk(item.query)}
-                      className="rounded-full border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 text-[11px] text-zinc-400 transition-colors hover:border-sky-500/35 hover:bg-sky-500/10 hover:text-zinc-200"
+                      className="rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-2.5 py-1 text-[11px] text-[#8b98a9] transition-colors hover:border-[rgba(135,175,215,0.35)] hover:bg-[#141820] hover:text-[#f1f5f9]"
                     >
                       {item.title}
                     </button>
@@ -473,8 +486,8 @@ export function AskPanel({
                 </div>
 
                 {/* Active Answer Card */}
-                <div className="flex flex-col gap-3 rounded-lg border border-white/[0.1] bg-zinc-950/70 p-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.4)]">
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+                <div className="flex flex-col gap-3 rounded-[6px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] pb-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <GlassBadge tone={statusTone(activeAnswer.status)}>
@@ -494,14 +507,14 @@ export function AskPanel({
                         </GlassBadge>
                         <GlassBadge tone="zinc">{activeAnswer.tier_used}</GlassBadge>
                         <GlassBadge tone="zinc">
-                          <Clock className="h-3 w-3 text-zinc-500" strokeWidth={1.5} />
+                          <Clock className="h-3 w-3 text-[#7b889a]" strokeWidth={1.5} />
                           <span>{activeAnswer.latency_ms}ms</span>
                         </GlassBadge>
                         {activeAnswer.cached && <GlassBadge tone="sky">CACHED</GlassBadge>}
                       </div>
-                      <h3 className="mt-1.5 text-sm font-semibold text-zinc-100">
+                      <AnswerHeadingTag className="mt-1.5 text-sm font-semibold text-[#f1f5f9]">
                         {activeAnswer.query}
-                      </h3>
+                      </AnswerHeadingTag>
                     </div>
 
                     {activeAnswer.status !== 'UNKNOWN' && (
@@ -510,11 +523,11 @@ export function AskPanel({
                         disabled={!writable}
                         title={
                           writable
-                            ? 'Przypnij tę zweryfikowaną odpowiedź jako fakt w pamięci projektu'
+                            ? 'Pin this verified answer as a project fact'
                             : readOnlyReason || 'Read-only mode: pinning facts is disabled'
                         }
                         onClick={() => onPinAsFact(activeAnswer)}
-                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 text-[11px] font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-[5px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2.5 text-[11px] font-medium text-[#87afd7] transition-colors hover:bg-[rgba(30,74,120,0.4)] hover:text-[#f1f5f9] disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <BookmarkPlus className="h-3.5 w-3.5" strokeWidth={1.5} />
                         <span>Pin as Fact</span>
@@ -523,19 +536,19 @@ export function AskPanel({
                   </div>
 
                   {activeAnswer.fallback_reason && (
-                    <div className="flex items-center gap-2 rounded border border-amber-500/25 bg-amber-500/[0.07] px-2.5 py-1.5 text-[11px] text-amber-200">
-                      <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.5} />
+                    <div className="flex items-center gap-2 rounded-[4px] border border-[rgba(240,207,135,0.28)] bg-[rgba(240,207,135,0.08)] px-2.5 py-1.5 text-[11px] text-[#f0cf87]">
+                      <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#f0cf87]" strokeWidth={1.5} />
                       <span>{activeAnswer.fallback_reason}</span>
                     </div>
                   )}
 
-                  <p className="text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
+                  <p className="text-xs leading-relaxed text-[#d8dee6] whitespace-pre-wrap">
                     {activeAnswer.answer}
                   </p>
 
                   {activeAnswer.unknowns && activeAnswer.unknowns.length > 0 && (
-                    <div className="rounded-md border border-rose-500/20 bg-rose-500/[0.05] p-2.5 text-[11px] text-rose-200">
-                      <div className="font-semibold text-rose-300">Unknowns / Gaps</div>
+                    <div className="rounded-[5px] border border-[rgba(244,112,103,0.28)] bg-[rgba(244,112,103,0.07)] p-2.5 text-[11px] text-[#d8dee6]">
+                      <div className="font-semibold text-[#f47067]">Unknowns / Gaps</div>
                       <ul className="mt-1 list-disc pl-4 space-y-0.5">
                         {activeAnswer.unknowns.map((u) => (
                           <li key={u}>{u}</li>
@@ -545,16 +558,18 @@ export function AskPanel({
                   )}
 
                   {/* Expandable Verbatim Citations */}
-                  <div className="flex flex-col gap-1.5 border-t border-white/[0.06] pt-2.5">
+                  <div className="flex flex-col gap-1.5 border-t border-[rgba(241,245,249,0.07)] pt-2.5">
                     <button
                       type="button"
+                      aria-expanded={expandedCitations[activeAnswer.id] ?? true}
+                      aria-controls={citationsListId}
                       onClick={() =>
                         setExpandedCitations((prev) => ({
                           ...prev,
                           [activeAnswer.id]: !(prev[activeAnswer.id] ?? true),
                         }))
                       }
-                      className="flex items-center justify-between text-left text-[11px] font-medium uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
+                      className="flex min-h-6 items-center justify-between text-left text-[11px] font-medium text-[#8b98a9] hover:text-[#f1f5f9]"
                     >
                       <span className="flex items-center gap-1.5">
                         {(expandedCitations[activeAnswer.id] ?? true) ? (
@@ -564,16 +579,16 @@ export function AskPanel({
                         )}
                         <span>Verbatim Evidence Citations ({activeAnswer.citations.length})</span>
                       </span>
-                      <span className="font-mono-tabular text-[10px] text-zinc-500">
+                      <span className="font-mono-tabular text-[10px] text-[#7b889a]">
                         Click citation to open Quote &amp; Fingerprint Inspector
                       </span>
                     </button>
 
                     {(expandedCitations[activeAnswer.id] ?? true) && (
-                      <div className="flex flex-col gap-2 pt-1">
+                      <div id={citationsListId} className="flex flex-col gap-2 pt-1">
                         {activeAnswer.citations.length === 0 ? (
-                          <div className="rounded border border-white/[0.06] bg-white/[0.02] p-2.5 text-xs text-zinc-500 font-mono-tabular">
-                            0 verbatim citations — no fabricated references.
+                          <div className="rounded-[4px] border border-[rgba(241,245,249,0.07)] bg-[#101318] p-2.5 text-xs text-[#7b889a] font-mono-tabular">
+                            0 verbatim citations · no fabricated references.
                           </div>
                         ) : (
                           activeAnswer.citations.map((cit) => {
@@ -584,15 +599,15 @@ export function AskPanel({
                                 type="button"
                                 onClick={() => onSelectCitation(cit)}
                                 className={cn(
-                                  'group flex flex-col gap-1.5 rounded-md border p-2.5 text-left transition-colors',
+                                  'group flex flex-col gap-1.5 rounded-[5px] border p-2.5 text-left transition-colors',
                                   staleNow
-                                    ? 'border-amber-500/45 bg-amber-500/[0.07] hover:bg-amber-500/[0.11]'
-                                    : 'border-white/[0.08] bg-white/[0.02] hover:border-sky-500/35 hover:bg-sky-500/[0.06]',
+                                    ? 'border-[rgba(240,207,135,0.4)] bg-[rgba(240,207,135,0.08)] hover:bg-[rgba(240,207,135,0.12)]'
+                                    : 'border-[rgba(241,245,249,0.08)] bg-[#101318] hover:border-[rgba(135,175,215,0.35)] hover:bg-[#141820]',
                                 )}
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="flex min-w-0 items-center gap-1.5 font-mono-tabular text-[11px] text-sky-300">
-                                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-400" strokeWidth={1.5} />
+                                  <span className="flex min-w-0 items-center gap-1.5 font-mono-tabular text-[11px] text-[#87afd7]">
+                                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#87afd7]" strokeWidth={1.5} />
                                     <span className="truncate">
                                       {cit.file_path}:{cit.line_start}-{cit.line_end}
                                     </span>
@@ -601,19 +616,19 @@ export function AskPanel({
 
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     {staleNow && (
-                                      <GlassBadge tone="amber" className="animate-pulse border-amber-400/50">
+                                      <GlassBadge tone="amber" className="border-[rgba(240,207,135,0.45)]">
                                         <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
                                         <span>STALE NOW</span>
                                       </GlassBadge>
                                     )}
                                     <OriginBadge origin={cit.origin} compact />
-                                    <span className="text-[10px] text-zinc-500 font-mono-tabular">
+                                    <span className="text-[10px] text-[#7b889a] font-mono-tabular">
                                       fp:{shortHash(cit.fingerprint, 8)}
                                     </span>
                                   </div>
                                 </div>
 
-                                <pre className="overflow-x-auto rounded border border-white/[0.06] bg-zinc-950/80 px-2 py-1.5 text-[11px] leading-relaxed text-zinc-300 font-mono-tabular whitespace-pre-wrap">
+                                <pre className="overflow-x-auto rounded-[4px] border border-[rgba(241,245,249,0.07)] bg-[#0b0e13] px-2 py-1.5 text-[11px] leading-relaxed text-[#d8dee6] font-mono-tabular whitespace-pre-wrap">
                                   {cit.verbatim_quote}
                                 </pre>
                               </button>
@@ -631,10 +646,10 @@ export function AskPanel({
 
         {/* Session History Rail (full view only) */}
         {!compact && (
-          <div className="hidden w-64 shrink-0 flex-col overflow-hidden bg-zinc-950/35 lg:flex">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] px-2.5">
-              <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                <History className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
+          <div className="hidden w-64 shrink-0 flex-col overflow-hidden bg-[#0d1016] lg:flex">
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[rgba(241,245,249,0.07)] px-2.5">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9] font-mono-tabular">
+                <History className="h-3.5 w-3.5 text-[#7b889a]" strokeWidth={1.5} />
                 <span>Session History ({history.length})</span>
               </span>
               {history.length > 0 && (
@@ -644,8 +659,9 @@ export function AskPanel({
                     setHistory([]);
                     setActiveAnswerId(null);
                   }}
+                  aria-label="Clear session Ask history"
                   title="Clear session Ask history"
-                  className="rounded p-1 text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-300"
+                  className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#7b889a] hover:bg-[rgba(241,245,249,0.06)] hover:text-[#d8dee6]"
                 >
                   <Trash2 className="h-3 w-3" strokeWidth={1.5} />
                 </button>
@@ -654,7 +670,7 @@ export function AskPanel({
 
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
               {history.length === 0 ? (
-                <div className="py-6 text-center text-[11px] text-zinc-600 font-mono-tabular">
+                <div className="py-6 text-center text-[11px] text-[#7b889a] font-mono-tabular">
                   No questions asked in this session yet.
                 </div>
               ) : (
@@ -665,23 +681,24 @@ export function AskPanel({
                       <button
                         key={item.id}
                         type="button"
+                        aria-pressed={selected}
                         onClick={() => setActiveAnswerId(item.id)}
                         className={cn(
-                          'flex flex-col gap-1 rounded-md border p-2 text-left transition-colors',
+                          'flex flex-col gap-1 rounded-[5px] border p-2 text-left transition-colors',
                           selected
-                            ? 'border-sky-500/35 bg-sky-500/[0.09]'
-                            : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]',
+                            ? 'border-[rgba(135,175,215,0.4)] bg-[rgba(30,74,120,0.22)] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]'
+                            : 'border-[rgba(241,245,249,0.07)] bg-[#0b0e13] hover:bg-[#141820]',
                         )}
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <GlassBadge tone={statusTone(item.status)} className="text-[10px]">
                             {item.status}
                           </GlassBadge>
-                          <span className="text-[10px] text-zinc-500 font-mono-tabular">
+                          <span className="text-[10px] text-[#7b889a] font-mono-tabular">
                             {formatShortTime(item.timestamp)}
                           </span>
                         </div>
-                        <span className="line-clamp-2 text-[11px] text-zinc-200">{item.query}</span>
+                        <span className="line-clamp-2 text-[11px] text-[#d8dee6]">{item.query}</span>
                       </button>
                     );
                   })}

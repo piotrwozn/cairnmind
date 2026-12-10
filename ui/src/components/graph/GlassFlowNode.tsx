@@ -30,27 +30,27 @@ function accentBorder(
   highlighted: boolean,
   draftPreview?: boolean,
 ): string {
-  if (draftPreview) return 'border-dashed border-sky-400/70 bg-sky-500/[0.12]';
-  if (selectedFocus) return 'border-sky-400/70 bg-sky-500/[0.12]';
+  if (draftPreview) return 'border-dashed border-[#87afd7] bg-[rgba(30,74,120,0.28)]';
+  if (selectedFocus) return 'border-[#87afd7] bg-[rgba(30,74,120,0.28)]';
   switch (status.toUpperCase()) {
     case 'REJECTED':
     case 'CONFLICT':
     case 'FAIL':
       return highlighted
-        ? 'border-rose-400/70 bg-rose-500/[0.12]'
-        : 'border-rose-500/35 bg-zinc-950/75';
+        ? 'border-[#f47067] bg-[rgba(244,112,103,0.14)]'
+        : 'border-[rgba(244,112,103,0.35)] bg-[#0b0e13]';
     case 'STALE':
     case 'STALE_CODE':
       return highlighted
-        ? 'border-amber-400/70 bg-amber-500/[0.12]'
-        : 'border-amber-500/35 bg-zinc-950/75';
+        ? 'border-[#f0cf87] bg-[rgba(240,207,135,0.14)]'
+        : 'border-[rgba(240,207,135,0.35)] bg-[#0b0e13]';
     case 'VERIFIED':
     case 'PASS':
       return highlighted
-        ? 'border-emerald-400/60 bg-emerald-500/[0.10]'
-        : 'border-emerald-500/25 bg-zinc-950/75';
+        ? 'border-[#8fd08a] bg-[rgba(143,208,138,0.12)]'
+        : 'border-[rgba(143,208,138,0.28)] bg-[#0b0e13]';
     default:
-      return 'border-white/[0.10] bg-zinc-950/75';
+      return 'border-[rgba(241,245,249,0.12)] bg-[#0b0e13]';
   }
 }
 
@@ -69,7 +69,7 @@ export function GlassFlowNode({ data }: NodeProps<CairnmindFlowNode>) {
   return (
     <div
       className={cn(
-        'w-[236px] rounded-md border px-2.5 py-2 backdrop-blur-xl transition-all duration-150 shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_0_rgba(255,255,255,0.06)]',
+        'w-[236px] rounded-[5px] border px-2.5 py-2 transition-all duration-150',
         accentBorder(node.status, selectedFocus, highlighted, draftPreview),
         dimmed ? 'opacity-25' : 'opacity-100',
       )}
@@ -78,14 +78,14 @@ export function GlassFlowNode({ data }: NodeProps<CairnmindFlowNode>) {
         <Handle
           type="target"
           position={Position.Left}
-          className="!h-2 !w-2 !border-white/20 !bg-zinc-800"
+          className="!h-2 !w-2 !border-[rgba(241,245,249,0.25)] !bg-[#141820]"
         />
       )}
 
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-300" strokeWidth={1.5} />
-          <span className="truncate text-[11px] font-semibold text-zinc-100 font-mono-tabular">
+          <Icon className="h-3.5 w-3.5 shrink-0 text-[#d8dee6]" strokeWidth={1.5} />
+          <span className="truncate text-[11px] font-semibold text-[#f1f5f9] font-mono-tabular">
             {node.label}
           </span>
         </div>
@@ -96,7 +96,7 @@ export function GlassFlowNode({ data }: NodeProps<CairnmindFlowNode>) {
 
       <div className="mt-1 flex items-center justify-between gap-1.5">
         <div
-          className="min-w-0 truncate text-[10px] text-zinc-400 font-mono-tabular"
+          className="min-w-0 truncate text-[10px] text-[#8b98a9] font-mono-tabular"
           title={node.subtitle}
         >
           {node.subtitle}
@@ -108,7 +108,7 @@ export function GlassFlowNode({ data }: NodeProps<CairnmindFlowNode>) {
         <Handle
           type="source"
           position={Position.Right}
-          className="!h-2 !w-2 !border-white/20 !bg-zinc-800"
+          className="!h-2 !w-2 !border-[rgba(241,245,249,0.25)] !bg-[#141820]"
         />
       )}
     </div>

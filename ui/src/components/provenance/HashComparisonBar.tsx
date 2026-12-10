@@ -37,26 +37,26 @@ export function HashComparisonBar({
   const matched = Boolean(recordedSha256 && currentDiskSha256 && recordedSha256 === currentDiskSha256);
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-white/[0.08] bg-zinc-950/60 p-2.5">
+    <div className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-          <Hash className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9]">
+          <Hash className="h-3.5 w-3.5 text-[#7b889a]" strokeWidth={1.5} />
           <span>SHA-256 Fingerprint Verification</span>
         </div>
         <GlassBadge tone={statusToTone(driftKind)}>{driftKind}</GlassBadge>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-[11px] font-mono-tabular">
-        <div className="rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1.5">
-          <div className="text-[10px] text-zinc-500">recorded_sha256</div>
-          <div className="truncate text-zinc-200" title={recordedSha256}>
+      <div className="spec-ledger grid-cols-2 text-[11px] font-mono-tabular">
+        <div className="spec-cell">
+          <div className="text-[10px] text-[#7b889a]">recorded_sha256</div>
+          <div className="truncate text-[#d8dee6]" title={recordedSha256}>
             {shortHash(recordedSha256, 16)}
           </div>
         </div>
-        <div className="rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1.5">
-          <div className="text-[10px] text-zinc-500">current_disk_sha256</div>
+        <div className="spec-cell">
+          <div className="text-[10px] text-[#7b889a]">current_disk_sha256</div>
           <div
-            className={matched ? 'truncate text-emerald-400' : 'truncate text-amber-400'}
+            className={matched ? 'truncate text-[#8fd08a]' : 'truncate text-[#f0cf87]'}
             title={currentDiskSha256}
           >
             {shortHash(currentDiskSha256, 16)}
@@ -64,14 +64,14 @@ export function HashComparisonBar({
         </div>
       </div>
 
-      <div className="flex items-start gap-1.5 text-[11px] text-zinc-400">
+      <div className="flex items-start gap-1.5 text-[11px] text-[#8b98a9]">
         <Icon
           className={
             driftKind === 'MATCH'
-              ? 'mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400'
+              ? 'mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8fd08a]'
               : driftKind === 'FILE_DRIFT_QUOTE_INTACT'
-                ? 'mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400'
-                : 'mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400'
+                ? 'mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f0cf87]'
+                : 'mt-0.5 h-3.5 w-3.5 shrink-0 text-[#f47067]'
           }
           strokeWidth={1.5}
         />

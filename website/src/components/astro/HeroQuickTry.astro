@@ -12,7 +12,7 @@ const {
 
 <div
   class:list={[
-    'inline-flex max-w-full items-center justify-between gap-3 rounded-xl border border-[var(--accent)] bg-[var(--bg-code)] shadow-[0_12px_34px_rgba(0,0,0,0.42),0_0_0_1px_rgba(135,175,215,0.22),inset_0_1px_0_rgba(255,255,255,0.16)]',
+    'inline-flex max-w-full items-center justify-between gap-3 rounded-[6px] border border-[rgba(135,175,215,0.35)] bg-[#0b0e13]',
     compact ? 'px-3.5 py-2' : 'px-4 py-2.5',
   ]}
 >
@@ -29,7 +29,7 @@ const {
     type="button"
     data-cm-copy={command}
     aria-label={`Copy command ${command}`}
-    class="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-lg text-xs font-mono font-semibold border border-[var(--accent-border)] bg-[var(--accent-solid)] text-white hover:bg-[var(--accent-solid-hover)] cursor-pointer transition-colors shrink-0"
+    class="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-[5px] text-xs font-mono font-semibold border border-[var(--accent-border)] bg-[var(--accent-solid)] text-white hover:bg-[var(--accent-solid-hover)] cursor-pointer transition-colors shrink-0"
   >
     <span data-cm-copy-label>Copy</span>
   </button>

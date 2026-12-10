@@ -6,10 +6,9 @@ export function cn(...inputs: ClassValue[]): string {
 }
 
 export const SPRING_PHYSICS = {
-  type: 'spring' as const,
-  stiffness: 420,
-  damping: 34,
-  mass: 0.8,
+  type: 'tween' as const,
+  duration: 0.14,
+  ease: [0.22, 1, 0.36, 1] as const,
 };
 
 export function formatTimeMs(iso: string | null | undefined): string {

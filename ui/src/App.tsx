@@ -70,8 +70,8 @@ const InspectorDrawer = lazy(() =>
 
 function ViewChunkFallback() {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-zinc-400 font-mono-tabular">
-      <Loader2 className="h-4 w-4 animate-spin text-sky-400" strokeWidth={1.5} />
+    <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#8b98a9] font-mono-tabular">
+      <Loader2 className="h-4 w-4 animate-spin text-[#87afd7]" strokeWidth={1.5} />
       <span>Loading cockpit view…</span>
     </div>
   );
@@ -134,12 +134,12 @@ export function App() {
   const [selection, setSelection] = useState<InspectorSelection>(initialRoute.selection);
   const [blastRootId, setBlastRootId] = useState<string | null>(initialRoute.blastRootId);
   const [droppingSessionId, setDroppingSessionId] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; tone: 'ok' | 'error' } | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((msg: string, tone: 'ok' | 'error' = 'ok') => {
+    setToast({ message: msg, tone });
     window.setTimeout(() => {
-      setToast((cur) => (cur === msg ? null : cur));
+      setToast((cur) => (cur?.message === msg && cur?.tone === tone ? null : cur));
     }, 3600);
   }, []);
 
@@ -179,7 +179,7 @@ export function App() {
       );
     },
     onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Re-verify failed');
+      showToast(err instanceof Error ? err.message : 'Re-verify failed', 'error');
     },
   });
 
@@ -191,7 +191,7 @@ export function App() {
       showToast(`Re-indexed ${res.files_scanned} files in ${res.duration_ms}ms (rev #${res.state_rev}).`);
     },
     onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Re-index failed');
+      showToast(err instanceof Error ? err.message : 'Re-index failed', 'error');
     },
   });
 
@@ -211,7 +211,7 @@ export function App() {
       showToast(`Dropped session lock ${sessionId}.`);
     },
     onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Unable to drop session');
+      showToast(err instanceof Error ? err.message : 'Unable to drop session', 'error');
     },
   });
 
@@ -413,14 +413,20 @@ export function App() {
     onSwitchView: setActiveView,
     onToggleRail: () => setRailCollapsed((c) => !c),
     onToggleDock: () => setDockOpen((o) => !o),
-    paletteOpen: paletteOpen || Boolean(draftModal) || Boolean(versionModal) || doctorOpen || exportOpen,
+    paletteOpen:
+      paletteOpen ||
+      askDrawerOpen ||
+      Boolean(draftModal) ||
+      Boolean(versionModal) ||
+      doctorOpen ||
+      exportOpen,
   });
 
   const renderMainStage = () => {
     if (isLoading) {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-zinc-400 font-mono-tabular">
-          <Loader2 className="h-5 w-5 animate-spin text-sky-400" strokeWidth={1.5} />
+        <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#8b98a9] font-mono-tabular">
+          <Loader2 className="h-5 w-5 animate-spin text-[#87afd7]" strokeWidth={1.5} />
           <span>Hydrating project state from Cairnmind adapter...</span>
         </div>
       );
@@ -429,19 +435,19 @@ export function App() {
     if (error || !snapshot) {
       return (
         <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-          <AlertCircle className="h-6 w-6 text-rose-400" strokeWidth={1.5} />
+          <AlertCircle className="h-6 w-6 text-[#f47067]" strokeWidth={1.5} />
           <div className="max-w-md space-y-1">
-            <div className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-sm font-semibold text-[#f1f5f9]">
               Unable to load Cairnmind UI snapshot
-            </div>
-            <p className="text-xs text-zinc-400 font-mono-tabular">
+            </h2>
+            <p className="text-xs text-[#8b98a9] font-mono-tabular">
               {error instanceof Error ? error.message : 'Backend unavailable'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => void refetch()}
-            className="flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
+            className="flex items-center gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-3 py-1.5 text-xs font-medium text-[#d8dee6] hover:border-[rgba(241,245,249,0.2)] hover:text-[#f1f5f9]"
           >
             <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>Retry</span>
@@ -703,15 +709,25 @@ export function App() {
 
           {toast && (
             <div
-              role="status"
-              className="fixed bottom-12 right-4 z-50 flex items-center gap-2 rounded-lg border border-sky-500/35 bg-zinc-900/90 px-3 py-2 text-xs text-zinc-100 shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-2xl"
+              role={toast.tone === 'error' ? 'alert' : 'status'}
+              className={`fixed bottom-12 right-4 z-50 flex items-center gap-2 rounded-[6px] border bg-[#141820] px-3 py-2 text-xs text-[#f1f5f9] ${
+                toast.tone === 'error'
+                  ? 'border-[rgba(244,112,103,0.38)]'
+                  : 'border-[rgba(135,175,215,0.35)]'
+              }`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" strokeWidth={1.5} />
-              <span>{toast}</span>
+              {toast.tone === 'error' ? (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f47067]" strokeWidth={1.5} />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#8fd08a]" strokeWidth={1.5} />
+              )}
+              <span>{toast.message}</span>
               <button
                 type="button"
                 onClick={() => setToast(null)}
-                className="ml-1 text-zinc-500 hover:text-zinc-200"
+                aria-label="Dismiss notification"
+                title="Dismiss"
+                className="ml-1 flex h-6 w-6 items-center justify-center rounded-[4px] text-[#7b889a] transition-colors hover:bg-[rgba(241,245,249,0.06)] hover:text-[#f1f5f9]"
               >
                 <X className="h-3 w-3" strokeWidth={1.5} />
               </button>

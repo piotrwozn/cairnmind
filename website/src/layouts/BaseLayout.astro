@@ -144,40 +144,6 @@ const isHome = pathname === '/';
           revealObs.observe(el);
         });
       }
-
-      // Scroll-triggered deterministic rAF counter for numeric KPI badges
-      if (noReducedMotion && 'IntersectionObserver' in window) {
-        const counterEls = Array.from(document.querySelectorAll<HTMLElement>('[data-count-spec]'));
-        const countObs = new IntersectionObserver(
-          (entries) => {
-            for (const entry of entries) {
-              if (!entry.isIntersecting) continue;
-              const el = entry.target as HTMLElement;
-              countObs.unobserve(el);
-              const original = (el.textContent || '').trim();
-              const m = original.match(/^(-?)(\d+(?:\.\d+)?)(.*)$/);
-              if (!m) continue;
-              const sign = m[1];
-              const target = Number(m[2]);
-              const decimals = m[2].includes('.') ? m[2].split('.')[1].length : 0;
-              const suffix = m[3];
-              if (!Number.isFinite(target) || target === 0) continue;
-              const duration = 850;
-              const start = performance.now();
-              const tick = (now: number) => {
-                const p = Math.min(1, (now - start) / duration);
-                const eased = 1 - Math.pow(1 - p, 3);
-                const current = (target * eased).toFixed(decimals);
-                el.textContent = p >= 1 ? original : `${sign}${current}${suffix}`;
-                if (p < 1) window.requestAnimationFrame(tick);
-              };
-              window.requestAnimationFrame(tick);
-            }
-          },
-          { threshold: 0.3 }
-        );
-        counterEls.forEach((el) => countObs.observe(el));
-      }
     </script>
   </body>
 </html>

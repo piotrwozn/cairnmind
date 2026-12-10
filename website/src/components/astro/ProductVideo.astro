@@ -1,6 +1,4 @@
 ---
-import { RELEASE } from '@/data/release';
-
 /**
  * Row 2 Full-Width Dark Cinema Pane (#080a0e): 32-second product video.
  * Zero video bytes fetched until visible; respects prefers-reduced-motion and manual Pause.
@@ -25,10 +23,13 @@ function renderCode(text: string): string {
   <figure class="m-0 max-w-6xl mx-auto" data-product-video>
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
       <div class="max-w-3xl">
+        <p class="section-index mb-1.5">01 // Live Capture</p>
         <h2 id="product-video-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-          Thirty-two seconds on real code.
-          <span class="two-tone-muted"> Cairnmind {RELEASE.version} runs pulse, blocks stale Done, and traces verbatim quotes in the cockpit.</span>
+          Thirty-two seconds on a real repository
         </h2>
+        <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+          Cairnmind 0.13.0 runs pulse in 28 ms, blocks stale Done, and verifies verbatim citations in the cockpit.
+        </p>
       </div>
       <button
         type="button"
@@ -41,7 +42,7 @@ function renderCode(text: string): string {
       </button>
     </div>
 
-    <div class="rounded-xl overflow-hidden border border-[rgba(241,245,249,0.10)] bg-[#060709]" style="aspect-ratio: 16 / 9;">
+    <div class="rounded-[6px] overflow-hidden border border-[rgba(241,245,249,0.10)] bg-[#060709]" style="aspect-ratio: 16 / 9;">
       <video
         id="product-video-el"
         data-pv-video
@@ -53,7 +54,7 @@ function renderCode(text: string): string {
         poster="/media/product-demo-0130-poster.webp"
         width="1920"
         height="1080"
-        aria-label={`Silent 32-second Cairnmind ${RELEASE.version} product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations.`}
+        aria-label="Silent 32-second Cairnmind 0.13.0 product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations."
         class="w-full h-full object-contain block"
       >
         <source src="/media/product-demo-0130.mp4" type="video/mp4" />
@@ -67,7 +68,7 @@ function renderCode(text: string): string {
             <button
               type="button"
               data-pv-seek={c.sec}
-              class="inline-flex items-baseline gap-1.5 text-left min-h-[44px] py-1 px-2.5 -mx-1 rounded-full border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.06)] cursor-pointer transition-colors"
+              class="inline-flex items-baseline gap-1.5 text-left min-h-[44px] py-1 px-2.5 -mx-1 rounded-[4px] border-0 bg-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.06)] cursor-pointer transition-colors"
             >
               <strong class="font-mono text-[var(--accent)] font-medium shrink-0">{c.at}</strong>
               <span set:html={renderCode(c.label)} />

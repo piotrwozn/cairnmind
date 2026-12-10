@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { BookmarkPlus, FileCode2, ListPlus, Loader2, X } from 'lucide-react';
 import { createFact, createTask, fetchFileContext } from '@/api/client';
+import { ModalDialog } from '@/components/glass/ModalDialog';
 import { WORKSPACE_PLAN_NOTE, WORKSPACE_RECORD_NOTE } from '@/lib/workspaceNote';
 import type { UiSnapshot } from '@/types/contracts';
 
@@ -29,6 +29,14 @@ interface DraftModalsProps {
   onSuccess: (message: string) => void;
 }
 
+const INPUT_CLASS =
+  'h-8 rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2.5 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]';
+
+function parseLineNumber(value: string, fallback: number): number {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+}
+
 export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModalsProps) {
   const writable = snapshot?.capabilities?.writable ?? true;
 
@@ -45,13 +53,19 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
   const [factTitle, setFactTitle] = useState('');
   const [factContent, setFactContent] = useState('');
   const [factSourcePath, setFactSourcePath] = useState('');
-  const [factLineStart, setFactLineStart] = useState(1);
-  const [factLineEnd, setFactLineEnd] = useState(20);
+  const [factLineStart, setFactLineStart] = useState('1');
+  const [factLineEnd, setFactLineEnd] = useState('20');
   const [factQuote, setFactQuote] = useState('');
   const [loadingSnippet, setLoadingSnippet] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [invalidFields, setInvalidFields] = useState<{
+    taskTitle?: boolean;
+    factKey?: boolean;
+    factTitle?: boolean;
+    factContent?: boolean;
+  }>({});
 
   const knownFiles = Array.from(
     new Set([
@@ -64,6 +78,7 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
 
   useEffect(() => {
     setErrorMsg(null);
+    setInvalidFields({});
     if (!modal) return;
 
     if (modal.kind === 'task') {
@@ -78,8 +93,8 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
       setFactTitle(modal.prefill?.title ?? '');
       setFactContent(modal.prefill?.content ?? '');
       setFactSourcePath(modal.prefill?.source_path ?? '');
-      setFactLineStart(modal.prefill?.line_start ?? 1);
-      setFactLineEnd(modal.prefill?.line_end ?? 20);
+      setFactLineStart(String(modal.prefill?.line_start ?? 1));
+      setFactLineEnd(String(modal.prefill?.line_end ?? 20));
       setFactQuote(modal.prefill?.verbatim_quote ?? '');
     }
   }, [modal]);
@@ -89,11 +104,9 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
     setLoadingSnippet(true);
     setErrorMsg(null);
     try {
-      const ctx = await fetchFileContext(
-        factSourcePath.trim(),
-        Math.max(1, factLineStart),
-        Math.max(factLineStart, factLineEnd),
-      );
+      const start = parseLineNumber(factLineStart, 1);
+      const end = Math.max(start, parseLineNumber(factLineEnd, 20));
+      const ctx = await fetchFileContext(factSourcePath.trim(), start, end);
       setFactQuote(ctx.lines.map((l) => l.text).join('\n').trim().slice(0, 1200));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to read snippet');
@@ -104,9 +117,11 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
 
   const handleSubmitTask = async () => {
     if (!taskTitle.trim()) {
+      setInvalidFields({ taskTitle: true });
       setErrorMsg('Task title is required.');
       return;
     }
+    setInvalidFields({});
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -135,21 +150,30 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
   };
 
   const handleSubmitFact = async () => {
-    if (!factKey.trim() || !factTitle.trim() || !factContent.trim()) {
+    const nextInvalid = {
+      factKey: !factKey.trim(),
+      factTitle: !factTitle.trim(),
+      factContent: !factContent.trim(),
+    };
+    if (nextInvalid.factKey || nextInvalid.factTitle || nextInvalid.factContent) {
+      setInvalidFields(nextInvalid);
       setErrorMsg('Key, title, and content are required.');
       return;
     }
+    setInvalidFields({});
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      const start = parseLineNumber(factLineStart, 1);
+      const end = Math.max(start, parseLineNumber(factLineEnd, 20));
       const res = await createFact({
         kind: factKind,
         key: factKey.trim(),
         title: factTitle.trim(),
         content: factContent.trim(),
         source_path: factSourcePath.trim() || null,
-        line_start: factLineStart,
-        line_end: Math.max(factLineStart, factLineEnd),
+        line_start: start,
+        line_end: end,
         verbatim_quote: factQuote.trim(),
         expected_version: snapshot?.state_rev ?? 0,
       });
@@ -163,264 +187,320 @@ export function DraftModals({ modal, snapshot, onClose, onSuccess }: DraftModals
   };
 
   return (
-    <AnimatePresence>
+    <ModalDialog
+      open={Boolean(modal)}
+      onClose={onClose}
+      labelledBy="draft-modal-title"
+      className="max-w-[680px]"
+      innerClassName="max-h-[88vh]"
+    >
       {modal && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.14 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.98, y: -6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: -6 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="flex max-h-[88vh] w-full max-w-[680px] flex-col overflow-hidden rounded-lg border border-white/[0.12] bg-zinc-900/90 shadow-[0_20px_60px_rgba(0,0,0,0.75),inset_0_1px_0_0_rgba(255,255,255,0.1)] backdrop-blur-2xl"
-          >
-            {/* Modal Header */}
-            <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
-              <div className="flex items-center gap-2">
-                {modal.kind === 'task' && <ListPlus className="h-4 w-4 text-sky-400" strokeWidth={1.5} />}
-                {modal.kind === 'fact' && <BookmarkPlus className="h-4 w-4 text-sky-400" strokeWidth={1.5} />}
-                <span className="text-xs font-semibold text-zinc-100">
-                  {modal.kind === 'task'
-                    ? 'Quick Single Task (Proposal)'
-                    : 'Add Decision / Fact (Proposal)'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
-              >
-                <X className="h-4 w-4" strokeWidth={1.5} />
-              </button>
+        <>
+          {/* Modal Header */}
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-[rgba(241,245,249,0.08)] px-4">
+            <div className="flex items-center gap-2">
+              {modal.kind === 'task' && <ListPlus className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />}
+              {modal.kind === 'fact' && <BookmarkPlus className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />}
+              <h2 id="draft-modal-title" className="text-xs font-semibold text-[#f1f5f9]">
+                {modal.kind === 'task'
+                  ? 'Quick Single Task (Proposal)'
+                  : 'Add Decision / Fact (Proposal)'}
+              </h2>
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              title="Close (Esc)"
+              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#8b98a9] transition-colors hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
 
-            {/* Modal Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
-              {errorMsg && (
-                <div className="rounded border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200">
-                  {errorMsg}
-                </div>
-              )}
+          {/* Modal Body & Footer inside Form */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (modal.kind === 'task') void handleSubmitTask();
+              else void handleSubmitFact();
+            }}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            {errorMsg && (
+              <div
+                id="draft-modal-error"
+                role="alert"
+                className="rounded-[5px] border border-[rgba(244,112,103,0.3)] bg-[rgba(244,112,103,0.1)] px-3 py-1.5 text-xs text-[#f47067]"
+              >
+                {errorMsg}
+              </div>
+            )}
 
-              {/* QUICK TASK FORM */}
-              {modal.kind === 'task' && (
-                <div className="space-y-3">
+            {/* QUICK TASK FORM */}
+            {modal.kind === 'task' && (
+              <div className="space-y-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-[#8b98a9]">Task Title *</span>
+                  <input
+                    type="text"
+                    autoFocus
+                    required
+                    aria-invalid={Boolean(invalidFields.taskTitle)}
+                    aria-describedby={invalidFields.taskTitle && errorMsg ? 'draft-modal-error' : undefined}
+                    value={taskTitle}
+                    onChange={(e) => {
+                      setTaskTitle(e.target.value);
+                      if (invalidFields.taskTitle && e.target.value.trim()) {
+                        setInvalidFields((prev) => ({ ...prev, taskTitle: false }));
+                      }
+                    }}
+                    placeholder="e.g. Add retry backoff test for renamed-back directories"
+                    className={INPUT_CLASS}
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-zinc-400">Task Title *</span>
+                    <span className="text-[11px] font-medium text-[#8b98a9]">Step Key</span>
                     <input
                       type="text"
-                      value={taskTitle}
-                      onChange={(e) => setTaskTitle(e.target.value)}
-                      placeholder="e.g. Add retry backoff test for renamed-back directories"
-                      className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 focus:border-sky-500/50 focus:outline-none"
+                      value={taskStepKey}
+                      onChange={(e) => setTaskStepKey(e.target.value)}
+                      placeholder="auto-generated"
+                      className={`${INPUT_CLASS} font-mono-tabular`}
                     />
                   </label>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-zinc-400">Step Key</span>
-                      <input
-                        type="text"
-                        value={taskStepKey}
-                        onChange={(e) => setTaskStepKey(e.target.value)}
-                        placeholder="auto-generated"
-                        className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 font-mono-tabular focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-zinc-400">External ID</span>
-                      <input
-                        type="text"
-                        value={taskExternalRef}
-                        onChange={(e) => setTaskExternalRef(e.target.value)}
-                        placeholder="JIRA-1235"
-                        className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 font-mono-tabular focus:outline-none"
-                      />
-                    </label>
-                  </div>
-                  <p className="text-[11px] text-zinc-500">{WORKSPACE_PLAN_NOTE}</p>
-
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-zinc-400">
-                      Scope Files (comma separated)
-                    </span>
+                    <span className="text-[11px] font-medium text-[#8b98a9]">External ID</span>
                     <input
                       type="text"
-                      value={taskScope}
-                      onChange={(e) => setTaskScope(e.target.value)}
-                      placeholder="src/cairnmind/sessions.py, src/cairnmind/plans.py"
-                      className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 font-mono-tabular focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-zinc-400">
-                      Acceptance Criteria (one per line)
-                    </span>
-                    <textarea
-                      rows={3}
-                      value={taskCriteria}
-                      onChange={(e) => setTaskCriteria(e.target.value)}
-                      placeholder="Unit tests pass on current worktree fingerprint"
-                      className="rounded-md border border-white/[0.1] bg-zinc-950/80 p-2 text-xs text-zinc-100 focus:outline-none"
+                      value={taskExternalRef}
+                      onChange={(e) => setTaskExternalRef(e.target.value)}
+                      placeholder="JIRA-1235"
+                      className={`${INPUT_CLASS} font-mono-tabular`}
                     />
                   </label>
                 </div>
-              )}
+                <p className="text-[11px] text-[#7b889a]">{WORKSPACE_PLAN_NOTE}</p>
 
-              {/* ADD FACT / DECISION FORM */}
-              {modal.kind === 'fact' && (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-zinc-400">Kind</span>
-                      <select
-                        value={factKind}
-                        onChange={(e) =>
-                          setFactKind(e.target.value as 'fact' | 'decision' | 'constraint')
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-[#8b98a9]">
+                    Scope Files (comma separated)
+                  </span>
+                  <input
+                    type="text"
+                    value={taskScope}
+                    onChange={(e) => setTaskScope(e.target.value)}
+                    placeholder="src/cairnmind/sessions.py, src/cairnmind/plans.py"
+                    className={`${INPUT_CLASS} font-mono-tabular`}
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-[#8b98a9]">
+                    Acceptance Criteria (one per line)
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={taskCriteria}
+                    onChange={(e) => setTaskCriteria(e.target.value)}
+                    placeholder="Unit tests pass on current worktree fingerprint"
+                    className="rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-2 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* ADD FACT / DECISION FORM */}
+            {modal.kind === 'fact' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[#8b98a9]">Kind</span>
+                    <select
+                      autoFocus
+                      value={factKind}
+                      onChange={(e) =>
+                        setFactKind(e.target.value as 'fact' | 'decision' | 'constraint')
+                      }
+                      className="h-8 rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-xs text-[#f1f5f9] focus:border-[rgba(135,175,215,0.5)]"
+                    >
+                      <option value="fact">fact</option>
+                      <option value="decision">decision</option>
+                      <option value="constraint">constraint</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-[11px] font-medium text-[#8b98a9]">Memory Key *</span>
+                    <input
+                      type="text"
+                      required
+                      aria-invalid={Boolean(invalidFields.factKey)}
+                      aria-describedby={invalidFields.factKey && errorMsg ? 'draft-modal-error' : undefined}
+                      value={factKey}
+                      onChange={(e) => {
+                        setFactKey(e.target.value);
+                        if (invalidFields.factKey && e.target.value.trim()) {
+                          setInvalidFields((prev) => ({ ...prev, factKey: false }));
                         }
-                        className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2 text-xs text-zinc-100 focus:outline-none"
-                      >
-                        <option value="fact">fact</option>
-                        <option value="decision">decision</option>
-                        <option value="constraint">constraint</option>
-                      </select>
-                    </label>
-                    <label className="sm:col-span-2 flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-zinc-400">Memory Key *</span>
-                      <input
-                        type="text"
-                        value={factKey}
-                        onChange={(e) => setFactKey(e.target.value)}
-                        placeholder="e.g. api.rust_adapter.project_prefix"
-                        className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 font-mono-tabular focus:outline-none"
-                      />
-                    </label>
+                      }}
+                      placeholder="e.g. api.rust_adapter.project_prefix"
+                      className={`${INPUT_CLASS} font-mono-tabular`}
+                    />
+                  </label>
+                </div>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-[#8b98a9]">Title *</span>
+                  <input
+                    type="text"
+                    required
+                    aria-invalid={Boolean(invalidFields.factTitle)}
+                    aria-describedby={invalidFields.factTitle && errorMsg ? 'draft-modal-error' : undefined}
+                    value={factTitle}
+                    onChange={(e) => {
+                      setFactTitle(e.target.value);
+                      if (invalidFields.factTitle && e.target.value.trim()) {
+                        setInvalidFields((prev) => ({ ...prev, factTitle: false }));
+                      }
+                    }}
+                    placeholder="Concise summary of the project decision or fact"
+                    className={INPUT_CLASS}
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-[#8b98a9]">Detail / Rationale *</span>
+                  <textarea
+                    rows={3}
+                    required
+                    aria-invalid={Boolean(invalidFields.factContent)}
+                    aria-describedby={invalidFields.factContent && errorMsg ? 'draft-modal-error' : undefined}
+                    value={factContent}
+                    onChange={(e) => {
+                      setFactContent(e.target.value);
+                      if (invalidFields.factContent && e.target.value.trim()) {
+                        setInvalidFields((prev) => ({ ...prev, factContent: false }));
+                      }
+                    }}
+                    placeholder="Document why this invariant holds or what engineers must know."
+                    className="rounded-[5px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-2 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
+                  />
+                </label>
+
+                <div className="space-y-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9]">
+                      <FileCode2 className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                      <span>Optional Code Evidence Anchor</span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!factSourcePath.trim() || loadingSnippet}
+                      onClick={() => void handleLoadQuoteFromFile()}
+                      className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2 text-[10px] font-mono-tabular text-[#87afd7] hover:bg-[rgba(30,74,120,0.4)] hover:text-[#f1f5f9] disabled:opacity-40"
+                    >
+                      {loadingSnippet && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>Load quote from file</span>
+                    </button>
                   </div>
 
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-zinc-400">Title *</span>
-                    <input
-                      type="text"
-                      value={factTitle}
-                      onChange={(e) => setFactTitle(e.target.value)}
-                      placeholder="Concise summary of the project decision or fact"
-                      className="h-8 rounded-md border border-white/[0.1] bg-zinc-950/80 px-2.5 text-xs text-zinc-100 focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-zinc-400">Detail / Rationale *</span>
-                    <textarea
-                      rows={3}
-                      value={factContent}
-                      onChange={(e) => setFactContent(e.target.value)}
-                      placeholder="Document why this invariant holds or what engineers must know."
-                      className="rounded-md border border-white/[0.1] bg-zinc-950/80 p-2 text-xs text-zinc-100 focus:outline-none"
-                    />
-                  </label>
-
-                  <div className="rounded-md border border-white/[0.08] bg-zinc-950/55 p-2.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                        <FileCode2 className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
-                        <span>Optional Code Evidence Anchor</span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                    <label className="flex flex-col gap-1 sm:col-span-2">
+                      <span className="text-[11px] font-medium text-[#8b98a9]">
+                        Source File Path
                       </span>
-                      <button
-                        type="button"
-                        disabled={!factSourcePath.trim() || loadingSnippet}
-                        onClick={() => void handleLoadQuoteFromFile()}
-                        className="flex h-6 items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-2 text-[10px] font-mono-tabular text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
-                      >
-                        {loadingSnippet && <Loader2 className="h-3 w-3 animate-spin" />}
-                        <span>Load quote from file</span>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-2">
                       <input
                         type="text"
                         list="cairnmind-known-files"
                         value={factSourcePath}
                         onChange={(e) => setFactSourcePath(e.target.value)}
                         placeholder="src/cairnmind/plans.py"
-                        className="col-span-2 h-7 rounded border border-white/[0.08] bg-zinc-950 px-2 text-[11px] text-zinc-200 font-mono-tabular focus:outline-none"
+                        className="h-7 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
                       />
-                      <datalist id="cairnmind-known-files">
-                        {knownFiles.map((f) => (
-                          <option key={f} value={f} />
-                        ))}
-                      </datalist>
+                    </label>
+                    <datalist id="cairnmind-known-files">
+                      {knownFiles.map((f) => (
+                        <option key={f} value={f} />
+                      ))}
+                    </datalist>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] font-medium text-[#8b98a9]">Start Line</span>
                       <input
                         type="number"
                         min={1}
                         value={factLineStart}
-                        onChange={(e) => setFactLineStart(Number(e.target.value) || 1)}
-                        placeholder="L start"
-                        className="h-7 rounded border border-white/[0.08] bg-zinc-950 px-2 text-[11px] text-zinc-200 font-mono-tabular focus:outline-none"
+                        onChange={(e) => setFactLineStart(e.target.value)}
+                        onBlur={() =>
+                          setFactLineStart((cur) => String(parseLineNumber(cur, 1)))
+                        }
+                        placeholder="1"
+                        className="h-7 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
                       />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] font-medium text-[#8b98a9]">End Line</span>
                       <input
                         type="number"
                         min={1}
                         value={factLineEnd}
-                        onChange={(e) => setFactLineEnd(Number(e.target.value) || 20)}
-                        placeholder="L end"
-                        className="h-7 rounded border border-white/[0.08] bg-zinc-950 px-2 text-[11px] text-zinc-200 font-mono-tabular focus:outline-none"
+                        onChange={(e) => setFactLineEnd(e.target.value)}
+                        onBlur={() =>
+                          setFactLineEnd((cur) => String(parseLineNumber(cur, 20)))
+                        }
+                        placeholder="20"
+                        className="h-7 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] px-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
                       />
-                    </div>
+                    </label>
+                  </div>
 
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[#8b98a9]">
+                      Verbatim Code Quote
+                    </span>
                     <textarea
                       rows={2}
                       value={factQuote}
                       onChange={(e) => setFactQuote(e.target.value)}
-                      placeholder="Verbatim code quote (optional — verified against disk SHA-256)"
-                      className="w-full rounded border border-white/[0.08] bg-zinc-950 p-2 text-[11px] text-zinc-200 font-mono-tabular focus:outline-none"
+                      placeholder="Verbatim code quote (optional · verified against disk SHA-256)"
+                      className="w-full rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#0b0e13] p-2 text-[11px] text-[#d8dee6] font-mono-tabular placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.5)]"
                     />
-                  </div>
+                  </label>
                 </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="flex h-12 shrink-0 items-center justify-between border-t border-white/[0.08] bg-zinc-950/60 px-4">
-              <span className="text-[11px] text-zinc-500 font-mono-tabular">
-                Saved as a proposal · {WORKSPACE_RECORD_NOTE}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="h-7 rounded-md border border-white/[0.1] bg-white/[0.03] px-3 text-xs text-zinc-300 hover:bg-white/[0.08]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting || !writable}
-                  onClick={() => {
-                    if (modal.kind === 'task') void handleSubmitTask();
-                    else void handleSubmitFact();
-                  }}
-                  className="flex h-7 items-center gap-1.5 rounded-md border border-sky-500/35 bg-sky-500/15 px-3 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-45"
-                >
-                  {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>
-                    {modal.kind === 'task' ? 'Save Task Proposal' : 'Save Proposal'}
-                  </span>
-                </button>
               </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-4 py-2">
+            <span className="min-w-0 flex-1 text-[11px] text-[#7b889a] font-mono-tabular">
+              Saved as a proposal · {WORKSPACE_RECORD_NOTE}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-7 whitespace-nowrap rounded-[5px] border border-[rgba(241,245,249,0.12)] bg-[#141820] px-3 text-xs text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.2)] hover:text-[#f1f5f9]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || !writable}
+                className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[5px] border border-[rgba(135,175,215,0.35)] bg-[rgba(30,74,120,0.28)] px-3 text-xs font-medium text-[#f1f5f9] transition-colors hover:bg-[rgba(30,74,120,0.45)] disabled:opacity-45"
+              >
+                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>
+                  {modal.kind === 'task' ? 'Save Task Proposal' : 'Save Proposal'}
+                </span>
+              </button>
             </div>
-          </motion.div>
-        </motion.div>
+          </div>
+          </form>
+        </>
       )}
-    </AnimatePresence>
+    </ModalDialog>
   );
 }

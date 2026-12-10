@@ -63,20 +63,26 @@ export function ClaimList({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-zinc-950/60 p-0.5">
+          <h2 className="text-xs font-semibold text-[#f1f5f9]">Provenance &amp; Quotes</h2>
+          <div
+            role="group"
+            aria-label="Filter claims by provenance status"
+            className="flex items-center gap-1 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-0.5"
+          >
             {TABS.map((tab) => {
               const active = effectiveFilter === tab;
               return (
                 <button
                   key={tab}
                   type="button"
+                  aria-pressed={active}
                   disabled={onlyStaleAndConflicts && tab !== 'STALE'}
                   onClick={() => setFilter(tab)}
                   className={cn(
-                    'relative rounded px-2.5 py-1 text-[11px] font-medium transition-colors font-mono-tabular',
-                    active ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300',
+                    'relative rounded-[4px] px-2.5 py-1 text-[11px] font-medium transition-colors font-mono-tabular',
+                    active ? 'text-[#f1f5f9]' : 'text-[#7b889a] hover:text-[#d8dee6]',
                     onlyStaleAndConflicts && tab !== 'STALE' && 'opacity-40 cursor-not-allowed',
                   )}
                 >
@@ -84,7 +90,7 @@ export function ClaimList({
                     <motion.span
                       layoutId="active-tab-indicator"
                       transition={SPRING_PHYSICS}
-                      className="pointer-events-none absolute inset-0 rounded border border-white/[0.12] bg-white/[0.08]"
+                      className="pointer-events-none absolute inset-0 rounded-[4px] border border-[rgba(241,245,249,0.14)] bg-[#141820] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]"
                     />
                   )}
                   <span className="relative z-10">{tab}</span>
@@ -99,15 +105,16 @@ export function ClaimList({
         <div className="flex items-center gap-2">
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500"
+              className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7b889a]"
               strokeWidth={1.5}
             />
             <input
               type="text"
+              aria-label="Filter claims, paths, and quotes"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter claims, paths, quotes..."
-              className="h-7 w-48 rounded-md border border-white/[0.08] bg-zinc-950/60 pl-7 pr-2 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-sky-500/40 focus:outline-none"
+              className="h-7 w-48 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] pl-7 pr-2 text-xs text-[#f1f5f9] placeholder:text-[#7b889a] focus:border-[rgba(135,175,215,0.45)]"
             />
           </div>
 
@@ -116,7 +123,7 @@ export function ClaimList({
             disabled={reverifying || !writable}
             title={!writable ? readOnlyReason || 'Read-only mode enabled' : 'Re-verify hashes on disk'}
             onClick={onReverify}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-45"
+            className="flex h-7 items-center gap-1.5 rounded-[5px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2.5 text-xs font-medium text-[#87afd7] transition-colors hover:bg-[rgba(30,74,120,0.4)] hover:text-[#f1f5f9] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', reverifying && 'animate-spin')} strokeWidth={1.5} />
             <span>Re-verify</span>
@@ -127,24 +134,25 @@ export function ClaimList({
       {/* Master List */}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {filtered.length === 0 ? (
-          <div className="flex h-40 items-center justify-center text-xs text-zinc-500 font-mono-tabular">
+          <div className="flex h-40 items-center justify-center text-xs text-[#7b889a] font-mono-tabular">
             No claims match the active provenance filter.
           </div>
         ) : (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
             {filtered.map((claim) => {
               const isSelected = claim.id === selectedClaimId;
               const pulsing = stalePulseIds.has(claim.id);
               return (
-                <StatusPulseHighlight key={claim.id} active={pulsing} tone="amber" className="rounded-md">
+                <StatusPulseHighlight key={claim.id} active={pulsing} tone="amber" className="rounded-[5px]">
                   <button
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => onSelectClaim(claim)}
                     className={cn(
-                      'flex w-full flex-col gap-1.5 rounded-md border p-2.5 text-left transition-colors duration-150',
+                      'flex w-full flex-col gap-1.5 rounded-[5px] border p-2.5 text-left transition-colors duration-150',
                       isSelected
-                        ? 'border-sky-500/40 bg-sky-500/[0.09]'
-                        : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.04]',
+                        ? 'border-[rgba(135,175,215,0.45)] bg-[rgba(30,74,120,0.22)] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]'
+                        : 'border-[rgba(241,245,249,0.08)] bg-[#0b0e13] hover:bg-[#141820]',
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -152,11 +160,11 @@ export function ClaimList({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <GlassBadge tone="zinc">{claim.kind.toUpperCase()}</GlassBadge>
                           <OriginBadge origin={claim.origin} compact />
-                          <span className="truncate text-xs font-semibold text-zinc-100 font-mono-tabular">
+                          <span className="truncate text-xs font-semibold text-[#f1f5f9] font-mono-tabular">
                             {claim.key}
                           </span>
                         </div>
-                        <p className="mt-1 truncate text-xs text-zinc-300">{claim.title}</p>
+                        <p className="mt-1 truncate text-xs text-[#d8dee6]">{claim.title}</p>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -169,11 +177,11 @@ export function ClaimList({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-zinc-500">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular text-[#7b889a]">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.5} />
-                        <span className="truncate text-zinc-400">
-                          {claim.source_path || 'unscoped'}:L{claim.line_start}–{claim.line_end}
+                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7b889a]" strokeWidth={1.5} />
+                        <span className="truncate text-[#8b98a9]">
+                          {claim.source_path || 'unscoped'}:L{claim.line_start}-{claim.line_end}
                         </span>
                       </span>
                       <span className="shrink-0">
@@ -181,8 +189,8 @@ export function ClaimList({
                         <span
                           className={
                             claim.recorded_sha256 === claim.current_disk_sha256
-                              ? 'text-emerald-400'
-                              : 'text-amber-400'
+                              ? 'text-[#8fd08a]'
+                              : 'text-[#f0cf87]'
                           }
                         >
                           {shortHash(claim.current_disk_sha256, 7)}

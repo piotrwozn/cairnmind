@@ -15,10 +15,10 @@ export function GlassPanel({
   return (
     <div
       className={cn(
-        'rounded-lg',
+        'rounded-[6px] border',
         variant === 'surface'
-          ? 'bg-zinc-950/65 backdrop-blur-xl border border-white/[0.08] shadow-[0_8px_32px_rgba(0,0,0,0.45),inset_0_1px_0_0_rgba(255,255,255,0.06)]'
-          : 'bg-zinc-900/75 backdrop-blur-2xl border border-white/[0.12] shadow-[0_16px_48px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.1)]',
+          ? 'border-[rgba(241,245,249,0.08)] bg-[#101318]'
+          : 'border-[rgba(241,245,249,0.13)] bg-[#141820]',
         className,
       )}
       {...rest}

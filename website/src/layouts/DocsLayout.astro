@@ -49,14 +49,14 @@ const grouped = DOC_GROUPS.map((group) => ({
       <!-- Sidebar (desktop sticky + mobile disclosure works without JS) -->
       <aside aria-label="Documentation navigation">
         <details class="group glass-surface p-4 lg:hidden mb-4">
-          <summary class="flex items-center justify-between gap-2 min-h-[44px] cursor-pointer font-mono text-xs uppercase tracking-wider text-[var(--accent)] font-semibold list-none [&::-webkit-details-marker]:hidden">
+          <summary class="flex items-center justify-between gap-2 min-h-[44px] cursor-pointer font-mono text-xs text-[var(--accent)] font-medium list-none [&::-webkit-details-marker]:hidden">
             <span>Documentation Menu ({allDocs.length} guides)</span>
-            <span aria-hidden="true" class="text-sm leading-none transition-transform group-open:rotate-180">▾</span>
+            <span aria-hidden="true" class="text-sm leading-none motion-safe:transition-transform group-open:rotate-180">▾</span>
           </summary>
           <nav class="mt-4 space-y-5" aria-label="Mobile documentation links">
             {grouped.map(({ group, items }) => (
               <div>
-                <p class="font-mono text-xs uppercase tracking-wider text-[var(--text-dim)] mb-2">{group}</p>
+                <p class="font-mono text-xs text-[var(--text-dim)] mb-2">{group}</p>
                 <ul class="space-y-1 list-none p-0 m-0">
                   {items.map((item) => {
                     const active = item.slug === doc.slug;
@@ -66,7 +66,7 @@ const grouped = DOC_GROUPS.map((group) => ({
                           href={`/docs/${item.slug}/`}
                           aria-current={active ? 'page' : undefined}
                           class:list={[
-                            'flex items-center min-h-[44px] rounded-md px-2.5 py-2 text-sm no-underline transition-colors',
+                            'flex items-center min-h-[44px] rounded-[5px] px-2.5 py-2 text-sm no-underline transition-colors',
                             active
                               ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] font-semibold border border-[var(--accent-border)]'
                               : 'text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--glass-bg-subtle)]',
@@ -101,7 +101,7 @@ const grouped = DOC_GROUPS.map((group) => ({
                         href={`/docs/${item.slug}/`}
                         aria-current={active ? 'page' : undefined}
                         class:list={[
-                          'block rounded-lg px-2.5 py-1.5 text-[0.875rem] no-underline transition-colors',
+                          'block rounded-[5px] px-2.5 py-1.5 text-[0.875rem] no-underline transition-colors',
                           active
                             ? 'bg-[var(--accent-surface)] text-[var(--text-strong)] font-semibold border border-[var(--accent-border)]'
                             : 'text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--glass-bg-subtle)] border border-transparent',
@@ -265,7 +265,7 @@ const grouped = DOC_GROUPS.map((group) => ({
   }
 
   const docCopyTimers = new WeakMap<HTMLButtonElement, number>();
-  document.querySelectorAll<HTMLPreElement>('.prose-cm pre').forEach((pre) => {
+  document.querySelectorAll<HTMLPreElement>('.prose-cm pre').forEach((pre, idx) => {
     const code = pre.querySelector('code');
     if (!code || pre.parentElement?.classList.contains('doc-code-wrap')) return;
     const wrap = document.createElement('div');
@@ -274,22 +274,45 @@ const grouped = DOC_GROUPS.map((group) => ({
     wrap.appendChild(pre);
     pre.tabIndex = 0;
 
+    let headingText = '';
+    let prevEl: Element | null = wrap.previousElementSibling;
+    while (prevEl) {
+      if (/^H[1-6]$/.test(prevEl.tagName)) {
+        headingText = (prevEl.textContent || '').replace(/#/g, '').trim();
+        break;
+      }
+      prevEl = prevEl.previousElementSibling;
+    }
+    const firstLine = (code.innerText || '')
+      .trim()
+      .split('\n')[0]
+      ?.trim()
+      .replace(/[—;]/g, ' ')
+      .slice(0, 40) || '';
+    const context = headingText
+      ? `${headingText.replace(/[—;]/g, ' ')} (${firstLine || `snippet ${idx + 1}`})`
+      : firstLine || `snippet ${idx + 1}`;
+    const copyLabel = `Copy code snippet for ${context}`;
+    const copiedLabel = `Copied code snippet for ${context}`;
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'doc-copy-btn';
-    btn.setAttribute('aria-label', 'Copy code snippet');
+    btn.setAttribute('aria-label', copyLabel);
     btn.textContent = 'Copy';
     btn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(code.innerText);
         btn.textContent = 'Copied ✓';
-        announceDocCopy('Copied code snippet to clipboard');
+        btn.setAttribute('aria-label', copiedLabel);
+        announceDocCopy(`Copied code snippet for ${context}`);
         const prev = docCopyTimers.get(btn);
         if (prev) window.clearTimeout(prev);
         docCopyTimers.set(
           btn,
           window.setTimeout(() => {
             btn.textContent = 'Copy';
+            btn.setAttribute('aria-label', copyLabel);
           }, 1600)
         );
       } catch {}

@@ -9,20 +9,20 @@ export interface FlowEdgePayload extends Record<string, unknown> {
 export type CairnmindFlowEdge = Edge<FlowEdgePayload, 'statusEdge'>;
 
 function strokeColor(status: string, illuminated: boolean): string {
-  if (!illuminated) return 'rgba(161, 161, 170, 0.28)';
+  if (!illuminated) return 'rgba(139, 152, 169, 0.3)';
   switch (status.toUpperCase()) {
     case 'REJECTED':
     case 'FAIL':
     case 'CONFLICT':
-      return '#fb7185';
+      return '#f47067';
     case 'STALE':
     case 'STALE_CODE':
-      return '#fbbf24';
+      return '#f0cf87';
     case 'VERIFIED':
     case 'PASS':
-      return '#34d399';
+      return '#8fd08a';
     default:
-      return '#38bdf8';
+      return '#87afd7';
   }
 }
 

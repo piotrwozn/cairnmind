@@ -28,7 +28,7 @@ const step3Copy = 'cairnmind engine install\ncairnmind migrate --to server';
           type="button"
           data-cm-copy={step1Copy}
           aria-label="Copy step 1 command"
-          class="absolute top-2 right-2 inline-flex items-center min-h-[44px] min-w-[44px] px-3 rounded-md font-mono text-xs bg-[var(--glass-bg-floating)] border border-[var(--glass-border-hi)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer"
+          class="absolute top-2 right-2 inline-flex items-center min-h-[44px] min-w-[44px] px-3 rounded-[5px] font-mono text-xs bg-[var(--glass-bg-floating)] border border-[var(--glass-border-hi)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer"
         >
           <span data-cm-copy-label>Copy</span>
         </button>
@@ -59,7 +59,7 @@ $ cairnmind mcp generate --auto --write</code></pre>
         type="button"
         data-cm-copy={step2Copy}
         aria-label="Copy step 2 commands"
-        class="absolute top-2 right-2 inline-flex items-center min-h-[44px] min-w-[44px] px-3 rounded-md font-mono text-xs bg-[var(--glass-bg-floating)] border border-[var(--glass-border-hi)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer"
+        class="absolute top-2 right-2 inline-flex items-center min-h-[44px] min-w-[44px] px-3 rounded-[5px] font-mono text-xs bg-[var(--glass-bg-floating)] border border-[var(--glass-border-hi)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer"
       >
         <span data-cm-copy-label>Copy</span>
       </button>
@@ -84,7 +84,7 @@ $ cairnmind migrate --to server</code></pre>
         type="button"
         data-cm-copy={step3Copy}
         aria-label="Copy step 3 commands"
-        class="absolute top-2 right-2 inline-flex items-center min-h-[44px] min-w-[44px] px-3 rounded-md font-mono text-xs bg-[var(--glass-bg-floating)] border border-[var(--glass-border-hi)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer"
+        class="absolute top-2 right-2 inline-flex items-center min-h-[44px] min-w-[44px] px-3 rounded-[5px] font-mono text-xs bg-[var(--glass-bg-floating)] border border-[var(--glass-border-hi)] text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:border-[var(--accent-border)] cursor-pointer"
       >
         <span data-cm-copy-label>Copy</span>
       </button>
@@ -107,12 +107,12 @@ $ cairnmind migrate --to server</code></pre>
     type="button"
     data-try-output-toggle
     aria-expanded="false"
-    class="sm:hidden mt-2 inline-flex items-center min-h-[44px] px-3 rounded-lg font-mono text-xs border border-[var(--glass-border-hi)] bg-[var(--glass-bg-subtle)] text-[var(--text-strong)] cursor-pointer"
+    class="sm:hidden mt-2 inline-flex items-center min-h-[44px] px-3 rounded-[5px] font-mono text-xs border border-[var(--glass-border-hi)] bg-[var(--glass-bg-subtle)] text-[var(--text-strong)] cursor-pointer"
   >
     Show full output ↓
   </button>
   <noscript>
-    <style>{`[data-try-output-pre] { max-height: none !important; overflow: visible !important; } [data-try-output-toggle] { display: none !important; }`}</style>
+    <style is:inline>[data-try-output-pre] { max-height: none !important; overflow: visible !important; } [data-try-output-toggle] { display: none !important; }</style>
   </noscript>
 </div>
 

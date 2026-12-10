@@ -87,11 +87,11 @@ export function PlanDriftMonitor({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] px-3 py-2">
         <div className="flex items-center gap-2">
-          <Compass className="h-4 w-4 text-sky-400" strokeWidth={1.5} />
-          <span className="text-xs font-semibold text-zinc-100">Plan &amp; Drift Monitor</span>
-          <span className="hidden text-[11px] text-zinc-500 font-mono-tabular md:inline">
+          <Compass className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />
+          <h2 className="text-xs font-semibold text-[#f1f5f9]">Plan &amp; Drift Monitor</h2>
+          <span className="hidden text-[11px] text-[#7b889a] font-mono-tabular md:inline">
             Approved Plan vs Live Repository State
           </span>
         </div>
@@ -104,7 +104,7 @@ export function PlanDriftMonitor({
                 void adapter.mockControls!.simulateFileEdit('src/cairnmind/evidence.py');
               }}
               title="Simulate a live IDE edit on src/cairnmind/evidence.py to verify repo_fingerprint_changed SSE refresh"
-              className="flex h-7 items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-300 transition-colors hover:bg-amber-500/20"
+              className="flex h-7 items-center gap-1.5 rounded-[5px] border border-[rgba(240,207,135,0.3)] bg-[rgba(240,207,135,0.11)] px-2.5 text-[11px] font-medium text-[#f0cf87] transition-colors hover:bg-[rgba(240,207,135,0.18)]"
             >
               <Radio className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span>Simulate IDE File Edit (SSE)</span>
@@ -115,8 +115,8 @@ export function PlanDriftMonitor({
       </div>
 
       {isLoading && !drift ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-zinc-400 font-mono-tabular">
-          <Loader2 className="h-4 w-4 animate-spin text-sky-400" strokeWidth={1.5} />
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-[#8b98a9] font-mono-tabular">
+          <Loader2 className="h-4 w-4 animate-spin text-[#87afd7]" strokeWidth={1.5} />
           <span>Comparing approved plan against repository state…</span>
         </div>
       ) : drift ? (
@@ -124,9 +124,9 @@ export function PlanDriftMonitor({
           <div className="flex flex-col gap-3">
             {/* Top Comparison Strip: Last Approved Plan vs Current Repo State */}
             <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
-              <div className="flex flex-col gap-2 rounded-md border border-white/[0.08] bg-zinc-950/65 p-3">
+              <div className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  <span className="text-[11px] font-medium text-[#7b889a] font-mono-tabular">
                     Last Approved Plan
                   </span>
                   {drift.approved_plan && (
@@ -135,7 +135,9 @@ export function PlanDriftMonitor({
                       <button
                         type="button"
                         onClick={() => onOpenPlanVersions(drift.approved_plan!.id)}
-                        className="flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-sky-300 font-mono-tabular hover:bg-sky-500/15"
+                        title={`Open version history for plan ${drift.approved_plan.id} (v${drift.approved_plan.version})`}
+                        aria-label={`Open version history for plan ${drift.approved_plan.id} (v${drift.approved_plan.version})`}
+                        className="flex min-h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-1.5 text-[10px] text-[#87afd7] font-mono-tabular hover:border-[rgba(135,175,215,0.35)]"
                       >
                         <History className="h-3 w-3" strokeWidth={1.5} />
                         <span>v{drift.approved_plan.version}</span>
@@ -146,11 +148,11 @@ export function PlanDriftMonitor({
 
                 {drift.approved_plan ? (
                   <>
-                    <div className="text-sm font-semibold text-zinc-100">
+                    <div className="text-sm font-semibold text-[#f1f5f9]">
                       {drift.approved_plan.title}
                     </div>
-                    <p className="text-xs text-zinc-400">{drift.approved_plan.goal}</p>
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] font-mono-tabular text-zinc-500">
+                    <p className="text-xs text-[#8b98a9]">{drift.approved_plan.goal}</p>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] font-mono-tabular text-[#7b889a]">
                       <span>{drift.approved_plan.steps.length} steps</span>
                       <span>·</span>
                       <span>{drift.approved_plan.linked_files.length} linked files</span>
@@ -159,15 +161,15 @@ export function PlanDriftMonitor({
                     </div>
                   </>
                 ) : (
-                  <div className="text-xs text-zinc-500 font-mono-tabular">
+                  <div className="text-xs text-[#7b889a] font-mono-tabular">
                     No active approved plan yet. {WORKSPACE_PLAN_NOTE}
                   </div>
                 )}
               </div>
 
-              <div className="flex flex-col gap-2 rounded-md border border-white/[0.08] bg-zinc-950/65 p-3">
+              <div className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                  <span className="text-[11px] font-medium text-[#7b889a] font-mono-tabular">
                     Current Repository State
                   </span>
                   <GlassBadge tone={drift.repo_state.dirty_files_count > 0 ? 'amber' : 'emerald'}>
@@ -177,20 +179,20 @@ export function PlanDriftMonitor({
                   </GlassBadge>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-[11px] font-mono-tabular">
-                  <div className="rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1.5">
-                    <div className="text-[10px] text-zinc-500">Branch / HEAD</div>
-                    <div className="flex items-center gap-1 text-zinc-200">
-                      <GitBranch className="h-3 w-3 text-sky-400" strokeWidth={1.5} />
+                <div className="spec-ledger grid-cols-2 text-[11px] font-mono-tabular">
+                  <div className="spec-cell">
+                    <div className="text-[10px] text-[#7b889a]">Branch / HEAD</div>
+                    <div className="flex items-center gap-1 text-[#d8dee6]">
+                      <GitBranch className="h-3 w-3 text-[#87afd7]" strokeWidth={1.5} />
                       <span>
                         {drift.repo_state.branch ?? 'detached'} @{' '}
                         {shortHash(drift.repo_state.head, 7)}
                       </span>
                     </div>
                   </div>
-                  <div className="rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1.5">
-                    <div className="text-[10px] text-zinc-500">Worktree Fingerprint</div>
-                    <div className="truncate text-zinc-200">
+                  <div className="spec-cell">
+                    <div className="text-[10px] text-[#7b889a]">Worktree Fingerprint</div>
+                    <div className="truncate text-[#d8dee6]">
                       {shortHash(drift.repo_state.fingerprint, 16)}
                     </div>
                   </div>
@@ -198,7 +200,7 @@ export function PlanDriftMonitor({
 
                 {/* Test Freshness Quick Summary */}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <span className="text-[11px] text-zinc-500">Test Freshness:</span>
+                  <span className="text-[11px] text-[#7b889a]">Test Freshness:</span>
                   <GlassBadge tone="emerald">{freshCounts.FRESH} FRESH</GlassBadge>
                   <GlassBadge tone="amber">{freshCounts.STALE} STALE</GlassBadge>
                   <GlassBadge tone="rose">{freshCounts.REJECTED} REJECTED</GlassBadge>
@@ -209,33 +211,33 @@ export function PlanDriftMonitor({
             {/* Middle Split: Drifted Files + Test Freshness per Task */}
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {/* Drifted Files */}
-              <div className="flex flex-col gap-2 rounded-md border border-white/[0.08] bg-zinc-950/55 p-3">
+              <div className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" strokeWidth={1.5} />
-                    <span className="text-xs font-semibold text-zinc-100">
+                    <AlertTriangle className="h-3.5 w-3.5 text-[#f0cf87]" strokeWidth={1.5} />
+                    <h3 className="text-xs font-semibold text-[#f1f5f9]">
                       File &amp; Evidence Drift ({drift.drift_items.length})
-                    </span>
+                    </h3>
                   </div>
-                  <span className="text-[10px] text-zinc-500 font-mono-tabular">
+                  <span className="text-[10px] text-[#7b889a] font-mono-tabular">
                     Human &amp; Agent Edits
                   </span>
                 </div>
 
                 {drift.drift_items.length === 0 ? (
-                  <div className="rounded border border-emerald-500/20 bg-emerald-500/[0.05] p-3 text-xs text-emerald-300 font-mono-tabular">
-                    Zero drift — all linked source files match recorded plan &amp; evidence fingerprints.
+                  <div className="rounded-[4px] border border-[rgba(143,208,138,0.28)] bg-[rgba(143,208,138,0.07)] p-3 text-xs text-[#8fd08a] font-mono-tabular">
+                    Zero drift · all linked source files match recorded plan &amp; evidence fingerprints.
                   </div>
                 ) : (
                   <div className="flex flex-col gap-1.5">
                     {drift.drift_items.map((item) => {
                       const pulsing = item.impacted_claim_ids.some((id) => stalePulseIds.has(id));
                       return (
-                        <StatusPulseHighlight key={item.id} active={pulsing} tone="amber" className="rounded-md">
-                          <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.07] bg-white/[0.02] p-2.5">
+                        <StatusPulseHighlight key={item.id} active={pulsing} tone="amber" className="rounded-[5px]">
+                          <div className="flex flex-col gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <span className="flex min-w-0 items-center gap-1.5 font-mono-tabular text-xs font-medium text-zinc-100">
-                                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-amber-400" strokeWidth={1.5} />
+                              <span className="flex min-w-0 items-center gap-1.5 font-mono-tabular text-xs font-medium text-[#f1f5f9]">
+                                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#f0cf87]" strokeWidth={1.5} />
                                 <span className="truncate">{item.file_path}</span>
                               </span>
                               <div className="flex items-center gap-1.5">
@@ -246,12 +248,12 @@ export function PlanDriftMonitor({
                               </div>
                             </div>
 
-                            <p className="text-[11px] text-zinc-400">{item.summary}</p>
+                            <p className="text-[11px] text-[#8b98a9]">{item.summary}</p>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-zinc-500">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-[#7b889a]">
                               <span>
                                 rec:{shortHash(item.recorded_sha256, 7)} -&gt; cur:
-                                <span className="text-amber-300">{shortHash(item.current_sha256, 7)}</span>
+                                <span className="text-[#f0cf87]">{shortHash(item.current_sha256, 7)}</span>
                               </span>
 
                               <div className="flex flex-wrap items-center gap-1">
@@ -260,7 +262,7 @@ export function PlanDriftMonitor({
                                     key={tid}
                                     type="button"
                                     onClick={() => onJumpTo('matrix', { kind: 'task', id: tid })}
-                                    className="rounded border border-white/[0.08] bg-zinc-950/70 px-1.5 py-0.5 text-sky-300 hover:bg-white/[0.08]"
+                                    className="inline-flex min-h-6 items-center rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-2 text-[#87afd7] hover:bg-[#141820]"
                                   >
                                     {tid}
                                   </button>
@@ -268,7 +270,7 @@ export function PlanDriftMonitor({
                                 <button
                                   type="button"
                                   onClick={() => onInspectBlastFile(item.file_path, item.impacted_claim_ids)}
-                                  className="flex items-center gap-0.5 rounded border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-sky-300 hover:bg-sky-500/20"
+                                  className="inline-flex min-h-6 items-center gap-0.5 rounded-[4px] border border-[rgba(135,175,215,0.28)] bg-[rgba(30,74,120,0.24)] px-2 text-[#87afd7] hover:bg-[rgba(30,74,120,0.4)]"
                                 >
                                   <span>Blast</span>
                                   <ExternalLink className="h-2.5 w-2.5" strokeWidth={1.5} />
@@ -284,15 +286,15 @@ export function PlanDriftMonitor({
               </div>
 
               {/* Test Freshness per Task */}
-              <div className="flex flex-col gap-2 rounded-md border border-white/[0.08] bg-zinc-950/55 p-3">
+              <div className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <FlaskConical className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
-                    <span className="text-xs font-semibold text-zinc-100">
+                    <FlaskConical className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+                    <h3 className="text-xs font-semibold text-[#f1f5f9]">
                       Test Freshness per Task ({drift.test_freshness.length})
-                    </span>
+                    </h3>
                   </div>
-                  <span className="text-[10px] text-zinc-500 font-mono-tabular">
+                  <span className="text-[10px] text-[#7b889a] font-mono-tabular">
                     Green = Fresh · Amber = Stale · Red = Rejected
                   </span>
                 </div>
@@ -316,17 +318,17 @@ export function PlanDriftMonitor({
                         key={row.task_id}
                         type="button"
                         onClick={() => onJumpTo('matrix', { kind: 'task', id: row.task_id })}
-                        className="flex items-center justify-between gap-2 rounded-md border border-white/[0.07] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.05]"
+                        className="flex items-center justify-between gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2.5 py-2 text-left transition-colors hover:bg-[#141820]"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-sky-400 font-mono-tabular">
+                            <span className="text-xs font-semibold text-[#87afd7] font-mono-tabular">
                               {row.task_id}
                             </span>
                             <OriginBadge origin={row.origin} compact />
-                            <span className="truncate text-xs text-zinc-200">{row.task_title}</span>
+                            <span className="truncate text-xs text-[#d8dee6]">{row.task_title}</span>
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] text-zinc-500 font-mono-tabular">
+                          <div className="mt-0.5 truncate text-[11px] text-[#7b889a] font-mono-tabular">
                             {row.profile_name} · {row.reason}
                           </div>
                         </div>
@@ -342,20 +344,24 @@ export function PlanDriftMonitor({
               </div>
             </div>
 
-            {/* Bottom Section: Detected Project Decisions & Plans (Repo / GitHub / CI) with Anti-Noise Filters & Pagination */}
-            <div className="flex flex-col gap-2.5 rounded-md border border-white/[0.08] bg-zinc-950/60 p-3">
+            {/* Bottom Section: Detected Project Decisions & Plans (Repo / GitHub / CI) */}
+            <div className="flex flex-col gap-2.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <FolderTree className="h-4 w-4 text-sky-400" strokeWidth={1.5} />
-                  <span className="text-xs font-semibold text-zinc-100">
+                  <FolderTree className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />
+                  <h3 className="text-xs font-semibold text-[#f1f5f9]">
                     Detected Project Decisions &amp; Plans
-                  </span>
+                  </h3>
                   <GlassBadge tone="zinc">{drift.detected_decisions.total} matching</GlassBadge>
                 </div>
 
-                {/* Source & Directory & Status filters (Monorepo anti-noise) */}
+                {/* Source & Directory & Status filters */}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-zinc-950/80 p-0.5">
+                  <div
+                    role="group"
+                    aria-label="Filter detected decisions by source"
+                    className="flex items-center gap-0.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-0.5"
+                  >
                     {(['all', 'local_file', 'github', 'ci'] as const).map((src) => {
                       const active = sourceFilter === src;
                       const count =
@@ -366,15 +372,16 @@ export function PlanDriftMonitor({
                         <button
                           key={src}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => {
                             setSourceFilter(src);
                             setPage(1);
                           }}
                           className={cn(
-                            'rounded px-2 py-0.5 text-[11px] font-mono-tabular transition-colors',
+                            'inline-flex min-h-6 items-center rounded-[4px] px-2 py-0.5 text-[11px] font-mono-tabular transition-colors',
                             active
-                              ? 'border border-white/[0.12] bg-white/[0.09] text-zinc-100'
-                              : 'border border-transparent text-zinc-500 hover:text-zinc-300',
+                              ? 'border border-[rgba(241,245,249,0.14)] bg-[#141820] text-[#f1f5f9] forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]'
+                              : 'border border-transparent text-[#7b889a] hover:text-[#d8dee6]',
                           )}
                         >
                           {SOURCE_LABELS[src]} ({count})
@@ -390,7 +397,7 @@ export function PlanDriftMonitor({
                       setDirectoryFilter(e.target.value);
                       setPage(1);
                     }}
-                    className="h-7 rounded-md border border-white/[0.08] bg-zinc-950/80 px-2 text-[11px] text-zinc-300 font-mono-tabular focus:border-sky-500/40 focus:outline-none"
+                    className="h-7 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2 text-[11px] text-[#d8dee6] font-mono-tabular focus:border-[rgba(135,175,215,0.45)]"
                   >
                     <option value="">All directories</option>
                     {drift.detected_decisions.directories.map((dir) => (
@@ -407,7 +414,7 @@ export function PlanDriftMonitor({
                       setStatusFilter(e.target.value as 'all' | DetectedDecisionStatus);
                       setPage(1);
                     }}
-                    className="h-7 rounded-md border border-white/[0.08] bg-zinc-950/80 px-2 text-[11px] text-zinc-300 font-mono-tabular focus:border-sky-500/40 focus:outline-none"
+                    className="h-7 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2 text-[11px] text-[#d8dee6] font-mono-tabular focus:border-[rgba(135,175,215,0.45)]"
                   >
                     <option value="pending">Pending only</option>
                     <option value="all">All statuses</option>
@@ -416,10 +423,10 @@ export function PlanDriftMonitor({
                   </select>
                 </div>
               </div>
-              <p className="text-[11px] text-zinc-500">{WORKSPACE_RECORD_NOTE}</p>
+              <p className="text-[11px] text-[#7b889a]">{WORKSPACE_RECORD_NOTE}</p>
 
               {drift.detected_decisions.items.length === 0 ? (
-                <div className="rounded border border-dashed border-white/[0.08] p-5 text-center text-xs text-zinc-500 font-mono-tabular">
+                <div className="rounded-[4px] border border-dashed border-[rgba(241,245,249,0.08)] p-5 text-center text-xs text-[#7b889a] font-mono-tabular">
                   No detected project decisions match the selected directory/source filters.
                 </div>
               ) : (
@@ -430,17 +437,17 @@ export function PlanDriftMonitor({
                     return (
                       <div
                         key={item.id}
-                        className="flex flex-col gap-2 rounded-md border border-white/[0.07] bg-white/[0.02] p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                        className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#101318] p-2.5 sm:flex-row sm:items-center sm:justify-between"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <GlassBadge tone="zinc">{item.kind.toUpperCase()}</GlassBadge>
                             <OriginBadge origin={item.origin} compact />
-                            <span className="flex items-center gap-1 text-[11px] text-sky-300 font-mono-tabular">
+                            <span className="flex items-center gap-1 text-[11px] text-[#87afd7] font-mono-tabular">
                               <SrcIcon className="h-3 w-3" strokeWidth={1.5} />
                               <span>{item.source_ref}</span>
                             </span>
-                            <span className="text-[10px] text-zinc-500 font-mono-tabular">
+                            <span className="text-[10px] text-[#7b889a] font-mono-tabular">
                               {item.directory}
                             </span>
                             {!isPending && (
@@ -449,12 +456,12 @@ export function PlanDriftMonitor({
                               </GlassBadge>
                             )}
                           </div>
-                          <div className="text-xs font-semibold text-zinc-100">{item.title}</div>
-                          <p className="text-[11px] text-zinc-400">{item.summary}</p>
+                          <div className="text-xs font-semibold text-[#f1f5f9]">{item.title}</div>
+                          <p className="text-[11px] text-[#8b98a9]">{item.summary}</p>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="text-[11px] text-zinc-500 font-mono-tabular">{formatShortTime(item.detected_at)}</span>
+                          <span className="text-[11px] text-[#7b889a] font-mono-tabular">{formatShortTime(item.detected_at)}</span>
                         </div>
                       </div>
                     );
@@ -463,7 +470,7 @@ export function PlanDriftMonitor({
               )}
 
               {/* Pagination Bar */}
-              <div className="flex items-center justify-between border-t border-white/[0.06] pt-2 text-[11px] font-mono-tabular text-zinc-400">
+              <div className="flex items-center justify-between border-t border-[rgba(241,245,249,0.07)] pt-2 text-[11px] font-mono-tabular text-[#8b98a9]">
                 <span>
                   Page {drift.detected_decisions.page} / {drift.detected_decisions.total_pages} ·{' '}
                   {drift.detected_decisions.total} total
@@ -473,7 +480,7 @@ export function PlanDriftMonitor({
                     type="button"
                     disabled={drift.detected_decisions.page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="flex h-6 items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 text-zinc-300 hover:bg-white/[0.08] disabled:opacity-40"
+                    className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2 text-[#d8dee6] hover:bg-[#141820] disabled:opacity-40"
                   >
                     <ChevronLeft className="h-3 w-3" strokeWidth={1.5} />
                     <span>Prev</span>
@@ -484,7 +491,7 @@ export function PlanDriftMonitor({
                     onClick={() =>
                       setPage((p) => Math.min(drift.detected_decisions.total_pages, p + 1))
                     }
-                    className="flex h-6 items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 text-zinc-300 hover:bg-white/[0.08] disabled:opacity-40"
+                    className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2 text-[#d8dee6] hover:bg-[#141820] disabled:opacity-40"
                   >
                     <span>Next</span>
                     <ChevronRight className="h-3 w-3" strokeWidth={1.5} />

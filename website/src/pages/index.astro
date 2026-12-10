@@ -58,23 +58,25 @@ const quickTryCmd =
       >
         <div class="space-y-4">
           <div>
-            <p class="eyebrow">Release Gate &amp; Models · 4B LoRA v3 + CPU NLI v3</p>
+            <p class="section-index">05 // Release Gate &amp; Local Models</p>
             <h2 id="benchmarks-heading" class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-              Proven on real code, including what failed.
-              <span class="two-tone-muted"> Zero GPU for test gates, or optional 2.7 GB local models.</span>
+              Measured on real code, including what failed
             </h2>
+            <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+              Deterministic test gates need zero GPU. Optional local models fit in 2.7 GB.
+            </p>
           </div>
 
           <MetricStrip columns={2} />
 
-          <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div>
+          <div class="spec-ledger grid-cols-1 sm:grid-cols-2 text-xs">
+            <div class="spec-cell">
               <p class="font-mono text-[var(--ok)] font-medium">4B LoRA v3 (:Q4_K_M · 2.7 GB)</p>
               <p class="mt-1 text-[var(--text-muted)] leading-relaxed">
                 Clears 7/7 suites: 20/20 golden recall, 17/20 real-repo Q&amp;A, 0 duplicate proposals, 1.5x–2.5x faster than 9B.
               </p>
             </div>
-            <div>
+            <div class="spec-cell">
               <p class="font-mono text-[var(--accent)] font-medium">CPU ONNX NLI v3 (99.33%)</p>
               <p class="mt-1 text-[var(--text-muted)] leading-relaxed">
                 Catches 149/150 unseen stress contradictions with 0.00% false refusals at 30.5 ms p50 on CPU.
@@ -109,11 +111,13 @@ const quickTryCmd =
       <section class="lg:col-span-6 bento-pane cm-reveal flex flex-col justify-between gap-5" aria-labelledby="compare-heading">
         <div class="space-y-4">
           <div>
-            <p class="eyebrow">How It Compares</p>
+            <p class="section-index">06 // Alternatives</p>
             <h2 id="compare-heading" class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
               Why not just CLAUDE.md or built-in memory?
-              <span class="two-tone-muted"> Markdown notes cannot inspect disk state or block stale completions.</span>
             </h2>
+            <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+              Markdown instructions cannot inspect disk state or reject stale completions.
+            </p>
           </div>
 
           <!-- Desktop 5-col table -->
@@ -142,16 +146,16 @@ const quickTryCmd =
             </table>
           </div>
 
-          <!-- Mobile comparison cards -->
-          <div class="md:hidden grid grid-cols-1 gap-2">
+          <!-- Mobile comparison ledger -->
+          <div class="md:hidden spec-ledger grid-cols-1">
             {HOME_COMPARISON_MATRIX.map((row) => (
-              <div class="rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-3 space-y-1">
+              <div class="spec-cell space-y-1">
                 <p class="font-mono text-[11px] text-[var(--text-dim)]">{row.criterion}</p>
                 <p class="text-xs font-medium text-[var(--text-strong)]">
                   <span class="text-[var(--ok)]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
                 </p>
                 <p class="text-[11px] text-[var(--text-muted)]">
-                  CLAUDE.md: {row.files} · Built-in: {row.builtin}
+                  CLAUDE.md: {row.files} · Built-in: {row.builtin} · MCP RAG: {row.plugin}
                 </p>
               </div>
             ))}
@@ -163,7 +167,7 @@ const quickTryCmd =
             {COMPARISON_PAGES.map((c) => (
               <a
                 href={`/compare/${c.slug}/`}
-                class="inline-flex items-center min-h-[36px] px-3 rounded-full bg-[rgba(241,245,249,0.05)] hover:bg-[rgba(241,245,249,0.11)] text-xs font-mono text-[var(--text-primary)] no-underline transition-colors"
+                class="inline-flex items-center min-h-[36px] px-3 rounded-[5px] bg-[rgba(241,245,249,0.05)] border border-[var(--glass-border)] hover:bg-[rgba(241,245,249,0.11)] text-xs font-mono text-[var(--text-primary)] no-underline transition-colors"
               >
                 {c.shortTitle} →
               </a>
@@ -176,20 +180,22 @@ const quickTryCmd =
       <section class="lg:col-span-6 bento-pane cm-reveal flex flex-col justify-between gap-5" aria-labelledby="why-built-heading">
         <div class="space-y-5">
           <div>
-            <p class="eyebrow">Built by Piotr Woźnicki · Honest Boundaries</p>
+            <p class="section-index">07 // Provenance &amp; Limits</p>
             <h2 id="why-built-heading" class="mt-1.5 text-2xl sm:text-[1.75rem] font-normal tracking-[-0.03em] leading-[1.12] text-[var(--text-strong)]">
-              Dogfooded to build itself.
-              <span class="two-tone-muted"> Explicit about what a local referee can and cannot verify.</span>
+              Built under its own test gates
             </h2>
+            <p class="mt-1.5 text-sm text-[var(--text-muted)]">
+              Explicit about what a local referee can and cannot verify.
+            </p>
           </div>
 
-          <div class="flex items-start gap-3.5 rounded-xl bg-[#151922] border border-[rgba(241,245,249,0.06)] p-4">
+          <div class="flex items-start gap-3.5 rounded-[6px] bg-[#0d1016] border border-[var(--rule-subtle)] p-4">
             <img
               src="/media/author-avatar.webp"
               alt="Avatar of Piotr Woźnicki, creator of Cairnmind"
               width="44"
               height="44"
-              class="w-11 h-11 rounded-full border border-[var(--glass-border-hi)] object-cover shrink-0"
+              class="w-11 h-11 rounded-[6px] border border-[var(--glass-border-hi)] object-cover shrink-0"
             />
             <div class="min-w-0 space-y-1.5">
               <p class="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
@@ -242,7 +248,7 @@ const quickTryCmd =
   <section id="get-started" class="cm-reveal max-w-[1600px] mx-auto px-4 sm:px-6 pt-12 pb-6" aria-labelledby="closing-cta-heading">
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
       <div class="flex items-start sm:items-center gap-4 max-w-2xl">
-        <div class="w-11 h-11 rounded-2xl bg-[var(--pane-bg)] border border-[rgba(241,245,249,0.08)] flex items-center justify-center shrink-0">
+        <div class="w-11 h-11 rounded-[6px] bg-[var(--pane-bg)] border border-[rgba(241,245,249,0.08)] flex items-center justify-center shrink-0">
           <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <rect x="4" y="19" width="20" height="5" rx="2.5" fill="#f1f5f9" />
             <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="#87afd7" />
@@ -251,24 +257,29 @@ const quickTryCmd =
         </div>
         <div>
           <h2 id="closing-cta-heading" class="text-xl sm:text-2xl font-normal tracking-[-0.03em] text-[var(--text-strong)]">
-            Stop taking your agent’s word for “Done”.
-            <span class="two-tone-muted"> Free, Apache-2.0, 100% local ({allDocs.length} guides).</span>
+            Stop taking an agent’s word for “Done”
           </h2>
+          <p class="mt-1 text-sm text-[var(--text-muted)]">
+            Apache-2.0 · 100% local · {allDocs.length} engineering guides.
+          </p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-        <button
-          type="button"
-          data-cm-copy={quickTryCmd}
-          data-cm-copy-done="Copied uvx ✓"
-          aria-label="Copy quick try command for uvx"
-          class="btn-primary font-sans"
-        >
-          <span class="font-mono text-xs opacity-65" aria-hidden="true">$</span>
-          <span data-cm-copy-label>Try in 15s</span>
-        </button>
-        <a href="/install/" class="btn-secondary">Install</a>
+        <div class="rounded-[6px] bg-[var(--bg-code)] border border-[var(--glass-border-hi)] pl-3 pr-1.5 py-1 flex items-center gap-2 max-w-full">
+          <span class="font-mono text-xs text-[var(--accent)] shrink-0" aria-hidden="true">$</span>
+          <code class="font-mono text-xs text-[var(--text-strong)] max-w-[210px] sm:max-w-[260px] truncate" title={quickTryCmd}>{quickTryCmd}</code>
+          <button
+            type="button"
+            data-cm-copy={quickTryCmd}
+            data-cm-copy-done="Copied ✓"
+            aria-label="Copy quick try command for uvx"
+            class="min-h-[34px] px-2.5 rounded-[4px] font-mono text-xs border border-[rgba(241,245,249,0.14)] bg-[rgba(241,245,249,0.08)] text-[var(--text-strong)] hover:bg-[rgba(241,245,249,0.16)] cursor-pointer transition-colors"
+          >
+            <span data-cm-copy-label>Copy</span>
+          </button>
+        </div>
+        <a href="/install/" class="btn-primary">Install</a>
         <a
           href={SITE.repoUrl}
           target="_blank"

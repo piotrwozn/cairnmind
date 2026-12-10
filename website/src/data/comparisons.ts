@@ -90,7 +90,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       'Compare Cairnmind with built-in assistant memory: verbatim source evidence, human-only confirmation, local data control, and cross-tool handoffs.',
     eyebrow: 'Comparison · Built-in Memory',
     intro:
-      'Most modern coding assistants include built-in auto-memory or session compaction. That memory is convenient inside a single vendor tool, but it is opaque, unverified against your repository, locked to one vendor, and rarely distinguishes a model guess from a human-confirmed engineering constraint.',
+      'Most coding assistants include built-in auto-memory or session compaction. That memory is convenient inside a single vendor tool, but it is opaque, unverified against your repository, locked to one vendor, and rarely distinguishes a model guess from a human-confirmed engineering constraint.',
     whenAlternativeWins: [
       'You use only one assistant exclusively and only care about lightweight personal style preferences.',
       'You prefer zero local infrastructure and are satisfied with unverified markdown or session summaries.',

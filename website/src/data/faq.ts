@@ -24,7 +24,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'What does Cairnmind do beyond storing coding agent memory?',
     answer:
-      'Cairnmind is a complete local verification, planning, code-intelligence, and memory layer for coding agents. Beyond verified Q&A with verbatim quotes, it enforces read-before-write resume packets and optimistic concurrency across assistants, blocks "done" on test-gated tasks until fresh local checks match the current code fingerprint, builds a 12-language Tree-sitter + SCIP code graph for blast-radius impact analysis, provides <500 ms CI pulse and serverless scan checks, and ships both a cross-platform terminal workspace and an optional local web cockpit that saves proposals only (a person confirms in the terminal workspace).',
+      'Cairnmind is a local verification, planning, code-intelligence, and memory service for coding agents. It requires verbatim source quotes for Q&A, enforces read-before-write resume packets and optimistic concurrency across assistants, and blocks "done" on test-gated tasks until fresh local checks match the current code fingerprint. It also builds a 12-language Tree-sitter + SCIP code graph for blast-radius impact analysis, runs <500 ms CI pulse and serverless scan checks, and ships a cross-platform terminal workspace plus an optional local web cockpit that saves proposals only (a person confirms in the terminal workspace).',
     docHref: '/features/',
     docLabel: 'See all 6 capability pillars',
   },
@@ -42,7 +42,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'How can I try Cairnmind without installing Java, Docker, or Ollama?',
     answer:
-      'Run `uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also install the wheel locally, start with `cairnmind init --backend sqlite` (Preview), then install ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`) and migrate losslessly later via `cairnmind migrate --to server`.',
+      'Run `uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also install the wheel locally, start with `cairnmind init --backend sqlite`, then install ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`) and migrate losslessly later via `cairnmind migrate --to server`.',
     docHref: '/install/',
     docLabel: 'View all install paths',
   },
@@ -95,7 +95,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'stable-contract-1x',
     category: 'Core & Architecture',
     question: 'What does the 1.0 stable contract promise not to break?',
-    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands, exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless store schema upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants. Preview surfaces (SQLite backend, \`cairnmind ui\`, and optional \`cairnmind[nli]\` CPU NLI verifier on main ahead of 1.0) are clearly separated and explicitly documented.`,
+    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands (including \`try\`, \`init --backend sqlite\`, \`migrate\`, and \`ask --verifier nli\`), exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless ArcadeDB and embedded SQLite (\`state.db\` schema v6) store upgrades and bidirectional migration, opt-in CPU ONNX NLI verification (\`cairnmind[nli]\`), logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars (including \`CAIRNMIND_MODEL_DIR\`), and core safety invariants. Preview surfaces (\`cairnmind ui\` local web Engineer Cockpit) are separated and explicitly documented.`,
     docHref: '/docs/stable-contract/',
     docLabel: 'Read the full 1.0 Stable Contract',
   },
@@ -104,7 +104,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Project & Licensing',
     question: 'Why is it called Cairnmind?',
     answer:
-      'A cairn is a stack of stones hikers leave on a ridge to mark a verified trail for the next walker. Cairnmind does the same for coding agents: durable, source-checked decisions, plans, and fresh test proof left cleanly by one session for the next.',
+      'A cairn is a stack of stones hikers leave on a ridge to mark a verified trail for the next walker. Cairnmind does the same for coding agents: durable, source-checked decisions, plans, and fresh test proof left by one session for the next.',
     docHref: '/docs/architecture/',
     docLabel: 'Read how Cairnmind is built',
   },
