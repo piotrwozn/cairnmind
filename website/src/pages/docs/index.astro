@@ -59,25 +59,27 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
             </span>
           </div>
           <div class="mt-4 spec-ledger grid-cols-1 md:grid-cols-2">
-            {items.map((doc) => (
-              <article class="relative spec-cell md:last:odd:col-span-2 group flex flex-col justify-between gap-3 hover:bg-white/[0.03] transition-colors">
-                <div>
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-mono text-[11px] text-[var(--text-dim)] truncate">{doc.sourceRelPath}</span>
-                    <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)] opacity-80 group-hover:opacity-100 shrink-0">→</span>
-                  </div>
-                  <h3 class="mt-1.5 text-base font-medium text-[var(--text-strong)] group-hover:text-[var(--accent-hi)] transition-colors">
-                    <a
-                      href={`/docs/${doc.slug}/`}
-                      class="no-underline text-inherit after:content-[''] after:absolute after:inset-0 focus-visible:outline-none"
-                    >
+            {items.map((doc) => {
+              const titleId = `doc-title-${doc.slug.replace(/[^a-z0-9]+/gi, '-')}`;
+              return (
+                <a
+                  href={`/docs/${doc.slug}/`}
+                  aria-labelledby={titleId}
+                  class="spec-cell md:last:odd:col-span-2 group no-underline flex flex-col justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                >
+                  <div>
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-mono text-[11px] text-[var(--text-dim)] truncate">{doc.sourceRelPath}</span>
+                      <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)] opacity-80 group-hover:opacity-100 shrink-0">→</span>
+                    </div>
+                    <h3 id={titleId} class="mt-1.5 text-base font-medium text-[var(--text-strong)] group-hover:text-[var(--accent-hi)] transition-colors">
                       {doc.title}
-                    </a>
-                  </h3>
-                  <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{doc.description}</p>
-                </div>
-              </article>
-            ))}
+                    </h3>
+                    <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{doc.description}</p>
+                  </div>
+                </a>
+              );
+            })}
           </div>
         </section>
       ))}

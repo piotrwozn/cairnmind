@@ -22,11 +22,12 @@ const jsonLd = [
   }),
   breadcrumbListJsonLd(crumbs),
 ];
+// Synced Litestar 3.0 A/B metric: 100.0% reuse vs 91.7% (12/12 vs 11/12 existing-helper reuse)
 ---
 
 <BaseLayout
   title="Cairnmind Benchmarks: Recall, Refusal & Injection Evals"
-  description="Litestar 3.0 benchmark (Antigravity CLI): 13.3% fewer tool calls, 12/12 API reuse, plus fine-tuned 4B LoRA v3 (17/20 Q&A) and CPU ONNX NLI v3 (99.33%)."
+  description="Litestar 3.0 benchmark (Antigravity CLI): 13.3% fewer tool calls, 12/12 existing-helper reuse, fine-tuned 4B LoRA v3 (17/20 Q&A), and CPU ONNX NLI v3 (99.33%)."
   pathname={pathname}
   ogType="article"
   jsonLd={jsonLd}
@@ -264,7 +265,7 @@ const jsonLd = [
         ))}
       </div>
       <p class="mt-3 text-xs text-[var(--text-muted)] leading-relaxed">
-        Also in 0.13.0: Litestar 3.0 A/B summary achieved 12/12 vs 11/12 existing-helper reuse (100.0% reuse vs 91.7%) with 13.3% fewer tool calls, records anchored to an AST symbol survive formatting and moved lines with {RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking ({RELEASE.symbolAnchoring.symbolEvaluations} vs {RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations over {RELEASE.symbolAnchoring.commits} commits on Cairnmind’s src/ history, {RELEASE.symbolAnchoring.issue}), and {RELEASE.soak.runs} consecutive load-suite runs gave {RELEASE.soak.executions} executions with {RELEASE.soak.productFailures} product failures ({RELEASE.soak.issue}). Sources: <a href="/docs/changelog/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Changelog</a> and <a href="/docs/evaluation/results/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Measured Results</a>.
+        Also in 0.13.0: the 24-session Litestar 3.0 A/B suite achieved 12/12 vs 11/12 existing-helper reuse with 13.3% fewer tool calls, records anchored to an AST symbol survive formatting and moved lines with {RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking ({RELEASE.symbolAnchoring.symbolEvaluations} vs {RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations over {RELEASE.symbolAnchoring.commits} commits on Cairnmind’s src/ history, {RELEASE.symbolAnchoring.issue}), and {RELEASE.soak.runs} consecutive load-suite runs gave {RELEASE.soak.executions} executions with {RELEASE.soak.productFailures} product failures ({RELEASE.soak.issue}). Sources: <a href="/docs/changelog/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Changelog</a> and <a href="/docs/evaluation/results/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">Measured Results</a>.
       </p>
     </section>
 

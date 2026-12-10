@@ -286,13 +286,13 @@
       {
         "value": "100.0%",
         "baseline": "vs 91.7% without Cairnmind (12/12 vs 11/12)",
-        "label": "Canonical 3.0 API reuse",
+        "label": "Existing-helper reuse",
         "tone": "ok"
       }
     ],
     "visualBars": [
       {
-        "label": "Canonical 3.0 primitive reuse (12 slots)",
+        "label": "Existing-helper reuse (12 slots)",
         "armAValue": "91.7% (11/12)",
         "armAPct": 91.7,
         "armBValue": "100.0% (12/12)",

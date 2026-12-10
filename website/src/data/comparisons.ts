@@ -65,7 +65,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       {
         criterion: 'Human trust boundary',
         alternative: 'Any agent with file write permissions can silently rewrite instruction files.',
-        cairnmind: 'Only a person confirms records or plans via the open workspace key (tmux / Windows Named Pipe). Agents can only propose.',
+        cairnmind: 'Only you confirm records or plans via your open terminal key (tmux / Windows Named Pipe). Agents can only propose.',
       },
       {
         criterion: 'Setup footprint',
@@ -158,7 +158,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
     whenCairnmindWins: [
       'You are engineering real software repositories and need verbatim citations checked against disk, high abstention on absent technologies (23–24 of 24 refused across four #452 runs), and measured repository Q&A (16 of 20 on 0.13.0, 19 of 20 on 0.12.0).',
       'You want unified code intelligence (Tree-sitter + opt-in SCIP graph across 12 languages + BM25 + HNSW vectors) rather than flat text chunks or conversation entity graphs alone.',
-      'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `<500 ms` CI `pulse`, and serverless `scan --diff`.',
+      'You need execution discipline: versioned plans with OCC, fingerprint-bound local check runs, `under 500 ms` CI `pulse`, and serverless `scan --diff`.',
       'You need hard provenance boundaries where external MCP writes stamp `origin_history: unarchived` (`degraded` in v0.13.0, promoting to `anchored` on `main` post-v0.13.0 when backed by live files or passing check runs) and never self-confirm.',
     ],
     rows: [
@@ -244,7 +244,7 @@ export const HOME_COMPARISON_MATRIX = [
     files: '✕ No',
     builtin: '✕ No',
     plugin: '✕ Text chunks only',
-    cairnmind: '✓ 3 built-in + 9 opt-in SCIP, <500 ms pulse',
+    cairnmind: '✓ 3 built-in + 9 opt-in SCIP, under 500 ms pulse',
   },
   {
     criterion: 'Setup footprint',

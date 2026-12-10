@@ -207,7 +207,9 @@ function renderCode(text: string): string {
     };
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let pausedByPerson = false;
+    if (reduced) {
+      video.autoplay = false;
+    }
 
     const revealBar = () => {
       if (bar) {
@@ -226,11 +228,9 @@ function renderCode(text: string): string {
 
     const toggle = () => {
       if (video.paused || video.ended) {
-        pausedByPerson = false;
         revealBar();
         void video.play().catch(() => {});
       } else {
-        pausedByPerson = true;
         video.pause();
       }
     };
@@ -272,7 +272,6 @@ function renderCode(text: string): string {
     root.querySelectorAll<HTMLButtonElement>('[data-pv-seek]').forEach((chapterBtn) => {
       chapterBtn.addEventListener('click', () => {
         const sec = Number(chapterBtn.dataset.pvSeek || '0');
-        pausedByPerson = false;
         revealBar();
         if (video.readyState >= 1) {
           video.currentTime = sec;
@@ -290,14 +289,14 @@ function renderCode(text: string): string {
       });
     });
 
-    if (reduced || !('IntersectionObserver' in window)) return;
+    if (!('IntersectionObserver' in window)) return;
 
+    // Click-to-play only: scrolling into view never starts playback on its own,
+    // while scrolling away pauses active playback.
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries.some((entry) => entry.isIntersecting);
-        if (visible && !pausedByPerson && video.paused) {
-          void video.play().catch(() => {});
-        } else if (!visible && !video.paused) {
+        if (!visible && !video.paused) {
           video.pause();
         }
       },

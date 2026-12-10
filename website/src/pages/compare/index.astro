@@ -76,25 +76,27 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
     <section class="mt-12" aria-labelledby="deep-dives-heading">
       <h2 id="deep-dives-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-5">Detailed comparison guides</h2>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {COMPARISON_PAGES.map((page) => (
-          <article class="relative glass-surface glass-interactive p-6 flex flex-col justify-between gap-4">
-            <div>
-              <span class="eyebrow">
-                {page.eyebrow}
-              </span>
-              <h3 class="mt-2.5 text-xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">
-                <a
-                  href={`/compare/${page.slug}/`}
-                  class="no-underline text-inherit after:content-[''] after:absolute after:inset-0 focus-visible:outline-none"
-                >
+        {COMPARISON_PAGES.map((page) => {
+          const titleId = `cmp-title-${page.slug.replace(/[^a-z0-9]+/gi, '-')}`;
+          return (
+            <a
+              href={`/compare/${page.slug}/`}
+              aria-labelledby={titleId}
+              class="glass-surface glass-interactive p-6 no-underline flex flex-col justify-between gap-4"
+            >
+              <div>
+                <span class="eyebrow">
+                  {page.eyebrow}
+                </span>
+                <h3 id={titleId} class="mt-2.5 text-xl font-normal tracking-[-0.02em] text-[var(--text-strong)]">
                   {page.title}
-                </a>
-              </h3>
-              <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">{page.intro}</p>
-            </div>
-            <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)]">Read side-by-side table →</span>
-          </article>
-        ))}
+                </h3>
+                <p class="mt-3 text-sm text-[var(--text-muted)] leading-relaxed">{page.intro}</p>
+              </div>
+              <span aria-hidden="true" class="font-mono text-xs text-[var(--accent)]">Read side-by-side table →</span>
+            </a>
+          );
+        })}
       </div>
     </section>
   </div>
