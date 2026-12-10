@@ -83,7 +83,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         <strong class="text-[var(--warn)]">Timings are not comparable across columns:</strong> the 0.13.0 gate ran on an Apple M3 Pro (<code class="code-inline">ask_timeout</code> 120 s), the 0.12.0 gate on an RTX 4080 Super (<code class="code-inline">ask_timeout</code> 60 s). Compare results, not seconds.
       </p>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="suite-table-heading">
         <table class="cm-table">
           <thead>
             <tr>
@@ -96,7 +96,7 @@ const jsonLd = [
           <tbody>
             {benchmarks.releaseGateTable.map((row) => (
               <tr>
-                <td><code class="code-inline text-xs">{row.command}</code></td>
+                <th scope="row" class="font-normal"><code class="code-inline text-xs">{row.command}</code></th>
                 <td>{row.what}</td>
                 <td>
                   <strong class="text-[var(--text-strong)]">{row.result013}</strong>
@@ -154,11 +154,11 @@ const jsonLd = [
           </tbody>
         </table>
       </div>
-      <div class="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="mt-5 spec-ledger grid-cols-1 md:grid-cols-2">
         {benchmarks.fineTunedModels100.whyWeChose.map((reason) => (
-          <div class="glass-surface p-4">
+          <div class="spec-cell">
             <h3 class="text-sm font-semibold text-[var(--text-strong)]">{reason.title}</h3>
-            <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{reason.detail}</p>
+            <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed" set:html={renderInlineCode(reason.detail)} />
           </div>
         ))}
       </div>
@@ -191,17 +191,17 @@ const jsonLd = [
               <tr>
                 <th scope="row" class="text-xs font-semibold text-[var(--text-strong)]">{row.suite}</th>
                 <td class="font-mono text-xs">{row.baseline}</td>
-                <td class="font-mono text-xs text-[var(--text-strong)]">{row.finetunedV3}</td>
+                <td class="cm-col-highlight font-mono text-xs text-[var(--text-strong)]">{row.finetunedV3}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div class="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="mt-5 spec-ledger grid-cols-1 md:grid-cols-3">
         {benchmarks.nliVerifier100.whyWeChose.map((reason) => (
-          <div class="glass-surface p-4">
+          <div class="spec-cell">
             <h3 class="text-sm font-semibold text-[var(--text-strong)]">{reason.title}</h3>
-            <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed">{reason.detail}</p>
+            <p class="mt-1.5 text-xs text-[var(--text-muted)] leading-relaxed" set:html={renderInlineCode(reason.detail)} />
           </div>
         ))}
       </div>
@@ -212,9 +212,9 @@ const jsonLd = [
       <h2 id="perf-heading" class="mt-2 text-2xl font-semibold mb-4">
         Measured performance changes
       </h2>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="spec-ledger grid-cols-1 md:grid-cols-3">
         {benchmarks.performance013.map((p) => (
-          <div class="glass-surface p-5 flex flex-col justify-between gap-3">
+          <div class="spec-cell flex flex-col justify-between gap-3">
             <div>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="font-mono text-2xl font-bold tabular text-[var(--ok)]">{p.value}</span>

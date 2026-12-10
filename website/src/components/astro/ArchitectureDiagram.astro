@@ -23,7 +23,7 @@
     >
       <title id="arch-diagram-title">Cairnmind Local Architecture Diagram</title>
       <desc id="arch-diagram-desc">
-        Top row: Terminal Workspace (tmux + Textual or native Windows standalone, holding the person confirmation key) and Local Web Cockpit (Preview, proposals only) beside Coding Assistants (Codex CLI, Claude Code, Copilot SDK, API agents, and Direct MCP Mode for Cursor, VS Code, Windsurf, Zed, Cline, and Gemini CLI). Middle layer: Local Cairnmind Service enforcing Resume/ACK gate, OCC versioned plans, verbatim quote and subject/support/names checks, person confirmation key, secrets gate, and priority queue. Bottom layer: Optional Local or HTTPS Models (Ollama 4B LoRA v3 Q4_K_M / Q8_0 or qwen3.5:9b, qwen3-embedding:0.6b, optional CPU ONNX NLI v3, or deterministic-only mode) beside Multi-Language Code Graph (Tree-sitter + 9 opt-in SCIP indexers) and ArcadeDB 26.12.1 hybrid storage (or SQLite preview).
+        Top row: Terminal Workspace (tmux + Textual or native Windows standalone, holding the person confirmation key) and Local Web Cockpit (Preview, proposals only) beside Coding Assistants (Codex CLI, Claude Code, Copilot SDK, API agents, and Direct MCP Mode for Cursor, VS Code, Windsurf, Zed, Cline, and Gemini CLI). Middle layer: Local Cairnmind Service enforcing Resume/ACK gate, OCC versioned plans, verbatim quote and subject/support/names checks, person confirmation key, secrets gate, and priority queue. Bottom layer: Optional Local or HTTPS Models (Ollama 4B LoRA v3 Q4_K_M / Q8_0 or qwen3.5:9b, qwen3-embedding:0.6b, optional CPU ONNX NLI v3, or deterministic-only mode) beside Multi-Language Code Graph (Tree-sitter + 9 opt-in SCIP indexers) and dual-engine storage (ArcadeDB 26.12.1 or Embedded SQLite WAL+FTS5).
       </desc>
 
       <defs>
@@ -36,20 +36,20 @@
       </defs>
 
       <!-- Tier 1 Left: Terminal Workspace (Person-Confirmed Key) + Local Web Cockpit (Preview, proposals only) -->
-      <rect x="16" y="16" width="236" height="108" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--warn-border)" stroke-width="1.25" />
+      <rect x="16" y="16" width="236" height="108" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--warn-border)" stroke-width="1.25" />
       <text x="28" y="40" fill="var(--warn)" font-family="var(--font-mono)" font-size="12" font-weight="600">HUMAN WORKSPACE</text>
       <text x="28" y="64" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">Terminal Workspace</text>
       <text x="28" y="86" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">tmux + Textual / Win</text>
       <text x="28" y="106" fill="var(--warn)" font-family="var(--font-mono)" font-size="12">Only a person confirms</text>
 
-      <rect x="262" y="16" width="144" height="108" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--glass-border-hi)" stroke-width="1.25" />
+      <rect x="262" y="16" width="144" height="108" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--glass-border-hi)" stroke-width="1.25" />
       <text x="274" y="40" fill="var(--accent)" font-family="var(--font-mono)" font-size="12" font-weight="600">WEB PREVIEW</text>
       <text x="274" y="64" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="13.5" font-weight="600">Web Cockpit</text>
       <text x="274" y="86" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">cairnmind ui</text>
       <text x="274" y="106" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Proposals only</text>
 
       <!-- Tier 1 Right: Coding Assistants -->
-      <rect x="424" y="16" width="540" height="108" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--accent-border)" stroke-width="1.25" />
+      <rect x="424" y="16" width="540" height="108" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--accent-border)" stroke-width="1.25" />
       <text x="440" y="40" fill="var(--accent)" font-family="var(--font-mono)" font-size="12" font-weight="600">CODING ASSISTANTS &amp; DIRECT MCP CLIENTS</text>
       <text x="440" y="64" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14.5" font-weight="600">Codex CLI · Claude Code · Copilot SDK · API Agents</text>
       <text x="440" y="86" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Direct MCP: Cursor · VS Code · Windsurf · Zed · Cline · Gemini CLI</text>
@@ -63,23 +63,23 @@
       <text x="700" y="148" fill="var(--accent)" font-family="var(--font-mono)" font-size="12">MCP stdio (resume / ACK / ask)</text>
 
       <!-- Tier 2: Local Cairnmind Service -->
-      <rect x="16" y="166" width="948" height="114" rx="14" fill="var(--bg-code)" stroke="var(--glass-border-hi)" stroke-width="1.4" />
+      <rect x="16" y="166" width="948" height="114" rx="6" fill="var(--bg-code)" stroke="var(--glass-border-hi)" stroke-width="1.4" />
       <text x="32" y="191" fill="var(--ok)" font-family="var(--font-mono)" font-size="12" font-weight="600">LOCAL CAIRNMIND SERVICE (127.0.0.1:8765 · PRIORITY QUEUE · INDEPENDENT ARCHIVING)</text>
 
       <!-- Four internal enforcement pills -->
-      <rect x="32" y="206" width="218" height="58" rx="8" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
+      <rect x="32" y="206" width="218" height="58" rx="4" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
       <text x="44" y="228" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="13" font-weight="600">Quote &amp; Support Gate</text>
       <text x="44" y="248" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Verbatim · Subject · Names</text>
 
-      <rect x="264" y="206" width="218" height="58" rx="8" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
+      <rect x="264" y="206" width="218" height="58" rx="4" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
       <text x="276" y="228" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="13" font-weight="600">Resume ACK &amp; OCC Plans</text>
       <text x="276" y="248" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Packet v2 · state_hash · CAS</text>
 
-      <rect x="496" y="206" width="218" height="58" rx="8" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
+      <rect x="496" y="206" width="218" height="58" rx="4" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
       <text x="508" y="228" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="13" font-weight="600">Fingerprint Check Gates</text>
       <text x="508" y="248" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">checks.toml · pulse · scan</text>
 
-      <rect x="728" y="206" width="220" height="58" rx="8" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
+      <rect x="728" y="206" width="220" height="58" rx="4" fill="var(--glass-bg-subtle)" stroke="var(--glass-border)" />
       <text x="740" y="228" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="13" font-weight="600">Secrets &amp; Egress Gate</text>
       <text x="740" y="248" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Masking · Egress · Publish</text>
 
@@ -88,16 +88,16 @@
       <line x1="660" y1="280" x2="660" y2="318" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#cm-arrow)" />
 
       <!-- Tier 3 Left: Optional Knowledge Models -->
-      <rect x="16" y="322" width="390" height="104" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--glass-border-hi)" stroke-width="1.2" />
+      <rect x="16" y="322" width="390" height="104" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--glass-border-hi)" stroke-width="1.2" />
       <text x="32" y="347" fill="var(--accent)" font-family="var(--font-mono)" font-size="12" font-weight="600">KNOWLEDGE MODELS (OPTIONAL)</text>
       <text x="32" y="371" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">Ollama Local or HTTPS OpenAI-Compatible</text>
       <text x="32" y="392" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">4B LoRA v3 Q4_K_M (2.7 GB) + embed:0.6b</text>
       <text x="32" y="412" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">No models? Deterministic-only works (0 GPU)</text>
 
       <!-- Tier 3 Right: Code Graph & Storage -->
-      <rect x="424" y="322" width="540" height="104" rx="12" fill="var(--glass-bg-subtle)" stroke="var(--ok-border)" stroke-width="1.25" />
+      <rect x="424" y="322" width="540" height="104" rx="5" fill="var(--glass-bg-subtle)" stroke="var(--ok-border)" stroke-width="1.25" />
       <text x="440" y="347" fill="var(--ok)" font-family="var(--font-mono)" font-size="12" font-weight="600">CODE GRAPH &amp; HYBRID STORAGE (SINGLE-WRITER LOCK)</text>
-      <text x="440" y="371" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">ArcadeDB 26.12.1 (Java 21 / Docker / Remote) · SQLite Preview</text>
+      <text x="440" y="371" fill="var(--text-strong)" font-family="var(--font-sans)" font-size="14" font-weight="600">ArcadeDB 26.12.1 (Java / Docker / Remote) · Embedded SQLite</text>
       <text x="440" y="392" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Tree-sitter (Py/JS/TS) + 9 SCIP (Go/Rust/Java/Kotlin/C/C++/C#/PHP/Ruby)</text>
       <text x="440" y="412" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="12">Hybrid BM25 + HNSW Vectors + GraphRAG · .cairnmind.json.gz</text>
     </svg>

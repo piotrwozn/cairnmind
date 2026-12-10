@@ -339,17 +339,17 @@ export function BlastRadiusGraph({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Header bar with 4-column taxonomy legend & Blast Radius indicator */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(241,245,249,0.07)] px-3 py-2">
         <div className="flex items-center gap-2">
-          <GitFork className="h-4 w-4 text-sky-400" strokeWidth={1.5} />
-          <span className="text-xs font-semibold text-zinc-100">
+          <GitFork className="h-4 w-4 text-[#87afd7]" strokeWidth={1.5} />
+          <h2 className="text-xs font-semibold text-[#f1f5f9]">
             Dependency &amp; Blast-Radius Graph
-          </span>
-          <div className="hidden items-center gap-1.5 text-[10px] text-zinc-500 font-mono-tabular xl:flex">
+          </h2>
+          <div className="hidden items-center gap-1.5 text-[10px] text-[#7b889a] font-mono-tabular xl:flex">
             {COLUMN_LABELS.map((label, idx) => (
               <span key={label} className="flex items-center gap-1.5">
-                {idx > 0 && <span className="text-zinc-700">-&gt;</span>}
-                <span className="rounded border border-white/[0.06] bg-white/[0.02] px-1.5 py-0.5 text-zinc-400">
+                {idx > 0 && <span className="text-[#7b889a]">-&gt;</span>}
+                <span className="rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] px-1.5 py-0.5 text-[#8b98a9]">
                   {label}
                 </span>
               </span>
@@ -370,7 +370,7 @@ export function BlastRadiusGraph({
               <button
                 type="button"
                 onClick={onClearDraftPreview}
-                className="flex h-6 items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 text-[11px] text-zinc-300 transition-colors hover:bg-white/[0.08]"
+                className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-2 text-[11px] text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.18)]"
               >
                 <X className="h-3 w-3" strokeWidth={1.5} />
                 <span>Exit Preview</span>
@@ -385,14 +385,14 @@ export function BlastRadiusGraph({
               <button
                 type="button"
                 onClick={() => onSelectBlastRoot(null)}
-                className="flex h-6 items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 text-[11px] text-zinc-300 transition-colors hover:bg-white/[0.08]"
+                className="flex h-6 items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-2 text-[11px] text-[#d8dee6] transition-colors hover:border-[rgba(241,245,249,0.18)]"
               >
                 <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
                 <span>Reset</span>
               </button>
             </>
           ) : (
-            <span className="text-[11px] text-zinc-500 font-mono-tabular">
+            <span className="text-[11px] text-[#7b889a] font-mono-tabular">
               Click any Source File or Evidence node to illuminate downstream blast radius
             </span>
           )}
@@ -402,7 +402,7 @@ export function BlastRadiusGraph({
       {/* Interactive React Flow Canvas */}
       <div className="relative min-h-0 flex-1">
         {flowNodes.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-xs text-zinc-500 font-mono-tabular">
+          <div className="flex h-full items-center justify-center text-xs text-[#7b889a] font-mono-tabular">
             No dependency nodes match the active filter.
           </div>
         ) : (
@@ -421,9 +421,9 @@ export function BlastRadiusGraph({
           >
             <Background
               variant={BackgroundVariant.Dots}
-              gap={20}
+              gap={24}
               size={1}
-              color="rgba(255, 255, 255, 0.08)"
+              color="rgba(241, 245, 249, 0.08)"
             />
             <Controls showInteractive={false} />
           </ReactFlow>

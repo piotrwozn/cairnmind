@@ -9,25 +9,23 @@ interface StatusDotProps {
 }
 
 const DOT_BG: Record<StatusDotProps['tone'], string> = {
-  emerald: 'bg-emerald-400',
-  amber: 'bg-amber-400',
-  rose: 'bg-rose-400',
-  sky: 'bg-sky-400',
+  emerald: 'bg-[#8fd08a]',
+  amber: 'bg-[#f0cf87]',
+  rose: 'bg-[#f47067]',
+  sky: 'bg-[#87afd7]',
 };
 
 export function StatusDot({ tone, pulse = false, className }: StatusDotProps) {
   return (
-    <span className={cn('relative inline-flex h-2 w-2 shrink-0', className)}>
-      {pulse && (
-        <span
-          className={cn(
-            'absolute inline-flex h-full w-full animate-ping rounded-full opacity-60',
-            DOT_BG[tone],
-          )}
-        />
+    <span
+      aria-hidden="true"
+      className={cn(
+        'inline-flex h-2 w-2 shrink-0 rounded-[2px] border border-transparent forced-colors:border-[CanvasText]',
+        DOT_BG[tone],
+        pulse ? 'opacity-100' : 'opacity-85',
+        className,
       )}
-      <span className={cn('relative inline-flex h-2 w-2 rounded-full', DOT_BG[tone])} />
-    </span>
+    />
   );
 }
 
@@ -39,7 +37,7 @@ interface StatusPulseHighlightProps {
 }
 
 /**
- * Triggers a deterministic 600ms semantic border pulse on live SSE state flips.
+ * Triggers a deterministic 600ms semantic border highlight on live SSE state flips.
  */
 export function StatusPulseHighlight({
   active,
@@ -49,8 +47,8 @@ export function StatusPulseHighlight({
 }: StatusPulseHighlightProps) {
   const glow =
     tone === 'amber'
-      ? '0 0 0 1px rgba(245, 158, 11, 0.55), inset 0 0 16px rgba(245, 158, 11, 0.14)'
-      : '0 0 0 1px rgba(244, 63, 94, 0.55), inset 0 0 16px rgba(244, 63, 94, 0.16)';
+      ? '0 0 0 1px rgba(240, 207, 135, 0.6)'
+      : '0 0 0 1px rgba(244, 112, 103, 0.6)';
 
   return (
     <motion.div

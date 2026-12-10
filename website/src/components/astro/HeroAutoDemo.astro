@@ -19,6 +19,7 @@
     <button
       type="button"
       data-demo-pause
+      aria-label="Pause live MCP gate demo"
       class="min-h-[34px] min-w-[54px] px-2.5 rounded-[4px] text-[11px] bg-[rgba(241,245,249,0.06)] border border-[rgba(241,245,249,0.12)] text-[var(--text-muted)] hover:bg-[rgba(241,245,249,0.12)] hover:text-[var(--text-strong)] cursor-pointer transition-colors shrink-0"
     >
       Pause
@@ -27,10 +28,10 @@
 
   <!-- 1px-divided segmented specification bar -->
   <div class="grid grid-cols-4 gap-px bg-[rgba(241,245,249,0.07)] border-b border-[rgba(241,245,249,0.08)] text-[11px]" aria-hidden="true">
-    <span data-demo-pill="0" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">01 EDIT</span>
-    <span data-demo-pill="1" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">02 CLAIM</span>
-    <span data-demo-pill="2" class="py-1.5 px-2 text-center font-mono bg-[var(--danger-surface)] text-[var(--danger)] font-medium transition-colors">03 BLOCKED</span>
-    <span data-demo-pill="3" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">04 VERIFIED</span>
+    <span data-demo-pill="0" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">01 EDIT</span>
+    <span data-demo-pill="1" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">02 CLAIM</span>
+    <span data-demo-pill="2" data-demo-active="true" class="py-1.5 px-2 text-center font-mono bg-[var(--danger-surface)] text-[var(--danger)] font-medium transition-colors">03 BLOCKED</span>
+    <span data-demo-pill="3" data-demo-active="false" class="py-1.5 px-2 text-center font-mono bg-[#0b0e13] text-[var(--text-dim)] transition-colors">04 VERIFIED</span>
   </div>
 
   <!-- Locked-height typewriter terminal stream -->
@@ -142,13 +143,16 @@
 
     const setPill = (activeIdx: number) => {
       pills.forEach((pill, idx) => {
+        const isActive = idx === activeIdx;
+        pill.dataset.demoActive = isActive ? 'true' : 'false';
         pill.className = `py-1.5 px-2 text-center font-mono transition-colors ${
-          idx === activeIdx ? pillStyles[idx] : idlePill
+          isActive ? pillStyles[idx] : idlePill
         }`;
       });
     };
 
     const broadcastStage = (stage: 'edit' | 'claim' | 'blocked' | 'verified') => {
+      card.setAttribute('data-demo-stage', stage);
       if (stagePane) {
         if (stage === 'blocked' || stage === 'verified') {
           stagePane.setAttribute('data-stage-alert', stage);
@@ -248,16 +252,25 @@
     if (reduced) {
       if (pauseBtn) {
         pauseBtn.textContent = 'Static';
+        pauseBtn.setAttribute('aria-label', 'Static demo');
         pauseBtn.disabled = true;
       }
-      showStaticFull();
+      queueMicrotask(() => {
+        showStaticFull();
+      });
     } else {
-      void playLoop();
+      queueMicrotask(() => {
+        void playLoop();
+      });
     }
 
     pauseBtn?.addEventListener('click', () => {
       paused = !paused;
       pauseBtn.textContent = paused ? 'Play' : 'Pause';
+      pauseBtn.setAttribute(
+        'aria-label',
+        paused ? 'Play live MCP gate demo' : 'Pause live MCP gate demo',
+      );
       if (paused) {
         runToken += 1;
         clearTimers();

@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { Check, Copy, FileCode2, ShieldCheck } from 'lucide-react';
+import { Check, Copy, FileCode2 } from 'lucide-react';
 import type { ContractSample } from '@/lib/contracts';
 
 interface Props {
@@ -57,7 +57,18 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
           </h3>
         </div>
         <span className="glass-pill glass-pill-ok">
-          <ShieldCheck size={13} aria-hidden="true" />
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 28 28"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <rect x="4" y="19" width="20" height="5" rx="2.5" fill="currentColor" fillOpacity="0.95" />
+            <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="var(--accent)" />
+            <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="currentColor" fillOpacity="0.72" />
+          </svg>
           Loaded directly from tests/fixtures/contracts/
         </span>
       </div>
@@ -107,12 +118,9 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
             <span className="glass-pill">{active.category}</span>
             <p className="text-sm text-[var(--text-primary)] leading-relaxed">{active.summary}</p>
 
-            <div className="space-y-2.5 pt-1">
+            <div className="spec-ledger grid-cols-1 mt-1">
               {active.highlights.map((h) => (
-                <div
-                  key={h.field}
-                  className="rounded-[6px] border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] p-3"
-                >
+                <div key={h.field} className="spec-cell">
                   <p
                     className={`font-mono text-xs font-semibold ${
                       h.tone === 'ok'
@@ -171,7 +179,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
       <noscript>
         <div className="mt-6 pt-5 border-t border-[var(--glass-border)] grid grid-cols-1 md:grid-cols-2 gap-3">
           {samples.slice(1).map((s) => (
-            <div key={s.id} className="p-3.5 rounded-lg border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
+            <div key={s.id} className="p-3.5 rounded-[6px] border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)]">
               <p className="font-mono text-xs text-[var(--accent)]">{s.command}</p>
               <p className="mt-1 text-xs text-[var(--text-muted)]">{s.summary}</p>
             </div>

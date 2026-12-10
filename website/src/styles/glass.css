@@ -281,12 +281,41 @@
 }
 
 @media (forced-colors: active) {
+  .glass-header {
+    border-bottom: 1px solid CanvasText;
+  }
+
   .bento-pane,
   .bento-pane-deep,
   .spec-ledger,
   .spec-cell,
-  .app-window {
+  .app-window,
+  .glass-surface,
+  .glass-elevated,
+  .glass-floating,
+  .obsidian-well,
+  .glass-pill,
+  .mobile-nav-panel,
+  .cm-search-dialog,
+  [data-sim-bar-track] {
     border: 1px solid CanvasText;
+  }
+
+  [data-sim-bar] {
+    background-color: Highlight !important;
+  }
+
+  [data-demo-pill] {
+    border-right: 1px solid CanvasText;
+  }
+
+  [data-demo-pill]:last-child {
+    border-right: none;
+  }
+
+  [data-demo-pill][data-demo-active="true"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
   }
 }
 

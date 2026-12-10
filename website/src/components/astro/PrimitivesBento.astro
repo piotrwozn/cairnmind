@@ -13,13 +13,13 @@ const PRIMITIVES = [
     id: 'test-gates',
     title: 'Bind Done to live code-fingerprint tests',
     detail: 'If any tracked file changes after checks ran, Cairnmind flags checks stale and rejects done until tests re-pass.',
-    command: 'cairnmind check run my-app unit --task checkout-tax && cairnmind scan',
+    command: 'cairnmind check run my-app unit --task checkout-tax && cairnmind scan --diff HEAD',
     defaultOpen: false,
   },
   {
     id: 'cross-agent',
     title: 'Carry plans across Claude, Codex & Cursor',
-    detail: 'Every writing session must acknowledge the exact plan version before saving, eliminating silent overwrites.',
+    detail: 'Every writing session must acknowledge the exact plan version before saving to prevent silent overwrites.',
     command: 'cairnmind mcp generate --client cursor --write && cairnmind doctor --check-mcp',
     defaultOpen: false,
   },
@@ -27,14 +27,14 @@ const PRIMITIVES = [
     id: 'code-graph',
     title: 'Trace callers and decisions across 12 languages',
     detail: 'Combines 3 built-in Tree-sitter parsers with 9 SCIP indexers to trace downstream tests and ADRs locally.',
-    command: 'cairnmind impact my-app src/checkout.py',
+    command: 'cairnmind impact my-app --since HEAD --json',
     defaultOpen: false,
   },
   {
     id: 'human-key',
     title: 'Keep final confirmation strictly human-only',
     detail: 'Agents can only propose rules. Only your workspace key confirms decisions or publishes secret-scanned team memory.',
-    command: 'cairnmind publish --dry-run',
+    command: 'cairnmind memory publish my-app --preview',
     defaultOpen: false,
   },
 ] as const;
@@ -71,7 +71,7 @@ const PRIMITIVES = [
             <div class="pl-6 pb-3.5 pt-1 space-y-2.5">
               <p class="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">{item.detail}</p>
               <div class="flex items-center justify-between gap-2 rounded-[6px] bg-[var(--bg-code)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
-                <code class="min-w-0 flex-1 text-xs text-[var(--text-strong)] overflow-x-auto whitespace-nowrap">{item.command}</code>
+                <code tabindex="0" class="min-w-0 flex-1 text-xs text-[var(--text-strong)] overflow-x-auto whitespace-nowrap rounded-[4px]">{item.command}</code>
                 <button
                   type="button"
                   data-cm-copy={item.command}

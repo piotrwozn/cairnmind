@@ -22,7 +22,7 @@ export const GET: APIRoute = () => {
 uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
 \`\`\`
 
-Lightweight local SQLite preview:
+Embedded SQLite local engine (Python + uv only, zero external services):
 \`\`\`bash
 uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
 cairnmind init --backend sqlite
@@ -75,8 +75,8 @@ Historical ${RELEASE.version} 9B gate (6 Dec 2026, Apple M3 Pro, \`qwen3.5:9b\` 
 
 ## 1.0 Stable Contract Summary
 
-- Locked in 1.0: documented CLI commands, exit codes (0/1/2/3/130), \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), 8 MCP tools (\`ask\`, \`remember\`, \`checkpoint\`, \`save_plan\`, \`next_task\`, \`resume_context\`, \`ack_resume\`, \`check_status\`, ${REPO_META.mcpContractFixtures} frozen captures), resume packet v2, lossless ArcadeDB store upgrades, logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), out-of-process transcript converters (\`importers.json\` v1), \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants.
-- Preview (not locked in 1.0): embedded SQLite backend (\`--backend sqlite\` / \`migrate\`), local web Engineer Cockpit (\`cairnmind ui\`), which saves tasks and facts only as proposals (\`origin_evidence: degraded\`) while confirmation needs the terminal workspace's person key, and optional CPU ONNX NLI verifier (\`cairnmind[nli]\`, \`main\` ahead of 1.0).
+- Locked in 1.0: documented CLI commands, exit codes (0/1/2/3/130), \`--json\` shapes (${REPO_META.cliContractFixtures} frozen fixtures), 8 MCP tools (\`ask\`, \`remember\`, \`checkpoint\`, \`save_plan\`, \`next_task\`, \`resume_context\`, \`ack_resume\`, \`check_status\`, ${REPO_META.mcpContractFixtures} frozen captures), resume packet v2, lossless ArcadeDB and embedded SQLite (\`--backend sqlite\`, \`try\`, \`migrate\`, \`state.db\` schema v6) upgrades, opt-in refuse-only CPU ONNX NLI verifier (\`cairnmind[nli]\`, \`cairnmind ask --verifier nli\`), logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), out-of-process transcript converters (\`importers.json\` v1), \`config.json\` / \`CAIRNMIND_*\` env vars, and core safety invariants.
+- Preview (not locked in 1.0): local web Engineer Cockpit (\`cairnmind ui\`), which saves tasks and facts only as proposals (\`origin_evidence: degraded\`) while confirmation needs the terminal workspace's person key.
 
 ## Explicit Non-Guarantees
 

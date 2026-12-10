@@ -1,6 +1,4 @@
 ---
-import { RELEASE } from '@/data/release';
-
 /**
  * Row 2 Full-Width Dark Cinema Pane (#080a0e): 32-second product video.
  * Zero video bytes fetched until visible; respects prefers-reduced-motion and manual Pause.
@@ -30,7 +28,7 @@ function renderCode(text: string): string {
           Thirty-two seconds on a real repository
         </h2>
         <p class="mt-1.5 text-sm text-[var(--text-muted)]">
-          Cairnmind {RELEASE.version} runs pulse in 28 ms, blocks stale Done, and verifies verbatim citations in the cockpit.
+          Cairnmind 0.13.0 runs pulse in 28 ms, blocks stale Done, and verifies verbatim citations in the cockpit.
         </p>
       </div>
       <button
@@ -56,7 +54,7 @@ function renderCode(text: string): string {
         poster="/media/product-demo-0130-poster.webp"
         width="1920"
         height="1080"
-        aria-label={`Silent 32-second Cairnmind ${RELEASE.version} product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations.`}
+        aria-label="Silent 32-second Cairnmind 0.13.0 product video: cairnmind pulse reports a healthy project in 28 ms, cairnmind try refuses a nonexistent flag and blocks a stale done, then the cockpit shows task test gates, the blast-radius graph, the guardrail audit log and verbatim citations."
         class="w-full h-full object-contain block"
       >
         <source src="/media/product-demo-0130.mp4" type="video/mp4" />

@@ -65,10 +65,10 @@
         STALE · mismatch
       </span>
     </div>
-    <div class="h-1.5 w-full rounded-[2px] bg-[rgba(241,245,249,0.06)] overflow-hidden">
+    <div data-sim-bar-track class="h-1.5 w-full rounded-[2px] bg-[rgba(241,245,249,0.06)] overflow-hidden">
       <div
         data-sim-bar
-        class="h-full rounded-[2px] transition-[width,background-color] duration-300 ease-out bg-[var(--danger)]"
+        class="h-full rounded-[2px] motion-safe:transition-[width,background-color] motion-safe:duration-300 motion-safe:ease-out bg-[var(--danger)]"
         style="width: 38%"
       ></div>
     </div>
@@ -92,6 +92,8 @@
 
     <div
       data-sim-verdict-card
+      aria-live="polite"
+      aria-atomic="true"
       class="lg:col-span-7 relative rounded-[6px] bg-[#0c0f14] border border-[var(--danger-border)] p-4 space-y-2 transition-colors overflow-hidden"
     >
       <div class="flex items-center justify-between gap-2 text-[11px]">
@@ -153,7 +155,7 @@
         }
         if (barEl) {
           barEl.style.width = '38%';
-          barEl.className = 'h-full rounded-[2px] transition-[width,background-color] duration-300 ease-out bg-[var(--danger)]';
+          barEl.className = 'h-full rounded-[2px] motion-safe:transition-[width,background-color] motion-safe:duration-300 motion-safe:ease-out bg-[var(--danger)]';
         }
       } else {
         if (diskEl) {
@@ -168,7 +170,7 @@
         }
         if (barEl) {
           barEl.style.width = '100%';
-          barEl.className = 'h-full rounded-[2px] transition-[width,background-color] duration-300 ease-out bg-[var(--ok)]';
+          barEl.className = 'h-full rounded-[2px] motion-safe:transition-[width,background-color] motion-safe:duration-300 motion-safe:ease-out bg-[var(--ok)]';
         }
       }
     };
@@ -238,7 +240,7 @@
             }
             if (verdictDetail) {
               verdictDetail.textContent =
-                'Both live disk tree and passing check_run share SHA 915d108. Zero hallucinated completion possible.';
+                'Both live disk tree and passing check_run share SHA 915d108. Only fresh current-code proof from your declared check profile clears done.';
             }
             triggerLand(verdictCard);
           }
@@ -267,7 +269,7 @@
           }
           if (verdictDetail) {
             verdictDetail.textContent =
-              'Verification is fresh again. Click “2. Agent claims Done” to complete the task cleanly.';
+              'Verification is fresh again. Click “2. Agent claims Done” to pass the gate.';
           }
           triggerLand(verdictCard);
         } else if (action === 'flag') {

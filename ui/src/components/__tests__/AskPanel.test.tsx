@@ -115,7 +115,7 @@ describe('AskPanel sessionStorage hydration guard (#734)', () => {
     };
     const { rerender } = render(<AskPanel snapshot={makeSnapshot('proj-a', 'Project A')} {...sharedProps} />);
 
-    const input = screen.getByPlaceholderText(/Zapytaj o architekturę/i);
+    const input = screen.getByPlaceholderText(/Ask about architecture/i);
     fireEvent.change(input, { target: { value: 'Delayed question for A' } });
     fireEvent.submit(input.closest('form')!);
     expect(askSpy).toHaveBeenCalledTimes(1);

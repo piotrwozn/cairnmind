@@ -9,7 +9,7 @@ import {
   History,
   Layers,
   ShieldAlert,
-  Sparkles,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -101,7 +101,7 @@ export function InspectorDrawer({
                 <button
                   type="button"
                   onClick={() => onOpenVersions('claim', claim.id, claim.key)}
-                  className="flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-sky-300 font-mono-tabular hover:bg-sky-500/15"
+                  className="flex items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-1.5 py-0.5 text-[10px] text-[#87afd7] font-mono-tabular hover:border-[rgba(135,175,215,0.35)]"
                 >
                   <History className="h-3 w-3" strokeWidth={1.5} />
                   <span>v{claim.version}</span>
@@ -111,15 +111,15 @@ export function InspectorDrawer({
                 </GlassBadge>
               </div>
             </div>
-            <h3 className="text-sm font-semibold text-zinc-100 font-mono-tabular">{claim.key}</h3>
-            <p className="text-xs leading-relaxed text-zinc-300">{claim.content}</p>
+            <h3 className="text-sm font-semibold text-[#f1f5f9] font-mono-tabular">{claim.key}</h3>
+            <p className="text-xs leading-relaxed text-[#d8dee6]">{claim.content}</p>
           </div>
 
           <VerbatimCodeViewer claim={claim} />
 
           {claim.task_ids.length > 0 && (
-            <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            <div className="flex flex-col gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5">
+              <span className="text-[11px] font-medium text-[#8b98a9] font-mono-tabular">
                 Linked Plan Tasks ({claim.task_ids.length})
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -128,7 +128,7 @@ export function InspectorDrawer({
                     key={tid}
                     type="button"
                     onClick={() => onJumpTo('matrix', { kind: 'task', id: tid })}
-                    className="flex items-center gap-1 rounded border border-white/[0.08] bg-zinc-950/70 px-2 py-1 text-[11px] text-sky-300 font-mono-tabular hover:bg-white/[0.06]"
+                    className="flex items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.08)] bg-[#101318] px-2 py-1 text-[11px] text-[#87afd7] font-mono-tabular hover:bg-[#141820]"
                   >
                     <span>{tid}</span>
                     <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
@@ -150,7 +150,7 @@ export function InspectorDrawer({
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-sky-400 font-mono-tabular">
+                <span className="text-xs font-semibold text-[#87afd7] font-mono-tabular">
                   {task.id}
                 </span>
                 <OriginBadge origin={task.origin} compact />
@@ -159,7 +159,7 @@ export function InspectorDrawer({
                 <button
                   type="button"
                   onClick={() => onOpenVersions('task', task.id, task.title)}
-                  className="flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-sky-300 font-mono-tabular hover:bg-sky-500/15"
+                  className="flex items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-1.5 py-0.5 text-[10px] text-[#87afd7] font-mono-tabular hover:border-[rgba(135,175,215,0.35)]"
                 >
                   <History className="h-3 w-3" strokeWidth={1.5} />
                   <span>v{task.version}</span>
@@ -167,54 +167,54 @@ export function InspectorDrawer({
                 <GlassBadge tone={statusToTone(task.state)}>{task.state.toUpperCase()}</GlassBadge>
               </div>
             </div>
-            <h3 className="text-sm font-semibold text-zinc-100">{task.title}</h3>
-            <span className="text-[11px] text-zinc-500 font-mono-tabular">
+            <h3 className="text-sm font-semibold text-[#f1f5f9]">{task.title}</h3>
+            <span className="text-[11px] text-[#7b889a] font-mono-tabular">
               {task.plan_title}
               {task.external_ref ? ` · ${task.external_ref}` : ''}
             </span>
           </div>
 
           {/* Test Gate detail */}
-          <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-zinc-950/60 p-2.5 text-xs">
+          <div className="flex flex-col gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                <FlaskConical className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.5} />
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#8b98a9]">
+                <FlaskConical className="h-3.5 w-3.5 text-[#7b889a]" strokeWidth={1.5} />
                 <span>Test Gate</span>
               </span>
               <GlassBadge tone={statusToTone(task.test_gate.status)}>
                 {task.test_gate.status}
               </GlassBadge>
             </div>
-            <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-tabular">
-              <div>
-                <span className="text-zinc-500">profile: </span>
-                <span className="text-zinc-200">{task.test_gate.profile_name}</span>
+            <div className="spec-ledger grid-cols-2 text-[11px] font-mono-tabular">
+              <div className="spec-cell">
+                <div className="text-[10px] text-[#7b889a]">profile</div>
+                <div className="text-[#f1f5f9]">{task.test_gate.profile_name}</div>
               </div>
-              <div>
-                <span className="text-zinc-500">sha256: </span>
-                <span className="text-zinc-200">{task.test_gate.sha256_short ?? '—'}</span>
+              <div className="spec-cell">
+                <div className="text-[10px] text-[#7b889a]">sha256</div>
+                <div className="text-[#f1f5f9]">{task.test_gate.sha256_short ?? '—'}</div>
               </div>
-              <div>
-                <span className="text-zinc-500">run_id: </span>
-                <span className="text-zinc-300">{task.test_gate.run_id ?? '—'}</span>
+              <div className="spec-cell">
+                <div className="text-[10px] text-[#7b889a]">run_id</div>
+                <div className="text-[#d8dee6]">{task.test_gate.run_id ?? '—'}</div>
               </div>
-              <div>
-                <span className="text-zinc-500">ran_at: </span>
-                <span className="text-zinc-300">{formatShortTime(task.test_gate.ran_at)}</span>
+              <div className="spec-cell">
+                <div className="text-[10px] text-[#7b889a]">ran_at</div>
+                <div className="text-[#d8dee6]">{formatShortTime(task.test_gate.ran_at)}</div>
               </div>
             </div>
           </div>
 
           {/* Acceptance criteria */}
           {task.acceptance_criteria.length > 0 && (
-            <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.02] p-2.5">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            <div className="flex flex-col gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5">
+              <span className="text-[11px] font-medium text-[#8b98a9] font-mono-tabular">
                 Acceptance Criteria
               </span>
-              <ul className="flex flex-col gap-1 text-xs text-zinc-300">
+              <ul className="flex flex-col gap-1 text-xs text-[#d8dee6]">
                 {task.acceptance_criteria.map((item) => (
                   <li key={item} className="flex items-start gap-1.5">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.5} />
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7b889a]" strokeWidth={1.5} />
                     <span>{item}</span>
                   </li>
                 ))}
@@ -224,11 +224,11 @@ export function InspectorDrawer({
 
           {/* Backing Claims */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            <span className="text-[11px] font-medium text-[#8b98a9] font-mono-tabular">
               Evidence Claims ({task.evidence_verified}/{task.evidence_total} Verified)
             </span>
             {linkedClaims.length === 0 ? (
-              <div className="rounded border border-white/[0.06] bg-white/[0.02] p-2 text-xs text-zinc-500 font-mono-tabular">
+              <div className="rounded-[4px] border border-[rgba(241,245,249,0.07)] bg-[#0b0e13] p-2 text-xs text-[#7b889a] font-mono-tabular">
                 No linked claims.
               </div>
             ) : (
@@ -237,13 +237,13 @@ export function InspectorDrawer({
                   key={claim.id}
                   type="button"
                   onClick={() => onJumpTo('provenance', { kind: 'claim', id: claim.id })}
-                  className="flex items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-zinc-950/60 p-2 text-left transition-colors hover:bg-white/[0.05]"
+                  className="flex items-center justify-between gap-2 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2 text-left transition-colors hover:bg-[#141820]"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-zinc-200 font-mono-tabular">
+                    <div className="truncate text-xs font-medium text-[#f1f5f9] font-mono-tabular">
                       {claim.key}
                     </div>
-                    <div className="truncate text-[11px] text-zinc-500 font-mono-tabular">
+                    <div className="truncate text-[11px] text-[#7b889a] font-mono-tabular">
                       {claim.source_path}:L{claim.line_start}
                     </div>
                   </div>
@@ -274,38 +274,38 @@ export function InspectorDrawer({
       return (
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-zinc-100 font-mono-tabular">
+            <span className="text-sm font-semibold text-[#f1f5f9] font-mono-tabular">
               {session.client}
             </span>
             <GlassBadge tone={isSynced ? 'emerald' : 'amber'}>{session.sync_status}</GlassBadge>
           </div>
-          <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-zinc-950/60 p-2.5 text-[11px] font-mono-tabular">
-            <div>
-              <span className="text-zinc-500">session_id: </span>
-              <span className="text-zinc-200">{session.id}</span>
+          <div className="spec-ledger grid-cols-1 text-[11px] font-mono-tabular">
+            <div className="spec-cell">
+              <span className="text-[#7b889a]">session_id: </span>
+              <span className="text-[#f1f5f9]">{session.id}</span>
             </div>
-            <div>
-              <span className="text-zinc-500">acknowledged_rev: </span>
-              <span className={isSynced ? 'text-emerald-400' : 'text-amber-400'}>
+            <div className="spec-cell">
+              <span className="text-[#7b889a]">acknowledged_rev: </span>
+              <span className={isSynced ? 'text-[#8fd08a]' : 'text-[#f0cf87]'}>
                 #{session.acknowledged_rev}
               </span>
-              <span className="text-zinc-500"> / #{session.current_state_rev}</span>
+              <span className="text-[#7b889a]"> / #{session.current_state_rev}</span>
             </div>
-            <div>
-              <span className="text-zinc-500">packet_id: </span>
-              <span className="text-zinc-300">{session.packet_id || '—'}</span>
+            <div className="spec-cell">
+              <span className="text-[#7b889a]">packet_id: </span>
+              <span className="text-[#d8dee6]">{session.packet_id || '—'}</span>
             </div>
-            <div>
-              <span className="text-zinc-500">packet_hash: </span>
-              <span className="text-zinc-300">{session.packet_hash || '—'}</span>
+            <div className="spec-cell">
+              <span className="text-[#7b889a]">packet_hash: </span>
+              <span className="text-[#d8dee6]">{session.packet_hash || '—'}</span>
             </div>
-            <div className="truncate">
-              <span className="text-zinc-500">worktree: </span>
-              <span className="text-zinc-300">{session.worktree}</span>
+            <div className="spec-cell truncate">
+              <span className="text-[#7b889a]">worktree: </span>
+              <span className="text-[#d8dee6]">{session.worktree}</span>
             </div>
-            <div>
-              <span className="text-zinc-500">last_seen: </span>
-              <span className="text-zinc-300">{formatShortTime(session.last_seen_at)}</span>
+            <div className="spec-cell">
+              <span className="text-[#7b889a]">last_seen: </span>
+              <span className="text-[#d8dee6]">{formatShortTime(session.last_seen_at)}</span>
             </div>
           </div>
 
@@ -314,7 +314,7 @@ export function InspectorDrawer({
             disabled={droppingSessionId === session.id || !writable}
             title={!writable ? readOnlyReason || 'Read-only mode enabled' : 'Drop stale session lock'}
             onClick={() => onDropSession(session.id)}
-            className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-45"
+            className="flex h-8 items-center justify-center gap-1.5 rounded-[5px] border border-[rgba(244,112,103,0.32)] bg-[rgba(244,112,103,0.11)] text-xs font-medium text-[#f47067] transition-colors hover:bg-[rgba(244,112,103,0.2)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span>
@@ -353,26 +353,26 @@ export function InspectorDrawer({
               </div>
               <GlassBadge tone={statusToTone(node.status)}>{node.status}</GlassBadge>
             </div>
-            <h3 className="text-sm font-semibold text-zinc-100 font-mono-tabular">{node.label}</h3>
-            <p className="text-xs text-zinc-400 font-mono-tabular">{node.subtitle}</p>
+            <h3 className="text-sm font-semibold text-[#f1f5f9] font-mono-tabular">{node.label}</h3>
+            <p className="text-xs text-[#8b98a9] font-mono-tabular">{node.subtitle}</p>
           </div>
 
-          <div className="flex flex-col gap-1.5 rounded-md border border-white/[0.08] bg-zinc-950/60 p-2.5">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+          <div className="flex flex-col gap-1.5 rounded-[5px] border border-[rgba(241,245,249,0.08)] bg-[#0b0e13] p-2.5">
+            <span className="text-[11px] font-medium text-[#8b98a9] font-mono-tabular">
               Downstream Blast Radius ({downstreamNodes.length} impacted)
             </span>
             {downstreamNodes.length === 0 ? (
-              <span className="text-xs text-zinc-500 font-mono-tabular">
-                Terminal node — no downstream dependents.
+              <span className="text-xs text-[#7b889a] font-mono-tabular">
+                Terminal node · no downstream dependents.
               </span>
             ) : (
               <div className="flex flex-col gap-1">
                 {downstreamNodes.map((dn) => (
                   <div
                     key={dn.id}
-                    className="flex items-center justify-between gap-2 rounded border border-white/[0.06] bg-white/[0.02] px-2 py-1 text-[11px] font-mono-tabular"
+                    className="flex items-center justify-between gap-2 rounded-[4px] border border-[rgba(241,245,249,0.07)] bg-[#101318] px-2 py-1 text-[11px] font-mono-tabular"
                   >
-                    <span className="truncate text-zinc-200">{dn.label}</span>
+                    <span className="truncate text-[#d8dee6]">{dn.label}</span>
                     <GlassBadge tone={statusToTone(dn.status)}>{dn.status}</GlassBadge>
                   </div>
                 ))}
@@ -395,14 +395,14 @@ export function InspectorDrawer({
             <button
               type="button"
               onClick={() => onOpenVersions('plan', plan.id, plan.title)}
-              className="flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] text-sky-300 font-mono-tabular hover:bg-sky-500/15"
+              className="flex items-center gap-1 rounded-[4px] border border-[rgba(241,245,249,0.1)] bg-[#141820] px-2 py-0.5 text-[11px] text-[#87afd7] font-mono-tabular hover:border-[rgba(135,175,215,0.35)]"
             >
               <History className="h-3 w-3" strokeWidth={1.5} />
               <span>Versions (v{plan.version})</span>
             </button>
           </div>
-          <h3 className="text-sm font-semibold text-zinc-100">{plan.title}</h3>
-          <p className="text-xs text-zinc-300">{plan.goal}</p>
+          <h3 className="text-sm font-semibold text-[#f1f5f9]">{plan.title}</h3>
+          <p className="text-xs text-[#d8dee6]">{plan.goal}</p>
         </div>
       );
     }
@@ -418,7 +418,7 @@ export function InspectorDrawer({
       case 'claim':
         return { label: 'Provenance & Quote Viewer', icon: FileSearch };
       case 'citation':
-        return { label: 'Ask Quote & Fingerprint Viewer', icon: Sparkles };
+        return { label: 'Ask Quote & Fingerprint Viewer', icon: Terminal };
       case 'audit':
         return { label: 'MCP Payload Diff Inspector', icon: ShieldAlert };
       case 'session':
@@ -437,22 +437,24 @@ export function InspectorDrawer({
       {selection && (
         <motion.aside
           key="inspector-drawer"
+          aria-label={label}
           initial={{ opacity: 0, x: 16 }}
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: 16 }}
           transition={{ duration: 0.16, ease: 'easeOut' }}
-          className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-white/[0.12] bg-zinc-900/75 shadow-[0_16px_48px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.1)] backdrop-blur-2xl"
+          className="flex h-full w-full flex-col overflow-hidden rounded-[6px] border border-[rgba(241,245,249,0.12)] bg-[#101318]"
         >
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.08] px-3">
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-[rgba(241,245,249,0.08)] px-3">
             <div className="flex items-center gap-2">
-              <HeaderIcon className="h-3.5 w-3.5 text-sky-400" strokeWidth={1.5} />
-              <span className="text-xs font-semibold text-zinc-100">{label}</span>
+              <HeaderIcon className="h-3.5 w-3.5 text-[#87afd7]" strokeWidth={1.5} />
+              <h2 className="text-xs font-semibold text-[#f1f5f9]">{label}</h2>
             </div>
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close inspector"
               title="Close inspector (Esc)"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
+              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-[#8b98a9] transition-colors hover:bg-[rgba(241,245,249,0.08)] hover:text-[#f1f5f9]"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.5} />
             </button>

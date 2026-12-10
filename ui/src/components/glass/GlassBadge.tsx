@@ -11,11 +11,11 @@ interface GlassBadgeProps {
 }
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  emerald: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25',
-  amber: 'text-amber-400 bg-amber-500/10 border-amber-500/25',
-  rose: 'text-rose-400 bg-rose-500/10 border-rose-500/25',
-  sky: 'text-sky-400 bg-sky-500/10 border-sky-500/25',
-  zinc: 'text-zinc-300 bg-white/[0.04] border-white/[0.08]',
+  emerald: 'text-[#8fd08a] bg-[rgba(143,208,138,0.11)] border-[rgba(143,208,138,0.28)]',
+  amber: 'text-[#f0cf87] bg-[rgba(240,207,135,0.11)] border-[rgba(240,207,135,0.28)]',
+  rose: 'text-[#f47067] bg-[rgba(244,112,103,0.11)] border-[rgba(244,112,103,0.30)]',
+  sky: 'text-[#87afd7] bg-[rgba(30,74,120,0.24)] border-[rgba(135,175,215,0.28)]',
+  zinc: 'text-[#d8dee6] bg-[rgba(241,245,249,0.04)] border-[rgba(241,245,249,0.08)]',
 };
 
 export function GlassBadge({
@@ -27,7 +27,7 @@ export function GlassBadge({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[11px] leading-4 font-medium tracking-tight',
+        'inline-flex items-center gap-1.5 rounded-[4px] border px-1.5 py-0.5 text-[11px] leading-4 font-medium tracking-tight',
         mono && 'font-mono-tabular',
         TONE_CLASSES[tone],
         className,

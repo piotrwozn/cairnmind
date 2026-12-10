@@ -65,6 +65,8 @@
   }
 
   pre[tabindex="0"]:focus-visible,
+  code[tabindex="0"]:focus-visible,
+  [tabindex="0"].overflow-x-auto:focus-visible,
   .code-block:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -3px;
@@ -442,10 +444,36 @@ dialog::backdrop {
 }
 
 @media (forced-colors: active) {
+  [role="tab"] {
+    border: 1px solid ButtonBorder !important;
+  }
+
   [role="tab"][aria-selected="true"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    border-color: Highlight !important;
     border-bottom-width: 3px !important;
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+
+  [role="option"][aria-selected="true"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    border-color: Highlight !important;
+  }
+
+  nav a[aria-current="page"],
+  header a[aria-current="page"] {
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    outline: 1px solid Highlight;
+    text-decoration: underline !important;
+    text-underline-offset: 4px;
+  }
+
+  button:where([class*="border-0"]) {
+    border: 1px solid ButtonBorder !important;
   }
 }
 
@@ -463,17 +491,6 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes cm-stone-pulse {
-    0%, 100% {
-      transform: scale(1);
-      filter: drop-shadow(0 0 0 rgba(135, 175, 215, 0));
-    }
-    50% {
-      transform: scale(0.94);
-      filter: drop-shadow(0 0 10px rgba(135, 175, 215, 0.45));
-    }
-  }
-
   @keyframes cm-punch-in {
     from {
       opacity: 0;
@@ -528,12 +545,6 @@ dialog::backdrop {
     }
   }
 
-  .cm-stone-pulse {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: cm-stone-pulse 2.8s ease-in-out infinite;
-  }
-
   .cm-punch-1 { animation: cm-punch-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) 0.45s both; }
   .cm-punch-2 { animation: cm-punch-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) 1.05s both; }
   .cm-punch-3 { animation: cm-punch-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) 1.65s both; }
@@ -552,7 +563,7 @@ dialog::backdrop {
   }
 
   .cm-hit-pulse {
-    animation: cm-hit-pulse 1.6s ease-in-out infinite;
+    animation: cm-hit-pulse 0.7s ease-in-out 2;
   }
 
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
@@ -589,5 +600,16 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .btn-primary:active,
+  .btn-secondary:active,
+  [data-sim-btn]:active {
+    transform: none;
+  }
+
+  .skip-link,
+  [data-sim-bar] {
+    transition: none !important;
   }
 }
