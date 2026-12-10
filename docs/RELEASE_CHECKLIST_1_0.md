@@ -6,11 +6,11 @@ Under the 21 November 2026 rule (#250), **every confirmed defect (reproduced a s
 
 ## 1. Pre-RC prerequisites
 
-Complete these before cutting `v1.0.0-rc2`:
+Complete these before cutting `v1.0.0-rc3`:
 
 - [x] **Consolidation freeze active:** no unapproved new storage backends, UI surfaces, agent providers, or code-graph indexers remain open for `1.0.0`.
 - [x] **ArcadeDB `26.12.1` pin bump merged (#590):** `deploy/arcadedb/Dockerfile` and `src/cairnmind/config.py` updated from `26.11.1` to `26.12.1` (upstream fix `ArcadeData/arcadedb#14568` for `#14296`), container image rebuilt and re-pinned by digest (`ghcr.io/piotrwozn/cairnmind-arcadedb@sha256:b8f1876a6f68818b974039a33cef2ac9352128b90f3db4dbcc48746b34909df0`), and verified under full CI.
-- [x] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass. (Verified on `main` commit `fe3e0e4` in CI run `48324275562`, 37/37 checks passing.)
+- [x] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass. (Verified on `main` commit `d60a5c6` in CI run `48651858832`, 37/37 jobs passing, plus `Website build & sync check` run `48651858770`.)
 - [x] **Built wheel verified (`CAIRNMIND_BUILD_UI=1`):** `cairnmind-<version>-py3-none-any.whl` bundles `cairnmind/ui_dist/index.html`, excludes `website/`, and installs cleanly with no Node.js runtime on the target machine.
 - [x] **Live local-model evaluations pass ([EVALUATION.md](EVALUATION.md)):**
   - `cairnmind eval run --report-dir DIR` (exit `0`)
@@ -27,7 +27,7 @@ Run on an isolated environment (`CAIRNMIND_HOME` / `--data-dir` or dedicated hos
 - [ ] **Checksums verified:** `sha256sum --ignore-missing -c SHA256SUMS` succeeds on downloaded RC `.whl` and `.tar.gz` assets from the GitHub pre-release.
 - [ ] **Clean wheel install works:** installing `cairnmind-1.0.0rcN-py3-none-any.whl` via `uv tool install --python 3.12` succeeds cleanly, `cairnmind version` matches, and `cairnmind ui` serves the bundled UI without Node.js.
 - [ ] **Clean source-archive install works:** unpacking `cairnmind-1.0.0rcN.tar.gz` and running `bash scripts/install-wsl.sh` (POSIX) or Windows manual install completes cleanly and ends with `cairnmind doctor` exit code `0`.
-- [ ] **Upgrade from `0.13.0` to `1.0.0-rc1` with real data:** take `cairnmind backup`, stop workspace/cockpit/service/UI/external MCP, install RC, run `cairnmind install <project>` for each registered project, confirm existing records/plans/tasks remain intact, and verify `cairnmind doctor`.
+- [ ] **Upgrade from `0.13.0` to `1.0.0-rcN` with real data:** take `cairnmind backup`, stop workspace/cockpit/service/UI/external MCP, install RC, run `cairnmind install <project>` for each registered project, confirm existing records/plans/tasks remain intact, and verify `cairnmind doctor`.
 - [ ] **Candidate-to-candidate upgrade (`rcN -> rcN+1`):** upgrading onto an existing RC installation succeeds cleanly while preserving data and project bindings.
 - [ ] **Native, Docker, and connect-only modes:** engine start/stop (`--native`, `--docker`), connect-only initialization (`CAIRNMIND_ARCADE_CONNECT_URL`), and remote setup flows match docs.
 - [ ] **Rollback to `0.13.0` works:** stopping RC processes, reinstalling `0.13.0`, and restoring the pre-upgrade `0.13.0` backup via `cairnmind restore` brings back pre-upgrade state cleanly (including explicit person-confirmation rule behavior when workspace is open vs closed).
@@ -107,8 +107,8 @@ Every supported platform must be exercised in a real terminal by a person on the
 | Platform | Tester | Candidate & Commit | Clean Install Pass? | Upgrade from `0.13.0` Pass? | Notes / Issues |
 |---|---|---|---|---|---|
 | Linux (native) | | | | | |
-| Windows via WSL2 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc2` (`191ec32`) | Partial (`#225` LAN client OK) | | Connect-only TLS client (`#225`), `backup`/`restore` (`36.02 MiB`, `99.77 s`), reader/writer race OK. Caught `512 MB` `HeapLimitExceededException` (`#225` pagination fix applied) |
-| Native Windows 10/11 | | | | | |
+| Windows via WSL2 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc2` (`224552c`) | Yes (re-verify `rc3`) | Yes (`0.13.0 -> rc2`) | Clean + upgrade + `try` + local `eval run` `20/20` (`4B LoRA v3` on RTX 4080 SUPER) + `eval --clients --skip-claude` + 5-session Codex `pilot/` passed, plus `#225` LAN TLS trial. `#159` C1-C4 findings fixed in PR #905 |
+| Native Windows 10/11 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc2` (`224552c`) | Yes (re-verify `rc3`) | Yes (`0.13.0 -> rc2`) | Clean + upgrade + `try` + `autostart status` passed on Windows 11 Pro PowerShell 5.1. `#159` B1/B2 pipe/quote findings fixed in PR #905 |
 | macOS (Apple silicon) | `piotrwozn` (`Mac` M3 Pro) | `1.0.0-rc2` (`191ec32` + `#225` fix) | Partial (`#225` server + reader) | | Hosted `kind` TLS ArcadeDB `26.12.1` (`1 GB` heap) + second connect-only client (`#371`, `#373`, takeover race, live-verified `db_find_paged` on `182k` edges) |
 
 ## 5. Two consecutive dry core attack rounds (#454)
@@ -134,4 +134,5 @@ The `1.0.0` tag may be created only after **7 consecutive days with zero confirm
 | Candidate | Commit SHA | Freeze Start (UTC) | Day 1 | Day 2 | Day 3 | Day 4 | Day 5 | Day 6 | Day 7 | Confirmed Defects | Clock Reset? | Owner Sign-Off |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `1.0.0-rc1` | `1b2db1f` | 2026-12-09 | - | - | - | - | - | - | - | Superseded by PR #901 | Yes | - |
-| `1.0.0-rc2` | Pending merge | | | | | | | | | | | |
+| `1.0.0-rc2` | `224552c` | 2026-12-09 | - | - | - | - | - | - | - | `#159` Windows/Codex/sandbox findings (PR #905) and ArcadeDB `26.12.1` writer-fence cache race (PR #908) | Yes | - |
+| `1.0.0-rc3` | Pending merge | 2026-12-10 | | | | | | | | | | |

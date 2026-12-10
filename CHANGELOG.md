@@ -2,6 +2,14 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## 1.0.0-rc3
+
+Release candidate 3 resolves all `#159` Major Release Gate findings from the Windows 11 Pro and WSL2 `codex` qualification runs on `1.0.0-rc2`, closes an ArcadeDB `26.12.1` single-writer fence cache race surfaced on `main`, promotes the embedded SQLite backend and CPU ONNX NLI verifier to `1.0` stable surfaces, and records the 24-session `litestar-org/litestar` 3.0 A/B benchmark:
+
+- **Windows PowerShell 5.1 installer, Codex `/compact`, sandbox, and MCP port fixes (`#159`, PR #905, `6e6bd94`):** Fixed `scripts/install-windows.ps1` native argument quote-stripping in `Show-InitMarks` and UTF-8 BOM pipe decoding under non-UTF-8 Windows console codepages (`cp1250`), propagated non-default `CAIRNMIND_PORT` and `CAIRNMIND_HOME` settings into generated `.codex/config.toml` `env_vars`, failed closed with an actionable message instead of attempting daemon startup when a model session runs inside a loopback-blocking sandbox, registered Codex `0.166.0` `compacted` transcript records cleanly so verified resume continues across `/compact`, and tightened `ask` citation and line-anchor checks.
+- **SQLite and CPU ONNX NLI promoted to `1.0` stable, plus Web Cockpit and website rebuild (PR #906, `d29ccb5` and PR #907, `364267c`):** Promoted embedded SQLite (`--backend sqlite`, `cairnmind migrate`) and local CPU ONNX NLI (`cairnmind ask --verifier nli`) from preview/experimental to first-class `1.0` stable surfaces in `docs/STABLE_CONTRACT.md` and user documentation, eliminated unindexed full-table graph scans in `ingest_graph.py` that pressured ArcadeDB `26.12.1`'s default `1 GB` JVM heap, recorded the 24-session `litestar-org/litestar` `v3.0.0b0` Antigravity CLI (`gemini-4-neon-medium`) A/B benchmark (`12/12` vs `11/12` existing-helper reuse, `-13.3%` exploration tool calls, `-19.4%` prompt cache tokens re-read, `-10.9%` output tokens, `-6.9%` net-new production SLOC), and rebuilt `ui/` and `website/` with zero `html-validate`, `axe-core`, and Lighthouse accessibility or SEO findings.
+- **ArcadeDB `26.12.1` single-writer fence fix and Rich Results / OG card polish (PR #908, `d60a5c6`):** Added post-update live journal head verification (`check_live_head` via `JournalTransaction.after_check`) closing an ArcadeDB `26.12.1` HTTP `REPEATABLE_READ` race where `immutableRecordsCache` retained a pre-takeover `journal_state` record after `immutablePages` unpinned and evicted its page, and added `TechArticle.datePublished`, `SoftwareApplication.image`, `og:image:type`, and X card badge safe-zone spacing across `website/`.
+
 ## 1.0.0-rc2
 
 Release candidate 2 consolidates all pre-two-machine hardening fixes merged after `1.0.0-rc1`, along with full `pilot/` protocol and Issue `#22` A/B benchmark verification on `main`:
