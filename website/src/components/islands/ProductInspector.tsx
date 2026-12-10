@@ -19,12 +19,16 @@ function announceCopied(msg: string) {
 export default function ProductInspector({ samples, repoUrl }: Props) {
   const [selectedId, setSelectedId] = useState<string>(samples[0]?.id ?? '');
   const [copied, setCopied] = useState(false);
+  const [expandedJson, setExpandedJson] = useState(false);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const active = samples.find((s) => s.id === selectedId) ?? samples[0];
   if (!active) return null;
 
   const isMcpCall = active.command.startsWith('mcp.');
+  const jsonLines = active.payloadPretty.split('\n');
+  const isLongJson = jsonLines.length > 16;
+  const displayedJson = expandedJson || !isLongJson ? active.payloadPretty : jsonLines.slice(0, 14).join('\n');
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
@@ -35,6 +39,7 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
     if (nextIdx === null) return;
     e.preventDefault();
     setSelectedId(samples[nextIdx].id);
+    setExpandedJson(false);
     tabRefs.current[nextIdx]?.focus();
   };
 
@@ -93,7 +98,10 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               aria-selected={isSelected}
               aria-controls="contract-panel"
               tabIndex={isSelected ? 0 : -1}
-              onClick={() => setSelectedId(sample.id)}
+              onClick={() => {
+                setSelectedId(sample.id);
+                setExpandedJson(false);
+              }}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               className={`min-h-[40px] px-0.5 py-2 text-xs font-mono cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
                 isSelected
@@ -170,9 +178,25 @@ export default function ProductInspector({ samples, repoUrl }: Props) {
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <pre tabIndex={0} role="region" aria-label={`Frozen contract payload for ${active.command}`} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
-            <code>{active.payloadPretty}</code>
-          </pre>
+          <div className="relative">
+            <pre tabIndex={0} role="region" aria-label={`Frozen contract payload for ${active.command}`} className="m-0 p-4 text-xs leading-relaxed overflow-auto max-h-[380px] text-[var(--text-primary)]">
+              <code>{displayedJson}</code>
+            </pre>
+            {isLongJson && (
+              <div className="px-4 py-2.5 border-t border-[var(--glass-border)] bg-[#09090b] flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-[#8e8e98]">
+                  {expandedJson ? `Showing all ${jsonLines.length} lines` : `Showing 14 of ${jsonLines.length} lines`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpandedJson((prev) => !prev)}
+                  className="min-h-[36px] px-3 rounded-[5px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-xs text-[#fafafa] cursor-pointer transition-colors"
+                >
+                  {expandedJson ? 'Collapse JSON' : `Show full JSON (${jsonLines.length} lines)`}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

@@ -54,7 +54,9 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
             >
               {group}
             </h2>
-            <span class="font-mono text-xs text-[var(--text-dim)] tabular">{items.length} docs</span>
+            <span class="font-mono text-xs text-[var(--text-dim)] tabular">
+              {items.length} {items.length === 1 ? 'guide' : 'guides'}
+            </span>
           </div>
           <div class="mt-4 spec-ledger grid-cols-1 md:grid-cols-2">
             {items.map((doc) => (

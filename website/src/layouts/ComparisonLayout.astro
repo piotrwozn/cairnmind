@@ -50,7 +50,7 @@ const others = COMPARISON_PAGES.filter((c) => c.slug !== page.slug);
       <h2 id="comparison-table-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">
         Side-by-side technical comparison
       </h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-label="Scrollable comparison table">
         <table class="cm-table">
           <thead>
             <tr>
@@ -69,6 +69,19 @@ const others = COMPARISON_PAGES.filter((c) => c.slug !== page.slug);
             ))}
           </tbody>
         </table>
+      </div>
+      <div class="md:hidden spec-ledger grid-cols-1">
+        {page.rows.map((row) => (
+          <div class="spec-cell space-y-2 text-xs">
+            <p class="font-semibold text-[var(--text-strong)]">{row.criterion}</p>
+            <p class="text-[#fafafa]">
+              <strong class="font-mono text-[#34d399]">Cairnmind:</strong> <Fragment set:html={renderInlineCode(row.cairnmind)} />
+            </p>
+            <p class="text-[var(--text-muted)]">
+              <strong class="font-mono">{page.shortTitle.replace(/^vs\.\s*/i, '')}:</strong> <Fragment set:html={renderInlineCode(row.alternative)} />
+            </p>
+          </div>
+        ))}
       </div>
     </section>
 

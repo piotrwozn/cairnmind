@@ -33,19 +33,19 @@ const STAGES = [
   {
     id: '04',
     code: 'GRAPH_BLAST',
-    title: '12-Language SCIP Graph',
+    title: 'Code Graph (3 built-in + 9 opt-in SCIP)',
     detail:
-      'Maps call sites, imports, and blast radius across 12 languages in SQLite or ArcadeDB with deterministic lookup.',
-    schematic: 'Tree-sitter + SCIP -> ArcadeDB 26.12 / SQLite',
+      'Maps call sites, imports, and blast radius for Python/JS/TS out of the box and 9 optional SCIP languages in SQLite or ArcadeDB.',
+    schematic: 'Tree-sitter (3) + SCIP (9 opt-in) -> ArcadeDB / SQLite',
     tone: 'neutral',
     href: '/features/#code-graph-and-storage',
   },
   {
     id: '05',
     code: 'ONNX_NLI_V3',
-    title: '30.5ms CPU Contradiction Gate',
+    title: '30.5 ms CPU Contradiction Gate',
     detail:
-      'Scores natural-language answers strictly locally on CPU with 99.33% contradiction accuracy and zero false refusals.',
+      'Runs an optional CPU ONNX NLI verifier on plain-text answers with 99.33% contradiction accuracy and zero false refusals.',
     schematic: 'ONNX NLI v3 p50: 30.5ms | stress: 149/150 caught',
     tone: 'ok',
     href: '/benchmarks/#nli-v3-heading',
@@ -55,7 +55,7 @@ const STAGES = [
     code: 'HUMAN_KEY',
     title: 'Owner Confirmation Boundary',
     detail:
-      'Agents can propose claims and run test checks, while only an interactive human owner key confirms durable project rules.',
+      'Agents propose claims and run test checks, while only an interactive human owner key confirms durable project rules.',
     schematic: 'agent: PROPOSED ---> owner terminal: CONFIRMED',
     tone: 'neutral',
     href: '/features/#human-sovereignty-security',
@@ -63,37 +63,18 @@ const STAGES = [
 ] as const;
 ---
 
-<section class="cm-band-alt cm-reveal" aria-labelledby="primitives-heading">
+<section class="cm-band cm-reveal" aria-labelledby="primitives-heading">
   <div class="cm-frame py-12 sm:py-16">
-    <div class="cm-coord-strip pb-6 border-b border-white/[0.08]">
-      <span>[ 03 // VERIFICATION PIPELINE ]</span>
-      <span>SIX ENFORCEMENT STAGES · ZERO EXTERNAL SERVICES</span>
-    </div>
-
-    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 py-6 border-b border-white/[0.08]">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-8 border-b border-white/[0.08]">
       <div class="max-w-2xl">
-        <h2 id="primitives-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          Six deterministic stages between an agent claim and memory
+        <p class="eyebrow">How verification works</p>
+        <h2 id="primitives-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Six verification checks between an agent claim and project memory
         </h2>
       </div>
       <a href="/features/" class="btn-secondary shrink-0 self-start lg:self-auto">
-        Explore full architecture →
+        Explore all capabilities →
       </a>
-    </div>
-
-    <!-- Signal Header Strip (metic. numbered schematic layout) -->
-    <div class="hidden lg:flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-[#09090b] font-mono text-[10.5px] text-[#8e8e98]" aria-hidden="true">
-      {STAGES.map((stage, idx) => (
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-[#34d399] font-medium">{stage.id}</span>
-          <span class="text-[#fafafa] truncate">{stage.code}</span>
-          {idx < STAGES.length - 1 && (
-            <svg viewBox="0 0 36 10" class="w-8 h-2.5 shrink-0" fill="none">
-              <line x1="0" y1="5" x2="34" y2="5" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.2" class="cm-wire-flow" />
-            </svg>
-          )}
-        </div>
-      ))}
     </div>
 
     <!-- 3x2 Hairline Blueprint Grid (explicit internal borders without outer-edge bleed) -->
@@ -110,12 +91,12 @@ const STAGES = [
           ]}
         >
           <div class="space-y-2.5">
-            <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
-              <span class="text-[#34d399] font-medium">{stage.id} // {stage.code}</span>
+            <div class="flex items-center justify-between gap-2 font-mono text-xs">
+              <span class="text-[#34d399] font-medium">{stage.id} · {stage.code}</span>
               <a
                 href={stage.href}
                 aria-label={`Inspect ${stage.title} specification`}
-                class="inline-flex items-center min-h-[24px] text-[#8e8e98] hover:text-[#fafafa] no-underline transition-colors"
+                class="inline-flex items-center min-h-[44px] sm:min-h-[32px] px-2 -mr-2 text-[#a1a1aa] hover:text-[#fafafa] no-underline transition-colors"
               >
                 Spec →
               </a>
@@ -128,19 +109,22 @@ const STAGES = [
             role="region"
             tabindex="0"
             aria-label={`${stage.title} signal trace`}
-            class="pt-3 border-t border-white/[0.06] font-mono text-[11px] overflow-x-auto whitespace-nowrap"
+            class="cm-cmd-box border-white/[0.06] bg-[#0c0c0f] px-2.5 py-1.5"
           >
-            <code
-              class:list={[
-                stage.tone === 'ok'
-                  ? 'text-[#34d399]'
-                  : stage.tone === 'warn'
-                    ? 'text-[#fbbf24]'
-                    : 'text-[#e4e4e7]',
-              ]}
-            >
-              {stage.schematic}
-            </code>
+            <div class="cm-cmd-scroll font-mono text-[11px]">
+              <code
+                class:list={[
+                  'shrink-0',
+                  stage.tone === 'ok'
+                    ? 'text-[#34d399]'
+                    : stage.tone === 'warn'
+                      ? 'text-[#fbbf24]'
+                      : 'text-[#e4e4e7]',
+                ]}
+              >
+                {stage.schematic}
+              </code>
+            </div>
           </div>
         </article>
       ))}

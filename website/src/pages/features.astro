@@ -29,7 +29,7 @@ const jsonLd = [
 
 <BaseLayout
   title="Cairnmind Capabilities: Code Graph, Test Gates & MCP"
-  description="Explore all six Cairnmind subsystems: verbatim citations, OCC handoffs, fingerprint test gates, Tree-sitter + SCIP code graph, and human keys."
+  description="Local referee for AI coding agents: verbatim line citations, versioned handoffs, SHA-256 test gates, 3 built-in + 9 opt-in SCIP languages, and human keys."
   pathname={pathname}
   jsonLd={jsonLd}
 >
@@ -37,12 +37,12 @@ const jsonLd = [
     <Breadcrumbs items={crumbs} />
 
     <header class="mt-5 max-w-3xl">
-      <p class="eyebrow">Capabilities &amp; Contracts</p>
+      <p class="eyebrow">Local referee for AI coding agents</p>
       <h1 class="mt-2 text-3xl sm:text-5xl font-normal tracking-[-0.035em]">
         Every capability in Cairnmind
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
-        Cairnmind combines verbatim citation Q&amp;A, optimistic concurrency for plans and handoffs, machine-verified test gates, a 12-language local code graph, human-only confirmation security, and terminal/browser workspaces in one local service.
+        Cairnmind combines verbatim citation checks, optimistic handoffs, machine-verified test gates, a local code graph (3 built-in + 9 opt-in SCIP languages), human-only confirmation security, and terminal/browser workspaces in one local referee.
       </p>
       <nav aria-label="Jump to subsystem" class="mt-5 flex flex-wrap gap-1.5">
         {FEATURE_PILLARS.map((p) => {
@@ -105,7 +105,6 @@ const jsonLd = [
 
           <div class="mt-5 pt-4 border-t border-[var(--rule-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
             <a href={pillar.docHref} class="inline-flex items-center min-h-[44px]">{pillar.docLabel} →</a>
-            <a href="/docs/stable-contract/" class="inline-flex items-center min-h-[44px]">Check frozen 1.0 contract →</a>
           </div>
         </section>
       ))}

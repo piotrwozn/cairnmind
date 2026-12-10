@@ -83,7 +83,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         <strong class="text-[var(--warn)]">Timings are not comparable across columns:</strong> the 0.13.0 gate ran on an Apple M3 Pro (<code class="code-inline">ask_timeout</code> 120 s), the 0.12.0 gate on an RTX 4080 Super (<code class="code-inline">ask_timeout</code> 60 s). Compare results, not seconds.
       </p>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="suite-table-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="suite-table-heading">
         <table class="cm-table">
           <thead>
             <tr>
@@ -111,6 +111,18 @@ const jsonLd = [
           </tbody>
         </table>
       </div>
+      <div class="md:hidden spec-ledger grid-cols-1">
+        {benchmarks.releaseGateTable.map((row) => (
+          <div class="spec-cell space-y-2">
+            <code class="code-inline text-xs">{row.command}</code>
+            <p class="text-xs text-[var(--text-muted)] leading-relaxed">{row.what}</p>
+            <div class="pt-2 border-t border-white/[0.06] space-y-1 text-xs">
+              <p class="text-[var(--text-strong)]"><strong>0.13.0:</strong> {row.result013} ({row.time013})</p>
+              <p class="text-[var(--text-muted)]"><strong>0.12.0:</strong> {row.result012} ({row.time012})</p>
+            </div>
+          </div>
+        ))}
+      </div>
     </section>
 
     <section class="mt-10 pt-8 border-t border-white/[0.08]" aria-labelledby="lora-v3-heading">
@@ -126,7 +138,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         {benchmarks.fineTunedModels100.environment}. Training and validation sets used domain-disjoint synthetic repositories with zero Cairnmind or holdout files.
       </p>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="lora-v3-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="lora-v3-heading">
         <table class="cm-table">
           <thead>
             <tr>
@@ -154,6 +166,19 @@ const jsonLd = [
           </tbody>
         </table>
       </div>
+      <div class="md:hidden spec-ledger grid-cols-1">
+        {benchmarks.fineTunedModels100.comparisonTable.map((row) => (
+          <div class:list={['spec-cell space-y-1.5 text-xs', row.highlight && 'bg-[rgba(52,211,153,0.08)]']}>
+            <div class="flex items-center justify-between gap-2 font-mono">
+              <strong class="text-[var(--text-strong)]">{row.model}</strong>
+              <span class="text-[#34d399]">{row.size}</span>
+            </div>
+            <p class="text-[var(--text-muted)]">Extraction: <span class="text-[var(--text-primary)]">{row.extraction}</span> · Run: <span class="text-[var(--text-primary)]">{row.goldenRun}</span></p>
+            <p class="text-[var(--text-muted)]">Memory: <span class="text-[var(--text-primary)]">{row.memory}</span> · Repo Q&amp;A: <span class="text-[var(--text-primary)]">{row.repository}</span></p>
+            <p class="text-[var(--text-muted)]">Holdout 3× (24): <span class="text-[var(--text-strong)]">{row.holdout}</span></p>
+          </div>
+        ))}
+      </div>
       <div class="mt-5 spec-ledger grid-cols-1 md:grid-cols-2">
         {benchmarks.fineTunedModels100.whyWeChose.map((reason) => (
           <div class="spec-cell">
@@ -177,7 +202,7 @@ const jsonLd = [
       <p class="mb-4 max-w-3xl text-sm text-[var(--text-muted)] leading-relaxed">
         Compares <code class="code-inline text-xs">{benchmarks.nliVerifier100.modelId}</code> against <code class="code-inline text-xs">{benchmarks.nliVerifier100.baselineId}</code> through the production <code class="code-inline text-xs">cairnmind ask --verifier nli</code> path on Apple M3 Pro CPU.
       </p>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="nli-v3-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="nli-v3-heading">
         <table class="cm-table">
           <thead>
             <tr>
@@ -196,6 +221,15 @@ const jsonLd = [
             ))}
           </tbody>
         </table>
+      </div>
+      <div class="md:hidden spec-ledger grid-cols-1">
+        {benchmarks.nliVerifier100.comparisonTable.map((row) => (
+          <div class="spec-cell space-y-1.5 text-xs">
+            <p class="font-semibold text-[var(--text-strong)]">{row.suite}</p>
+            <p class="font-mono text-[#34d399]">Fine-tuned NLI v3: {row.finetunedV3}</p>
+            <p class="font-mono text-[var(--text-muted)]">Baseline DeBERTa-v3-base: {row.baseline}</p>
+          </div>
+        ))}
       </div>
       <div class="mt-5 spec-ledger grid-cols-1 md:grid-cols-3">
         {benchmarks.nliVerifier100.whyWeChose.map((reason) => (

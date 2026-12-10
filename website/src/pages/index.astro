@@ -1,9 +1,9 @@
 ---
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import HeroBento from '@/components/astro/HeroBento.astro';
-import QuickstartSteps from '@/components/astro/QuickstartSteps.astro';
+import ProblemStrip from '@/components/astro/ProblemStrip.astro';
 import ProductVideo from '@/components/astro/ProductVideo.astro';
-import InteractiveGateSim from '@/components/astro/InteractiveGateSim.astro';
+import QuickstartSteps from '@/components/astro/QuickstartSteps.astro';
 import PrimitivesBento from '@/components/astro/PrimitivesBento.astro';
 import AbBenchmarkCard from '@/components/astro/AbBenchmarkCard.astro';
 import MetricStrip from '@/components/astro/MetricStrip.astro';
@@ -30,39 +30,34 @@ const quickTryCmd =
 
 <BaseLayout
   title="Cairnmind: Make AI coding agents prove “Done”"
-  description="Free, local-first fact-checker and test gate for Claude Code, Codex CLI, Cursor, and Copilot: blocks fake Done, cites real repo lines, zero GPU."
+  description="Local referee for AI coding agents (Claude Code, Codex, Cursor, Copilot): blocks unverified Done, cites live repo lines, carries handoffs, zero GPU."
   pathname="/"
   jsonLd={jsonLd}
 >
-  <!-- BAND 0: Architectural Drafting Hero + 3-Node Animated Live MCP Wire Bus -->
+  <!-- BAND 0: Static H1 + Live Verdict Badge + Works With Logos + Unclipped Installer + Unified Demo -->
   <HeroBento repoStats={repoStats} />
 
-  <!-- BAND 1: Connected 3-Step Wire Quickstart -->
+  <!-- BAND 1: 3 Developer Pain Points + Cairn Origin Story -->
+  <ProblemStrip />
+
+  <!-- BAND 2: 32s Live Walkthrough right after the Problem (Non-Overlapping Controls + Outcome Poster) -->
+  <ProductVideo />
+
+  <!-- BAND 3: Three-Step Repository Quickstart -->
   <QuickstartSteps />
 
-  <!-- BAND 2: Interactive Chaos Lab Referee Simulator -->
-  <InteractiveGateSim />
-
-  <!-- BAND 3: Six-Stage Verification Pipeline -->
+  <!-- BAND 4: Six Verification Checks (3 built-in + 9 opt-in SCIP, CPU ONNX NLI, Human Key) -->
   <PrimitivesBento />
-
-  <!-- BAND 4: Live 32s Workflow Capture -->
-  <ProductVideo />
 
   <!-- BAND 5: Litestar 3.0 + Antigravity CLI Telemetry & Release Qualification -->
   <section class="cm-band-alt cm-reveal" aria-labelledby="home-ab-benchmark-heading">
     <div class="cm-frame py-12 sm:py-16 space-y-10">
-      <div class="cm-coord-strip pb-6 border-b border-white/[0.08]">
-        <span>[ 05 // PUBLIC REPO TELEMETRY ]</span>
-        <span>LITESTAR V3.0.0B0 · HEADLESS ANTIGRAVITY CLI · 24 SESSIONS</span>
-      </div>
-
       <AbBenchmarkCard compact={true} headingTag="h2" embedded={true} />
 
       <div class="pt-8 border-t border-white/[0.08] space-y-6">
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div class="max-w-2xl">
-            <p class="eyebrow">Release Qualification &amp; Local Models</p>
+            <p class="eyebrow">Release qualification &amp; local models</p>
             <h2 id="benchmarks-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
               Measured on real code, including what failed
             </h2>
@@ -82,7 +77,7 @@ const quickTryCmd =
           <div class="p-4 sm:p-5 space-y-1.5">
             <p class="font-mono text-xs text-[#34d399] font-medium">4B LoRA v3 (:Q4_K_M · 2.7 GB)</p>
             <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">
-              Clears 7/7 suites: 20/20 golden recall, 17/20 real-repo Q&amp;A, 0 duplicate proposals, 1.5x to 2.5x faster than 9B.
+              Clears 7/7 suites: 20/20 golden recall, 17/20 real-repo Q&amp;A, 0 duplicate proposals, 1.5–2.5× faster than 9B.
             </p>
           </div>
           <div class="p-4 sm:p-5 space-y-1.5">
@@ -96,7 +91,7 @@ const quickTryCmd =
         <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-xs text-[#8e8e98]">
           <span><strong class="text-[#fafafa] tabular">{RELEASE_FORMATTED.testCasesCollected}</strong> test cases ({REPO_META.testSuitesFormatted} suites)</span>
           <span>·</span>
-          <span><strong class="text-[#fafafa] tabular">{RELEASE.hardeningModules}</strong> hardening modules (rounds 1 to {RELEASE.hardeningRounds})</span>
+          <span><strong class="text-[#fafafa] tabular">{RELEASE.hardeningModules}</strong> hardening modules (rounds 1–{RELEASE.hardeningRounds})</span>
           <span>·</span>
           <span><strong class="text-[#fafafa] tabular">{RELEASE.soak.executions}</strong> soak runs, {RELEASE.soak.productFailures} product failures</span>
           <span>·</span>
@@ -106,23 +101,18 @@ const quickTryCmd =
     </div>
   </section>
 
-  <!-- BAND 6: Comparison Matrix & Provenance / Limits -->
+  <!-- BAND 6: Concrete Alternatives Comparison & Solo Maintainer Provenance / Limits -->
   <section class="cm-band cm-reveal" aria-labelledby="compare-heading">
     <div class="cm-frame py-12 sm:py-16">
-      <div class="cm-coord-strip pb-6 mb-8 border-b border-white/[0.08]">
-        <span>[ 06 // COMPARISON &amp; LIMITS ]</span>
-        <span>LOCAL REFEREE BOUNDARY · PROVENANCE DISCLOSED</span>
-      </div>
-
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
         <div class="lg:col-span-7 space-y-6">
           <div>
-            <p class="eyebrow">Comparison vs Alternatives</p>
+            <p class="eyebrow">Comparison vs alternatives</p>
             <h2 id="compare-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
               Why not just CLAUDE.md or built-in memory?
             </h2>
             <p class="mt-2 text-sm text-[#a1a1aa]">
-              Markdown instructions cannot inspect disk state or reject stale completions.
+              Markdown notes and built-in summaries cannot inspect disk hashes or reject unverified completions.
             </p>
           </div>
 
@@ -133,8 +123,8 @@ const quickTryCmd =
                   <th scope="col">Capability</th>
                   <th scope="col" class="cm-col-highlight text-[#fafafa]">Cairnmind</th>
                   <th scope="col">CLAUDE.md</th>
-                  <th scope="col">Built-in</th>
-                  <th scope="col">MCP RAG</th>
+                  <th scope="col">Built-in (Copilot, Claude)</th>
+                  <th scope="col">MCP RAG (mem0, Zep)</th>
                 </tr>
               </thead>
               <tbody>
@@ -159,7 +149,7 @@ const quickTryCmd =
                   <span class="text-[#34d399]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
                 </p>
                 <p class="text-[11px] text-[#a1a1aa]">
-                  CLAUDE.md: {row.files} · Built-in: {row.builtin} · MCP RAG: {row.plugin}
+                  CLAUDE.md: {row.files} · Built-in (Copilot, Claude): {row.builtin} · MCP RAG (mem0, Zep): {row.plugin}
                 </p>
               </div>
             ))}
@@ -170,7 +160,7 @@ const quickTryCmd =
               {COMPARISON_PAGES.map((c) => (
                 <a
                   href={`/compare/${c.slug}/`}
-                  class="inline-flex items-center min-h-[36px] px-3 rounded-[5px] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.1] text-xs font-mono text-[#e4e4e7] no-underline transition-colors"
+                  class="inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-[5px] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.1] text-xs font-mono text-[#e4e4e7] no-underline transition-colors"
                 >
                   {c.shortTitle} →
                 </a>
@@ -182,31 +172,31 @@ const quickTryCmd =
 
         <div class="lg:col-span-5 space-y-6">
           <div>
-            <p class="eyebrow">Provenance &amp; Limits</p>
+            <p class="eyebrow">Provenance &amp; limits</p>
             <h2 id="why-built-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
               Built under its own test gates
             </h2>
             <p class="mt-2 text-sm text-[#a1a1aa]">
-              Explicit about what a local referee can and cannot verify.
+              Maintained independently in the open, with clear boundaries on what automated checks prove.
             </p>
           </div>
 
           <div class="flex items-start gap-3.5 rounded-[8px] bg-[#0c0c0f] border border-white/[0.08] p-4">
-            <img
-              src="/media/author-avatar.webp"
-              alt="Avatar of Piotr Woźnicki, creator of Cairnmind"
-              width="44"
-              height="44"
-              class="w-11 h-11 rounded-[6px] border border-white/[0.12] object-cover shrink-0"
-            />
+            <div class="w-11 h-11 rounded-[6px] border border-white/[0.14] bg-[#131317] flex items-center justify-center shrink-0" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="4" y="19" width="20" height="5" rx="2.5" fill="#fafafa" />
+                <rect x="7" y="12.5" width="14" height="4.8" rx="2.4" fill="#34d399" />
+                <rect x="10.2" y="6" width="7.6" height="4.6" rx="2.3" fill="#a1a1aa" />
+              </svg>
+            </div>
             <div class="min-w-0 space-y-1.5">
               <p class="text-xs sm:text-sm text-[#e4e4e7] leading-relaxed">
-                Cairnmind’s own {REPO_META.pythonModulesFormatted} Python modules, {RELEASE_FORMATTED.testCasesCollected} test cases, and {REPO_META.contractFixturesFormatted} frozen contracts are built under its own test gates and human-only confirmation key.
+                Maintained by solo author Piotr Woźnicki ({REPO_META.pythonModulesFormatted} Python modules, {RELEASE_FORMATTED.testCasesCollected} test cases, and {REPO_META.contractFixturesFormatted} frozen contracts). Currently at {repoStats.releaseTag} heading toward 1.0.0.
               </p>
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-xs text-[#a1a1aa]">
-                <a href={SITE.authorUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[24px] no-underline text-[#34d399] hover:text-[#6ee7b7]">{SITE.authorHandle} ↗</a>
-                <a href={SITE.discussionsUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[24px] no-underline hover:text-[#fafafa]">Discussions ↗</a>
-                <a href={SITE.goodFirstIssuesUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[24px] no-underline hover:text-[#fafafa]">Good first issues ↗</a>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-[#a1a1aa]">
+                <a href={SITE.authorUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[44px] sm:min-h-[28px] px-1 -mx-1 no-underline text-[#34d399] hover:text-[#6ee7b7]">{SITE.authorHandle} ↗</a>
+                <a href={SITE.discussionsUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[44px] sm:min-h-[28px] px-1 -mx-1 no-underline hover:text-[#fafafa]">Discussions ↗</a>
+                <a href={SITE.goodFirstIssuesUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[44px] sm:min-h-[28px] px-1 -mx-1 no-underline hover:text-[#fafafa]">Good first issues ↗</a>
               </div>
             </div>
           </div>
@@ -235,7 +225,7 @@ const quickTryCmd =
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2.5">
-            <a href="/install/#supported-matrix" class="font-mono text-xs text-[#a1a1aa] hover:text-[#fafafa] no-underline min-h-[36px] inline-flex items-center">
+            <a href="/install/#supported-matrix" class="inline-flex items-center min-h-[44px] sm:min-h-[36px] font-mono text-xs text-[#a1a1aa] hover:text-[#fafafa] no-underline">
               OS &amp; backend matrix →
             </a>
             <a href="/faq/" class="btn-secondary">All {FAQ_ITEMS.length} FAQs →</a>
@@ -245,14 +235,9 @@ const quickTryCmd =
     </div>
   </section>
 
-  <!-- BAND 7: Editorial Split Launchpad (Cartesia / Claude inspired) -->
+  <!-- BAND 7: Full-Visibility Closing Launchpad -->
   <section id="get-started" class="cm-band-alt cm-reveal" aria-labelledby="closing-cta-heading">
     <div class="cm-frame py-12 sm:py-16">
-      <div class="cm-coord-strip pb-6 mb-8 border-b border-white/[0.08]">
-        <span>[ 07 // LAUNCHPAD ]</span>
-        <span>LOCAL-FIRST INSTALL · APACHE-2.0</span>
-      </div>
-
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         <div class="lg:col-span-6 flex items-start gap-4">
           <div class="w-11 h-11 rounded-[8px] bg-[#131317] border border-white/[0.12] flex items-center justify-center shrink-0">
@@ -273,33 +258,26 @@ const quickTryCmd =
         </div>
 
         <div class="lg:col-span-6 min-w-0 space-y-3">
-          <div class="cm-cmd-box">
-            <span class="font-mono text-[11.5px] text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
-            <div
-              class="cm-cmd-scroll font-mono text-[11.5px]"
-              role="region"
-              tabindex="0"
-              aria-label="Scrollable quick try command"
-            >
-              <code class="text-[#fafafa] shrink-0" title={quickTryCmd}>{quickTryCmd}</code>
-            </div>
-            <button
-              type="button"
-              data-cm-copy={quickTryCmd}
-              data-cm-copy-done="Copied"
-              aria-label="Copy quick try command for uvx"
-              class="min-h-[34px] px-3 rounded-[5px] font-mono text-xs font-medium bg-[#fafafa] text-[#09090b] hover:bg-white cursor-pointer shrink-0 transition-colors"
-            >
-              <span data-cm-copy-label>Copy</span>
-            </button>
+          <div class="rounded-[6px] border border-white/[0.12] bg-[#09090b] p-3 font-mono text-[11.5px] leading-[1.55] flex items-start gap-2 min-w-0">
+            <span class="text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
+            <code class="text-[#fafafa] whitespace-pre-wrap break-all min-w-0 flex-1">{quickTryCmd}</code>
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2.5">
             <div class="flex flex-wrap items-center gap-2">
-              <a href="/install/" class="btn-primary">Install Cairnmind →</a>
-              <a href="/docs/" class="btn-secondary">Read the Docs</a>
+              <button
+                type="button"
+                data-cm-copy={quickTryCmd}
+                data-cm-copy-done="Copied"
+                aria-label="Copy quick try command for uvx"
+                class="btn-primary font-mono text-xs cursor-pointer"
+              >
+                <span data-cm-copy-label>Copy command</span>
+              </button>
+              <a href="/install/" class="btn-secondary">Install Cairnmind →</a>
+              <a href="/docs/" class="btn-secondary">Docs</a>
             </div>
-            <a href="/benchmarks/" class="inline-flex items-center min-h-[24px] font-mono text-xs text-[#34d399] hover:text-[#6ee7b7] no-underline">
+            <a href="/benchmarks/" class="inline-flex items-center min-h-[44px] sm:min-h-[36px] font-mono text-xs text-[#34d399] hover:text-[#6ee7b7] no-underline">
               24-session telemetry →
             </a>
           </div>

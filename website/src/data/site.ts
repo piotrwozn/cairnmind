@@ -1,11 +1,25 @@
 import { REPO_META } from '@/lib/repoMeta';
 import { RELEASE } from '@/data/release';
 
+export const CANONICAL_CLIENTS = [
+  { id: 'claude-code', name: 'Claude Code' },
+  { id: 'codex-cli', name: 'Codex CLI' },
+  { id: 'cursor', name: 'Cursor' },
+  { id: 'copilot', name: 'GitHub Copilot' },
+  { id: 'windsurf', name: 'Windsurf' },
+  { id: 'vscode', name: 'VS Code' },
+  { id: 'gemini-cli', name: 'Gemini CLI' },
+  { id: 'zed', name: 'Zed' },
+  { id: 'cline', name: 'Cline' },
+  { id: 'antigravity-cli', name: 'Antigravity CLI' },
+] as const;
+
 export const SITE = {
   name: 'Cairnmind',
+  category: 'Local referee for AI coding agents',
   tagline: 'Your coding agent says “Done”. Cairnmind makes it prove it.',
   shortDefinition:
-    'Free, open-source, and local. Works beside Claude Code, Codex CLI, Cursor, Copilot, Gemini CLI, Windsurf, VS Code, Zed, and any MCP client (11 ready-made MCP presets). It blocks “done” until tests pass on current code, makes every answer quote your repo or say “unknown”, and carries plans between agents.',
+    'Local referee for AI coding agents. Free, open-source, and zero-GPU: blocks "Done" until tests pass on current code, cites real repo lines or answers "unknown", and carries verified plans across sessions.',
   repoUrl: 'https://github.com/piotrwozn/cairnmind',
   discussionsUrl: 'https://github.com/piotrwozn/cairnmind/discussions',
   issuesUrl: 'https://github.com/piotrwozn/cairnmind/issues',

@@ -41,17 +41,37 @@ const categories = Array.from(new Set(FAQ_ITEMS.map((item) => item.category)));
           >
             {category}
           </h2>
-          <div class="space-y-4">
-            {FAQ_ITEMS.filter((i) => i.category === category).map((item) => (
-              <article id={item.id} class="glass-surface p-5 sm:p-6">
-                <h3 class="text-lg font-semibold text-[var(--text-strong)]">{item.question}</h3>
-                <p class="mt-2.5 text-sm sm:text-base text-[var(--text-primary)] leading-relaxed" set:html={renderInlineCode(item.answer)} />
-                {item.docHref && item.docLabel && (
-                  <p class="mt-3 font-mono text-xs">
-                    <a href={item.docHref} class="inline-flex items-center min-h-[44px]">{item.docLabel} →</a>
-                  </p>
-                )}
-              </article>
+          <div class="space-y-3">
+            {FAQ_ITEMS.filter((i) => i.category === category).map((item, idx) => (
+              <details
+                id={item.id}
+                open={idx === 0}
+                class="cm-acc-item rounded-[8px] border border-white/[0.08] bg-[#0c0c0f] px-4 sm:px-5 py-1.5"
+              >
+                <summary class="cm-acc-summary text-base sm:text-lg font-medium text-[var(--text-strong)] hover:text-[#34d399] transition-colors">
+                  <svg
+                    class="cm-acc-chevron"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="4 6 8 10 12 6" />
+                  </svg>
+                  <span>{item.question}</span>
+                </summary>
+                <div class="pl-6 pb-3.5 pt-1 space-y-2.5">
+                  <p class="text-sm sm:text-base text-[var(--text-primary)] leading-relaxed" set:html={renderInlineCode(item.answer)} />
+                  {item.docHref && item.docLabel && (
+                    <p class="font-mono text-xs">
+                      <a href={item.docHref} class="inline-flex items-center min-h-[44px]">{item.docLabel} →</a>
+                    </p>
+                  )}
+                </div>
+              </details>
             ))}
           </div>
         </section>

@@ -32,7 +32,7 @@
     },
     {
       "id": "absent-refusal",
-      "value": "23 to 24 / 24",
+      "value": "23–24 / 24",
       "unit": "4 runs · 0 wrong (#452)",
       "label": "Absent-feature refusal",
       "detail": "23, 24, 24 and 23 of 24 refused in four runs with zero wrong answers (misses were context_budget, with files naming absent products excluded). 20/21 on v0.12.0. Not re-run in the 0.13.0 gate.",
@@ -260,22 +260,16 @@
     "repoScale": "1,456 files · 1,148 .py · 332 litestar/ modules",
     "agent": "Antigravity CLI agy 1.5.28 · gemini-4-neon-medium",
     "stack": "ArcadeDB 26.12.1 + Qwen 3.5 4B LoRA v3 + qwen3-embedding:0.6b + CPU ONNX NLI v3",
-    "sessions": "24 sessions (3 seeds x 4 tasks x 2 arms)",
+    "sessions": "24 sessions · 3 × 4 × 2",
     "oneTimeIndexSeconds": "289.64 s (339 sources, 977 embeddings)",
     "summary": "Headless gemini-4-neon-medium in Antigravity CLI building 4 Litestar 3.0 subsystems (idempotency middleware, conditional ETag middleware, SecretValue audit journal, layered DI validator) across 3 independent seeds on the public litestar-org/litestar repository.",
     "scopeNote": "T1..T3 passed 15/15 external HTTP checks with 0 DeprecationWarnings in both arms. On T4, both arms passed their in-repo pytest suites, while the external wrapper omitted create_test_client symmetrically (16/20 aggregate checks). All 12/12 Arm B sessions executed prepare=1, ack=1, ask=1 with 0 NLI rejections.",
     "highlights": [
       {
-        "value": "100.0%",
-        "baseline": "vs 91.7% without Cairnmind",
-        "label": "Canonical 3.0 primitive reuse",
-        "tone": "ok"
-      },
-      {
         "value": "-19.4%",
-        "baseline": "1.99M vs 2.47M cache tokens",
-        "label": "Context cache re-read",
-        "tone": "accent"
+        "baseline": "1.99M vs 2.47M tokens (lower cost)",
+        "label": "Prompt cache tokens re-read",
+        "tone": "ok"
       },
       {
         "value": "-13.3%",
@@ -285,9 +279,15 @@
       },
       {
         "value": "-6.9%",
-        "baseline": "430 vs 462 net new SLOC",
-        "label": "Less duplicated prod code",
-        "tone": "accent"
+        "baseline": "430 vs 462 lines written",
+        "label": "Net-new production SLOC",
+        "tone": "ok"
+      },
+      {
+        "value": "100.0%",
+        "baseline": "vs 91.7% without Cairnmind (12/12 vs 11/12)",
+        "label": "Canonical 3.0 API reuse",
+        "tone": "ok"
       }
     ],
     "visualBars": [

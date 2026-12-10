@@ -1,5 +1,6 @@
 ---
 import HeroAutoDemo from '@/components/astro/HeroAutoDemo.astro';
+import ClientBadges from '@/components/astro/ClientBadges.astro';
 import type { RepoStats } from '@/lib/github';
 
 interface Props {
@@ -14,7 +15,7 @@ const INSTALL_TABS = [
     label: '15s Sandbox',
     command:
       'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try',
-    note: 'Ephemeral in-memory demo. Zero Git edits, zero Java or Docker.',
+    note: 'Ephemeral SQLite sandbox from the official v0.13.0 GitHub release wheel (PyPI publish planned in 1.0). Zero Git writes.',
   },
   {
     id: 'unix',
@@ -42,54 +43,54 @@ const INSTALL_TABS = [
 const defaultTab = INSTALL_TABS[0];
 ---
 
-<section class="cm-band relative overflow-hidden" aria-label="Cairnmind local MCP referee overview">
+<section class="cm-band relative overflow-hidden" aria-label="Cairnmind overview">
   <div class="cm-frame py-6 sm:py-10">
-    <!-- Top Blueprint Drafting Coordinate Bar (zero green rounded pills, zero eyebrow clutter) -->
-    <div class="cm-coord-strip pb-5 border-b border-white/[0.08]">
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span class="text-[#fafafa]">[ 00 // LOCAL MCP REFEREE ]</span>
-        <span class="hidden sm:inline text-[#8e8e98]">STDIO JSON-RPC · SHA-256 WORKTREE LATCH · 30.5MS ONNX NLI · APACHE-2.0</span>
+    <!-- Clean Positioning & Release Header Strip -->
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-white/[0.08] text-xs font-mono">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#a1a1aa]">
+        <span class="text-[#fafafa] font-medium">Local referee for AI coding agents</span>
+        <span aria-hidden="true" class="text-[#52525b]">·</span>
+        <span>Apache-2.0 · Static HTML · Zero tracking</span>
       </div>
       <a
         href="/docs/changelog/"
-        class="inline-flex items-center min-h-[24px] font-mono text-[11px] text-[#34d399] hover:text-[#6ee7b7] no-underline normal-case tracking-normal transition-colors"
+        class="inline-flex items-center min-h-[44px] sm:min-h-[28px] px-2 -mx-2 rounded text-[#34d399] hover:text-[#6ee7b7] no-underline transition-colors"
       >
-        {repoStats.releaseTag} · {repoStats.releaseHighlight} →
+        {repoStats.releaseTag} (1.0 RC ready) · What’s new →
       </a>
     </div>
 
-    <!-- Monumental Headline + Single-Line Scrollable Quick-Try Box -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-end py-8 sm:py-10 border-b border-white/[0.08]">
+    <!-- Static SEO-Safe H1 + Plain-English Value Prop + Unclipped Full-Visibility Installer -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start py-8 sm:py-10 border-b border-white/[0.08]">
       <div class="lg:col-span-7 space-y-5">
+        <div
+          data-hero-latch
+          aria-hidden="true"
+          class="inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] border border-[rgba(248,113,113,0.38)] bg-[rgba(248,113,113,0.1)] font-mono text-xs text-[#f87171] transition-colors"
+        >
+          ✕ BLOCKED: “Done” rejected because files changed after last check
+        </div>
+
         <h1 class="text-[clamp(2.25rem,1.35rem+2.55vw,3.65rem)] font-normal tracking-[-0.04em] leading-[1.06] text-[#fafafa]">
-          Your coding agent says
-          <span
-            data-hero-latch
-            class="inline-flex items-center px-2.5 py-0.5 ml-1 rounded-[5px] border border-[rgba(248,113,113,0.4)] bg-[rgba(248,113,113,0.12)] font-mono text-[0.58em] tracking-normal text-[#f87171] align-middle transition-colors"
-          >
-            ✕ BLOCKED
-          </span>
+          Your coding agent says <span data-hero-done-strike class="line-through decoration-[#f87171] decoration-2">“Done”</span>.
           <span class="block mt-1.5 text-[#a1a1aa]">Cairnmind makes it prove it.</span>
         </h1>
 
-        <p class="text-sm sm:text-[15.5px] text-[#a1a1aa] leading-relaxed max-w-2xl">
-          Blocks unverified <code class="code-inline text-xs">done</code> writes when files changed on disk, pins test gates to live SHA-256 worktree digests, and answers <code class="code-inline text-xs">unknown</code> instead of guessing absent flags.
+        <p class="text-sm sm:text-base text-[#e4e4e7] leading-relaxed max-w-2xl">
+          Cairnmind checks your AI agent’s work before you trust it: tests must pass on the current code, every answer cites a real line, and anything it does not know stays “unknown”. Free, local, no GPU.
         </p>
 
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[11px] text-[#8e8e98]">
-          <span>Native stdio MCP:</span>
-          <span class="text-[#e4e4e7]">Claude Code · Codex CLI · Antigravity CLI · Cursor · Windsurf · VS Code</span>
-        </div>
+        <ClientBadges compact={true} />
       </div>
 
-      <!-- Compact Single-Line Scroller Installer (eliminates mid-word CLI wraps & duplicate hero buttons) -->
+      <!-- Full-Visibility Tabbed Installer (Wrapped cleanly so 100% of command URL is readable before Copy) -->
       <div class="lg:col-span-5 min-w-0">
         <div
           id="try"
           class="rounded-[8px] bg-[#0c0c0f] border border-white/[0.12] overflow-hidden"
           data-hero-installer
         >
-          <div class="flex items-center justify-between gap-2 px-3.5 border-b border-white/[0.08] bg-white/[0.02]">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 border-b border-white/[0.08] bg-white/[0.02]">
             <div
               role="tablist"
               aria-label="Choose installation method"
@@ -117,7 +118,7 @@ const defaultTab = INSTALL_TABS[0];
                 </button>
               ))}
             </div>
-            <span class="hidden sm:inline font-mono text-[10.5px] text-[#8e8e98] shrink-0">Py 3.12+</span>
+            <span class="font-mono text-[11px] text-[#a1a1aa] shrink-0">Py 3.12+</span>
           </div>
 
           <div
@@ -125,52 +126,47 @@ const defaultTab = INSTALL_TABS[0];
             role="tabpanel"
             aria-labelledby={`hero-install-tab-${defaultTab.id}`}
             data-hero-install-panel
-            class="p-3 bg-[#09090b] space-y-2.5"
+            class="p-3.5 bg-[#09090b] space-y-3"
           >
-            <div class="cm-cmd-box">
-              <span class="font-mono text-[11.5px] text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
-              <div
-                class="cm-cmd-scroll font-mono text-[11.5px]"
-                role="region"
-                tabindex="0"
-                aria-label="Scrollable install command"
+            <div class="rounded-[6px] border border-white/[0.12] bg-[#0c0c0f] p-3 font-mono text-[11.5px] leading-[1.55] flex items-start gap-2 min-w-0">
+              <span class="text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
+              <code
+                data-hero-install-code
+                class="text-[#fafafa] whitespace-pre-wrap break-all min-w-0 flex-1"
               >
-                <code
-                  data-hero-install-code
-                  class="text-[#fafafa] shrink-0"
-                  title={defaultTab.command}
-                >
-                  {defaultTab.command}
-                </code>
-              </div>
+                {defaultTab.command}
+              </code>
+            </div>
 
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 data-hero-install-copy
                 data-cm-copy={defaultTab.command}
                 data-cm-copy-done="Copied"
                 aria-label="Copy installation command"
-                class="min-h-[34px] px-3 rounded-[5px] font-mono text-xs font-medium bg-[#fafafa] text-[#09090b] hover:bg-white cursor-pointer shrink-0 transition-colors"
+                class="min-h-[38px] px-3.5 rounded-[5px] font-mono text-xs font-medium bg-[#fafafa] text-[#09090b] hover:bg-white cursor-pointer shrink-0 transition-colors"
               >
-                <span data-cm-copy-label>Copy</span>
+                <span data-cm-copy-label>Copy command</span>
               </button>
-            </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-[#a1a1aa]">
-              <span data-hero-install-note class="min-w-0">{defaultTab.note}</span>
               <a
                 href="/install/"
-                class="inline-flex items-center min-h-[24px] font-mono text-[#34d399] hover:text-[#6ee7b7] whitespace-nowrap no-underline shrink-0"
+                class="inline-flex items-center min-h-[44px] sm:min-h-[36px] px-1 font-mono text-xs text-[#34d399] hover:text-[#6ee7b7] whitespace-nowrap no-underline"
               >
                 All platforms &amp; Docker →
               </a>
             </div>
+
+            <p data-hero-install-note class="text-[11.5px] text-[#a1a1aa] leading-relaxed border-t border-white/[0.06] pt-2.5">
+              {defaultTab.note}
+            </p>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Full-Width 12-Col Animated Live MCP Wire Bus & Dual-Pane Instrument -->
+    <!-- Unified Interactive MCP Wire + Fingerprint Gate Demo -->
     <div class="pt-7 sm:pt-8">
       <HeroAutoDemo />
     </div>
@@ -179,19 +175,29 @@ const defaultTab = INSTALL_TABS[0];
 
 <script>
   const heroLatch = document.querySelector<HTMLElement>('[data-hero-latch]');
+  const doneStrike = document.querySelector<HTMLElement>('[data-hero-done-strike]');
   window.addEventListener('cm-hero-stage', ((e: CustomEvent<{ badge: string; tone: string }>) => {
-    if (!heroLatch || !e.detail) return;
+    if (!e.detail) return;
     const { badge, tone } = e.detail;
-    heroLatch.textContent = badge;
-    if (tone === 'blocked') {
-      heroLatch.className =
-        'inline-flex items-center px-2.5 py-0.5 ml-1 rounded-[5px] border border-[rgba(248,113,113,0.4)] bg-[rgba(248,113,113,0.12)] font-mono text-[0.58em] tracking-normal text-[#f87171] align-middle transition-colors';
-    } else if (tone === 'verified') {
-      heroLatch.className =
-        'inline-flex items-center px-2.5 py-0.5 ml-1 rounded-[5px] border border-[rgba(52,211,153,0.4)] bg-[rgba(52,211,153,0.12)] font-mono text-[0.58em] tracking-normal text-[#34d399] align-middle transition-colors';
-    } else {
-      heroLatch.className =
-        'inline-flex items-center px-2.5 py-0.5 ml-1 rounded-[5px] border border-[rgba(251,191,36,0.4)] bg-[rgba(251,191,36,0.12)] font-mono text-[0.58em] tracking-normal text-[#fbbf24] align-middle transition-colors';
+    if (heroLatch) {
+      heroLatch.textContent = badge;
+      if (tone === 'blocked') {
+        heroLatch.className =
+          'inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] border border-[rgba(248,113,113,0.38)] bg-[rgba(248,113,113,0.1)] font-mono text-xs text-[#f87171] transition-colors';
+      } else if (tone === 'verified') {
+        heroLatch.className =
+          'inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] border border-[rgba(52,211,153,0.38)] bg-[rgba(52,211,153,0.1)] font-mono text-xs text-[#34d399] transition-colors';
+      } else {
+        heroLatch.className =
+          'inline-flex items-center gap-2 px-2.5 py-1 rounded-[5px] border border-[rgba(251,191,36,0.38)] bg-[rgba(251,191,36,0.1)] font-mono text-xs text-[#fbbf24] transition-colors';
+      }
+    }
+    if (doneStrike) {
+      if (tone === 'verified') {
+        doneStrike.className = 'text-[#34d399] transition-colors';
+      } else {
+        doneStrike.className = 'line-through decoration-[#f87171] decoration-2 transition-colors';
+      }
     }
   }) as EventListener);
 
@@ -219,13 +225,10 @@ const defaultTab = INSTALL_TABS[0];
       });
 
       if (panelEl && nextTab.id) panelEl.setAttribute('aria-labelledby', nextTab.id);
-      if (codeEl) {
-        codeEl.textContent = cmd;
-        codeEl.setAttribute('title', cmd);
-      }
+      if (codeEl) codeEl.textContent = cmd;
       if (noteEl) noteEl.textContent = note;
       if (copyBtn) copyBtn.setAttribute('data-cm-copy', cmd);
-      if (copyLabel) copyLabel.textContent = 'Copy';
+      if (copyLabel) copyLabel.textContent = 'Copy command';
 
       nextTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       if (moveFocus) nextTab.focus();

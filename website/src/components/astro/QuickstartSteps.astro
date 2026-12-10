@@ -5,7 +5,7 @@ const STEPS = [
     tag: 'Register & wire',
     title: 'Index repository and attach MCP presets',
     detail:
-      'Attaches to Claude Code, Codex CLI, Antigravity CLI, Cursor, Windsurf, and VS Code with atomic backups and zero Git commits.',
+      'Attaches to Claude Code, Codex CLI, Cursor, GitHub Copilot, and 6 other editors with atomic backups and zero Git commits.',
     command: 'cairnmind project add my-app . && cairnmind install my-app',
   },
   {
@@ -29,49 +29,23 @@ const STEPS = [
 
 <section class="cm-band-alt cm-reveal" data-quickstart aria-labelledby="quickstart-heading">
   <div class="cm-frame py-12 sm:py-16">
-    <div class="cm-coord-strip pb-6 border-b border-white/[0.08]">
-      <span>[ 01 // REPOSITORY WIRING ]</span>
-      <span>THREE LOCAL COMMANDS · ZERO CLOUD PROXY</span>
-    </div>
-
-    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 py-6 border-b border-white/[0.08]">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-8 border-b border-white/[0.08]">
       <div class="max-w-2xl">
-        <h2 id="quickstart-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          Attach Cairnmind to any repository in three steps
+        <p class="eyebrow">Three-step setup</p>
+        <h2 id="quickstart-heading" class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
+          Attach Cairnmind to any repository in three commands
         </h2>
       </div>
       <a href="/install/" class="btn-secondary shrink-0 self-start lg:self-auto">
-        All platform &amp; Docker guides →
+        All platforms &amp; Docker →
       </a>
     </div>
 
-    <!-- Connected Station SVG Trace on Desktop -->
-    <div class="hidden lg:grid grid-cols-3 items-center pt-6 pb-2" aria-hidden="true">
-      <div class="flex items-center pr-7">
-        <span class="h-2.5 w-2.5 rounded-full bg-[#34d399] border border-[#34d399]"></span>
-        <svg viewBox="0 0 260 12" class="flex-1 h-3 ml-2" fill="none" preserveAspectRatio="none">
-          <line x1="0" y1="6" x2="260" y2="6" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
-          <line x1="0" y1="6" x2="260" y2="6" stroke="#34d399" stroke-opacity="0.55" stroke-width="1.5" class="cm-wire-flow" />
-        </svg>
-      </div>
-      <div class="flex items-center px-7">
-        <span class="h-2.5 w-2.5 rounded-full bg-[#34d399] border border-[#34d399]"></span>
-        <svg viewBox="0 0 260 12" class="flex-1 h-3 ml-2" fill="none" preserveAspectRatio="none">
-          <line x1="0" y1="6" x2="260" y2="6" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
-          <line x1="0" y1="6" x2="260" y2="6" stroke="#34d399" stroke-opacity="0.55" stroke-width="1.5" class="cm-wire-flow" />
-        </svg>
-      </div>
-      <div class="flex items-center pl-7">
-        <span class="h-2.5 w-2.5 rounded-full bg-[#fafafa] border border-[#fafafa]"></span>
-        <span class="ml-2 font-mono text-[10px] tracking-widest uppercase text-[#34d399]">GATE ENFORCED</span>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] pt-4 lg:pt-3">
+    <div class="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] pt-6">
       {STEPS.map((step, idx) => (
         <div
           class:list={[
-            'flex flex-col justify-between gap-5 py-6 lg:py-4 min-w-0',
+            'flex flex-col justify-between gap-5 py-6 lg:py-2 min-w-0',
             idx === 0 ? 'lg:pr-7' : idx === 1 ? 'lg:px-7' : 'lg:pl-7',
           ]}
         >
@@ -79,31 +53,28 @@ const STEPS = [
             <div class="flex items-center gap-2 font-mono text-xs text-[#34d399]">
               <span class="font-medium">{step.num}</span>
               <span aria-hidden="true" class="text-[#52525b]">/</span>
-              <span class="text-[#a1a1aa] uppercase tracking-wider text-[11px]">{step.tag}</span>
+              <span class="text-[#a1a1aa]">{step.tag}</span>
             </div>
             <h3 class="text-base font-medium text-[#fafafa] leading-snug">{step.title}</h3>
             <p class="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">{step.detail}</p>
           </div>
 
-          <div class="cm-cmd-box">
-            <span class="font-mono text-[11px] text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
-            <div
-              class="cm-cmd-scroll font-mono text-[11px]"
-              role="region"
-              tabindex="0"
-              aria-label={`Step ${step.num} command`}
-            >
-              <code class="text-[#fafafa] shrink-0">{step.command}</code>
+          <div class="rounded-[6px] border border-white/[0.1] bg-[#09090b] p-3 space-y-2.5 min-w-0">
+            <div class="flex items-start gap-2 font-mono text-[11.5px] leading-[1.5] min-w-0">
+              <span class="text-[#34d399] shrink-0 select-none" aria-hidden="true">$</span>
+              <code class="text-[#fafafa] whitespace-pre-wrap break-words min-w-0 flex-1">{step.command}</code>
             </div>
-            <button
-              type="button"
-              data-cm-copy={step.command}
-              data-cm-copy-done="Copied"
-              aria-label={`Copy step ${step.num} command`}
-              class="min-h-[30px] px-2.5 rounded-[4px] font-mono text-[11px] border border-white/[0.12] bg-white/[0.06] text-[#e4e4e7] hover:bg-white/[0.14] cursor-pointer shrink-0 transition-colors"
-            >
-              <span data-cm-copy-label>Copy</span>
-            </button>
+            <div class="flex justify-end">
+              <button
+                type="button"
+                data-cm-copy={step.command}
+                data-cm-copy-done="Copied"
+                aria-label={`Copy step ${step.num} command`}
+                class="min-h-[32px] px-2.5 rounded-[4px] font-mono text-[11px] border border-white/[0.12] bg-white/[0.06] text-[#e4e4e7] hover:bg-white/[0.14] cursor-pointer shrink-0 transition-colors"
+              >
+                <span data-cm-copy-label>Copy</span>
+              </button>
+            </div>
           </div>
         </div>
       ))}

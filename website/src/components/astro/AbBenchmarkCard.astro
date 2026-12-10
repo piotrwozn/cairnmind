@@ -28,15 +28,15 @@ const rows = ab.metrics;
       </p>
       {headingTag === 'h3' ? (
         <h3 id={headingId} class="mt-2 text-xl sm:text-2xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          100.0% primitive reuse across 24 Antigravity CLI sessions
+          19.4% fewer cache tokens re-read and 13.3% fewer tool calls
         </h3>
       ) : (
         <h2 id={headingId} class="mt-2 text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa]">
-          100.0% primitive reuse across 24 Antigravity CLI sessions
+          19.4% fewer cache tokens re-read and 13.3% fewer tool calls
         </h2>
       )}
       <p class="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
-        {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}). Arm B adds {ab.stack}.
+        {ab.agent} on <code class="code-inline text-xs">{ab.repo}</code> ({ab.repoScale}) reaching 12/12 vs 11/12 (100.0% vs 91.7%) canonical API reuse. Trade-off: +47.50 s (~7% slower wall time per 4-task run) to run local verification, plus 289.64 s one-time indexing and -1.5% median (-8.0% mean) uncached tokens.
       </p>
     </div>
 
@@ -86,7 +86,7 @@ const rows = ab.metrics;
     ))}
   </div>
 
-  <!-- Grok Interactive View Switcher (Aggregate Medians vs Per-Task T1-T4 Breakdown) -->
+  <!-- Interactive View Switcher (compact tabs fit 390px cleanly) -->
   <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
       <div role="tablist" aria-label="Benchmark telemetry view" class="flex flex-nowrap overflow-x-auto gap-5 p-1.5 -mx-1.5 -mb-px">
@@ -100,7 +100,7 @@ const rows = ab.metrics;
           data-ab-tab="agg"
           class="min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-[#34d399] text-[#fafafa] font-medium rounded-none transition-colors"
         >
-          Aggregate Medians (8)
+          Summary (8)
         </button>
         {compact && (
           <button
@@ -113,7 +113,7 @@ const rows = ab.metrics;
             data-ab-tab="tasks"
             class="min-h-[40px] px-0.5 py-2 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer bg-transparent border-0 border-b-2 border-transparent text-[#8e8e98] hover:text-[#fafafa] rounded-none transition-colors"
           >
-            Per-Task Breakdown (T1 to T4)
+            Per task
           </button>
         )}
       </div>
@@ -132,7 +132,7 @@ const rows = ab.metrics;
     >
       <div class="lg:col-span-5 rounded-[8px] bg-[#09090b] border border-white/[0.08] p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-          <span class="text-[#8e8e98]">Median across 3 seeds ({ab.sessions})</span>
+          <span class="text-[#8e8e98]">Median across {ab.sessions}</span>
           <div class="flex items-center gap-3">
             <span class="inline-flex items-center gap-1.5 text-[#a1a1aa]">
               <span class="w-2 h-2 rounded-[2px] border border-white/30 bg-white/30 [forced-color-adjust:none] forced-colors:bg-[GrayText]" aria-hidden="true"></span>
@@ -140,7 +140,7 @@ const rows = ab.metrics;
             </span>
             <span class="inline-flex items-center gap-1.5 text-[#fafafa]">
               <span class="w-2 h-2 rounded-[2px] border border-[#34d399]/60 bg-[#34d399] [forced-color-adjust:none] forced-colors:bg-[Highlight]" aria-hidden="true"></span>
-              Cairnmind 1.0
+              With Cairnmind (v0.13)
             </span>
           </div>
         </div>
@@ -184,7 +184,7 @@ const rows = ab.metrics;
               <tr>
                 <th scope="col">Metric</th>
                 <th scope="col">Arm A (agy baseline)</th>
-                <th scope="col" class="cm-col-highlight text-[#fafafa]">Arm B (Cairnmind 1.0)</th>
+                <th scope="col" class="cm-col-highlight text-[#fafafa]">With Cairnmind (v0.13)</th>
                 <th scope="col">Delta</th>
               </tr>
             </thead>
@@ -201,11 +201,7 @@ const rows = ab.metrics;
                   <td
                     class:list={[
                       'font-mono text-xs font-medium tabular whitespace-nowrap',
-                      row.highlight === 'ok'
-                        ? 'text-[#34d399]'
-                        : row.highlight === 'accent'
-                          ? 'text-[#6ee7b7]'
-                          : 'text-[#a1a1aa]',
+                      row.highlight === 'neutral' ? 'text-[#a1a1aa]' : 'text-[#34d399]',
                     ]}
                   >
                     {row.delta}
@@ -224,14 +220,14 @@ const rows = ab.metrics;
                 <span
                   class:list={[
                     'font-mono text-xs font-medium tabular shrink-0',
-                    row.highlight === 'ok' ? 'text-[#34d399]' : 'text-[#a1a1aa]',
+                    row.highlight === 'neutral' ? 'text-[#a1a1aa]' : 'text-[#34d399]',
                   ]}
                 >
                   {row.delta}
                 </span>
               </div>
               <p class="font-mono text-xs text-[#fafafa]">
-                <span class="text-[#34d399]">With Cairnmind:</span> {row.armB}
+                <span class="text-[#34d399]">With Cairnmind (v0.13):</span> {row.armB}
               </p>
               <p class="font-mono text-xs text-[#a1a1aa]">
                 Baseline: {row.armA}
@@ -242,7 +238,7 @@ const rows = ab.metrics;
       </div>
     </div>
 
-    <!-- Panel 2: Interactive Per-Task Breakdown (compact homepage switcher; full page displays dedicated section below) -->
+    <!-- Panel 2: Interactive Per-Task Breakdown on homepage (desktop table + mobile cards) -->
     {compact && (
       <div
         id={`${headingId}-panel-tasks`}
@@ -252,7 +248,7 @@ const rows = ab.metrics;
         hidden
         class="space-y-3"
       >
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
+        <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
           <table class="cm-table">
             <thead>
               <tr>
@@ -292,6 +288,17 @@ const rows = ab.metrics;
             </tbody>
           </table>
         </div>
+
+        <div class="sm:hidden spec-ledger grid-cols-1">
+          {ab.tasks.map((t) => (
+            <div class="spec-cell space-y-1.5 font-mono text-xs">
+              <p class="font-medium text-[#fafafa]">{t.label}</p>
+              <p class="text-[#a1a1aa]">Reuse: <span class="text-[#34d399]">{t.reuseA} → {t.reuseB}</span></p>
+              <p class="text-[#a1a1aa]">SLOC: <span class="text-[#fafafa]">{t.slocA} → {t.slocB}</span> · Calls: <span class="text-[#6ee7b7]">{t.toolsA} → {t.toolsB}</span></p>
+              <p class="text-[#a1a1aa]">Tokens: <span class="text-[#fafafa]">{t.tokensA} → {t.tokensB}</span></p>
+            </div>
+          ))}
+        </div>
       </div>
     )}
   </div>
@@ -306,7 +313,7 @@ const rows = ab.metrics;
           One-time index: {ab.oneTimeIndexSeconds}
         </span>
       </div>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
+      <div class="hidden sm:block table-wrap" tabindex="0" role="region" aria-label="Per-task Litestar 3.0 benchmark breakdown">
         <table class="cm-table">
           <thead>
             <tr>
@@ -345,6 +352,16 @@ const rows = ab.metrics;
             ))}
           </tbody>
         </table>
+      </div>
+      <div class="sm:hidden spec-ledger grid-cols-1">
+        {ab.tasks.map((t) => (
+          <div class="spec-cell space-y-1.5 font-mono text-xs">
+            <p class="font-medium text-[#fafafa]">{t.label}</p>
+            <p class="text-[#a1a1aa]">Reuse: <span class="text-[#34d399]">{t.reuseA} → {t.reuseB}</span></p>
+            <p class="text-[#a1a1aa]">SLOC: <span class="text-[#fafafa]">{t.slocA} → {t.slocB}</span> · Calls: <span class="text-[#6ee7b7]">{t.toolsA} → {t.toolsB}</span></p>
+            <p class="text-[#a1a1aa]">Tokens: <span class="text-[#fafafa]">{t.tokensA} → {t.tokensB}</span></p>
+          </div>
+        ))}
       </div>
     </div>
   )}

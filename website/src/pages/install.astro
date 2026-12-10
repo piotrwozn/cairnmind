@@ -46,7 +46,7 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
 
     <!-- Interactive OS switcher + Quick Try -->
     <section id="try" class="mt-10" aria-labelledby="try-heading">
-      <h2 id="try-heading" class="sr-only">Quick platform switcher</h2>
+      <h2 id="try-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Choose your platform</h2>
       <InstallSwitcher client:visible />
       <p class="mt-3 font-mono text-xs text-[var(--text-muted)] break-words">
         Requires Python 3.12+. No <code class="code-inline">uv</code>? Use <code class="code-inline">pipx run --spec https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code>. For bare PyPI package names after release publishing, or remote/K8s setups, see the full install guide.

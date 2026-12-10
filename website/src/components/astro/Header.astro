@@ -212,7 +212,8 @@ function isCurrent(href: string): boolean {
       id="cm-search-input"
       name="q"
       data-cm-search-input
-      type="search"
+      type="text"
+      inputmode="search"
       autocomplete="off"
       autofocus
       role="combobox"
@@ -475,6 +476,17 @@ function isCurrent(href: string): boolean {
 
   searchOpenBtn?.addEventListener('click', openSearch);
   searchCloseBtn?.addEventListener('click', closeSearch);
+  searchModal?.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeSearch();
+  });
+  searchModal?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    }
+  });
   searchModal?.addEventListener('close', () => {
     searchInput?.setAttribute('aria-expanded', 'false');
     searchInput?.removeAttribute('aria-activedescendant');
@@ -497,7 +509,11 @@ function isCurrent(href: string): boolean {
 
   searchInput?.addEventListener('input', () => renderResults(searchInput.value));
   searchInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (currentMatches.length > 0) {
         activeIndex = (activeIndex + 1) % currentMatches.length;

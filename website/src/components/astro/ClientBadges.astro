@@ -1,0 +1,49 @@
+---
+import { CANONICAL_CLIENTS } from '@/data/site';
+
+interface Props {
+  compact?: boolean;
+}
+
+const { compact = false } = Astro.props;
+const clients = compact ? CANONICAL_CLIENTS.slice(0, 8) : CANONICAL_CLIENTS;
+---
+
+<div class="flex flex-wrap items-center gap-1.5" aria-label="Supported coding assistants and editors">
+  <span class="font-mono text-xs text-[#a1a1aa] mr-1">Works with:</span>
+  {clients.map((client) => (
+    <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-[4px] border border-white/[0.1] bg-[#0c0c0f] font-mono text-[11px] text-[#e4e4e7]">
+      {client.id === 'claude-code' && (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#34d399" stroke-width="1.5" aria-hidden="true">
+          <path d="M8 2v12M3.8 4.2l8.4 7.6M12.2 4.2L3.8 11.8" stroke-linecap="round" />
+        </svg>
+      )}
+      {client.id === 'codex-cli' && (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#34d399" stroke-width="1.5" aria-hidden="true">
+          <polyline points="4 5 7.5 8 4 11" stroke-linecap="round" stroke-linejoin="round" />
+          <line x1="8.5" y1="11" x2="12.5" y2="11" stroke-linecap="round" />
+        </svg>
+      )}
+      {client.id === 'cursor' && (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#fafafa" stroke-width="1.4" aria-hidden="true">
+          <polygon points="3,2 13,7.5 8,9 6,14" stroke-linejoin="round" />
+        </svg>
+      )}
+      {client.id === 'copilot' && (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#fafafa" stroke-width="1.4" aria-hidden="true">
+          <rect x="2.5" y="4.5" width="11" height="7" rx="2.5" />
+          <circle cx="6" cy="8" r="0.9" fill="#34d399" stroke="none" />
+          <circle cx="10" cy="8" r="0.9" fill="#34d399" stroke="none" />
+        </svg>
+      )}
+      {client.id !== 'claude-code' && client.id !== 'codex-cli' && client.id !== 'cursor' && client.id !== 'copilot' && (
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="#a1a1aa" stroke-width="1.4" aria-hidden="true">
+          <rect x="3" y="3" width="10" height="10" rx="2" />
+          <circle cx="8" cy="8" r="1.5" fill="#34d399" stroke="none" />
+        </svg>
+      )}
+      <span>{client.name}</span>
+    </span>
+  ))}
+  <span class="font-mono text-[11px] text-[#8e8e98] pl-0.5">+ any MCP client</span>
+</div>

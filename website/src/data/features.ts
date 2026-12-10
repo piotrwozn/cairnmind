@@ -39,7 +39,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Quote self-healing & symbol-anchored evidence',
         detail:
-          'Tracks source lines across refactors using Git diffs, AST symbol context, SHA-256 validation, and CAS audit logs. Records anchored to a function, class or method survive ruff/prettier formatting and moved lines (94.7% fewer stale flags than file-level tracking), plus opt-in repository decisions from DECISION: / INVARIANT: / WHY: code comments, docs/adr/*.md, or Git trailers, always saved as proposed.',
+          'Tracks source lines across refactors using Git diffs, AST symbol context, and SHA-256 validation. Records anchored to a function, class or method survive ruff/prettier formatting and moved lines (94.7% fewer stale flags than file-level tracking), plus opt-in repository decisions from DECISION: / INVARIANT: / WHY: code comments, docs/adr/*.md, or Git trailers, always saved as proposed.',
         command: 'cairnmind memory heal-audit my-app',
       },
     ],
@@ -48,34 +48,34 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
   },
   {
     id: 'handoffs-and-occ',
-    eyebrow: '02 · Cold Handoffs, OCC & Universal MCP',
+    eyebrow: '02 · Cold Handoffs & Multi-Agent Versioning',
     title: 'Move work between assistants without silent overwrites',
     summary:
-      'Every session reads and acknowledges a checksummed resume packet before writing. Concurrent agents coordinate through monotonic plan versions and optimistic concurrency checks.',
+      'Every session reads and acknowledges a checksummed resume packet before writing. Concurrent agents coordinate through monotonic plan versions and optimistic version checks.',
     stability: 'Stable 1.0',
     capabilities: [
       {
         name: 'Checksummed resume packets (v2) & read-before-write ACK',
         detail:
-          'Sessions receive a bounded packet with state_hash, origin attribution (unattributed, external, automatic_extraction), and short readback when unchanged. Session writes are refused until ACK matches live state.',
+          'Sessions receive a bounded packet showing state hash, origin attribution (such as extracted or external client), and short readback when unchanged. Session writes are refused until ACK matches live state.',
         command: 'cairnmind session show SESSION_ID',
       },
       {
-        name: 'Versioned plans, next-task selection & CAS concurrency',
+        name: 'Versioned plans, next-task selection & version conflict guards',
         detail:
-          'Atomic plan and step updates enforce expected_version / expected_plan_version so two assistants never silently clobber each other. Use plan next to inspect the next unblocked task or stage next for workflow guidance.',
+          'Atomic plan and step updates enforce expected_version so two assistants never silently overwrite each other. Use plan next to inspect the next unblocked task or stage next for workflow guidance.',
         command: 'cairnmind plan next my-app',
       },
       {
         name: 'First-class & external coding assistants (MCP presets)',
         detail:
-          'Launches Codex CLI, Claude Code (including cairnmind-recorder subagent), GitHub Copilot SDK (via optional cairnmind[copilot] extra), and built-in API agents (OpenAI, Anthropic, Ollama, OpenAI-compatible). Generates atomic, backed-up MCP configs for popular editors and any MCP client.',
+          'Works with Claude Code, Codex CLI, Cursor, GitHub Copilot, Windsurf, VS Code, Gemini CLI, Zed, Cline, Antigravity CLI, and any MCP client using atomic, backed-up configs.',
         command: 'cairnmind mcp generate --client claude-code --write',
       },
       {
-        name: 'Direct MCP Mode for external editors (transparent provenance)',
+        name: 'Direct MCP Mode for external editors',
         detail:
-          'Cursor, Cline, Windsurf, VS Code, Zed, and Gemini CLI connect via cairnmind mcp --client external. Writes stamp origin_history: unarchived and origin_evidence: degraded in v0.13.0 (promoting to anchored on main post-v0.13.0 when backed by verified live files or passing check runs).',
+          'External editors connect directly via cairnmind mcp --client external with strict unverified boundaries until edits pass live file or test-run checks.',
         command: 'cairnmind mcp test-connection',
       },
     ],
@@ -207,7 +207,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Local web Engineer Cockpit (Preview)',
         detail:
-          'Optional loopback-only (127.0.0.1:4310) browser cockpit streaming SSE updates for OCC session alignment, task test gates, SHA-256 verbatim diffs, and 4-column blast-radius graphs. It saves tasks and facts only as proposals (origin_evidence: degraded). Confirming, disputing, and plan approval happen in the terminal workspace.',
+          'Optional loopback-only (127.0.0.1:4310) browser cockpit streaming live updates for session sync, task test gates, SHA-256 verbatim diffs, and 4-column blast-radius graphs. It saves tasks and facts strictly as unconfirmed proposals until a person confirms in the terminal workspace.',
         command: 'cairnmind ui --port 4310 --project my-app',
       },
       {

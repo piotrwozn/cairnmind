@@ -34,15 +34,15 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
 
     <section class="mt-10" aria-labelledby="matrix-heading">
       <h2 id="matrix-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Overview matrix</h2>
-      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="matrix-heading">
+      <div class="hidden md:block table-wrap" tabindex="0" role="region" aria-labelledby="matrix-heading">
         <table class="cm-table">
           <thead>
             <tr>
               <th scope="col">Capability</th>
               <th scope="col" class="cm-col-highlight text-[var(--text-strong)]">Cairnmind</th>
               <th scope="col">CLAUDE.md / AGENTS.md</th>
-              <th scope="col">Built-in Assistant Memory</th>
-              <th scope="col">Vector / MCP Memory Layer</th>
+              <th scope="col">Built-in Memory (Copilot, Claude)</th>
+              <th scope="col">MCP Memory / RAG (mem0, Zep)</th>
             </tr>
           </thead>
           <tbody>
@@ -57,6 +57,19 @@ const jsonLd = [breadcrumbListJsonLd(crumbs)];
             ))}
           </tbody>
         </table>
+      </div>
+      <div class="md:hidden spec-ledger grid-cols-1">
+        {HOME_COMPARISON_MATRIX.map((row) => (
+          <div class="spec-cell space-y-1.5">
+            <p class="font-mono text-[11px] text-[#8e8e98]">{row.criterion}</p>
+            <p class="text-xs font-medium text-[#fafafa]">
+              <span class="text-[#34d399]">Cairnmind:</span> <Fragment set:html={renderInlineCode(row.cairnmind)} />
+            </p>
+            <p class="text-[11px] text-[#a1a1aa]">
+              CLAUDE.md: {row.files} · Built-in (Copilot, Claude): {row.builtin} · MCP RAG (mem0, Zep): {row.plugin}
+            </p>
+          </div>
+        ))}
       </div>
     </section>
 

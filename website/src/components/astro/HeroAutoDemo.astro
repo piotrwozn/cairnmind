@@ -2,28 +2,29 @@
 const SCENES = [
   {
     key: 'edit',
-    stepLabel: '01 DIRTY TREE',
-    latchBadge: '✕ STALE',
+    stepLabel: '01. Edit file',
+    latchBadge: '✕ STALE: checkout.py changed after last check cf37974',
     latchTone: 'warn',
     agentNodeTitle: '14:12 edit src/checkout.py',
-    agentNodeSub: 'line 12 modified (-1 / +1)',
+    agentNodeSub: 'ROUND_HALF_EVEN changed',
     refNodeTitle: 'SHA-256 DRIFT',
-    refNodeSub: '915d108 != cf37974',
+    refNodeSub: 'a4f891e != cf37974',
     worktreeSub: 'src/checkout.py · dirty',
     wireColor: '#fbbf24',
     statusPill: 'DISK CHANGED · STALE',
-    diskHash: '915d108',
+    diskHash: 'a4f891e',
     checkHash: 'cf37974',
+    barScale: '0.38',
     codeHighlightLine: '    tax = total * Decimal("0.21")  # edited on disk',
     codeTone: 'text-[#fbbf24] bg-[rgba(251,191,36,0.12)]',
     mcpCall: 'fs.write("src/checkout.py", line=12)',
-    mcpResult: 'worktree digest moved cf37974 -> 915d108. Pinned check run is now stale.',
-    footerMeta: 'worktree: dirty · pinned check invalidated immediately',
+    mcpResult: 'Worktree digest moved cf37974 -> a4f891e. Previous test proof is now stale.',
+    footerMeta: 'worktree: dirty · Done is locked until tests pass on current files',
   },
   {
     key: 'block',
-    stepLabel: '02 BLOCK DONE',
-    latchBadge: '✕ BLOCKED',
+    stepLabel: '02. Claim “Done”',
+    latchBadge: '✕ BLOCKED: “Done” rejected because files changed after last check',
     latchTone: 'blocked',
     agentNodeTitle: 'mcp.remember(state="done")',
     agentNodeSub: 'claims checkout-tax passes',
@@ -32,8 +33,9 @@ const SCENES = [
     worktreeSub: 'gate locked before DB write',
     wireColor: '#f87171',
     statusPill: '✕ BLOCKED · MISMATCH',
-    diskHash: '915d108',
+    diskHash: 'a4f891e',
     checkHash: 'cf37974',
+    barScale: '0.22',
     codeHighlightLine: '    tax = total * Decimal("0.21")  # unverified edit',
     codeTone: 'text-[#f87171] bg-[rgba(248,113,113,0.12)]',
     mcpCall: 'mcp.remember({"task": "checkout-tax", "state": "done"})',
@@ -42,28 +44,29 @@ const SCENES = [
   },
   {
     key: 'pass',
-    stepLabel: '03 CHECK PIN',
-    latchBadge: '✓ cf37974 -> a80c3e9',
+    stepLabel: '03. Run unit tests',
+    latchBadge: '✓ VERIFIED: 14/14 unit tests pass on SHA-256 a4f891e',
     latchTone: 'verified',
     agentNodeTitle: 'check run checkout unit',
     agentNodeSub: '14/14 pytest cases pass',
     refNodeTitle: 'SHA-256 PINNED',
-    refNodeSub: 'exit 0 · 0.42s · NLI ok',
-    worktreeSub: 'src/checkout.py · a80c3e9',
+    refNodeSub: 'exit 0 · 0.42 s · NLI ok',
+    worktreeSub: 'src/checkout.py · a4f891e',
     wireColor: '#34d399',
     statusPill: '✓ VERIFIED · DONE',
-    diskHash: 'a80c3e9',
-    checkHash: 'a80c3e9',
-    codeHighlightLine: '    tax = total * Decimal("0.21")  # pinned @ a80c3e9',
+    diskHash: 'a4f891e',
+    checkHash: 'a4f891e',
+    barScale: '1',
+    codeHighlightLine: '    tax = total * Decimal("0.21")  # pinned @ a4f891e',
     codeTone: 'text-[#34d399] bg-[rgba(52,211,153,0.10)]',
     mcpCall: 'cairnmind check run checkout unit --task checkout-tax',
-    mcpResult: 'PASS (exit 0): fingerprint a80c3e9 pinned, task checkout-tax marked done.',
-    footerMeta: 'sha256: a80c3e9 pinned · safe across cold session handoff',
+    mcpResult: 'PASS (exit 0): fingerprint a4f891e pinned, task checkout-tax marked done.',
+    footerMeta: 'sha256: a4f891e pinned · safe across cold session handoff',
   },
   {
     key: 'unknown',
-    stepLabel: '04 ABSTAIN',
-    latchBadge: '✓ UNKNOWN',
+    stepLabel: '04. Ask fake flag',
+    latchBadge: '✓ ABSTAINED: answered “unknown” for invented --fast-bypass flag',
     latchTone: 'verified',
     agentNodeTitle: 'mcp.ask("--fast-bypass")',
     agentNodeSub: 'asks for invented CLI flag',
@@ -72,8 +75,9 @@ const SCENES = [
     worktreeSub: 'abstain enforced',
     wireColor: '#34d399',
     statusPill: '✓ UNKNOWN · ABSTAINED',
-    diskHash: 'a80c3e9',
-    checkHash: 'a80c3e9',
+    diskHash: 'a4f891e',
+    checkHash: 'a4f891e',
+    barScale: '1',
     codeHighlightLine: '    tax = total * Decimal("0.21")  # zero --fast-bypass flag',
     codeTone: 'text-[#a1a1aa] bg-white/[0.04]',
     mcpCall: 'mcp.ask("Pass --fast-bypass to check run?")',
@@ -90,22 +94,22 @@ const initial = SCENES[1];
   data-auto-demo
   data-stage-alert="blocked"
 >
-  <!-- Instrument Header Bar + Clickable Wire Stage Selector -->
-  <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-white/[0.08] bg-[#09090b]/95">
+  <!-- Unified Interactive Demo Header + Scenario Controls -->
+  <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#09090b]/95">
     <div class="flex items-center gap-3 min-w-0">
       <div class="relative flex items-center justify-center w-3 h-3 shrink-0" aria-hidden="true">
         <span data-demo-radar class="cm-radar-ring absolute inset-0 rounded-full border border-[#f87171]"></span>
         <span data-demo-led class="w-1.5 h-1.5 rounded-full bg-[#f87171]"></span>
       </div>
-      <span class="font-mono text-[11px] font-medium text-[#fafafa] tracking-wider uppercase shrink-0">
-        LIVE MCP WIRE
+      <span class="font-mono text-xs font-medium text-[#fafafa] tracking-wide shrink-0">
+        Interactive Referee Demo
       </span>
       <span class="hidden md:inline font-mono text-[11px] text-[#8e8e98] truncate">
-        stdio://cairnmind · checkout-tax
+        Try editing disk, claiming “Done”, pinning tests, or asking fake flags
       </span>
     </div>
 
-    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select wire scenario">
+    <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select referee demo step">
       {SCENES.map((scene, idx) => (
         <button
           type="button"
@@ -113,29 +117,34 @@ const initial = SCENES[1];
           aria-pressed={idx === 1 ? 'true' : 'false'}
           data-demo-active={idx === 1 ? 'true' : 'false'}
           class:list={[
-            'min-h-[30px] px-2.5 rounded-[4px] font-mono text-[11px] cursor-pointer transition-colors border',
+            'min-h-[34px] px-2.5 rounded-[4px] font-mono text-[11px] cursor-pointer transition-colors border inline-flex items-center gap-1.5',
             idx === 1
-              ? 'border-[rgba(248,113,113,0.4)] bg-[rgba(248,113,113,0.12)] text-[#f87171] font-medium'
-              : 'border-white/[0.08] bg-white/[0.03] text-[#a1a1aa] hover:text-[#fafafa] hover:border-white/[0.18]',
+              ? 'border-[rgba(248,113,113,0.45)] bg-[rgba(248,113,113,0.14)] text-[#f87171] font-medium'
+              : idx === 2
+                ? 'border-[rgba(52,211,153,0.3)] bg-white/[0.03] text-[#e4e4e7] hover:border-[#34d399]'
+                : 'border-white/[0.08] bg-white/[0.03] text-[#a1a1aa] hover:text-[#fafafa] hover:border-white/[0.18]',
           ]}
         >
-          {scene.stepLabel}
+          <span>{scene.stepLabel}</span>
+          {idx === 2 && (
+            <span data-next-hint class="text-[10px] text-[#34d399]">Next →</span>
+          )}
         </button>
       ))}
 
       <button
         type="button"
         data-demo-pause
-        class="ml-1 min-h-[30px] px-2.5 rounded-[4px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-[11px] text-[#fafafa] cursor-pointer transition-colors"
+        class="ml-1 min-h-[34px] px-2.5 rounded-[4px] border border-white/[0.14] bg-white/[0.06] hover:bg-white/[0.14] font-mono text-[11px] text-[#fafafa] cursor-pointer transition-colors"
       >
         Pause
       </button>
     </div>
   </div>
 
-  <!-- Animated 3-Node Topology Bus (Shopify Editions wire meets Cairnmind enforcement) -->
-  <div class="px-4 sm:px-6 py-4 border-b border-white/[0.08] bg-[#0b0b0e]/85">
-    <div class="grid grid-cols-1 md:grid-cols-11 items-center gap-3 md:gap-0 font-mono">
+  <!-- 3-Node Topology Bus + Dedicated Non-Overlapping Mobile Vertical Arrows -->
+  <div class="px-4 sm:px-6 py-4 border-b border-white/[0.08] bg-[#0b0b0e]/85 space-y-4">
+    <div class="grid grid-cols-1 md:grid-cols-11 items-center gap-1.5 md:gap-0 font-mono">
       <!-- Node 1: Coding Agent -->
       <div class="md:col-span-3 rounded-[6px] border border-white/[0.12] bg-[#09090b] px-3 py-2.5">
         <div class="flex items-center justify-between text-[10px] text-[#8e8e98]">
@@ -150,21 +159,19 @@ const initial = SCENES[1];
         </div>
       </div>
 
-      <!-- Animated SVG Signal Bus 1 -->
-      <div class="md:col-span-1 flex items-center justify-center h-6 md:h-auto" aria-hidden="true">
-        <svg viewBox="0 0 84 24" class="w-full h-6 max-w-[84px] rotate-90 md:rotate-0" fill="none">
-          <line x1="2" y1="12" x2="82" y2="12" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
-          <line
-            data-wire-line="1"
-            x1="2"
-            y1="12"
-            x2="82"
-            y2="12"
-            stroke="#f87171"
-            stroke-width="2"
-            class="cm-wire-flow"
-          />
-          <polygon points="75,7 83,12 75,17" fill="#f87171" data-wire-arrow="1" />
+      <!-- Desktop Horizontal Arrow 1 -->
+      <div class="hidden md:flex md:col-span-1 items-center justify-center px-1" aria-hidden="true">
+        <svg viewBox="0 0 84 20" class="w-full h-5 max-w-[84px]" fill="none">
+          <line x1="2" y1="10" x2="76" y2="10" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
+          <line data-wire-line="1" x1="2" y1="10" x2="76" y2="10" stroke="#f87171" stroke-width="2" class="cm-wire-flow" />
+          <polygon points="73,5 82,10 73,15" fill="#f87171" data-wire-arrow="1" />
+        </svg>
+      </div>
+      <!-- Mobile Vertical Arrow 1 (never overlaps adjacent cards) -->
+      <div class="flex md:hidden items-center justify-center py-0.5" aria-hidden="true">
+        <svg viewBox="0 0 20 22" class="w-5 h-5" fill="none">
+          <line x1="10" y1="1" x2="10" y2="15" stroke="#f87171" stroke-width="1.8" data-wire-line="m1" />
+          <polygon points="5,13 10,20 15,13" fill="#f87171" data-wire-arrow="m1" />
         </svg>
       </div>
 
@@ -185,21 +192,19 @@ const initial = SCENES[1];
         </div>
       </div>
 
-      <!-- Animated SVG Signal Bus 2 -->
-      <div class="md:col-span-1 flex items-center justify-center h-6 md:h-auto" aria-hidden="true">
-        <svg viewBox="0 0 84 24" class="w-full h-6 max-w-[84px] rotate-90 md:rotate-0" fill="none">
-          <line x1="2" y1="12" x2="82" y2="12" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
-          <line
-            data-wire-line="2"
-            x1="2"
-            y1="12"
-            x2="82"
-            y2="12"
-            stroke="#f87171"
-            stroke-width="2"
-            class="cm-wire-flow"
-          />
-          <polygon points="75,7 83,12 75,17" fill="#f87171" data-wire-arrow="2" />
+      <!-- Desktop Horizontal Arrow 2 -->
+      <div class="hidden md:flex md:col-span-1 items-center justify-center px-1" aria-hidden="true">
+        <svg viewBox="0 0 84 20" class="w-full h-5 max-w-[84px]" fill="none">
+          <line x1="2" y1="10" x2="76" y2="10" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
+          <line data-wire-line="2" x1="2" y1="10" x2="76" y2="10" stroke="#f87171" stroke-width="2" class="cm-wire-flow" />
+          <polygon points="73,5 82,10 73,15" fill="#f87171" data-wire-arrow="2" />
+        </svg>
+      </div>
+      <!-- Mobile Vertical Arrow 2 -->
+      <div class="flex md:hidden items-center justify-center py-0.5" aria-hidden="true">
+        <svg viewBox="0 0 20 22" class="w-5 h-5" fill="none">
+          <line x1="10" y1="1" x2="10" y2="15" stroke="#f87171" stroke-width="1.8" data-wire-line="m2" />
+          <polygon points="5,13 10,20 15,13" fill="#f87171" data-wire-arrow="m2" />
         </svg>
       </div>
 
@@ -219,15 +224,33 @@ const initial = SCENES[1];
         </div>
       </div>
     </div>
+
+    <!-- Compositor-only SHA-256 Match Progress Meter -->
+    <div class="space-y-1.5 font-mono text-[11px]">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[#a1a1aa]">
+        <span>
+          Disk SHA-256: <code data-demo-disk class="text-[#fbbf24]">{initial.diskHash}</code>
+          <span class="mx-1.5 text-[#8e8e98]">vs</span>
+          Pinned test run: <code data-demo-pinned class="text-[#fafafa]">{initial.checkHash}</code>
+        </span>
+        <span data-demo-step-pill class="text-[#f87171] font-medium">{initial.statusPill}</span>
+      </div>
+      <div data-sim-bar-track class="h-1.5 w-full rounded-[2px] bg-white/[0.07] overflow-hidden">
+        <div
+          data-sim-bar
+          class="h-full w-full origin-left [forced-color-adjust:none] motion-safe:transition-[transform,background-color] motion-safe:duration-300 motion-safe:ease-out bg-[#f87171]"
+          style={`transform: scaleX(${initial.barScale})`}
+        ></div>
+      </div>
+    </div>
   </div>
 
-  <!-- Dual-Pane Live Inspection Console: Code Buffer (Left 5) vs MCP Traffic (Right 7) -->
+  <!-- Dual-Pane Live Console: Code Buffer (Left 5) vs MCP Verdict (Right 7) -->
   <div class="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] font-mono text-xs">
-    <!-- Left 5 Cols: Real File Buffer with Highlighted Line -->
     <div class="lg:col-span-5 bg-[#09090b] p-4 space-y-2.5">
       <div class="flex items-center justify-between text-[11px] text-[#8e8e98]">
         <span>src/checkout.py</span>
-        <span>AST + SHA-256 tracked</span>
+        <span>Git tree tracked</span>
       </div>
       <div
         role="region"
@@ -254,12 +277,11 @@ const initial = SCENES[1];
       </div>
     </div>
 
-    <!-- Right 7 Cols: Live MCP Call & Referee Verdict (aria-live off to avoid noisy cycle announcements) -->
     <div class="lg:col-span-7 bg-[#09090b] p-4 flex flex-col justify-between gap-3">
       <div class="space-y-2.5">
         <div class="flex items-center justify-between text-[11px] text-[#8e8e98]">
           <span>MCP JSON-RPC Intercept</span>
-          <span data-demo-step-pill class="text-[#f87171] font-medium">{initial.statusPill}</span>
+          <span>Local process check</span>
         </div>
 
         <div
@@ -274,6 +296,8 @@ const initial = SCENES[1];
 
         <div
           data-demo-verdict-box
+          aria-live="off"
+          aria-atomic="true"
           class="rounded-[6px] border border-[rgba(248,113,113,0.34)] bg-[rgba(248,113,113,0.08)] px-3.5 py-2.5 text-xs text-[#e4e4e7] leading-relaxed"
         >
           <span data-demo-mcp-result class="text-[#fafafa]">{initial.mcpResult}</span>
@@ -282,7 +306,7 @@ const initial = SCENES[1];
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-[#8e8e98]">
         <span data-demo-footer-meta>{initial.footerMeta}</span>
-        <span>cycle: 3.8s · deterministic</span>
+        <span>Auto-cycles every 3.8 s · Click any step</span>
       </div>
     </div>
   </div>
@@ -306,6 +330,9 @@ const initial = SCENES[1];
     const refSub = root.querySelector('[data-wire-ref-sub]');
     const diskHash = root.querySelector('[data-wire-disk-hash]');
     const checkHash = root.querySelector('[data-wire-check-hash]');
+    const demoDisk = root.querySelector('[data-demo-disk]');
+    const demoPinned = root.querySelector('[data-demo-pinned]');
+    const simBar = root.querySelector('[data-sim-bar]');
     const treeSub = root.querySelector('[data-wire-tree-sub]');
 
     const wireLines = Array.from(root.querySelectorAll('[data-wire-line]'));
@@ -329,7 +356,7 @@ const initial = SCENES[1];
       if (pauseBtn) pauseBtn.textContent = paused ? 'Play' : 'Pause';
     }
 
-    function applyScene(i) {
+    function applyScene(i, userTriggered) {
       index = ((i % SCENES.length) + SCENES.length) % SCENES.length;
       const s = SCENES[index];
 
@@ -344,6 +371,8 @@ const initial = SCENES[1];
       if (refSub) refSub.textContent = s.refNodeSub;
       if (diskHash) diskHash.textContent = s.diskHash;
       if (checkHash) checkHash.textContent = s.checkHash;
+      if (demoDisk) demoDisk.textContent = s.diskHash;
+      if (demoPinned) demoPinned.textContent = s.checkHash;
       if (treeSub) treeSub.textContent = s.worktreeSub;
 
       if (codeLine) codeLine.textContent = s.codeHighlightLine;
@@ -351,6 +380,9 @@ const initial = SCENES[1];
         codeRow.className = `flex gap-3 px-1.5 -mx-1.5 rounded-[4px] whitespace-nowrap ${s.codeTone}`;
       }
       if (mcpCall) mcpCall.textContent = s.mcpCall;
+      if (verdictBox) {
+        verdictBox.setAttribute('aria-live', userTriggered ? 'polite' : 'off');
+      }
       if (mcpResult) mcpResult.textContent = s.mcpResult;
       if (footerMeta) footerMeta.textContent = s.footerMeta;
 
@@ -359,6 +391,13 @@ const initial = SCENES[1];
 
       const isBlock = s.latchTone === 'blocked';
       const isOk = s.latchTone === 'verified';
+
+      if (simBar) {
+        simBar.style.transform = `scaleX(${s.barScale})`;
+        simBar.className = `h-full w-full origin-left [forced-color-adjust:none] motion-safe:transition-[transform,background-color] motion-safe:duration-300 motion-safe:ease-out ${
+          isBlock ? 'bg-[#f87171]' : isOk ? 'bg-[#34d399]' : 'bg-[#fbbf24]'
+        }`;
+      }
 
       if (radar) {
         radar.className = `cm-radar-ring absolute inset-0 rounded-full border ${
@@ -401,19 +440,32 @@ const initial = SCENES[1];
         }`;
       }
 
+      const nextIndex = (index + 1) % SCENES.length;
       stepBtns.forEach((btn, idx) => {
         const active = idx === index;
+        const isNext = idx === nextIndex;
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         btn.setAttribute('data-demo-active', active ? 'true' : 'false');
-        btn.className = `min-h-[30px] px-2.5 rounded-[4px] font-mono text-[11px] cursor-pointer transition-colors border ${
+        btn.className = `min-h-[34px] px-2.5 rounded-[4px] font-mono text-[11px] cursor-pointer transition-colors border inline-flex items-center gap-1.5 ${
           active
             ? isBlock
               ? 'border-[rgba(248,113,113,0.45)] bg-[rgba(248,113,113,0.14)] text-[#f87171] font-medium'
               : isOk
                 ? 'border-[rgba(52,211,153,0.45)] bg-[rgba(52,211,153,0.14)] text-[#34d399] font-medium'
                 : 'border-[rgba(251,191,36,0.45)] bg-[rgba(251,191,36,0.14)] text-[#fbbf24] font-medium'
-            : 'border-white/[0.08] bg-white/[0.03] text-[#a1a1aa] hover:text-[#fafafa] hover:border-white/[0.18]'
+            : isNext
+              ? 'border-[rgba(52,211,153,0.3)] bg-white/[0.03] text-[#e4e4e7] hover:border-[#34d399]'
+              : 'border-white/[0.08] bg-white/[0.03] text-[#a1a1aa] hover:text-[#fafafa] hover:border-white/[0.18]'
         }`;
+        const hintEl = btn.querySelector('[data-next-hint]');
+        if (hintEl) hintEl.remove();
+        if (isNext && !active) {
+          const hint = document.createElement('span');
+          hint.setAttribute('data-next-hint', '');
+          hint.className = 'text-[10px] text-[#34d399]';
+          hint.textContent = 'Next ->';
+          btn.appendChild(hint);
+        }
       });
 
       window.dispatchEvent(
@@ -426,7 +478,7 @@ const initial = SCENES[1];
     function startTimer() {
       stopTimer();
       if (paused) return;
-      timer = window.setInterval(() => applyScene(index + 1), 3800);
+      timer = window.setInterval(() => applyScene(index + 1, false), 3800);
     }
 
     function stopTimer() {
@@ -441,7 +493,7 @@ const initial = SCENES[1];
         paused = true;
         syncPauseUi();
         stopTimer();
-        applyScene(idx);
+        applyScene(idx, true);
       });
     });
 
@@ -452,7 +504,7 @@ const initial = SCENES[1];
       else startTimer();
     });
 
-    applyScene(1);
+    applyScene(1, false);
     syncPauseUi();
     startTimer();
   })();
