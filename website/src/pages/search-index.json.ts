@@ -26,13 +26,13 @@ export const GET: APIRoute = async () => {
       title: 'Install Cairnmind (Linux, WSL2, macOS, Native Windows, Docker, MCP)',
       href: '/install/',
       section: 'Product',
-      excerpt: '15-second sandbox via v0.13.0 release wheel (uvx --from ... cairnmind-0.13.0-py3-none-any.whl cairnmind try), plus 1.0.0-rc2 install-wsl.sh, install-windows.ps1, SQLite and ArcadeDB 26.12.1 engines, remote TLS DB, and cairnmind mcp generate.',
+      excerpt: '15-second sandbox via v0.13.0 release wheel (uvx --from ... cairnmind-0.13.0-py3-none-any.whl cairnmind try), plus 1.0.0-rc3 install-wsl.sh, install-windows.ps1, SQLite and ArcadeDB 26.12.1 engines, remote TLS DB, and cairnmind mcp generate.',
     },
     {
       title: 'Measured Evaluations & Benchmarks',
       href: '/benchmarks/',
       section: 'Product',
-      excerpt: '1.0.0-rc2 evaluation: 24-session litestar-org/litestar v3.0.0b0 A/B benchmark on Antigravity CLI (gemini-4-neon-medium, one-time index 289.64 s) achieved 100.0% vs 91.7% canonical primitive reuse, 430 vs 462 new SLOC (-6.9%), 156 vs 180 exploration calls (-13.3%), 1,992,934 vs 2,471,831 prompt cache tokens (-19.4%), 58,430 vs 65,605 output tokens (-10.9%), 317,855 vs 322,635 uncached tokens (-1.5% median), 699.29 s vs 651.79 s median wall time, and 16/20 symmetric external HTTP checks (create_test_client omission), plus 20/20 golden recall and 14/14 portable-memory checks.',
+      excerpt: '1.0.0-rc3 evaluation: 24-session litestar-org/litestar v3.0.0b0 A/B benchmark on Antigravity CLI (gemini-4-neon-medium, one-time index 289.64 s) achieved 100.0% vs 91.7% canonical primitive reuse, 430 vs 462 new SLOC (-6.9%), 156 vs 180 exploration calls (-13.3%), 1,992,934 vs 2,471,831 prompt cache tokens (-19.4%), 58,430 vs 65,605 output tokens (-10.9%), 317,855 vs 322,635 uncached tokens (-1.5% median), 699.29 s vs 651.79 s median wall time, and 16/20 symmetric external HTTP checks (create_test_client omission), plus 20/20 golden recall and 14/14 portable-memory checks.',
     },
     {
       title: 'Compare Cairnmind vs Alternatives',

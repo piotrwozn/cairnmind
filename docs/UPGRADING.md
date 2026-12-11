@@ -425,7 +425,7 @@ cairnmind stop
 
 Also stop any running `cairnmind ui` process and close any external editor running `cairnmind mcp --client external` so no process holds the earlier package version or database lock.
 
-### 2. Install or advance the release candidate (`0.13.0 -> 1.0.0-rc1 -> 1.0.0-rc2`)
+### 2. Install or advance the release candidate (`0.13.0 -> 1.0.0-rc1 -> 1.0.0-rc2 -> 1.0.0-rc3`)
 
 Download `SHA256SUMS` and the release-candidate assets (`cairnmind-1.0.0rc1.tar.gz` or `cairnmind-1.0.0rc1-py3-none-any.whl`) from the GitHub pre-release, verify checksums, and install using [INSTALL.md](INSTALL.md#pre-releases-release-candidates):
 
