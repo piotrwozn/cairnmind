@@ -61,7 +61,19 @@ function checkRequiredStaticFiles() {
   const llmsPath = path.join(DIST, 'llms.txt');
   if (fs.existsSync(llmsPath)) {
     const llms = fs.readFileSync(llmsPath, 'utf-8');
-    if (!llms.includes('https://github.com/piotrwozn/cairnmind') || !llms.includes('/docs/')) {
+    const hasRepoUrl = (llms.match(/https?:\/\/[^\s)>\]"']+/g) ?? []).some((raw) => {
+      try {
+        const u = new URL(raw.replace(/[.,;:!?]+$/, ''));
+        return (
+          u.protocol === 'https:' &&
+          u.hostname === 'github.com' &&
+          (u.pathname === '/piotrwozn/cairnmind' || u.pathname.startsWith('/piotrwozn/cairnmind/'))
+        );
+      } catch {
+        return false;
+      }
+    });
+    if (!hasRepoUrl || !llms.includes('/docs/')) {
       errors.push('llms.txt missing GitHub or /docs/ links');
     }
   }
@@ -139,11 +151,27 @@ function decodeHtmlEntities(s) {
   });
 }
 
+function replaceUntilStable(input, pattern, replacement = '') {
+  let prev = input;
+  while (true) {
+    const next = prev.replace(pattern, replacement);
+    if (next === prev) return next;
+    prev = next;
+  }
+}
+
 function stripNonDomBlocks(html) {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  let cur = html;
+  while (true) {
+    let next = replaceUntilStable(cur, /<!--[\s\S]*?-->/g, '');
+    next = replaceUntilStable(next, /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi, '');
+    next = replaceUntilStable(next, /<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi, '');
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur
+    .replace(/<!--[\s\S]*$/g, '')
+    .replace(/<(?:script|style)\b[\s\S]*$/gi, '');
 }
 
 function resolveDistTarget(href) {
@@ -225,7 +253,7 @@ for (const file of htmlFiles) {
   }
 
   const domHtml = stripNonDomBlocks(html);
-  const headingHtml = domHtml.replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, '');
+  const headingHtml = replaceUntilStable(domHtml, /<template\b[^>]*>[\s\S]*?<\/template\b[^>]*>/gi, '');
 
   const h1Matches = [...headingHtml.matchAll(/<h1\b[^>]*>/gi)];
   if (h1Matches.length !== 1) {
@@ -284,7 +312,7 @@ for (const file of htmlFiles) {
   }
 
   // Validate JSON-LD blocks
-  const jsonLdBlocks = [...html.matchAll(/<script\s+type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)];
+  const jsonLdBlocks = [...html.matchAll(/<script\s+type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)];
   const ldTypes = new Set();
   for (const block of jsonLdBlocks) {
     try {
@@ -388,9 +416,11 @@ for (const file of htmlFiles) {
     }
   }
 
-  const cleanedHtml = domHtml
-    .replace(/<pre\b[^>]*>[\s\S]*?<\/pre>/gi, '')
-    .replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, '');
+  const cleanedHtml = replaceUntilStable(
+    replaceUntilStable(domHtml, /<pre\b[^>]*>[\s\S]*?<\/pre\b[^>]*>/gi, ''),
+    /<code\b[^>]*>[\s\S]*?<\/code\b[^>]*>/gi,
+    ''
+  );
   const visibleText = decodeHtmlEntities(cleanedHtml.replace(/<[^>]+>/g, ' '));
 
   // Enforce zero em-dash across EVERY page (including /docs/*)
