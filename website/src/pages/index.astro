@@ -107,6 +107,79 @@ const quickTryCmdHtml = quickTryCmd
           <span>·</span>
           <span>{REPO_META.cliContractFixtures} CLI + {REPO_META.mcpContractFixtures} MCP fixtures</span>
         </div>
+
+        <div id="mcp-audits" class="pt-6 border-t border-white/[0.08] space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+            <div>
+              <h3 class="text-base sm:text-lg font-medium tracking-[-0.02em] text-[#fafafa]">
+                Independent MCP &amp; security verification
+              </h3>
+              <p class="mt-1 text-xs sm:text-sm text-[#a1a1aa]">
+                Audited across live stdio JSON-RPC (<code class="font-mono text-[#e4e4e7]">2025-11-25</code>), static AST on 113k+ Python LOC, and all 50 runtime packages.
+              </p>
+            </div>
+            <span class="inline-flex items-center self-start sm:self-auto px-2.5 py-1 rounded-[5px] border border-[rgba(52,211,153,0.35)] bg-[rgba(52,211,153,0.1)] font-mono text-xs text-[#34d399]">
+              ✓ 100/100 Platinum · 100/100 nsa-mcp
+            </span>
+          </div>
+
+          <ul role="list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 list-none p-0 m-0">
+            <li class="rounded-[6px] border border-white/[0.08] bg-[#09090b] p-3.5 space-y-1">
+              <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                <span class="text-[#fafafa] font-medium">MCP Observatory 1.51.0</span>
+                <span class="text-[#34d399]">100/100 (A)</span>
+              </div>
+              <p class="text-xs text-[#a1a1aa] leading-relaxed">
+                Platinum tier across protocol, schema, security, reliability, and cold-start latency (409 ms), plus 100/100 <code class="font-mono text-[#e4e4e7]">nsa-mcp</code>, 7/7 conformance, and 0 attack-sim findings.
+              </p>
+            </li>
+            <li class="rounded-[6px] border border-white/[0.08] bg-[#09090b] p-3.5 space-y-1">
+              <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                <span class="text-[#fafafa] font-medium">MCP-Shield 1.0.4</span>
+                <span class="text-[#34d399]">8/8 Verified</span>
+              </div>
+              <p class="text-xs text-[#a1a1aa] leading-relaxed">
+                Zero prompt-injection, hidden-instruction, exfiltration, tool-shadowing, or client-ID spoofing findings across Claude Desktop and Cursor profiles.
+              </p>
+            </li>
+            <li class="rounded-[6px] border border-white/[0.08] bg-[#09090b] p-3.5 space-y-1">
+              <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                <span class="text-[#fafafa] font-medium">Anthropic Inspector 2.19.0</span>
+                <span class="text-[#34d399]">5/5 PASS</span>
+              </div>
+              <p class="text-xs text-[#a1a1aa] leading-relaxed">
+                Official CLI verification of <code class="font-mono text-[#e4e4e7]">tools/list</code>, <code class="font-mono text-[#e4e4e7]">prompts/list</code>, <code class="font-mono text-[#e4e4e7]">resources/list</code>, and live <code class="font-mono text-[#e4e4e7]">structuredContent</code> calls.
+              </p>
+            </li>
+            <li class="rounded-[6px] border border-white/[0.08] bg-[#09090b] p-3.5 space-y-1">
+              <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                <span class="text-[#fafafa] font-medium">Cisco mcp-scanner 4.8.8</span>
+                <span class="text-[#34d399]">SAFE (0)</span>
+              </div>
+              <p class="text-xs text-[#a1a1aa] leading-relaxed">
+                Zero security findings across Cisco <code class="font-mono text-[#e4e4e7]">yara</code>, <code class="font-mono text-[#e4e4e7]">schema</code>, and <code class="font-mono text-[#e4e4e7]">vulnerable-package</code> analyzers on all 8 tools and 50 packages.
+              </p>
+            </li>
+            <li class="rounded-[6px] border border-white/[0.08] bg-[#09090b] p-3.5 space-y-1">
+              <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                <span class="text-[#fafafa] font-medium">Snyk Agent Scan 0.7.4</span>
+                <span class="text-[#34d399]">inspect PASS</span>
+              </div>
+              <p class="text-xs text-[#a1a1aa] leading-relaxed">
+                Clean <code class="font-mono text-[#e4e4e7]">2025-11-25</code> stdio negotiation and full 8-tool signature extraction with zero stdout protocol pollution.
+              </p>
+            </li>
+            <li class="rounded-[6px] border border-white/[0.08] bg-[#09090b] p-3.5 space-y-1">
+              <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                <span class="text-[#fafafa] font-medium">CodeQL · Bandit · pip-audit</span>
+                <span class="text-[#34d399]">0 High · 0 CVEs</span>
+              </div>
+              <p class="text-xs text-[#a1a1aa] leading-relaxed">
+                Zero High AST issues in Bandit 1.9.4 across 113k+ Python LOC (zero <code class="font-mono text-[#e4e4e7]">#nosec</code>), 0 open CodeQL or Dependabot alerts, and 50/50 clean packages in <code class="font-mono text-[#e4e4e7]">pip-audit</code> 2.10.1.
+              </p>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
   </section>
