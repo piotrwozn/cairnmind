@@ -32,8 +32,8 @@ except ImportError:  # pragma: no cover - runtime test env without PEP 517 build
 
 
 def bundle_ui_dist(root: Path, build_data: dict[str, Any], *, target_name: str = "wheel") -> None:
-    """Attach `ui/dist` into `build_data['force_include']` for wheel targets."""
-    if target_name != "wheel":
+    """Attach `ui/dist` into `build_data['force_include']` for wheel and sdist targets."""
+    if target_name not in {"wheel", "sdist"}:
         return
 
     ui_dir = root / "ui"
@@ -52,7 +52,7 @@ def bundle_ui_dist(root: Path, build_data: dict[str, Any], *, target_name: str =
 
     if index_html.is_file():
         force_include = build_data.setdefault("force_include", {})
-        force_include[str(dist_dir)] = "cairnmind/ui_dist"
+        force_include[str(dist_dir)] = "cairnmind/ui_dist" if target_name == "wheel" else "ui/dist"
     elif require_build:
         raise RuntimeError(
             f"CAIRNMIND_BUILD_UI=1 was set, but {index_html} was not produced."
