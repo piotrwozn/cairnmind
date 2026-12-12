@@ -95,39 +95,28 @@ async def test_every_mcp_tool_declares_complete_schema_descriptions_and_required
             assert isinstance(desc, str) and desc.strip(), f"{tool.name}.{prop_name} missing description"
 
 
-def test_run_prewarms_local_service_only_for_external_clients(tmp_path, monkeypatch):
+def test_run_does_not_eagerly_start_service_before_tool_call(tmp_path, monkeypatch):
     from cairnmind.mcp import mcp_server
 
     data_dir = tmp_path / "mem"
     settings = Settings(data_dir=data_dir)
-    events: list[tuple[str, object]] = []
+    events: list[tuple[object, object]] = []
 
     class DummyServer:
-        def __init__(self, bridge):
-            self.bridge = bridge
-
         def run(self, transport: str = "stdio"):
-            events.append(("serve", (transport, self.bridge._matched)))
+            events.append(("serve", transport))
 
-    monkeypatch.setattr(mcp_server, "start_service", lambda s: events.append(("warm", s.data_dir)))
+    monkeypatch.setattr(
+        mcp_server,
+        "start_service",
+        lambda _s: pytest.fail("mcp_server.run must not spawn service before a tool call"),
+    )
     monkeypatch.setattr(
         mcp_server,
         "create_server",
-        lambda settings, service=None, *, external=None: DummyServer(service),
+        lambda s, service=None, *, external=None: DummyServer(),
     )
 
     mcp_server.run(settings, external={"project": "demo", "worktree": None})
-    assert events == [("warm", data_dir), ("serve", ("stdio", True))]
-
-    events.clear()
     mcp_server.run(settings)
-    assert events == [("serve", ("stdio", False))]
-
-    events.clear()
-
-    def refuse(_settings):
-        raise RuntimeError("reader cannot start service")
-
-    monkeypatch.setattr(mcp_server, "start_service", refuse)
-    mcp_server.run(settings, external={"project": "demo", "worktree": None})
-    assert events == [("serve", ("stdio", False))]
+    assert events == [("serve", "stdio"), ("serve", "stdio")]

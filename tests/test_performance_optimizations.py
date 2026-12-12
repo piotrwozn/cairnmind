@@ -396,6 +396,28 @@ def test_cli_entry_hook_fast_path_and_fallback(tmp_path, monkeypatch, capsys):
     assert probe.returncode == 0
 
 
+def test_cli_entry_serve_fast_path_parsing(monkeypatch):
+    assert cli_entry._parse_serve_argv(["serve"]) == (None, None, None, False)
+    assert cli_entry._parse_serve_argv(
+        ["--data-dir", "/tmp/d", "--backend", "sqlite", "--db-path", ":memory:", "serve"]
+    ) == ("/tmp/d", "sqlite", ":memory:", False)
+    assert cli_entry._parse_serve_argv(
+        ["--data-dir=/tmp/d", "--backend=arcade", "--db-path=", "serve", "--defer-background-inference"]
+    ) == ("/tmp/d", "arcade", "", True)
+    assert cli_entry._parse_serve_argv(["serve", "--help"]) is None
+    assert cli_entry._parse_serve_argv(["--backend", "bogus", "serve"]) is None
+    assert cli_entry._parse_serve_argv(["--unknown", "serve"]) is None
+
+    monkeypatch.setenv("CAIRNMIND_SESSION_ID", "sess-1")
+    assert cli_entry._parse_serve_argv(["serve"]) is None
+    monkeypatch.delenv("CAIRNMIND_SESSION_ID", raising=False)
+
+    called = []
+    monkeypatch.setattr("cairnmind.cli.entrypoint", lambda: called.append(True))
+    cli_entry.entrypoint(["serve", "--help"])
+    assert called == [True]
+
+
 def test_memory_and_store_optimization_edge_branches(tmp_path, monkeypatch):
     # _load_snapshot_impl rejects symlink objects directory
     base = tmp_path / "pkg"

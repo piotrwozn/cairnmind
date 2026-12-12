@@ -526,7 +526,7 @@ def _wait_for_start(settings: Settings, process, log: Path, started_at: int, sta
                 # The service's own prefix is not repeated (#244).
                 raise ServiceDidNotStart(f"The service stopped at start: {said.removeprefix('Cairnmind: ')}")
             process, lost = None, True
-        time.sleep(0.2)
+        time.sleep(0.025 if START_POLLS > 20 and polls <= 24 else 0.2)
     seen = seen or upgrade_mark.refusal()
     if seen:
         # Still starting when the installer began: its stop found nothing to stop. This start's own process goes.
