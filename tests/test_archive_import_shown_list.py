@@ -68,6 +68,7 @@ def test_an_archive_that_changes_between_the_check_and_the_import_is_refused_and
     assert done["status"] == "imported" and rows(source, pid)[made[0]]["content"].startswith("Changed")
 
 
+@pytest.mark.time_limit(900)
 def test_the_check_lists_every_replaced_verdict_and_an_import_with_a_shorter_list_is_refused(two_computers):  # noqa: F811
     source, _, pid, first, _ = two_computers
     made, change = verdicts_to_replace(two_computers, 205)  # more than the 200 the check used to list

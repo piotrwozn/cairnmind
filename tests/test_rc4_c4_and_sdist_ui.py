@@ -340,3 +340,49 @@ def test_stamp_fences_via_live_head_when_repeatable_read_tx_serves_stale_page(
         assert seen_commands == []
     finally:
         tx_client.close()
+
+
+def test_arcade_transaction_rollback_evicts_poisoned_h11_pool_and_preserves_original_error(
+    tmp_path: Path,
+) -> None:
+    import h11
+
+    from cairnmind.storage.arcade import ArcadeClient, _Connections
+
+    data_dir = tmp_path / "home"
+    data_dir.mkdir(parents=True)
+    settings = Settings(
+        data_dir=data_dir,
+        arcade_url="http://127.0.0.1:2480",
+        arcade_user="cairnmind",
+        arcade_password="secret",
+        arcade_database="testdb",
+    )
+    closed_calls = 0
+
+    class FakeHttpClient:
+        def request(self, method: str, path: str, **_kwargs):
+            if path.startswith("/api/v1/begin/"):
+                return httpx.Response(200, headers={"arcadedb-session-id": "tx-1"}, json={"result": {}})
+            if path.startswith("/api/v1/rollback/"):
+                raise h11.LocalProtocolError("can't handle event type Request when role=CLIENT and state=DONE")
+            return httpx.Response(200, json={"result": []})
+
+        def close(self) -> None:
+            return None
+
+    class SpyConnections(_Connections):
+        def client(self):  # type: ignore[override]
+            return FakeHttpClient()
+
+        def close(self) -> None:
+            nonlocal closed_calls
+            closed_calls += 1
+
+    client = ArcadeClient(
+        settings,
+        _connections=SpyConnections("http://127.0.0.1:2480", ("cairnmind", "secret"), None, False),
+    )
+    with pytest.raises(RuntimeError, match="original failure"), client.transaction():
+        raise RuntimeError("original failure")
+    assert closed_calls >= 1
