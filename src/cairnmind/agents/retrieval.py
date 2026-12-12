@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 import math
 import re
@@ -113,6 +114,23 @@ RECORD_STATUS_PENALTY = {"confirmed": 0, "proposed": 1, "disputed": 3}
 # ranks ahead of anything that ranked this many places below it, and a query that only a test
 # matches still finds the test.
 SECONDARY_SOURCE_PENALTY = 5
+TRANSCRIPT_SOURCE_PENALTY = 16
+TRANSCRIPT_TECHNICAL_PENALTY = 28
+_TRANSCRIPT_KINDS = frozenset({"transcript", "agent_transcript", "transcript_unknown"})
+
+
+def _chunk_penalty(hit: dict) -> int:
+    """Return ranking demotion offset for transcripts and secondary repo files."""
+    kind = hit.get("source_kind")
+    if kind == "transcript_unknown":
+        return TRANSCRIPT_TECHNICAL_PENALTY
+    if kind in _TRANSCRIPT_KINDS:
+        meta = json_value(hit.get("metadata"), {})
+        role = meta.get("role") if isinstance(meta, dict) else None
+        if role not in {None, "user", "assistant"}:
+            return TRANSCRIPT_TECHNICAL_PENALTY
+        return TRANSCRIPT_SOURCE_PENALTY
+    return SECONDARY_SOURCE_PENALTY if secondary_source(hit["_path"]) else 0
 _TEST_DIRECTORIES = {"test", "tests"}
 _LOCK_FILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"}
 # Prose is never a test, wherever it lies and whatever its name says.
@@ -551,7 +569,7 @@ class Retriever:
             file_path=is_file,
         )
 
-    def _source_ids(self, project_id, root, roots, *, include_history=False):
+    def _source_ids(self, project_id, root, roots, *, include_history=False, exclude_kinds=()):
         all_b, imp, for_b = self._binding_state(project_id, roots)
         where = {"project_id": project_id} if include_history else {"project_id": project_id, "is_current": True}
         rows = db_find(
@@ -573,6 +591,8 @@ class Retriever:
         )
         out: set[str] = set()
         for row in rows:
+            if exclude_kinds and row.get("kind") in exclude_kinds:
+                continue
             is_file = row.get("kind") in {"code", "document", "file"}
             raw_meta = self._prepare_source_scope_metadata(
                 {
@@ -859,15 +879,52 @@ class Retriever:
         }
         return with_source_origin(hit, source)
 
+    def _supplement_non_transcript_hits(
+        self,
+        hits: list[dict],
+        fetch,
+        limit: int,
+        sources: dict,
+        non_tx_sids: list[str],
+        *,
+        with_distance: bool = False,
+    ) -> list[dict]:
+        """Pull non-transcript chunks when transcripts fill the initial ranking window."""
+        if not non_tx_sids or not any(hit.get("source_kind") in _TRANSCRIPT_KINDS for hit in hits):
+            return hits
+        if sum(1 for hit in hits if hit.get("source_kind") not in _TRANSCRIPT_KINDS) >= limit:
+            return hits
+        extra_rows, _ = fetch(limit * 2, non_tx_sids)
+        missing = [row["source_id"] for row in extra_rows if row["source_id"] not in sources]
+        if missing:
+            sources.update(self.store.get_sources(missing))
+        seen = {hit["id"] for hit in hits}
+        non_tx_set = set(non_tx_sids)
+        extra_hits: list[dict] = []
+        for row in extra_rows:
+            if row["id"] in seen or row["source_id"] not in non_tx_set or row["source_id"] not in sources:
+                continue
+            hit = self._chunk_hit(row, sources[row["source_id"]])
+            if hit is None:
+                continue
+            if with_distance and "_distance" in row:
+                hit["distance"] = row["_distance"]
+            extra_hits.append(hit)
+            seen.add(row["id"])
+        if not extra_hits:
+            return hits
+        kept_tx = [hit for hit in hits if hit.get("source_kind") in _TRANSCRIPT_KINDS][:limit]
+        kept_non_tx = [hit for hit in hits if hit.get("source_kind") not in _TRANSCRIPT_KINDS]
+        return [*kept_non_tx[:limit], *kept_tx, *kept_non_tx[limit:], *extra_hits]
+
     @staticmethod
     def _demote_secondary(ranking: list[dict]) -> None:
-        """Move chunks of test, lock and minified files SECONDARY_SOURCE_PENALTY places down.
+        """Move chunks of transcripts, test, lock and minified files down by their penalty.
 
         The path is the file's path within its project root, so a directory above the root never
         counts. Stable: a secondary chunk stays ahead of one that was exactly that many places below.
         """
-        penalty = SECONDARY_SOURCE_PENALTY
-        order = {id(hit): position + (penalty if secondary_source(hit["_path"]) else 0)
+        order = {id(hit): position + _chunk_penalty(hit)
                  for position, hit in enumerate(ranking)}
         ranking.sort(key=lambda hit: order[id(hit)])
 
@@ -928,6 +985,14 @@ class Retriever:
         # The rows of the sources of every hit, read together; a source is current and in the worktree, or its chunk is no hit.
         sources: dict[str, dict] = {}
         scope = (project_id, root, roots, all_b)
+        non_tx_sids: list[str] | None = None
+
+        def _non_tx_ids() -> list[str]:
+            nonlocal non_tx_sids
+            if non_tx_sids is None:
+                non_tx_sids = sorted(self._source_ids(project_id, root, roots, exclude_kinds=_TRANSCRIPT_KINDS))
+            return non_tx_sids
+
         if words:
             def text_ranking(count, eligible):
                 rows = self.backend.search_chunks_fts(project_id, words, eligible, count)
@@ -935,6 +1000,12 @@ class Retriever:
             lexical = [hit for row in self._current_in_scope(
                 text_ranking, limit * 3, sources, *scope, imported=imp, foreign_bindings=for_b)
                        if (hit := self._chunk_hit(row, sources[row["source_id"]])) is not None]
+            if any(hit.get("source_kind") in _TRANSCRIPT_KINDS for hit in lexical) and (
+                sum(1 for hit in lexical if hit.get("source_kind") not in _TRANSCRIPT_KINDS) < limit
+            ):
+                lexical = self._supplement_non_transcript_hits(
+                    lexical, text_ranking, limit, sources, _non_tx_ids()
+                )
             self._demote_secondary(lexical)
             ranks.append(lexical)
         if query_vector is not None:
@@ -971,6 +1042,12 @@ class Retriever:
                 if found["warning"]:
                     self.warnings.append(found["warning"])
                 else:
+                    if any(hit.get("source_kind") in _TRANSCRIPT_KINDS for hit in semantic) and (
+                        sum(1 for hit in semantic if hit.get("source_kind") not in _TRANSCRIPT_KINDS) < limit
+                    ):
+                        semantic = self._supplement_non_transcript_hits(
+                            semantic, vector_ranking, limit, sources, _non_tx_ids(), with_distance=True
+                        )
                     self._demote_secondary(semantic)
                     ranks.append(semantic)
                 # The registry row comes back with the first embedded chunk, long before the rebuild ends (#187).
@@ -985,12 +1062,22 @@ class Retriever:
             else:
                 # After a restore, which brings no vectors, this is the state until the rebuild ends (#187).
                 self.warnings.append(VECTORS_NOT_READY)
+        record_hits: list[dict] = []
+        chunk_rank_count = len(ranks)
         if words:
             # Fetch enough extra rows that a status penalty cannot pull in a record
             # that was cut off before ranking.
             margin = max(RECORD_STATUS_PENALTY.values())
             records = self.backend.search_records_fts(project_id, words, eligible_records, limit * 2 + margin)
-            # Exact keys remain useful even when a short task key is absent from its body.
+            # Exact and compound keys remain useful even when short or hyphenated keys are absent from body/words.
+            compound_keys = list(dict.fromkeys([
+                *(f"{a}-{b}" for a, b in itertools.pairwise(words)),
+                *(f"{a}_{b}" for a, b in itertools.pairwise(words)),
+                *(f"{a}-{b}-{c}" for a, b, c in zip(words, words[1:], words[2:], strict=False)),
+                *(f"{a}_{b}_{c}" for a, b, c in zip(words, words[1:], words[2:], strict=False)),
+            ]))
+            compound_set = set(compound_keys)
+            lookup_keys = list(dict.fromkeys([*compound_keys, *words]))
             keyed = (
                 db_find(
                     self.store,
@@ -999,19 +1086,22 @@ class Retriever:
                         eq("project_id", project_id),
                         ne("status", "superseded"),
                         is_in("id", eligible_records),
-                        is_in("key", words),
+                        is_in("key", lookup_keys),
                     ],
                     order_by=[asc("id")],  # keys of one question: by random id, as vectors (#428)
-                    limit=limit,
+                    limit=limit * 2,
                 )
-                if eligible_records and words
+                if eligible_records and lookup_keys
                 else []
             )
-            record_hits, seen, gate = [], set(), ASK.get()
+            exact_compound = [r for r in keyed if r.get("key") in compound_set]
+            single_keyed = [r for r in keyed if r.get("key") not in compound_set]
+            ordered_records = [*exact_compound, *records, *single_keyed]
+            seen, gate = set(), ASK.get()
             if gate:
-                gate.prime([*records, *keyed])
+                gate.prime(ordered_records)
             wanted_source_ids: set[str] = set()
-            for record in [*records, *keyed]:
+            for record in ordered_records:
                 for sid in json_value(record.get("source_ids"), []):
                     if isinstance(sid, str) and sid not in sources:
                         wanted_source_ids.add(sid)
@@ -1050,7 +1140,7 @@ class Retriever:
                     )
                 )
 
-            for record in [*records, *keyed]:
+            for record in ordered_records:
                 ids = json_value(record.get("source_ids"), [])
                 if record["id"] in seen or not ids:
                     continue
@@ -1090,10 +1180,22 @@ class Retriever:
                             if len(non_file_cands) == 1:
                                 source = non_file_cands[0]
                             else:
+                                evidence_sids = {
+                                    sid
+                                    for field in ("review_source_ids", "acceptance_source_ids", "test_source_ids")
+                                    if isinstance(rmeta, dict) and isinstance(raw_sids := rmeta.get(field), list)
+                                    for sid in raw_sids
+                                    if isinstance(sid, str)
+                                }
                                 qwords = [w.casefold() for w in words]
+                                asks_evidence = any(
+                                    w in {"state", "status", "evidence", "review", "test", "tests", "verified", "done"}
+                                    for w in qwords
+                                )
                                 _, source = max(
                                     enumerate(non_file_cands),
                                     key=lambda item: (
+                                        asks_evidence and item[1]["id"] in evidence_sids,
                                         sum(w in str(item[1].get("content", "")).casefold() for w in qwords),
                                         item[0],
                                     ),
@@ -1137,15 +1239,27 @@ class Retriever:
                 })
             if record_hits:
                 penalty = RECORD_STATUS_PENALTY
-                order = {id(hit): position + penalty.get(hit["status"], penalty["proposed"])
+
+                def _record_penalty(hit: dict) -> int:
+                    base = penalty.get(hit["status"], penalty["proposed"])
+                    if hit["kind"] == "fact" and hit["status"] == "proposed":
+                        rmeta = json_value(hit.get("metadata"), {})
+                        if isinstance(rmeta, dict) and ("extractor" in rmeta or rmeta.get("origin") == "extractor"):
+                            return base + 8
+                    return base
+
+                order = {id(hit): position + _record_penalty(hit)
                          for position, hit in enumerate(record_hits)}
                 record_hits.sort(key=lambda hit: order[id(hit)])  # stable: relevance breaks ties
                 ranks.append(record_hits)
         fused: dict[str, dict] = {}
         for ranking in ranks:
+            is_record_list = bool(words and ranking is record_hits)
             for rank, hit in enumerate(ranking):
+                is_proposed_fact = hit.get("kind") == "fact" and hit.get("status") == "proposed"
+                weight = float(max(1, chunk_rank_count)) if (is_record_list and not is_proposed_fact) else 1.0
                 key = str(hit["id"])
-                fused.setdefault(key, {**hit, "score": 0.0})["score"] += 1.0 / (60 + rank + 1)
+                fused.setdefault(key, {**hit, "score": 0.0})["score"] += weight / (60 + rank + 1)
         # Equal scores keep the order the hits came in: full-text chunks, vector chunks, records (the sort is stable),
         # each ranking being ordered by the order of storing at its own ties (vectors: by id); the cut follows the same rule.
         result = sorted(fused.values(), key=lambda hit: hit["score"], reverse=True)[:limit]

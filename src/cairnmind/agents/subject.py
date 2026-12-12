@@ -83,11 +83,12 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cairnmind.agents.extraction_input import source_text
+from cairnmind.agents.retrieval import json_value
 from cairnmind.agents.support import support_citations
 from cairnmind.memory.memory_paths import origin_relative_parts
 from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case
 from cairnmind.storage.arcade import ArcadeError
-from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_null
+from cairnmind.storage.storage_query import db_find, db_find_one, eq, is_in, is_null
 
 # What an answer refused by this check says is missing: this fixed prefix, then the names as the
 # question wrote them (a person's text, kept as it is).
@@ -348,6 +349,49 @@ def held_words(store, project_id: str, words: list[str]) -> list[str]:
         return []
 
 
+def _check_output_task_passages(store, project_id: str, sources: list[dict]) -> list[str]:
+    """Include the bound task's text and criteria for cited check_output sources so module filenames
+    verified by that task's check run (e.g. token_auth.py when unittest prints test_token_auth) are recognized."""
+    run_ids = [
+        rid
+        for src in sources
+        if src.get("kind") == "check_output"
+        and isinstance(meta := json_value(src.get("metadata"), {}), dict)
+        and isinstance(rid := meta.get("run_id"), str)
+        and rid
+    ]
+    if not run_ids:
+        return []
+    try:
+        runs = db_find(
+            store,
+            "check_runs",
+            [eq("project_id", project_id), is_in("id", list(dict.fromkeys(run_ids)))],
+            columns=("task_id",),
+        )
+        task_ids = list(dict.fromkeys(r["task_id"] for r in runs if isinstance(r.get("task_id"), str) and r["task_id"]))
+        if not task_ids:
+            return []
+        tasks = db_find(
+            store,
+            "records",
+            [eq("project_id", project_id), eq("kind", "task"), is_in("id", task_ids)],
+            columns=("key", "content", "metadata"),
+        )
+    except (ArcadeError, OSError, sqlite3.Error, AttributeError, TypeError, ValueError):
+        return []
+    extra: list[str] = []
+    for task in tasks:
+        if isinstance(task.get("key"), str) and task["key"]:
+            extra.append(task["key"])
+        if isinstance(task.get("content"), str) and task["content"]:
+            extra.append(task["content"])
+        tmeta = json_value(task.get("metadata"), {})
+        if isinstance(tmeta, dict) and isinstance(tmeta.get("acceptance_criteria"), list):
+            extra.extend(c for c in tmeta["acceptance_criteria"] if isinstance(c, str) and c)
+    return extra
+
+
 def unnamed_subject(store, project_id: str, question: str, sources: list[dict], evidence: dict) -> list[str]:
     """The subject names of ``question`` that no source quoted by an answer has; empty lets it pass.
 
@@ -371,6 +415,7 @@ def unnamed_subject(store, project_id: str, question: str, sources: list[dict], 
     whole = {source["id"]: source for source in evidence.values()}
     passages = [text for cite in support_citations(sources) for text in (cite["quote"], cite["path"])]
     passages += [source_text(whole[source["id"]]) for source in sources if source.get("id") in whole]
+    passages += _check_output_task_passages(store, project_id, sources)
     spreads = [_spread(passage) for passage in passages if passage]
     inflected = inflecting(question)
     return _not_own(store, project_id, _absent(terms, spreads, set(), inflected), spreads, inflected)

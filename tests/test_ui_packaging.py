@@ -31,6 +31,11 @@ def test_hatch_hook_includes_prebuilt_ui_dist(tmp_path, monkeypatch):
     hook.initialize("0.12.0", build_data)
     assert build_data["force_include"][str(dist)] == "cairnmind/ui_dist"
 
+    sdist_hook = hook_cls(str(tmp_path), {}, None, None, str(tmp_path), "sdist")
+    sdist_data: dict = {}
+    sdist_hook.initialize("0.12.0", sdist_data)
+    assert sdist_data["force_include"][str(dist)] == "ui/dist"
+
 
 def test_hatch_hook_skips_when_optional_and_missing(tmp_path, monkeypatch):
     hook_cls = _load_hook_cls()
