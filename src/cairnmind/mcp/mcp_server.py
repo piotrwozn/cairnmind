@@ -14,11 +14,13 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from urllib.parse import quote
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from mcp.types import Tool as MCPTool
+from pydantic import Field
 
 from cairnmind import __version__
 from cairnmind.cli_cmds import index_mark, upgrade_mark
@@ -611,6 +613,18 @@ class StrictFastMCP(FastMCP):
         super().__init__(*args, **kwargs)
         self._cairnmind_settings = settings
 
+    async def list_tools(self) -> list[MCPTool]:
+        """Expose an explicit `required` array on every tool schema that declares properties."""
+        tools = await super().list_tools()
+        for tool in tools:
+            if (
+                isinstance(tool.inputSchema, dict)
+                and tool.inputSchema.get("properties")
+                and "required" not in tool.inputSchema
+            ):
+                tool.inputSchema = {**tool.inputSchema, "required": []}
+        return tools
+
     async def call_tool(self, name: str, arguments: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from cairnmind.observability import hub_for
 
@@ -670,7 +684,17 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         + (EXTERNAL_INSTRUCTIONS if degraded else "")))
 
     @server.tool()
-    async def ask(project: str, question: str, answer_schema: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def ask(
+        project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
+        question: Annotated[
+            str,
+            Field(description="Question to answer from indexed project sources and memory."),
+        ],
+        answer_schema: Annotated[
+            dict[str, Any] | None,
+            Field(description="Optional JSON Schema constraining the structured answer value."),
+        ] = None,
+    ) -> dict[str, Any]:
         """Ask the local knowledge agent; returns an answer, sources, freshness and unknowns."""
         if not project.strip() or not question.strip():
             raise ValueError("project and question must not be empty")
@@ -684,7 +708,22 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         return await bridge.post("/ask", payload)
 
     @server.tool()
-    async def remember(project: str, record: dict[str, Any], sources: list[str]) -> dict[str, Any]:
+    async def remember(
+        project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
+        record: Annotated[
+            dict[str, Any],
+            Field(
+                description=(
+                    "Proposed memory record payload (kind, content, optional key, id, "
+                    "expected_version, supersedes, and metadata)."
+                )
+            ),
+        ],
+        sources: Annotated[
+            list[str],
+            Field(description="Source IDs supporting the record (empty list allowed only in external sessions)."),
+        ],
+    ) -> dict[str, Any]:
         """Save source-backed knowledge as proposed. Use id+expected_version for updates; leave status out.
 
         A record has kind, content, key, status and metadata; a task's state goes in metadata.state.
@@ -707,7 +746,13 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         return _saved_record_view(saved, record.get("metadata"))
 
     @server.tool()
-    async def checkpoint(project: str, state: dict[str, Any]) -> dict[str, Any]:
+    async def checkpoint(
+        project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
+        state: Annotated[
+            dict[str, Any],
+            Field(description="Client-reported session observations, progress notes, and next action."),
+        ],
+    ) -> dict[str, Any]:
         """Save reported observations/next action; returned source_ids support reported records.
 
         A checkpoint is client-reported evidence, never a machine check or user
@@ -721,10 +766,42 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         return _saved_record_view(saved, state)
 
     @server.tool()
-    async def save_plan(project: str, plan: dict[str, Any], steps: list[dict[str, Any]],
-                        idempotency_key: str, expected_version: int | None = None,
-                        task_versions: dict[str, int] | None = None, worktree: str | None = None,
-                        activate: bool = False) -> dict[str, Any]:
+    async def save_plan(
+        project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
+        plan: Annotated[
+            dict[str, Any],
+            Field(description="Plan header object (title, summary, optional existing id, and metadata)."),
+        ],
+        steps: Annotated[
+            list[dict[str, Any]],
+            Field(
+                description=(
+                    "Ordered DAG of plan steps (key, content, depends_on step keys, metadata, "
+                    "optional existing id)."
+                )
+            ),
+        ],
+        idempotency_key: Annotated[
+            str,
+            Field(description="Unique client token for safe retries of the exact same plan payload."),
+        ],
+        expected_version: Annotated[
+            int | None,
+            Field(description="Current plan version required when updating an existing plan."),
+        ] = None,
+        task_versions: Annotated[
+            dict[str, int] | None,
+            Field(description="Map of existing task IDs to their expected versions when updating a plan."),
+        ] = None,
+        worktree: Annotated[
+            str | None,
+            Field(description="Optional registered worktree path associated with the plan update."),
+        ] = None,
+        activate: Annotated[
+            bool,
+            Field(description="Whether to set the saved plan as the active plan for the project."),
+        ] = False,
+    ) -> dict[str, Any]:
         """Atomically save a first-class plan and its DAG of steps with durable provenance.
 
         Each step has key/content/depends_on (step keys)/metadata, optional
@@ -742,8 +819,17 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         return _saved_plan_view(result)
 
     @server.tool()
-    async def next_task(project: str, plan_id: str | None = None,
-                        worktree: str | None = None) -> dict[str, Any]:
+    async def next_task(
+        project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
+        plan_id: Annotated[
+            str | None,
+            Field(description="Optional plan ID to inspect (defaults to the active plan)."),
+        ] = None,
+        worktree: Annotated[
+            str | None,
+            Field(description="Optional registered worktree path used to evaluate check freshness."),
+        ] = None,
+    ) -> dict[str, Any]:
         """Read the next eligible task and blockers for a plan in the current registered worktree."""
         result = await bridge.post("/plans/next", {"project": project, "plan_id": plan_id, "worktree": worktree})
         return _next_task_view(result)
@@ -752,11 +838,30 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         "Start (first call) or read/refresh this external session's evidence-degraded resume packet before ACK "
         "or project-memory writes." if degraded else
         "Read/refresh this launcher's resume packet before ACK or project-memory writes.") + SHORT_RESUME)
-    async def resume_context(full_packet: bool = False) -> dict[str, Any]:
+    async def resume_context(
+        full_packet: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Return the complete resume packet even when the acknowledged packet is unchanged."
+                )
+            ),
+        ] = False,
+    ) -> dict[str, Any]:
         return await bridge.post("/sessions/context", {"short": not full_packet})
 
     @server.tool()
-    async def ack_resume(packet_id: str, packet_hash: str, readback: dict[str, Any]) -> dict[str, Any]:
+    async def ack_resume(
+        packet_id: Annotated[str, Field(description="Exact resume packet ID returned by resume_context.")],
+        packet_hash: Annotated[
+            str,
+            Field(description="Exact state_hash digest from the resume packet being acknowledged."),
+        ],
+        readback: Annotated[
+            dict[str, Any],
+            Field(description="Readback confirmation object {plan: {id, version} | null, task: {id, version} | null}."),
+        ],
+    ) -> dict[str, Any]:
         """Acknowledge an actually read packet for this bound session.
 
         readback is exactly {plan: {id,version}|null, task: {id,version}|null}.
@@ -766,8 +871,17 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
             "packet_id": packet_id, "packet_hash": packet_hash, "readback": readback})
 
     @server.tool()
-    async def check_status(project: str, task_id: str | None = None,
-                           worktree: str | None = None) -> dict[str, Any]:
+    async def check_status(
+        project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
+        task_id: Annotated[
+            str | None,
+            Field(description="Optional task ID to filter derived check freshness and runs."),
+        ] = None,
+        worktree: Annotated[
+            str | None,
+            Field(description="Optional registered worktree path to evaluate check freshness against."),
+        ] = None,
+    ) -> dict[str, Any]:
         """Read derived fresh/stale/reported/unknown machine-check evidence. Never executes checks."""
         params = {"project": project}
         if task_id is not None:

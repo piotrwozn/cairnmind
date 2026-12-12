@@ -72,3 +72,24 @@ async def test_the_refusal_reaches_a_client_over_the_protocol_as_an_error_result
         assert result.isError and "no argument named 'project'" in result.content[0].text
         assert not (await client.call_tool("resume_context", {})).isError
     assert [endpoint for endpoint, _ in bridge.calls] == ["/sessions/context"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external", [None, {"project": "demo", "worktree": None}])
+async def test_every_mcp_tool_declares_complete_schema_descriptions_and_required_array(tmp_path, external):
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    server = create_server(Settings(data_dir=tmp_path), FakeService(), external=external)
+    async with create_connected_server_and_client_session(server._mcp_server) as client:
+        listed = await client.list_tools()
+    assert len(listed.tools) >= 8
+    for tool in listed.tools:
+        assert isinstance(tool.description, str) and tool.description.strip(), tool.name
+        schema = tool.inputSchema
+        assert isinstance(schema, dict), tool.name
+        props = schema.get("properties")
+        assert isinstance(props, dict) and props, tool.name
+        assert isinstance(schema.get("required"), list), f"{tool.name} missing required array"
+        for prop_name, prop_def in props.items():
+            desc = prop_def.get("description") if isinstance(prop_def, dict) else None
+            assert isinstance(desc, str) and desc.strip(), f"{tool.name}.{prop_name} missing description"
