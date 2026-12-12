@@ -2,6 +2,14 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## 1.0.0-rc4
+
+Release candidate 4 resolves the remaining `#159` Major Release Gate `pilot/` recall finding (`C4`) and source-archive UI bundling gap surfaced by `SuperComputer`'s Windows 11 Pro (`cp1250`) and WSL2 `codex-cli 0.166.0` re-verification of `1.0.0-rc3`, along with Dependabot/CodeQL security cleanup and ArcadeDB `26.12.1` concurrent DDL/rollback hardening:
+
+- **Pilot `ask` / `benchmark` recall under archived Codex transcripts, check-run citations, and `sdist` UI bundle (`#159`, PR #911, `b6a8fdb`):** Added transcript source ranking demotions (`TRANSCRIPT_SOURCE_PENALTY`, `TRANSCRIPT_TECHNICAL_PENALTY`) and non-transcript supplementation (`_supplement_non_transcript_hits`) so large archived `transcript://codex/...` JSONL rollouts cannot crowd out repository code, plans, or checkpoints; bounded double-JSON-escaped wire excerpts under `context_limit_chars`; aligned non-proposed-fact record RRF weight with active chunk rankings, added compound hyphen/underscore key lookup (`token-validation`), and surfaced citable `check://{run_id}/stderr` machine output in `initial_evidence` and `citation_catalog` linked to bound task subjects; and enabled `hatch_build.py` on `[tool.hatch.build.targets.sdist.hooks.custom]` so release `.tar.gz` archives bundle `ui/dist/` alongside the wheel's `cairnmind/ui_dist/` for offline installs without Node.js.
+- **ArcadeDB `26.12.1` concurrent schema DDL, live-head `stamp` fencing, and `h11` rollback hardening (PR #911, `b6a8fdb`):** Added sequential `IF NOT EXISTS` DDL retry and `claimed_meanwhile` recovery on HTTP `500` during simultaneous first-open database initialization in ArcadeDB `26.12.1` production mode, extended `store_writer.stamp` with non-transactional live `journal_state` verification across `REPEATABLE_READ` page evictions, and evicted desynchronized `h11`/`httpcore` keep-alive sockets on transaction rollback without masking active exceptions.
+- **Dependabot and CodeQL security alert cleanup (PR #910, `592045f`):** Pinned `css-what@8.1.0` in `website/` and resolved all open Python and JavaScript/TypeScript CodeQL alerts across `src/`, `tests/`, and `website/` down to `0` open Dependabot, Code Scanning, and Secret Scanning findings.
+
 ## 1.0.0-rc3
 
 Release candidate 3 resolves all `#159` Major Release Gate findings from the Windows 11 Pro and WSL2 `codex` qualification runs on `1.0.0-rc2`, closes an ArcadeDB `26.12.1` single-writer fence cache race surfaced on `main`, promotes the embedded SQLite backend and CPU ONNX NLI verifier to `1.0` stable surfaces, and records the 24-session `litestar-org/litestar` 3.0 A/B benchmark:
