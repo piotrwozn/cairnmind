@@ -6,12 +6,12 @@ Under the 21 November 2026 rule (#250), **every confirmed defect (reproduced a s
 
 ## 1. Pre-RC prerequisites
 
-Complete these before cutting `v1.0.0-rc3`:
+Complete these before cutting `v1.0.0-rc4`:
 
 - [x] **Consolidation freeze active:** no unapproved new storage backends, UI surfaces, agent providers, or code-graph indexers remain open for `1.0.0`.
 - [x] **ArcadeDB `26.12.1` pin bump merged (#590):** `deploy/arcadedb/Dockerfile` and `src/cairnmind/config.py` updated from `26.11.1` to `26.12.1` (upstream fix `ArcadeData/arcadedb#14568` for `#14296`), container image rebuilt and re-pinned by digest (`ghcr.io/piotrwozn/cairnmind-arcadedb@sha256:b8f1876a6f68818b974039a33cef2ac9352128b90f3db4dbcc48746b34909df0`), and verified under full CI.
-- [x] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass. (Verified on `main` commit `d60a5c6` in CI run `48651858832`, 37/37 jobs passing, plus `Website build & sync check` run `48651858770`.)
-- [x] **Built wheel verified (`CAIRNMIND_BUILD_UI=1`):** `cairnmind-<version>-py3-none-any.whl` bundles `cairnmind/ui_dist/index.html`, excludes `website/`, and installs cleanly with no Node.js runtime on the target machine.
+- [x] **CI green on consolidated baseline (`main`):** `lint`, `fast-tests`, `macos-fast-tests`, `full-tests` (including `tests`, `sqlite-tests`, `windows-fast-tests`, `windows-arcade-tests`, `coverage`, `eval-replay`, `ui-tests-and-wheel`, `server-tests`, `restore-size`), `contract-declaration`, and `Website build & sync check` all pass. (Verified on `main` commit `b6a8fdb` in CI run `49017089021`, plus `Website build & sync check` run `49017089080` and `CodeQL` run `49017088585`.)
+- [x] **Built wheel & sdist verified (`CAIRNMIND_BUILD_UI=1`):** `cairnmind-<version>-py3-none-any.whl` bundles `cairnmind/ui_dist/index.html`, `cairnmind-<version>.tar.gz` bundles `ui/dist/index.html`, both exclude `website/`, and both install cleanly with no Node.js runtime on the target machine.
 - [x] **Live local-model evaluations pass ([EVALUATION.md](EVALUATION.md)):**
   - `cairnmind eval run --report-dir DIR` (exit `0`)
   - `cairnmind eval memory --report-dir DIR` (exit `0`)
@@ -106,10 +106,10 @@ Every supported platform must be exercised in a real terminal by a person on the
 
 | Platform | Tester | Candidate & Commit | Clean Install Pass? | Upgrade from `0.13.0` Pass? | Notes / Issues |
 |---|---|---|---|---|---|
-| Linux (native) | | | | | |
-| Windows via WSL2 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc2` (`224552c`) | Yes (re-verify `rc3`) | Yes (`0.13.0 -> rc2`) | Clean + upgrade + `try` + local `eval run` `20/20` (`4B LoRA v3` on RTX 4080 SUPER) + `eval --clients --skip-claude` + 5-session Codex `pilot/` passed, plus `#225` LAN TLS trial. `#159` C1-C4 findings fixed in PR #905 |
-| Native Windows 10/11 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc2` (`224552c`) | Yes (re-verify `rc3`) | Yes (`0.13.0 -> rc2`) | Clean + upgrade + `try` + `autostart status` passed on Windows 11 Pro PowerShell 5.1. `#159` B1/B2 pipe/quote findings fixed in PR #905 |
-| macOS (Apple silicon) | `piotrwozn` (`Mac` M3 Pro) | `1.0.0-rc2` (`191ec32` + `#225` fix) | Partial (`#225` server + reader) | | Hosted `kind` TLS ArcadeDB `26.12.1` (`1 GB` heap) + second connect-only client (`#371`, `#373`, takeover race, live-verified `db_find_paged` on `182k` edges) |
+| Linux (native) | `piotrwozn` (`Ubuntu 24.04.5 LTS`) | `1.0.0-rc3` (`9279c70`) | Yes (re-verify `rc4`) | Verified via `rc3` clean + Docker Engine `26.12.1` | Clean install, Web Cockpit E2E, and `#454` dry core rounds passed on `rc3` (re-verify on `rc4`) |
+| Windows via WSL2 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc3` (`9279c70`) | Yes (`rc3` + PR #911, re-verify `rc4`) | Yes (`0.13.0 -> rc2`) | `B1`/`B2`, `C1`–`C3`, `eval run` `20/20` (`4B LoRA v3` on RTX 4080 SUPER), and `eval --clients --skip-claude` passed on `rc3`; `C4` (`pilot/` `ask`/`benchmark` transcript crowding) fixed in PR #911 and verified live `4/4` |
+| Native Windows 10/11 | `piotrwozn` (`SuperComputer`) | `1.0.0-rc3` (`9279c70`) | Yes (re-verify `rc4`) | Yes (`0.13.0 -> rc3`) | Clean + `0.13.0 -> rc3` upgrade (`cp1250`, `B1`/`B2`), `try`, wheel `ui --mock` without Node.js, and `autostart status` passed on Windows 11 Pro PowerShell 5.1; `sdist` `ui/dist/` bundle added in PR #911 |
+| macOS (Apple silicon) | `piotrwozn` (`Mac` M3 Pro) | `1.0.0-rc3` (`9279c70`) | Yes (re-verify `rc4`) | Yes (`0.13.0 -> rc2 -> rc3`) | Section 2 wheel + `sdist` install, rollback to `0.13.0`, `#454` Round 1 ArcadeDB `26.12.1` + Round 2 SQLite passed on `rc3` (re-verify on `rc4`) |
 
 ## 5. Two consecutive dry core attack rounds (#454)
 
@@ -135,4 +135,5 @@ The `1.0.0` tag may be created only after **7 consecutive days with zero confirm
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `1.0.0-rc1` | `1b2db1f` | 2026-12-09 | - | - | - | - | - | - | - | Superseded by PR #901 | Yes | - |
 | `1.0.0-rc2` | `224552c` | 2026-12-09 | - | - | - | - | - | - | - | `#159` Windows/Codex/sandbox findings (PR #905) and ArcadeDB `26.12.1` writer-fence cache race (PR #908) | Yes | - |
-| `1.0.0-rc3` | Pending merge | 2026-12-10 | | | | | | | | | | |
+| `1.0.0-rc3` | `9279c70` | 2026-12-11 | - | - | - | - | - | - | - | `#159` `C4` `pilot/` `ask`/`benchmark` transcript crowding & `sdist` `ui/dist/` bundle (PR #911) | Yes | - |
+| `1.0.0-rc4` | Pending merge | 2026-12-12 | | | | | | | | | | |
