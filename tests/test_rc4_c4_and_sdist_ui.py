@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+import pytest
 from test_knowledge import FakeOllama, final
 
 from cairnmind.agents.agent import EXCERPT_CHARS, INITIAL_HITS, KnowledgeAgent
@@ -276,3 +278,65 @@ async def test_ask_includes_citable_check_output_and_keeps_stale_race_guard(tmp_
         assert raced["diagnostics"]["code"] == "source_stale"
     finally:
         store.close()
+
+
+def test_claimed_meanwhile_recovers_on_http_500_only_when_other_writer_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cairnmind.storage import store_writer
+    from cairnmind.storage.arcade import ArcadeError
+
+    me = store_writer.Installation("a" * 32)
+    other = {"installation_id": "b" * 32, "host": "other"}
+    ddl_500 = ArcadeError("ArcadeDB HTTP 500: Internal error", status_code=500, exception_name="")
+
+    monkeypatch.setattr(store_writer, "read_writer", lambda _client: other)
+    assert store_writer.claimed_meanwhile(None, me, ddl_500, wait=0) == other
+
+    monkeypatch.setattr(store_writer, "read_writer", lambda _client: None)
+    assert store_writer.claimed_meanwhile(None, me, ddl_500, wait=0) is None
+
+
+def test_stamp_fences_via_live_head_when_repeatable_read_tx_serves_stale_page(
+    tmp_path: Path,
+) -> None:
+    from cairnmind.storage import store_writer
+    from cairnmind.storage.arcade import ArcadeClient, ArcadeError
+
+    stale_row = {"id": "current", "epoch": "ep-1", "seq": 0, "writer": "first", "writer_change": "wc-0"}
+    live_row = {"id": "current", "epoch": "ep-1", "seq": 1, "writer": "first", "writer_change": "wc-0"}
+    seen_commands: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/api/v1/query/"):
+            is_tx = bool(request.headers.get("arcadedb-session-id"))
+            return httpx.Response(200, json={"result": [stale_row if is_tx else live_row]})
+        seen_commands.append(request.url.path)
+        return httpx.Response(200, json={"result": []})
+
+    data_dir = tmp_path / "home"
+    data_dir.mkdir(parents=True)
+    settings = Settings(
+        data_dir=data_dir,
+        arcade_url="http://127.0.0.1:2480",
+        arcade_user="cairnmind",
+        arcade_password="secret",
+        arcade_database="testdb",
+    )
+    tx_client = ArcadeClient(
+        settings,
+        session_id="tx-session-1",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        with pytest.raises(ArcadeError) as exc_info:
+            store_writer.stamp(
+                tx_client,
+                "second",
+                store_writer._head_signature(stale_row),
+            )
+        assert exc_info.value.status_code == 503
+        assert "ConcurrentModificationException" in exc_info.value.exception_name
+        assert seen_commands == []
+    finally:
+        tx_client.close()

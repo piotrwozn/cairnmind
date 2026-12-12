@@ -471,6 +471,41 @@ def _prepare_source_scope_metadata(
     return metadata
 
 
+def _matches_scope(metadata, root, roots, *, file_path=False) -> bool:
+    metadata = json_value(metadata, {})
+    if not isinstance(metadata, dict):
+        return False
+    canon_root = canonical_disk_path(root)
+    for field in ("root", "worktree", "worktree_root"):
+        value = metadata.get(field)
+        if value is not None and (
+            not isinstance(value, str)
+            or not value
+            or not Path(value).is_absolute()
+            or not same_path(value, canon_root)
+        ):
+            return False
+    path = metadata.get("path")
+    if file_path and path is not None:
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            return False
+        resolved = resolve_under_roots(path, roots)
+        if resolved is None or not same_path(resolved[0], canon_root):
+            return False
+    return True
+
+
+def _demote_secondary(ranking: list[dict]) -> None:
+    """Move chunks of transcripts, test, lock and minified files down by their penalty.
+
+    The path is the file's path within its project root, so a directory above the root never
+    counts. Stable: a secondary chunk stays ahead of one that was exactly that many places below.
+    """
+    order = {id(hit): position + _chunk_penalty(hit)
+             for position, hit in enumerate(ranking)}
+    ranking.sort(key=lambda hit: order[id(hit)])
+
+
 class Retriever:
     def __init__(self, store, settings: Settings, ollama=None):
         self.store = store
@@ -505,30 +540,8 @@ class Retriever:
         return project["id"], canonical_disk_path(matched), roots
 
     _prepare_source_scope_metadata = staticmethod(_prepare_source_scope_metadata)
-
-    @staticmethod
-    def _matches_scope(metadata, root, roots, *, file_path=False):
-        metadata = json_value(metadata, {})
-        if not isinstance(metadata, dict):
-            return False
-        canon_root = canonical_disk_path(root)
-        for field in ("root", "worktree", "worktree_root"):
-            value = metadata.get(field)
-            if value is not None and (
-                not isinstance(value, str)
-                or not value
-                or not Path(value).is_absolute()
-                or not same_path(value, canon_root)
-            ):
-                return False
-        path = metadata.get("path")
-        if file_path and path is not None:
-            if not isinstance(path, str) or not Path(path).is_absolute():
-                return False
-            resolved = resolve_under_roots(path, roots)
-            if resolved is None or not same_path(resolved[0], canon_root):
-                return False
-        return True
+    _matches_scope = staticmethod(_matches_scope)
+    _demote_secondary = staticmethod(_demote_secondary)
 
     def _binding_state(self, project_id, roots, *, bindings=None, imported=None, foreign_bindings=None):
         all_b = memory_bindings(self.store, project_id) if bindings is None else bindings
@@ -890,43 +903,15 @@ class Retriever:
         with_distance: bool = False,
     ) -> list[dict]:
         """Pull non-transcript chunks when transcripts fill the initial ranking window."""
-        if not non_tx_sids or not any(hit.get("source_kind") in _TRANSCRIPT_KINDS for hit in hits):
-            return hits
-        if sum(1 for hit in hits if hit.get("source_kind") not in _TRANSCRIPT_KINDS) >= limit:
-            return hits
-        extra_rows, _ = fetch(limit * 2, non_tx_sids)
-        missing = [row["source_id"] for row in extra_rows if row["source_id"] not in sources]
-        if missing:
-            sources.update(self.store.get_sources(missing))
-        seen = {hit["id"] for hit in hits}
-        non_tx_set = set(non_tx_sids)
-        extra_hits: list[dict] = []
-        for row in extra_rows:
-            if row["id"] in seen or row["source_id"] not in non_tx_set or row["source_id"] not in sources:
-                continue
-            hit = self._chunk_hit(row, sources[row["source_id"]])
-            if hit is None:
-                continue
-            if with_distance and "_distance" in row:
-                hit["distance"] = row["_distance"]
-            extra_hits.append(hit)
-            seen.add(row["id"])
-        if not extra_hits:
-            return hits
-        kept_tx = [hit for hit in hits if hit.get("source_kind") in _TRANSCRIPT_KINDS][:limit]
-        kept_non_tx = [hit for hit in hits if hit.get("source_kind") not in _TRANSCRIPT_KINDS]
-        return [*kept_non_tx[:limit], *kept_tx, *kept_non_tx[limit:], *extra_hits]
-
-    @staticmethod
-    def _demote_secondary(ranking: list[dict]) -> None:
-        """Move chunks of transcripts, test, lock and minified files down by their penalty.
-
-        The path is the file's path within its project root, so a directory above the root never
-        counts. Stable: a secondary chunk stays ahead of one that was exactly that many places below.
-        """
-        order = {id(hit): position + _chunk_penalty(hit)
-                 for position, hit in enumerate(ranking)}
-        ranking.sort(key=lambda hit: order[id(hit)])
+        return _supplement_non_transcript_hits(
+            self,
+            hits,
+            fetch,
+            limit,
+            sources,
+            non_tx_sids,
+            with_distance=with_distance,
+        )
 
     def _failed_vector_chunks(self, project_id: str, namespace: str) -> int:
         """How many current chunks have no vector for the namespace while their embed job is failed: nothing is
@@ -1065,192 +1050,21 @@ class Retriever:
         record_hits: list[dict] = []
         chunk_rank_count = len(ranks)
         if words:
-            # Fetch enough extra rows that a status penalty cannot pull in a record
-            # that was cut off before ranking.
-            margin = max(RECORD_STATUS_PENALTY.values())
-            records = self.backend.search_records_fts(project_id, words, eligible_records, limit * 2 + margin)
-            # Exact and compound keys remain useful even when short or hyphenated keys are absent from body/words.
-            compound_keys = list(dict.fromkeys([
-                *(f"{a}-{b}" for a, b in itertools.pairwise(words)),
-                *(f"{a}_{b}" for a, b in itertools.pairwise(words)),
-                *(f"{a}-{b}-{c}" for a, b, c in zip(words, words[1:], words[2:], strict=False)),
-                *(f"{a}_{b}_{c}" for a, b, c in zip(words, words[1:], words[2:], strict=False)),
-            ]))
-            compound_set = set(compound_keys)
-            lookup_keys = list(dict.fromkeys([*compound_keys, *words]))
-            keyed = (
-                db_find(
-                    self.store,
-                    "records",
-                    [
-                        eq("project_id", project_id),
-                        ne("status", "superseded"),
-                        is_in("id", eligible_records),
-                        is_in("key", lookup_keys),
-                    ],
-                    order_by=[asc("id")],  # keys of one question: by random id, as vectors (#428)
-                    limit=limit * 2,
-                )
-                if eligible_records and lookup_keys
-                else []
+            record_hits = _collect_record_hits(
+                self,
+                project_id,
+                root,
+                roots,
+                worktree,
+                words,
+                eligible_records,
+                limit,
+                sources,
+                all_b,
+                imp,
+                for_b,
             )
-            exact_compound = [r for r in keyed if r.get("key") in compound_set]
-            single_keyed = [r for r in keyed if r.get("key") not in compound_set]
-            ordered_records = [*exact_compound, *records, *single_keyed]
-            seen, gate = set(), ASK.get()
-            if gate:
-                gate.prime(ordered_records)
-            wanted_source_ids: set[str] = set()
-            for record in ordered_records:
-                for sid in json_value(record.get("source_ids"), []):
-                    if isinstance(sid, str) and sid not in sources:
-                        wanted_source_ids.add(sid)
-                rmeta = json_value(record.get("metadata"), {})
-                if isinstance(rmeta, dict):
-                    qref = rmeta.get("quote_ref")
-                    if (
-                        isinstance(qref, dict)
-                        and isinstance(qref.get("source_id"), str)
-                        and qref["source_id"]
-                        and qref["source_id"] not in sources
-                    ):
-                        wanted_source_ids.add(qref["source_id"])
-            if wanted_source_ids:
-                sources.update(self.store.get_sources(sorted(wanted_source_ids)))
-            file_kinds = {"code", "document", "file"}
-
-            def _record_source_in_scope(cand: dict) -> bool:
-                is_file = cand.get("kind") in file_kinds
-                cmeta = self._prepare_source_scope_metadata(
-                    cand.get("metadata"),
-                    cand.get("uri"),
-                    file_path=is_file,
-                    roots=roots,
-                    kind=cand.get("kind"),
-                )
-                eff_b = all_b if cand.get("id") in imp else for_b
-                return (
-                    cand.get("project_id") == project_id
-                    and isinstance(cmeta, dict)
-                    and self._matches_scope(
-                        bound_metadata(self.store, project_id, cmeta, bindings=eff_b) if eff_b else cmeta,
-                        root,
-                        roots,
-                        file_path=is_file,
-                    )
-                )
-
-            for record in ordered_records:
-                ids = json_value(record.get("source_ids"), [])
-                if record["id"] in seen or not ids:
-                    continue
-                seen.add(record["id"])
-                if gate and gate.record_held(record):
-                    continue
-                rmeta = json_value(record.get("metadata"), {})
-                qref = rmeta.get("quote_ref") if isinstance(rmeta, dict) else None
-                qsid = qref.get("source_id") if isinstance(qref, dict) else None
-                source = None
-                if (
-                    isinstance(qsid, str)
-                    and qsid in sources
-                    and sources[qsid].get("kind") in file_kinds
-                    and _record_source_in_scope(sources[qsid])
-                ):
-                    source = sources[qsid]
-                if source is None:
-                    non_file_cands = [
-                        sources[sid]
-                        for sid in ids
-                        if isinstance(sid, str)
-                        and sid in sources
-                        and sources[sid].get("kind") not in file_kinds
-                        and sources[sid].get("is_current")
-                        and _record_source_in_scope(sources[sid])
-                    ]
-                    if non_file_cands:
-                        attached_files = [
-                            sources[sid]
-                            for sid in ids
-                            if isinstance(sid, str)
-                            and sid in sources
-                            and sources[sid].get("kind") in file_kinds
-                        ]
-                        if worktree is None or not attached_files or any(_record_source_in_scope(c) for c in attached_files):
-                            if len(non_file_cands) == 1:
-                                source = non_file_cands[0]
-                            else:
-                                evidence_sids = {
-                                    sid
-                                    for field in ("review_source_ids", "acceptance_source_ids", "test_source_ids")
-                                    if isinstance(rmeta, dict) and isinstance(raw_sids := rmeta.get(field), list)
-                                    for sid in raw_sids
-                                    if isinstance(sid, str)
-                                }
-                                qwords = [w.casefold() for w in words]
-                                asks_evidence = any(
-                                    w in {"state", "status", "evidence", "review", "test", "tests", "verified", "done"}
-                                    for w in qwords
-                                )
-                                _, source = max(
-                                    enumerate(non_file_cands),
-                                    key=lambda item: (
-                                        asks_evidence and item[1]["id"] in evidence_sids,
-                                        sum(w in str(item[1].get("content", "")).casefold() for w in qwords),
-                                        item[0],
-                                    ),
-                                )
-                if source is None:
-                    fsrcs = [
-                        sources[sid]
-                        for sid in ids
-                        if isinstance(sid, str)
-                        and sid in sources
-                        and sources[sid].get("kind") in file_kinds
-                        and _record_source_in_scope(sources[sid])
-                    ]
-                    for cand in reversed(fsrcs):
-                        if cand.get("is_current"):
-                            source = cand
-                            break
-                    if source is None and fsrcs:
-                        source = fsrcs[-1]
-                if source is None:
-                    existing = [sources[sid] for sid in ids if isinstance(sid, str) and sid in sources]
-                    if not existing:
-                        source = self.store.get_source(ids[0])  # raises for a source that does not exist
-                    else:
-                        in_scope_other = [cand for cand in existing if _record_source_in_scope(cand)]
-                        for cand in in_scope_other:
-                            if cand.get("is_current"):
-                                source = cand
-                                break
-                        if source is None and in_scope_other:
-                            source = in_scope_other[0]
-                if source is None or not _record_source_in_scope(source):
-                    continue
-                record_hits.append({
-                    "id": f"record:{record['id']}", "record_id": record["id"], "project_id": project_id,
-                    "source_id": source["id"], "source_ids": ids, "uri": source["uri"],
-                    "text": record["content"], "line_start": None, "line_end": None,
-                    "status": record["status"], "kind": record["kind"], "version": record["version"],
-                    "metadata": record.get("metadata", {}), "sha256": source["sha256"], "source_kind": source["kind"],
-                    "source_created_at": source["created_at"],
-                })
             if record_hits:
-                penalty = RECORD_STATUS_PENALTY
-
-                def _record_penalty(hit: dict) -> int:
-                    base = penalty.get(hit["status"], penalty["proposed"])
-                    if hit["kind"] == "fact" and hit["status"] == "proposed":
-                        rmeta = json_value(hit.get("metadata"), {})
-                        if isinstance(rmeta, dict) and ("extractor" in rmeta or rmeta.get("origin") == "extractor"):
-                            return base + 8
-                    return base
-
-                order = {id(hit): position + _record_penalty(hit)
-                         for position, hit in enumerate(record_hits)}
-                record_hits.sort(key=lambda hit: order[id(hit)])  # stable: relevance breaks ties
                 ranks.append(record_hits)
         fused: dict[str, dict] = {}
         for ranking in ranks:
@@ -1287,101 +1101,7 @@ class Retriever:
 
     def graph(self, project_id: str, query: str, limit: int = 30, worktree=None) -> dict:
         """ArcadeDB performs the bounded BFS, including edge and vertex scope filters."""
-        project_id, root, roots = self._scope(project_id, worktree)
-        eligible_sources = self._source_ids(project_id, root, roots, include_history=True)
-        eligible_nodes, eligible_edges = self._graph_ids(project_id, root, roots, eligible_sources)
-        limit = max(1, min(limit, 80))
-        words = terms(query)
-        seed_sources = list({hit["source_id"] for hit in self.search(project_id, query, 5, worktree=worktree)})
-        seeds = self.backend.search_graph_seeds(project_id, query, seed_sources, words, eligible_nodes, limit=7)
-        seed_ids = [row["id"] for row in seeds[:6]]
-        if not seed_ids:
-            return {"nodes": [], "edges": [], "sources": [], "truncated": False,
-                    "node_budget": limit, "max_depth": 4}
-        rows = self.backend.traverse_graph(
-            project_id, seed_ids, eligible_nodes, eligible_edges, max_depth=4, limit=limit + 1
-        )
-        truncated = len(seeds) > 6 or len(rows) > limit
-        nodes, sources = [], {}
-        held = self._graph_held(rows[:limit])
-        for row in rows[:limit]:
-            if row.get("id") in held:
-                continue
-            source_id = row.get("source_id")
-            if source_id and source_id in eligible_sources:
-                source = self.store.get_source(source_id)
-                allow_history = row.get("kind") in {
-                    "decision", "task", "fact", "constraint", "question", "preference", "checkpoint", "source",
-                }
-                if source["project_id"] != project_id or (not source["is_current"] and not allow_history):
-                    truncated = True
-                    continue
-                sources[source_id] = {"id": source_id, "uri": source["uri"], "sha256": source["sha256"],
-                                      "historical": not source["is_current"]}
-            node = {key: row.get(key) for key in ("id", "project_id", "kind", "label", "source_id", "distance")}
-            if source_id and source_id not in eligible_sources:
-                node.update(source_id=None, provenance_outside_worktree=True)
-            node["label"], _ = eval_slice(str(node["label"]), 500)
-            node["metadata"] = public_metadata(
-                row.get("metadata"), RECORD_METADATA_KEYS + SOURCE_METADATA_KEYS + (
-                    "source_id", "source_kind", "record_id", "status", "line_start", "line_end", "unresolved", "reason",
-                ), 700,
-            )
-            nodes.append(node)
-        ids = [node["id"] for node in nodes]
-        node_rank = {node["id"]: idx for idx, node in enumerate(nodes)}
-        edge_rows = (
-            db_find(
-                self.store,
-                "edges",
-                [
-                    eq("project_id", project_id),
-                    eq("is_current", True),
-                    ne("status", "superseded"),
-                    is_in("id", eligible_edges),
-                    is_in("from_id", ids),
-                    is_in("to_id", ids),
-                ],
-                order_by=(asc("kind"), asc("source_id"), asc("id")),
-            )
-            if ids and eligible_edges
-            else []
-        )
-        edge_rows.sort(
-            key=lambda row: (
-                str(row.get("kind") or ""),
-                str(row.get("source_id") or ""),
-                node_rank.get(row.get("from_id"), 0),
-                node_rank.get(row.get("to_id"), 0),
-                str(row.get("status") or ""),
-                str(row.get("id") or ""),
-            )
-        )
-        truncated |= len(edge_rows) > limit * 3
-        edges = []
-        gate = ASK.get()
-        for row in edge_rows[:limit * 3]:
-            source_id = row.get("source_id")
-            if gate and source_id and gate.source_id_held(source_id):
-                truncated = True
-                continue
-            if source_id and source_id in eligible_sources:
-                source = self.store.get_source(source_id)
-                allow_history = row.get("kind") in {"supported_by", "depends_on", "supersedes"}
-                if source["project_id"] != project_id or (not source["is_current"] and not allow_history):
-                    truncated = True
-                    continue
-                sources[source_id] = {"id": source_id, "uri": source["uri"], "sha256": source["sha256"],
-                                      "historical": not source["is_current"]}
-            edge = {key: row.get(key) for key in (
-                "id", "project_id", "from_id", "to_id", "kind", "source_id", "status",
-            )}
-            if source_id and source_id not in eligible_sources:
-                edge.update(source_id=None, provenance_outside_worktree=True)
-            edges.append(edge)
-        return {"nodes": nodes, "edges": edges, "sources": list(sources.values()),
-                "truncated": truncated, "node_budget": limit, "max_depth": 4,
-                "instruction": "Native graph traversal is bounded. Continue from a node ID if truncated."}
+        return _traverse_retriever_graph(self, project_id, query, limit=limit, worktree=worktree)
 
     def workflow(self, project_id: str, worktree=None, plan_id=None) -> dict:
         """Small deterministic workflow projection; full definitions stay in storage."""
@@ -1554,3 +1274,344 @@ class Retriever:
                 return
             self.backend.upsert_embedding(tx, values, index)
         self.embedding_key = namespace
+
+
+def _supplement_non_transcript_hits(
+    retriever: Retriever,
+    hits: list[dict],
+    fetch,
+    limit: int,
+    sources: dict,
+    non_tx_sids: list[str],
+    *,
+    with_distance: bool = False,
+) -> list[dict]:
+    """Pull non-transcript chunks when transcripts fill the initial ranking window."""
+    if not non_tx_sids or not any(hit.get("source_kind") in _TRANSCRIPT_KINDS for hit in hits):
+        return hits
+    if sum(1 for hit in hits if hit.get("source_kind") not in _TRANSCRIPT_KINDS) >= limit:
+        return hits
+    extra_rows, _ = fetch(limit * 2, non_tx_sids)
+    missing = [row["source_id"] for row in extra_rows if row["source_id"] not in sources]
+    if missing:
+        sources.update(retriever.store.get_sources(missing))
+    seen = {hit["id"] for hit in hits}
+    non_tx_set = set(non_tx_sids)
+    extra_hits: list[dict] = []
+    for row in extra_rows:
+        if row["id"] in seen or row["source_id"] not in non_tx_set or row["source_id"] not in sources:
+            continue
+        hit = retriever._chunk_hit(row, sources[row["source_id"]])
+        if hit is None:
+            continue
+        if with_distance and "_distance" in row:
+            hit["distance"] = row["_distance"]
+        extra_hits.append(hit)
+        seen.add(row["id"])
+    if not extra_hits:
+        return hits
+    kept_tx = [hit for hit in hits if hit.get("source_kind") in _TRANSCRIPT_KINDS][:limit]
+    kept_non_tx = [hit for hit in hits if hit.get("source_kind") not in _TRANSCRIPT_KINDS]
+    return [*kept_non_tx[:limit], *kept_tx, *kept_non_tx[limit:], *extra_hits]
+
+
+def _collect_record_hits(
+    retriever: Retriever,
+    project_id: str,
+    root,
+    roots,
+    worktree,
+    words: list[str],
+    eligible_records: list[str],
+    limit: int,
+    sources: dict[str, dict],
+    all_b,
+    imp,
+    for_b,
+) -> list[dict]:
+    """Collect and rank matching non-superseded records with scope, citation, and evidence rules."""
+    margin = max(RECORD_STATUS_PENALTY.values())
+    records = retriever.backend.search_records_fts(project_id, words, eligible_records, limit * 2 + margin)
+    compound_keys = list(dict.fromkeys([
+        *(f"{a}-{b}" for a, b in itertools.pairwise(words)),
+        *(f"{a}_{b}" for a, b in itertools.pairwise(words)),
+        *(f"{a}-{b}-{c}" for a, b, c in zip(words, words[1:], words[2:], strict=False)),
+        *(f"{a}_{b}_{c}" for a, b, c in zip(words, words[1:], words[2:], strict=False)),
+    ]))
+    compound_set = set(compound_keys)
+    lookup_keys = list(dict.fromkeys([*compound_keys, *words]))
+    keyed = (
+        db_find(
+            retriever.store,
+            "records",
+            [
+                eq("project_id", project_id),
+                ne("status", "superseded"),
+                is_in("id", eligible_records),
+                is_in("key", lookup_keys),
+            ],
+            order_by=[asc("id")],  # keys of one question: by random id, as vectors (#428)
+            limit=limit * 2,
+        )
+        if eligible_records and lookup_keys
+        else []
+    )
+    exact_compound = [r for r in keyed if r.get("key") in compound_set]
+    single_keyed = [r for r in keyed if r.get("key") not in compound_set]
+    ordered_records = [*exact_compound, *records, *single_keyed]
+    seen, gate = set(), ASK.get()
+    if gate:
+        gate.prime(ordered_records)
+    wanted_source_ids: set[str] = set()
+    for record in ordered_records:
+        for sid in json_value(record.get("source_ids"), []):
+            if isinstance(sid, str) and sid not in sources:
+                wanted_source_ids.add(sid)
+        rmeta = json_value(record.get("metadata"), {})
+        if isinstance(rmeta, dict):
+            qref = rmeta.get("quote_ref")
+            if (
+                isinstance(qref, dict)
+                and isinstance(qref.get("source_id"), str)
+                and qref["source_id"]
+                and qref["source_id"] not in sources
+            ):
+                wanted_source_ids.add(qref["source_id"])
+    if wanted_source_ids:
+        sources.update(retriever.store.get_sources(sorted(wanted_source_ids)))
+    file_kinds = {"code", "document", "file"}
+
+    def _record_source_in_scope(cand: dict) -> bool:
+        is_file = cand.get("kind") in file_kinds
+        cmeta = retriever._prepare_source_scope_metadata(
+            cand.get("metadata"),
+            cand.get("uri"),
+            file_path=is_file,
+            roots=roots,
+            kind=cand.get("kind"),
+        )
+        eff_b = all_b if cand.get("id") in imp else for_b
+        return (
+            cand.get("project_id") == project_id
+            and isinstance(cmeta, dict)
+            and retriever._matches_scope(
+                bound_metadata(retriever.store, project_id, cmeta, bindings=eff_b) if eff_b else cmeta,
+                root,
+                roots,
+                file_path=is_file,
+            )
+        )
+
+    record_hits: list[dict] = []
+    for record in ordered_records:
+        ids = json_value(record.get("source_ids"), [])
+        if record["id"] in seen or not ids:
+            continue
+        seen.add(record["id"])
+        if gate and gate.record_held(record):
+            continue
+        rmeta = json_value(record.get("metadata"), {})
+        qref = rmeta.get("quote_ref") if isinstance(rmeta, dict) else None
+        qsid = qref.get("source_id") if isinstance(qref, dict) else None
+        source = None
+        if (
+            isinstance(qsid, str)
+            and qsid in sources
+            and sources[qsid].get("kind") in file_kinds
+            and _record_source_in_scope(sources[qsid])
+        ):
+            source = sources[qsid]
+        if source is None:
+            non_file_cands = [
+                sources[sid]
+                for sid in ids
+                if isinstance(sid, str)
+                and sid in sources
+                and sources[sid].get("kind") not in file_kinds
+                and sources[sid].get("is_current")
+                and _record_source_in_scope(sources[sid])
+            ]
+            if non_file_cands:
+                attached_files = [
+                    sources[sid]
+                    for sid in ids
+                    if isinstance(sid, str)
+                    and sid in sources
+                    and sources[sid].get("kind") in file_kinds
+                ]
+                if worktree is None or not attached_files or any(_record_source_in_scope(c) for c in attached_files):
+                    if len(non_file_cands) == 1:
+                        source = non_file_cands[0]
+                    else:
+                        evidence_sids = {
+                            sid
+                            for field in ("review_source_ids", "acceptance_source_ids", "test_source_ids")
+                            if isinstance(rmeta, dict) and isinstance(raw_sids := rmeta.get(field), list)
+                            for sid in raw_sids
+                            if isinstance(sid, str)
+                        }
+                        qwords = [w.casefold() for w in words]
+                        asks_evidence = any(
+                            w in {"state", "status", "evidence", "review", "test", "tests", "verified", "done"}
+                            for w in qwords
+                        )
+                        _, source = max(
+                            enumerate(non_file_cands),
+                            key=lambda item: (
+                                asks_evidence and item[1]["id"] in evidence_sids,
+                                sum(w in str(item[1].get("content", "")).casefold() for w in qwords),
+                                item[0],
+                            ),
+                        )
+        if source is None:
+            fsrcs = [
+                sources[sid]
+                for sid in ids
+                if isinstance(sid, str)
+                and sid in sources
+                and sources[sid].get("kind") in file_kinds
+                and _record_source_in_scope(sources[sid])
+            ]
+            for cand in reversed(fsrcs):
+                if cand.get("is_current"):
+                    source = cand
+                    break
+            if source is None and fsrcs:
+                source = fsrcs[-1]
+        if source is None:
+            existing = [sources[sid] for sid in ids if isinstance(sid, str) and sid in sources]
+            if not existing:
+                source = retriever.store.get_source(ids[0])  # raises for a source that does not exist
+            else:
+                in_scope_other = [cand for cand in existing if _record_source_in_scope(cand)]
+                for cand in in_scope_other:
+                    if cand.get("is_current"):
+                        source = cand
+                        break
+                if source is None and in_scope_other:
+                    source = in_scope_other[0]
+        if source is None or not _record_source_in_scope(source):
+            continue
+        record_hits.append({
+            "id": f"record:{record['id']}", "record_id": record["id"], "project_id": project_id,
+            "source_id": source["id"], "source_ids": ids, "uri": source["uri"],
+            "text": record["content"], "line_start": None, "line_end": None,
+            "status": record["status"], "kind": record["kind"], "version": record["version"],
+            "metadata": record.get("metadata", {}), "sha256": source["sha256"], "source_kind": source["kind"],
+            "source_created_at": source["created_at"],
+        })
+    if record_hits:
+        penalty = RECORD_STATUS_PENALTY
+
+        def _record_penalty(hit: dict) -> int:
+            base = penalty.get(hit["status"], penalty["proposed"])
+            if hit["kind"] == "fact" and hit["status"] == "proposed":
+                rmeta = json_value(hit.get("metadata"), {})
+                if isinstance(rmeta, dict) and ("extractor" in rmeta or rmeta.get("origin") == "extractor"):
+                    return base + 8
+            return base
+
+        order = {id(hit): position + _record_penalty(hit) for position, hit in enumerate(record_hits)}
+        record_hits.sort(key=lambda hit: order[id(hit)])  # stable: relevance breaks ties
+    return record_hits
+
+
+def _traverse_retriever_graph(
+    retriever: Retriever, project_id: str, query: str, limit: int = 30, worktree=None
+) -> dict:
+    """Bounded graph traversal helper for Retriever.graph."""
+    project_id, root, roots = retriever._scope(project_id, worktree)
+    eligible_sources = retriever._source_ids(project_id, root, roots, include_history=True)
+    eligible_nodes, eligible_edges = retriever._graph_ids(project_id, root, roots, eligible_sources)
+    limit = max(1, min(limit, 80))
+    words = terms(query)
+    seed_sources = list({hit["source_id"] for hit in retriever.search(project_id, query, 5, worktree=worktree)})
+    seeds = retriever.backend.search_graph_seeds(project_id, query, seed_sources, words, eligible_nodes, limit=7)
+    seed_ids = [row["id"] for row in seeds[:6]]
+    if not seed_ids:
+        return {"nodes": [], "edges": [], "sources": [], "truncated": False,
+                "node_budget": limit, "max_depth": 4}
+    rows = retriever.backend.traverse_graph(
+        project_id, seed_ids, eligible_nodes, eligible_edges, max_depth=4, limit=limit + 1
+    )
+    truncated = len(seeds) > 6 or len(rows) > limit
+    nodes, sources = [], {}
+    held = retriever._graph_held(rows[:limit])
+    for row in rows[:limit]:
+        if row.get("id") in held:
+            continue
+        source_id = row.get("source_id")
+        if source_id and source_id in eligible_sources:
+            source = retriever.store.get_source(source_id)
+            allow_history = row.get("kind") in {
+                "decision", "task", "fact", "constraint", "question", "preference", "checkpoint", "source",
+            }
+            if source["project_id"] != project_id or (not source["is_current"] and not allow_history):
+                truncated = True
+                continue
+            sources[source_id] = {"id": source_id, "uri": source["uri"], "sha256": source["sha256"],
+                                  "historical": not source["is_current"]}
+        node = {key: row.get(key) for key in ("id", "project_id", "kind", "label", "source_id", "distance")}
+        if source_id and source_id not in eligible_sources:
+            node.update(source_id=None, provenance_outside_worktree=True)
+        node["label"], _ = eval_slice(str(node["label"]), 500)
+        node["metadata"] = public_metadata(
+            row.get("metadata"), RECORD_METADATA_KEYS + SOURCE_METADATA_KEYS + (
+                "source_id", "source_kind", "record_id", "status", "line_start", "line_end", "unresolved", "reason",
+            ), 700,
+        )
+        nodes.append(node)
+    ids = [node["id"] for node in nodes]
+    node_rank = {node["id"]: idx for idx, node in enumerate(nodes)}
+    edge_rows = (
+        db_find(
+            retriever.store,
+            "edges",
+            [
+                eq("project_id", project_id),
+                eq("is_current", True),
+                ne("status", "superseded"),
+                is_in("id", eligible_edges),
+                is_in("from_id", ids),
+                is_in("to_id", ids),
+            ],
+            order_by=(asc("kind"), asc("source_id"), asc("id")),
+        )
+        if ids and eligible_edges
+        else []
+    )
+    edge_rows.sort(
+        key=lambda row: (
+            str(row.get("kind") or ""),
+            str(row.get("source_id") or ""),
+            node_rank.get(row.get("from_id"), 0),
+            node_rank.get(row.get("to_id"), 0),
+            str(row.get("status") or ""),
+            str(row.get("id") or ""),
+        )
+    )
+    truncated |= len(edge_rows) > limit * 3
+    edges = []
+    gate = ASK.get()
+    for row in edge_rows[:limit * 3]:
+        source_id = row.get("source_id")
+        if gate and source_id and gate.source_id_held(source_id):
+            truncated = True
+            continue
+        if source_id and source_id in eligible_sources:
+            source = retriever.store.get_source(source_id)
+            allow_history = row.get("kind") in {"supported_by", "depends_on", "supersedes"}
+            if source["project_id"] != project_id or (not source["is_current"] and not allow_history):
+                truncated = True
+                continue
+            sources[source_id] = {"id": source_id, "uri": source["uri"], "sha256": source["sha256"],
+                                  "historical": not source["is_current"]}
+        edge = {key: row.get(key) for key in (
+            "id", "project_id", "from_id", "to_id", "kind", "source_id", "status",
+        )}
+        if source_id and source_id not in eligible_sources:
+            edge.update(source_id=None, provenance_outside_worktree=True)
+        edges.append(edge)
+    return {"nodes": nodes, "edges": edges, "sources": list(sources.values()),
+            "truncated": truncated, "node_budget": limit, "max_depth": 4,
+            "instruction": "Native graph traversal is bounded. Continue from a node ID if truncated."}
