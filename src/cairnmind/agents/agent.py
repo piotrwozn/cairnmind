@@ -377,6 +377,22 @@ class KnowledgeAgent(_KnowledgeQueryMixin, _KnowledgeValidationMixin, _Knowledge
                                                           evidence, worktree, checked=checked, scope=scope)
                     if definitions:
                         initial = [*definitions, *initial[:INITIAL_HITS - len(definitions)]]
+                    check_hits = await asyncio.to_thread(
+                        self._check_run_hits, project_id, question, evidence, worktree, scope=scope
+                    )
+                    if check_hits and check_hits[0]["source_id"] not in {item.get("source_id") for item in initial}:
+                        initial = [*initial[:INITIAL_HITS - 1], check_hits[0]]
+                    if context_chars >= 24000:
+                        protected_id = check_hits[0]["source_id"] if check_hits else None
+                        while len(initial) > 4:
+                            probe = {"project": project_id, "question": question,
+                                     "project_state": context, "initial_evidence": initial,
+                                     "citation_catalog": []}
+                            probe_messages = [system, {"role": "user", "content": json.dumps(probe, ensure_ascii=False)}]
+                            if sum(eval_json_len(m) for m in probe_messages) + 4500 <= context_chars:
+                                break
+                            drop_idx = -2 if (protected_id and initial[-1].get("source_id") == protected_id) else -1
+                            initial.pop(drop_idx)
                 # Only now is it known which hits the model gets: register those, in their order.
                 for position, item in enumerate(initial):
                     source = evidence.get(item["source_id"])

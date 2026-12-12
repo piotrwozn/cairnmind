@@ -28,7 +28,7 @@ from cairnmind.scip.definitions import (
     definition_lines,
     find_definitions,
 )
-from cairnmind.storage.storage_query import asc, db_find, desc
+from cairnmind.storage.storage_query import asc, db_find, desc, eq, ne
 
 if TYPE_CHECKING:
     from cairnmind.config import Settings
@@ -204,6 +204,33 @@ INITIAL_HITS = 10
 EXCERPT_CHARS = 900
 
 
+def _bound_wire_excerpt(excerpt: str, size: int = EXCERPT_CHARS) -> str:
+    """Keep doubly JSON-escaped excerpts (e.g. raw JSONL transcript lines) within ``size * 2`` wire chars."""
+    limit = size * 2
+    if not excerpt or len(json.dumps(json.dumps(excerpt, ensure_ascii=False), ensure_ascii=False)) <= limit:
+        return excerpt
+    lines = excerpt.split("\n")
+    if len(lines) > 1:
+        kept: list[str] = []
+        for line in lines:
+            cand = "\n".join([*kept, line]) if kept else line
+            if len(json.dumps(json.dumps(cand, ensure_ascii=False), ensure_ascii=False)) > limit:
+                break
+            kept.append(line)
+        if kept:
+            return "\n".join(kept)
+    lo, hi = 1, len(excerpt)
+    best = 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if len(json.dumps(json.dumps(excerpt[:mid], ensure_ascii=False), ensure_ascii=False)) <= limit:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return excerpt[:best]
+
+
 def question_excerpt(text: str, query: str, size: int = EXCERPT_CHARS) -> tuple[str, int, int]:
     """The part of a text, at most ``size`` characters of whole lines, that holds most query words.
 
@@ -297,8 +324,101 @@ def _json_leaves(value) -> list[str]:
     return [str(value)]
 
 
+_CHECK_QUESTION_TERMS = frozenset({
+    "check", "checks", "unit", "test", "tests", "tested", "verify", "verified", "verification",
+    "evidence", "run", "runs", "ran", "passed", "task", "fresh", "stale",
+})
+
+
 class _KnowledgeQueryMixin:
     """Read-only source lookup, hit formatting, tool dispatch, and result envelopes."""
+
+    def _check_run_hits(
+        self,
+        project_id: str,
+        question: str,
+        evidence: dict,
+        worktree=None,
+        scope=None,
+    ) -> list[dict]:
+        """Surface the latest citable machine check output when a question asks about checks or evidence."""
+        q_terms = set(terms(question))
+        if not (q_terms & _CHECK_QUESTION_TERMS):
+            return []
+        from cairnmind.memory.verification import verification_status
+
+        resolved_scope = scope if scope is not None else check_scope(self.store, project_id, worktree)
+        root = str(resolved_scope.root)
+        rows = db_find(
+            self.store,
+            "check_runs",
+            {"project_id": project_id, "worktree": root},
+            order_by=(desc("ended_at"), asc("id")),
+            limit=4,
+        )
+        gate = ASK.get()
+        visible = [row for row in rows if not (gate and check_run_held(gate, row))]
+        if not visible:
+            return []
+        row = visible[0]
+        raw_sources = row.get("source_ids")
+        src_map = raw_sources if isinstance(raw_sources, dict) else {}
+        candidates: list[tuple[int, int, dict, str]] = []
+        for stream_pref, stream_name in ((1, "stderr"), (0, "stdout")):
+            sid = src_map.get(stream_name)
+            if not isinstance(sid, str) or not sid:
+                continue
+            try:
+                source = self._source(sid, project_id, evidence, current=False, worktree=worktree, scope=resolved_scope)
+            except (ValueError, OSError):
+                continue
+            text = source_text(source)
+            if not text.strip():
+                continue
+            match_count = sum(1 for w in q_terms if w in text.casefold())
+            candidates.append((match_count, stream_pref, source, text))
+        if not candidates:
+            return []
+        _, _, source, src_content = max(candidates, key=lambda item: (item[0], item[1]))
+        excerpt, first, last = question_excerpt(src_content, question, EXCERPT_CHARS)
+        excerpt = _bound_wire_excerpt(excerpt, EXCERPT_CHARS)
+        if excerpt != src_content:
+            last = first + excerpt.count("\n")
+        task_id = row.get("task_id")
+        if isinstance(task_id, str) and task_id:
+            tasks = db_find(
+                self.store,
+                "records",
+                [eq("id", task_id), eq("project_id", project_id), ne("status", "superseded")],
+            )
+            if tasks:
+                try:
+                    v_status = verification_status(self.store, tasks[0], worktree, gate=gate)
+                except (ValueError, OSError):
+                    v_status = {}
+                if v_status.get("status") == "fresh" and row.get("id") in v_status.get("run_ids", []):
+                    source.setdefault("_checked_machine_scopes", {})[(task_id, root)] = {
+                        "task_id": task_id,
+                        "worktree": root,
+                        "run_ids": v_status["run_ids"],
+                    }
+        return [{
+            "id": f"check_run:{row['id']}",
+            "source_id": source["id"],
+            "uri": source["uri"],
+            "kind": "check_output",
+            "text": excerpt,
+            "line_start": first + 1,
+            "line_end": last + 1,
+            "source_sha256": source["sha256"],
+            "metadata": {
+                **public_source_metadata(source.get("metadata")),
+                "profile_id": row.get("profile_id"),
+                "task_id": task_id,
+                "passed": row.get("passed"),
+                "returncode": row.get("returncode"),
+            },
+        }]
 
     if TYPE_CHECKING:
         store: Any
@@ -414,8 +534,12 @@ class _KnowledgeQueryMixin:
                              line_end=len(source_text(source)[:2200].splitlines()), refreshed=True)
             else:
                 text = str(value.get("text", ""))
-                value["text"], first, last = question_excerpt(text, query, size)
-                if value["text"] != text and isinstance(hit.get("line_start"), int):
+                excerpt, first, last = question_excerpt(text, query, size)
+                bounded = _bound_wire_excerpt(excerpt, size)
+                value["text"] = bounded
+                if bounded != excerpt:
+                    last = first + bounded.count("\n")
+                if bounded != text and isinstance(hit.get("line_start"), int):
                     value["line_start"], value["line_end"] = hit["line_start"] + first, hit["line_start"] + last
             value["source_sha256"] = source["sha256"]
             shown_text = value.get("text")
@@ -425,6 +549,7 @@ class _KnowledgeQueryMixin:
                     _show(source, shown_text, item_id=value.get("id"))
             else:
                 src_excerpt, _, _ = question_excerpt(src_content, query, size)
+                src_excerpt = _bound_wire_excerpt(src_excerpt, size)
                 if src_excerpt.strip() and src_excerpt in src_content:
                     value["source_excerpt"] = src_excerpt
                     if register:

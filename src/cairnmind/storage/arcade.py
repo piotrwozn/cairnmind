@@ -14,6 +14,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from urllib.parse import quote
 
+import h11
+import httpcore
 import httpx
 
 from cairnmind.config import Settings
@@ -156,6 +158,13 @@ class ArcadeClient:
                 # The pool drops the dead connection by itself; other threads keep theirs.
                 response = self._connections.client().request(method, path, headers=headers, timeout=timeout,
                                                               follow_redirects=False, **kwargs)
+            except (h11.ProtocolError, httpcore.ProtocolError):
+                # An interrupted HTTP/1.1 cycle can leave h11/httpcore stuck in state=DONE on a pooled socket.
+                self._connections.close()
+                if not repeatable:
+                    raise
+                response = self._connections.client().request(method, path, headers=headers, timeout=timeout,
+                                                              follow_redirects=False, **kwargs)
             # httpx binds a response's stream to the response, a reference cycle that only the garbage
             # collector frees: request and answer bodies would pile up between its runs (a restore sends
             # groups of rows, #219). The body is read and the stream closed already, so the cycle is cut.
@@ -194,7 +203,7 @@ class ArcadeClient:
                                   exception_name=str(error.get("exception", "")),
                                   exception_args=str(error.get("exceptionArgs", "")))
             return response
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpcore.ProtocolError, h11.ProtocolError) as exc:
             if _certificate_refused(exc):
                 raise ArcadeError(Said(connect_messages.CERTIFICATE_REFUSED, url=self._base_url)) from None
             if connect_only(self.settings):
@@ -445,6 +454,6 @@ class ArcadeClient:
             child._request("POST", f"/api/v1/{'commit' if commit else 'rollback'}/{quote(self.database)}",
                            timeout=commit_timeout if commit else REQUEST_TIMEOUT)
         except BaseException:
-            with suppress(ArcadeError):
+            with suppress(ArcadeError, httpx.HTTPError, httpcore.ProtocolError, h11.ProtocolError, OSError):
                 child._request("POST", f"/api/v1/rollback/{quote(self.database)}")
             raise

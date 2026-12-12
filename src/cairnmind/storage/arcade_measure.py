@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -109,7 +110,13 @@ class _ArcadeMeasureMixin:
 
         owner = store if store is not None else self._store
         client = owner.client
-        client.command("CREATE DOCUMENT TYPE devbrain_meta IF NOT EXISTS")
+        try:
+            client.command("CREATE DOCUMENT TYPE devbrain_meta IF NOT EXISTS")
+        except ArcadeError as exc:
+            if exc.status_code != 500:
+                raise
+            time.sleep(0.05)
+            client.command("CREATE DOCUMENT TYPE devbrain_meta IF NOT EXISTS")
         meta = {
             row.get("name"): row.get("value")
             for row in client.query(
@@ -189,7 +196,14 @@ class _ArcadeMeasureMixin:
         run_ddl("CREATE PROPERTY journal_events.seq IF NOT EXISTS LONG")
         run_ddl("CREATE INDEX IF NOT EXISTS ON journal_events(epoch,seq) UNIQUE")
         if statements:
-            client.script(";\n".join(statements))
+            try:
+                client.script(";\n".join(statements))
+            except ArcadeError as exc:
+                if exc.status_code != 500:
+                    raise
+                time.sleep(0.05)
+                for stmt in statements:
+                    client.command(stmt)
         with client.transaction() as tx:
             if not tx.query("SELECT id FROM journal_state WHERE id='current'"):
                 insert_document(
