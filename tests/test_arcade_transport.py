@@ -250,6 +250,7 @@ def test_regular_https_transport_still_uses_verified_context(tmp_path, monkeypat
     contexts = []
     def context(*args, **kwargs):
         value = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        value.minimum_version = ssl.TLSVersion.TLSv1_2
         contexts.append(value)
         return value
     monkeypatch.setattr(ssl, "create_default_context", context)  # process-wide on purpose: httpx imports ssl inside its own function, so no module name holds it

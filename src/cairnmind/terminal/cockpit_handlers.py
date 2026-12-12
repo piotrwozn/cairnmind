@@ -159,6 +159,8 @@ async def fetch_projects(ctx: CockpitContext) -> list:
 
 
 def _project_matches(row: dict, identifier: str) -> bool:
+    if not isinstance(identifier, str) or not identifier or "\0" in identifier or len(identifier) > 4096:
+        return False
     if identifier in (row.get("id"), row.get("name")):
         return True
     root = row.get("root")
@@ -170,9 +172,19 @@ def _project_matches(row: dict, identifier: str) -> bool:
         return False
 
 
-async def resolve_project(ctx: CockpitContext, identifier: str) -> dict:
+def _matching_projects(rows: list[dict], identifier: str) -> list[dict]:
+    return [row for row in rows if _project_matches(row, identifier)]
+
+
+def _resolve_cached_project_id(rows: list[dict], identifier: str) -> str:
+    return next((row["id"] for row in rows if _project_matches(row, identifier)), identifier)
+
+
+async def resolve_project(ctx: CockpitContext, identifier: Any) -> dict:
+    if not isinstance(identifier, str) or not identifier or "\0" in identifier or len(identifier) > 4096:
+        raise HTTPException(404, "Unknown project.")
     rows = await fetch_projects(ctx)
-    matches = [row for row in rows if _project_matches(row, identifier)]
+    matches = await asyncio.to_thread(_matching_projects, rows, identifier)
     if len(matches) != 1:
         raise HTTPException(404, "Unknown project.")
     return matches[0]
@@ -387,7 +399,10 @@ def register_state_and_project_routes(app: FastAPI, ctx: CockpitContext) -> None
         session_for(ctx, request)
         value = await read_body(request)
         validate_fields(value, {"name", "root", "fresh"}, {"name", "root"})
-        value["root"] = str(normalize_path(value["root"]))
+        if not isinstance(value["root"], str):
+            raise HTTPException(422, "Give the path of an existing project folder.")
+        root = await asyncio.to_thread(normalize_path, value["root"])
+        value["root"] = str(root)
         return forward_response(await ctx.upstream_fn("POST", "/projects", data=value))
 
     @app.post("/api/projects/inspect")
@@ -730,8 +745,7 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
         if project:
             # Existing native processes remain attachable during a memory-service
             # outage. Their bound project ID is sufficient for this read.
-            known = next((row["id"] for row in ctx.project_cache
-                          if _project_matches(row, project)), project)
+            known = await asyncio.to_thread(_resolve_cached_project_id, list(ctx.project_cache), project)
             runs = [row for row in runs if row.get("project_id") == known]
         return {"runs": await asyncio.gather(*(enrich_run(ctx, row) for row in runs))}
 
@@ -745,10 +759,13 @@ def register_run_and_terminal_routes(app: FastAPI, ctx: CockpitContext) -> None:
         if not isinstance(key, str) or not 1 <= len(key) <= 160 or type(value.get("resume", False)) is not bool:
             raise HTTPException(422, "Invalid run identifier.")
         selected = await resolve_project(ctx, value["project"])
-        worktree = str(normalize_path(value.get("worktree") or selected["root"]))
+        raw_worktree = value.get("worktree")
+        if raw_worktree is not None and not isinstance(raw_worktree, str):
+            raise HTTPException(422, "Invalid request fields.")
+        candidate_worktree = str(await asyncio.to_thread(normalize_path, raw_worktree or selected["root"]))
         response = await ctx.upstream_fn("GET", "/project-roots", params={"project": selected["id"]})
         roots = response.json().get("roots", [selected["root"]]) if response.is_success else [selected["root"]]
-        matched_root = match_registered_root(worktree, roots)
+        matched_root = await asyncio.to_thread(match_registered_root, candidate_worktree, roots)
         if matched_root is None:
             raise HTTPException(409, "Choose a registered folder of this project.")
         worktree = str(matched_root)
@@ -973,10 +990,10 @@ def register_memory_proxy_routes(app: FastAPI, ctx: CockpitContext) -> None:
         if set(query) - {"project", "worktree"} or "project" not in query:
             raise HTTPException(422, "Invalid request fields.")
         selected = await resolve_project(ctx, query["project"])
-        worktree = str(normalize_path(query.get("worktree") or selected["root"]))
+        candidate_worktree = str(await asyncio.to_thread(normalize_path, query.get("worktree") or selected["root"]))
         response = await ctx.upstream_fn("GET", "/project-roots", params={"project": selected["id"]})
         roots = response.json().get("roots", [selected["root"]]) if response.is_success else [selected["root"]]
-        matched_root = match_registered_root(worktree, roots)
+        matched_root = await asyncio.to_thread(match_registered_root, candidate_worktree, roots)
         if matched_root is None:
             raise HTTPException(409, "Choose a registered folder of this project.")
         worktree = str(matched_root)
