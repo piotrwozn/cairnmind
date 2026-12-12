@@ -894,4 +894,9 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
 
 
 def run(settings: Settings, *, external: dict[str, str | None] | None = None) -> None:
-    create_server(settings, external=external).run(transport="stdio")
+    bridge = ServiceClient(settings, external=external)
+    if external is not None:
+        with suppress(Exception):
+            start_service(bridge.settings)
+            bridge._matched = True
+    create_server(settings, bridge, external=external).run(transport="stdio")
