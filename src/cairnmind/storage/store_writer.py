@@ -372,7 +372,7 @@ def _head_signature(row: dict[str, Any] | None) -> tuple[Any, ...] | None:
 def stamp(tx, installation_id: str, expected_head: Any = _UNSET_HEAD) -> None:
     """Name the writer in the journal head, always as a change of that record (see the module text)."""
     if expected_head is not _UNSET_HEAD:
-        from cairnmind.storage.arcade import ArcadeError
+        from cairnmind.storage.arcade import ArcadeClient, ArcadeError
 
         current = db_find_one(tx, "journal_state", {"id": "current"})
         if _head_signature(current) != expected_head:
@@ -381,6 +381,16 @@ def stamp(tx, installation_id: str, expected_head: Any = _UNSET_HEAD) -> None:
                 status_code=503,
                 exception_name="com.arcadedb.exception.ConcurrentModificationException",
             )
+        if isinstance(tx, ArcadeClient) and tx.session_id:
+            # Outside tx: REPEATABLE_READ serves pre-takeover pages when journal_state is evicted under heap pressure.
+            live_reader = ArcadeClient(tx.settings, transport=tx.transport, _connections=tx._connections)
+            live_current = db_find_one(live_reader, "journal_state", {"id": "current"})
+            if _head_signature(live_current) != expected_head:
+                raise ArcadeError(
+                    "Concurrent modification of journal_state during writer claim or takeover",
+                    status_code=503,
+                    exception_name="com.arcadedb.exception.ConcurrentModificationException",
+                )
     db_update_where(
         tx,
         "journal_state",
@@ -512,12 +522,15 @@ def claimed_meanwhile(client, me: Installation, error, *, wait: float = CLAIM_WA
     """
     import time
     # The exception name is in the body in every server mode; the detail text is only in development mode.
-    # Concurrent first claims trigger 503 ConcurrentModificationException or, on 26.12.1+, 409 DuplicatedKeyException
-    # on unique journal_state/meta inserts.
+    # Concurrent first claims trigger 503 ConcurrentModificationException, 409 DuplicatedKeyException on
+    # unique journal_state/meta inserts (26.12.1+), or HTTP 500 during concurrent fresh-DB DDL in production mode.
     status = getattr(error, "status_code", None)
     exception = getattr(error, "exception_name", "")
-    if not ((status == 503 and "ConcurrentModification" in exception)
-            or (status == 409 and "DuplicatedKey" in exception)):
+    if not (
+        status == 500
+        or (status == 503 and "ConcurrentModification" in exception)
+        or (status == 409 and "DuplicatedKey" in exception)
+    ):
         return None
     deadline = time.monotonic() + wait
     while True:

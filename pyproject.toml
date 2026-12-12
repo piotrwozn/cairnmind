@@ -65,6 +65,9 @@ packages = ["src/cairnmind"]
 [tool.hatch.build.targets.wheel.hooks.custom]
 path = "hatch_build.py"
 
+[tool.hatch.build.targets.sdist.hooks.custom]
+path = "hatch_build.py"
+
 [tool.hatch.build]
 exclude = ["node_modules", "ui/node_modules", "website", "website/**", ".pytest_cache", ".ruff_cache", "__pycache__"]
 
