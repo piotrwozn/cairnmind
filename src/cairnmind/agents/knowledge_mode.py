@@ -38,14 +38,20 @@ from cairnmind.storage.said import Said
 UNAVAILABLE_CODE = "models_not_configured"
 
 
+def problem(settings) -> Said | None:
+    """The sentence naming an invalid ``knowledge_agent`` value, or ``None`` when valid."""
+    value = getattr(settings, "knowledge_agent", "")
+    if value in ("", "enabled", "disabled"):
+        return None
+    return Said(KNOWLEDGE_INVALID, value=repr(value)[:80])
+
+
 def enabled(settings) -> bool:
     """True for "enabled" and for "" (not chosen yet); False for "disabled"; any other value is refused."""
-    value = getattr(settings, "knowledge_agent", "")
-    if value in ("", "enabled"):
-        return True
-    if value == "disabled":
-        return False
-    raise ValueError(Said(KNOWLEDGE_INVALID, value=repr(value)[:80]))
+    invalid = problem(settings)
+    if invalid is not None:
+        raise ValueError(invalid)
+    return getattr(settings, "knowledge_agent", "") != "disabled"
 
 
 def _store(settings, value: str) -> str:

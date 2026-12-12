@@ -249,7 +249,13 @@ function applyDocAnnotations(slug: string, raw: string): string {
  */
 export function githubAnchor(heading: string): string {
   const withoutLinks = heading.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
-  const withoutTags = withoutLinks.replace(/<[^>]+>/g, '');
+  let withoutTags = withoutLinks;
+  while (true) {
+    const next = withoutTags.replace(/<[^>]+>/g, '');
+    if (next === withoutTags) break;
+    withoutTags = next;
+  }
+  withoutTags = withoutTags.replace(/[<>]/g, '');
   return withoutTags
     .trim()
     .toLowerCase()

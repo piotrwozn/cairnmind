@@ -226,22 +226,20 @@ def topology(settings, *, models: dict | None = None, writer: dict | None = None
         _attach_said(storage["writer"], "reason", "problem")
 
     chosen: dict = {}
-    try:
-        on = knowledge_mode.enabled(settings)
-    except ValueError as exc:
-        chosen = {"knowledge_agent": "invalid", "problem": Said.of(exc), "evaluated": None}
+    mode_problem = knowledge_mode.problem(settings)
+    if mode_problem is not None:
+        chosen = {"knowledge_agent": "invalid", "problem": mode_problem, "evaluated": None}
         _attach_said(chosen, "problem")
+    elif not knowledge_mode.enabled(settings):
+        chosen = {"knowledge_agent": "disabled", "evaluated": None}
     else:
-        if not on:
-            chosen = {"knowledge_agent": "disabled", "evaluated": None}
+        blocks = {role: _role(settings, role, environment) for role in ROLES}
+        chosen = {"knowledge_agent": "enabled", **{role: blocks[role][0] for role in ROLES}}
+        failed = next(((role, why) for role in ROLES if (why := blocks[role][1])), None)
+        if failed:
+            chosen = {"knowledge_agent": "enabled", "problem": f"{failed[0]}: {failed[1]}", **chosen, "evaluated": None}
         else:
-            blocks = {role: _role(settings, role, environment) for role in ROLES}
-            chosen = {"knowledge_agent": "enabled", **{role: blocks[role][0] for role in ROLES}}
-            failed = next(((role, why) for role in ROLES if (why := blocks[role][1])), None)
-            if failed:
-                chosen = {"knowledge_agent": "enabled", "problem": f"{failed[0]}: {failed[1]}", **chosen, "evaluated": None}
-            else:
-                chosen["evaluated"] = _evaluated(settings, models, {role: blocks[role][0] for role in ROLES})
+            chosen["evaluated"] = _evaluated(settings, models, {role: blocks[role][0] for role in ROLES})
 
     items: list[dict] = []
     if (writer or {}).get("role") == "reader":  # a reader never runs the service (#70)

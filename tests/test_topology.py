@@ -9,6 +9,7 @@ import json
 import os
 import string
 import subprocess
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -200,7 +201,8 @@ def test_remote_models_say_which_classes_leave_this_computer(tmp_path, offline):
     settings = make(tmp_path, memory_chat=REMOTE, memory_embedding=REMOTE)
     place = topology(settings)
     url = place["models"]["chat"]["url"]
-    assert url.startswith("https://models.example")
+    parsed_url = urlsplit(url)
+    assert parsed_url.scheme == "https" and parsed_url.hostname == "models.example"
     assert ("both on models.example, another computer (an OpenAI-compatible server at " + url + "), which receives "
             "questions and memory text of the classes project.") in place["lines"][1]
     assert place["models"]["chat"]["sends"] == ["project"] and not place["models"]["chat"]["on_this_machine"]

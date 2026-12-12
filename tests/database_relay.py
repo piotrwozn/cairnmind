@@ -93,6 +93,7 @@ class Relay:
         self._context = None
         if tls is not None:
             self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self._context.minimum_version = ssl.TLSVersion.TLSv1_2
             self._context.load_cert_chain(f"{tls}/server.pem", f"{tls}/server.key")
         self._listener = socket.create_server((address, 0))
         self._listener.settimeout(0.2)

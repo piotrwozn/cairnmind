@@ -191,6 +191,7 @@ def this_machine_address() -> str | None:
 def tls_proxy(address: str, upstream_port: int, folder):
     """A TLS endpoint on ``address`` in front of the test engine, which listens on loopback only."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(folder / "server.pem", folder / "server.key")
     listener = socket.create_server((address, 0))
     listener.settimeout(0.2)
