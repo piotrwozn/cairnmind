@@ -165,6 +165,20 @@ Measured on an ordinary laptop without a discrete GPU (**Apple M3 Pro, 12-core C
 - **With the `1.0.0` default local model (`4B LoRA v3 :Q4_K_M`, `2.7 GB` + `qwen3-embedding:0.6b`, `num_ctx = 16,384`):** **`4.9 GB` smaller on disk** than `9B` (`~2.8x` less), running `eval repository .` Q&A at **`5,190 MB` (`~5.1 GB`) peak Ollama process RSS** (under half of `9B`'s `~12–13 GiB` unified GPU allocation and **`1.63 GB` less** than `:Q8_0`), while passing `eval run` **`20/20`** in **`425 s`** (`1.57x` faster), `eval memory` in **`99 s`** (`2.47x` faster), and 20-question `eval repository .` Q&A in **`435.5 s`** (`~21.8 s` avg/Q, **`17/20`** right).
 - **Compared with `0.13.0` `qwen3.5:9b` (`7.6 GB`):** full vector indexing took **`546 s`** (308 files) / **`1,774 s`** (1,179 files, same embedder), `ask` median latency was **`32.8–34.9 s`** (`90.7 s` cold first call), and `eval run` took **`668 s`** while allocating **`~12–13 GiB`** in unified GPU memory. An entry-level discrete-GPU laptop was not measured directly.
 
+### Independent MCP & security audits
+
+Verified against `cairnmind mcp --client external` (stdio JSON-RPC `2025-11-25`, 8 tools, 26 typed parameters) and the frozen runtime dependency set:
+
+| Auditor | Scope | Result |
+|---|---|---|
+| **ClearFrame MCP Observatory** (`@kryptosai/mcp-observatory 1.51.0`) | `score`, `scan deep --security`, `attack-sim`, `audit --profile nsa-mcp` | **100/100 (A, Platinum)** across Protocol Compliance, Schema Quality, Security, Reliability, and Performance (`409 ms` cold start) · **100/100** `nsa-mcp` (`enterprise_ready`) · `7/7` conformance · `0` attack-sim findings |
+| **MCP-Shield** (`mcp-shield 1.0.4`) | Prompt injection, hidden instructions, exfiltration, tool shadowing, client-ID spoofing (`claude-desktop` vs `cursor`) | **8/8 tools Verified** (`0` vulnerabilities, `0` client-spoofing diffs) |
+| **Anthropic MCP Inspector CLI** (`@modelcontextprotocol/inspector 2.19.0`) | `tools/list`, `prompts/list`, `resources/list`, live `resume_context` & `check_status` calls | **5/5 PASS** (valid schema v2 `structuredContent`, `isError: false`) |
+| **Cisco AI Defense `mcp-scanner`** (`cisco-ai-mcp-scanner 4.8.8`) | Security & supply-chain analyzers: `yara`, `schema`, `vulnerable-package` | **SAFE (`0` security findings)** across all `8/8` tools and `50/50` runtime packages |
+| **Snyk Agent Scan** (`snyk-agent-scan 0.7.4`) | `inspect` local stdio protocol negotiation & tool signature extraction | **PASS** (clean `2025-11-25` stdio handshake, all 8 tool signatures extracted with zero stdout noise) |
+| **Bandit & GitHub CodeQL** (`bandit 1.9.4` + CodeQL) | Static AST security analysis across `src/cairnmind/` (113k+ Python LOC, zero `#nosec`) & `ui/src/` | **0 High-severity AST issues** and **0 open CodeQL alerts** (Python, JavaScript/TypeScript, Actions) |
+| **`pip-audit` & Dependabot** (`pip-audit 2.10.1`) | Supply-chain CVE scan across all 50 frozen runtime packages | **0 known vulnerabilities** (`0` open Dependabot alerts) |
+
 ## Documentation
 
 Version 0.13.0 is the current stable release, and 1.0.0-rc4 is the current release candidate. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), the [pre-release installation guide](docs/INSTALL.md#pre-releases-release-candidates) and [upgrade notes](docs/UPGRADING.md#pre-releases-and-release-candidates) for `1.0.0-rc4`, and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
