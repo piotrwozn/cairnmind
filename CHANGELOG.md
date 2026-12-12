@@ -2,6 +2,14 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## 1.0.0-rc5
+
+Release candidate 5 includes the `100/100` MCP tool schema metadata, side-effect-free stdio handshake probes, sub-500 ms cold-start `cairnmind serve` fast path, and verified independent MCP & security audit documentation from PR #913 (`dc5657a`):
+
+- **Complete MCP tool parameter schemas and side-effect-free stdio handshakes (PR #913, `dc5657a`):** Added explicit `Field(description=...)` metadata across all 26 parameters of all 8 MCP tools (`ask`, `remember`, `checkpoint`, `save_plan`, `next_task`, `resume_context`, `ack_resume`, `check_status`) and explicit `"required": []` arrays in `StrictFastMCP.list_tools` (`Schema Quality: 100/100`), while keeping `cairnmind mcp --client external` stdio `initialize` / `tools/list` probes side-effect-free so `cairnmind doctor --check-mcp` and `cairnmind mcp test-connection` never leave background daemons running.
+- **Sub-500 ms cold-start `serve` fast path (PR #913, `dc5657a`):** Added `_parse_serve_argv` / `_run_serve` in `src/cairnmind/cli_cmds/cli_entry.py` (skipping unused CLI command and Typer imports when booting `cairnmind serve`) and tightened initial `_wait_for_start` polling in `src/cairnmind/cli_cmds/io.py` (`0.025 s` for the first 24 polls), bringing cold-start `resume_context` with full daemon startup to `409 ms` and achieving `100/100 (A, Platinum)` on ClearFrame MCP Observatory `1.51.0`.
+- **Verified MCP & security audit documentation (PR #913, `dc5657a`):** Documented verified audit results and analyzer scopes across ClearFrame MCP Observatory (`100/100 Platinum`, `100/100 nsa-mcp`), MCP-Shield (`8/8 Verified`), Official Anthropic MCP Inspector CLI (`5/5 PASS`), Cisco AI Defense `mcp-scanner` (`yara`, `schema`, `vulnerable-package`: `0` security findings), Snyk Agent Scan (`inspect PASS`), Bandit (`0` High across 113k+ LOC, zero `#nosec`), GitHub CodeQL (`0` alerts), and `pip-audit` / Dependabot (`0` CVEs across 50 packages) in `README.md`, `cairnmind.dev`, and `llms.txt`.
+
 ## 1.0.0-rc4
 
 Release candidate 4 resolves the remaining `#159` Major Release Gate `pilot/` recall finding (`C4`) and source-archive UI bundling gap surfaced by `SuperComputer`'s Windows 11 Pro (`cp1250`) and WSL2 `codex-cli 0.166.0` re-verification of `1.0.0-rc3`, along with Dependabot/CodeQL security cleanup and ArcadeDB `26.12.1` concurrent DDL/rollback hardening:
