@@ -119,13 +119,20 @@ Pass `-PullModels` to also download the local Ollama models after installation, 
 
 Choose one option.
 
-**From a release (recommended).** Download the source archive of the [latest release](https://github.com/piotrwozn/cairnmind/releases/latest) and unpack it:
+**From PyPI (fastest).** Try Cairnmind in 15 seconds with zero files written, or install it directly as an isolated `uv` tool:
+
+```bash
+uvx cairnmind try
+uv tool install cairnmind
+```
+
+**From a GitHub release archive.** Download the source archive of the [latest release](https://github.com/piotrwozn/cairnmind/releases/latest) and unpack it:
 
 ```bash
 mkdir -p ~/src && cd ~/src
-curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0.tar.gz
-tar -xzf cairnmind-0.13.0.tar.gz
-cd cairnmind-0.13.0
+curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.0/cairnmind-1.0.0.tar.gz
+tar -xzf cairnmind-1.0.0.tar.gz
+cd cairnmind-1.0.0
 ```
 
 **From source.** Clone the repository to follow the latest `main`:
@@ -255,7 +262,7 @@ Each check shows the line of client output that proved it. A client that fails a
 
 `cairnmind doctor --contract --format text` prints the client compatibility checks as one line per client and check, with the output line that confirmed each one or, for a failed check, what was needed and what was found. A check that needs no output shows its requirement in parentheses. Each installed client ends with a `verified_resume` line; the command exits with 1 only when that line is `failed`. A client that is not installed gets a single `installed  missing` line and does not change the exit code. JSON stays the default.
 
-API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall ".[copilot]"`, run in the folder of the unpacked release (or of the source checkout). The other optional extras are `".[vec]"` (vectors for the SQLite store), `".[nli]"` (`onnxruntime` and `tokenizers` for the opt-in refuse-only local CPU NLI verifier `cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, fine-tuned export `cairnmind/cairnmind-nli-deberta-v3-base-v3` [704 MB FP32 ONNX]; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`), or `".[all]"` to install all three (`copilot`, `vec`, and `nli`; `cairnmind[copilot]`, `cairnmind[vec]`, and `cairnmind[nli]` are not yet published on PyPI as `0.13.0`, so install from the unpacked release or source checkout with `".[...]"`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
+API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall "cairnmind[copilot]"` (or `".[copilot]"` from an unpacked release or source checkout). The other optional extras are `"cairnmind[vec]"` (vectors for the SQLite store), `"cairnmind[nli]"` (`onnxruntime` and `tokenizers` for the opt-in refuse-only local CPU NLI verifier `cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, fine-tuned export `cairnmind/cairnmind-nli-deberta-v3-base-v3` [704 MB FP32 ONNX]; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`), or `"cairnmind[all]"` to install all three (`copilot`, `vec`, and `nli`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
 
 ## 7. Open your first project
 

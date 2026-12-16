@@ -217,8 +217,8 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
         command: 'cairnmind memory publish my-app',
       },
       {
-        name: 'Frozen 1.0 CLI, MCP & storage contract (v0.13 → 1.0)',
-        detail: `Contract frozen ahead of 1.0 (no breaking changes planned from v0.13): ${REPO_META.cliContractFixtures} CLI --json shapes, ${REPO_META.mcpContractFixtures} captures across all 8 MCP tools, and cross-release store/backup upgrade fixtures guarded on every PR. Run doctor --contract to verify local Codex and Claude client readiness.`,
+        name: 'Frozen 1.0 CLI, MCP & storage contract',
+        detail: `Contract locked across 1.x releases: ${REPO_META.cliContractFixtures} CLI --json shapes, ${REPO_META.mcpContractFixtures} captures across all 8 MCP tools, and cross-release store/backup upgrade fixtures guarded on every PR. Run doctor --contract to verify local Codex and Claude client readiness.`,
         command: 'cairnmind doctor --contract --format text',
       },
     ],

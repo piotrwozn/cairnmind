@@ -212,8 +212,8 @@ checkRequiredStaticFiles();
 
 // Release-freshness guards: copy that went stale once must not come back silently.
 const STALE_COPY_GUARDS = [
-  { page: 'index.html', forbidden: ['v0.12.0 ·', 'local browser cockpit', 'auto-follow code refactors', 'uvx cairnmind try'] },
-  { page: 'install/index.html', forbidden: ['uvx cairnmind try'] },
+  { page: 'index.html', forbidden: ['v0.12.0 ·', 'local browser cockpit', 'auto-follow code refactors', 'cairnmind-0.13.0-py3-none-any.whl'] },
+  { page: 'install/index.html', forbidden: ['cairnmind-0.13.0-py3-none-any.whl'] },
   { page: 'benchmarks/index.html', forbidden: ['Time (0.12.0 / 0.11.0)', 'Zero complete-and-wrong'] },
   { page: 'features/index.html', forbidden: ['@decision', 'Obsidian Glass browser inspector'] },
   { page: 'faq/index.html', forbidden: ['Obsidian web inspector'] },

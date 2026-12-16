@@ -2,6 +2,17 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## 1.0.0
+
+### Stable 1.0.0 contract and PyPI release
+
+Cairnmind `1.0.0` promotes the verified `1.0.0-rc5` baseline (`1b2a77d`) to stable status under the locked `1.x` contract ([docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md), `#250`), publishes the package directly to PyPI (`uvx cairnmind try` and `uv tool install cairnmind`), and adds the Official MCP Registry `server.json` manifest (`io.github.piotrwozn/cairnmind`):
+
+- **Locked `1.x` contract and dual storage engines:** Freezes documented CLI commands, exit codes, `--json` shapes (`35` CLI fixtures), all `8` MCP tools (`10` captures) and resume packet `schema_version: 2`, lossless upgrades and bidirectional `cairnmind migrate` between pinned ArcadeDB `26.12.1` and first-class embedded SQLite (`--backend sqlite`, `state.db` schema v6), logical `.cairnmind.json.gz` backups, portable snapshots (v1), Git-tracked team memory (`FORMAT.json` v1), and human-key confirmation invariants.
+- **Fine-tuned `1.0.0` local models and CPU ONNX NLI (`#868`, `#585`):** Ships `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` (`2.7 GB` default, `5.19 GB` peak RSS, clearing `7/7` suites `1.5-2.5x` faster than `qwen3.5:9b`) and promoted opt-in refuse-only CPU ONNX `cairnmind/cairnmind-nli-deberta-v3-base-v3` (`99.33%` contradictions caught with `0.00%` false refusals at `30.5 ms` p50 CPU), plus deterministic-only zero-GPU mode.
+- **Anchored external MCP evidence, observability, and `100/100` MCP audit score (`#624`, `#810`, PR #913):** Separates `origin_history: unarchived` from `origin_evidence` (`anchored` vs `degraded`) for direct IDE MCP writes, adds opt-in structured logging / Prometheus `/metrics` / OTLP export / private `audit.jsonl`, completes all 26 MCP tool parameter schemas with side-effect-free stdio probes and `409 ms` cold-start `serve` fast path (`100/100 Platinum` and `100/100 nsa-mcp` on ClearFrame MCP Observatory `1.51.0`, `8/8` MCP-Shield, `5/5` Anthropic Inspector CLI, `0` findings on Cisco `mcp-scanner`, Bandit, CodeQL, Dependabot, and `pip-audit`), and records the 24-session `litestar-org/litestar` `v3.0.0b0` A/B benchmark (`12/12` vs `11/12` existing-helper reuse, `-13.3%` exploration calls, `-19.4%` cache re-reads, `-6.9%` net-new production SLOC).
+- **Cross-platform `#159` qualification and PyPI / MCP Registry packaging:** Incorporates all `1.0.0-rc1` through `1.0.0-rc5` fixes verified across Linux, macOS Apple silicon, native Windows 11 Pro (`cp1250`), and WSL2 `codex-cli`, bundles `ui_dist/` in both wheel and sdist archives for Node-free `cairnmind ui`, adds `server.json` and the `<!-- mcp-name: io.github.piotrwozn/cairnmind -->` README ownership marker, and updates `pyproject.toml` to `Development Status :: 5 - Production/Stable` and `Homepage = "https://cairnmind.dev"`.
+
 ## 1.0.0-rc5
 
 Release candidate 5 includes the `100/100` MCP tool schema metadata, side-effect-free stdio handshake probes, sub-500 ms cold-start `cairnmind serve` fast path, and verified independent MCP & security audit documentation from PR #913 (`dc5657a`):

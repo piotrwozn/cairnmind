@@ -7,6 +7,7 @@ New installations follow [INSTALL.md](INSTALL.md). This guide is for an existing
 - [From 0.10.0 to 0.11.0](#from-0100-to-0110)
 - [From 0.11.0 to 0.12.0](#from-0110-to-0120)
 - [From 0.12.0 to 0.13.0](#from-0120-to-0130)
+- [From 0.13.0 to 1.0.0](#from-0130-to-100)
 - [Pre-releases and release candidates](#pre-releases-and-release-candidates)
 - [From 0.7.2 to 0.8.0](#from-072-to-080)
 
@@ -409,6 +410,61 @@ Close the workspace before the upgrade (step 2) and open it again afterwards: a 
 ### Going back to 0.12.0
 
 Going back was not tried on a real installation. From the code: the schema and the backup format are the same, so the store needs no restore, and 0.12.0 ignores the three new settings in `config.json`. 0.12.0 does not know a container, so if you moved the engine to Docker, run `cairnmind stop`, `cairnmind engine stop` and `cairnmind engine start --native` with 0.13.0 first. Then close the workspace and coding sessions as in step 2, run `bash scripts/install-wsl.sh` from the unpacked 0.12.0 release archive, and run `cairnmind install <project>` for each project.
+
+## From 0.13.0 to 1.0.0
+
+Upgrading from `0.13.0` (or from `1.0.0-rc1` through `1.0.0-rc5`) preserves your existing data directory, projects, plans, tasks, and person-confirmed records. No manual schema migration is required, and logical `.cairnmind.json.gz` backups remain compatible.
+
+### 1. Make a backup and stop running processes
+
+```bash
+cairnmind backup ~/cairnmind-backup-0.13.0.cairnmind.json.gz
+cairnmind workspace stop --clients
+cairnmind cockpit stop
+cairnmind stop
+```
+
+Stop any running `cairnmind ui` process and close external editors running `cairnmind mcp --client external` so no process holds the older package version or database lock.
+
+### 2. Upgrade to 1.0.0
+
+From PyPI (simplest):
+
+```bash
+uv tool install --python 3.12 --upgrade cairnmind
+cairnmind init
+```
+
+Or with the platform installer from the `v1.0.0` release archive (downloads pinned ArcadeDB `26.12.1` automatically on native installations):
+
+```bash
+mkdir -p ~/src && cd ~/src
+curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.0/cairnmind-1.0.0.tar.gz
+tar -xzf cairnmind-1.0.0.tar.gz
+cd cairnmind-1.0.0
+bash scripts/install-wsl.sh   # or on native Windows: pwsh -File scripts/install-windows.ps1
+```
+
+If you use native ArcadeDB and upgraded via `uv tool install`, run `cairnmind engine install` to unpack pinned ArcadeDB `26.12.1` before restarting the service (if you use Docker, `cairnmind engine start --docker` pulls the pinned `26.12.1` image).
+
+### 3. Reconnect your projects and verify
+
+```bash
+cairnmind install <project>
+cairnmind version
+cairnmind doctor
+```
+
+### Notable changes in 1.0.0
+
+- **Pinned ArcadeDB `26.12.1`:** Managed native, Docker, and connect-only remote servers now target ArcadeDB `26.12.1` (replacing `26.11.1`). Remote servers must be upgraded to `26.12.1` before connecting with `1.0.0`.
+- **First-class embedded SQLite and CPU ONNX NLI:** `--backend sqlite`, `cairnmind migrate`, and `cairnmind ask --verifier nli` (`cairnmind[nli]`) are promoted to the `1.x` stable contract.
+- **Fine-tuned `4B LoRA v3` default model:** New installations running `cairnmind models pull` fetch `hf.co/cairnmind/cairnmind-qwen35-4b-v3-gguf:Q4_K_M` (`2.7 GB`) alongside `qwen3-embedding:0.6b`. Existing installations keep their configured model until you run `cairnmind models pull` or `cairnmind models set`.
+- **Anchored external MCP evidence (`#624`) and opt-in observability (`#810`):** Direct external MCP writes quoting live indexed repository files or verified passing check runs now receive `origin_evidence: anchored` while preserving `origin_history: unarchived` and human-only confirmation. Structured logging, Prometheus `/metrics`, OTLP export, and private `audit.jsonl` are available opt-in via `config.json` `observability` (disabled by default).
+
+### Going back to 0.13.0
+
+Stop all Cairnmind processes (`workspace stop --clients`, `cockpit stop`, `stop`, and any `ui` or external MCP process), reinstall `0.13.0` from the `v0.13.0` release archive (`bash scripts/install-wsl.sh` or `uv tool install --python 3.12 --force`), restore the pre-upgrade backup (`cairnmind restore ~/cairnmind-backup-0.13.0.cairnmind.json.gz`; leave the workspace open during restore to keep person confirmations directly), and run `cairnmind install <project>` for each registered project.
 
 ## Pre-releases and release candidates
 
