@@ -137,4 +137,4 @@ The `1.0.0` tag may be created only after **7 consecutive days with zero confirm
 | `1.0.0-rc2` | `224552c` | 2026-12-09 | - | - | - | - | - | - | - | `#159` Windows/Codex/sandbox findings (PR #905) and ArcadeDB `26.12.1` writer-fence cache race (PR #908) | Yes | - |
 | `1.0.0-rc3` | `9279c70` | 2026-12-11 | - | - | - | - | - | - | - | `#159` `C4` `pilot/` `ask`/`benchmark` transcript crowding & `sdist` `ui/dist/` bundle (PR #911) | Yes | - |
 | `1.0.0-rc4` | `cae6960` | 2026-12-12 | - | - | - | - | - | - | - | Same-day MCP `100/100` schema metadata & sub-500 ms `serve` fast path (PR #913) | Yes | - |
-| `1.0.0-rc5` | Pending merge | 2026-12-12 | | | | | | | | | | |
+| `1.0.0-rc5` | `1b2a77d` | 2026-12-12 | 0 | 0 | 0 | 0 | - | - | - | `0` confirmed defects across `1.0.0-rc5`; owner approved promotion to `1.0.0` on `2026-12-16` | No | `piotrwozn` (2026-12-16) |

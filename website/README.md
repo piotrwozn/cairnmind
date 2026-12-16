@@ -42,7 +42,7 @@ npm run generate:og
 
 Before connecting `cairnmind.dev` and announcing publicly (Show HN, Reddit, MCP registries):
 
-1. Publish the release (`0.13.0` / `1.0.0`) containing `cairnmind try`, native Windows, SCIP, and Web UI to PyPI under the package name `cairnmind`.
+1. Publish the `1.0.0` release containing `cairnmind try`, native Windows, SCIP, and Web UI to PyPI under the package name `cairnmind`.
 2. Smoke-test from clean machines (Linux, Windows, macOS): `uvx cairnmind try --non-interactive` and `pipx run cairnmind try --non-interactive` must succeed.
 3. Ensure `piotrwozn/cairnmind` is public so GitHub Star, Discussions, Good First Issues, Releases links, and the build-time GitHub API counter work for anonymous visitors.
 

@@ -176,7 +176,8 @@ def test_website_seo_and_ai_crawler_files_present():
 
     llms_full_src = (WEBSITE / "src" / "pages" / "llms-full.txt.ts").read_text(encoding="utf-8")
     assert "cairnmind try" in llms_full_src
-    assert "cairnmind-0.13.0-py3-none-any.whl" in llms_full_src
+    assert "uvx cairnmind try" in llms_full_src
+    assert "cairnmind-0.13.0-py3-none-any.whl" not in llms_full_src
     assert "Historical 0.13.0 9B gate" in llms_full_src
     assert "## Release 0.13.0 Performance" in llms_full_src
     assert "16/20" in llms_full_src and "create_test_client" in llms_full_src
@@ -201,7 +202,7 @@ def test_website_try_output_matches_live_cli():
 
     website_data = json.loads((WEBSITE / "src" / "data" / "try-output.json").read_text(encoding="utf-8"))
     assert website_data["sourceModule"] == "src/cairnmind/cli_cmds/try_demo.py"
-    assert "v0.13.0/cairnmind-0.13.0-py3-none-any.whl" in website_data["command"]
+    assert website_data["command"] == "uvx cairnmind try"
     live_lines: list[str] = []
     result = run_try_sandbox(interactive=False, echo=live_lines.append)
     assert result["completed"] is True

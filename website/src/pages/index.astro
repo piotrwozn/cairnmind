@@ -25,8 +25,7 @@ const INLINE_FAQ = FAQ_ITEMS.filter((item) =>
   ['do-i-need-gpu-or-ollama', 'how-fast-can-i-try', 'native-windows-support', 'only-a-person-confirms'].includes(item.id)
 );
 
-const quickTryCmd =
-  'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try';
+const quickTryCmd = 'uvx cairnmind try';
 
 const quickTryCmdHtml = quickTryCmd
   .replace(/&/g, '&amp;')
@@ -279,7 +278,7 @@ const quickTryCmdHtml = quickTryCmd
             </div>
             <div class="min-w-0 space-y-1.5">
               <p class="text-xs sm:text-sm text-[#e4e4e7] leading-relaxed">
-                Maintained by solo author Piotr Woźnicki ({REPO_META.pythonModulesFormatted} Python modules, {RELEASE_FORMATTED.testCasesCollected} test cases, and {REPO_META.contractFixturesFormatted} frozen contracts). Currently at {repoStats.releaseTag} while the 1.0.0 release finishes final release testing.
+                Maintained by solo author Piotr Woźnicki ({REPO_META.pythonModulesFormatted} Python modules, {RELEASE_FORMATTED.testCasesCollected} test cases, and {REPO_META.contractFixturesFormatted} frozen contracts). Currently at {repoStats.releaseTag} under the 1.x stable contract.
               </p>
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-[#a1a1aa]">
                 <a href={SITE.authorUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-[44px] sm:min-h-[28px] px-1 -mx-1 no-underline text-[#34d399] hover:text-[#6ee7b7]">{SITE.authorHandle} ↗</a>

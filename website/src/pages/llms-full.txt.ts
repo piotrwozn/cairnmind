@@ -19,12 +19,12 @@ export const GET: APIRoute = () => {
 
 15-second no-install sandbox (Python 3.12+ and uv only, ephemeral in-memory SQLite, writes zero files):
 \`\`\`bash
-uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
+uvx cairnmind try
 \`\`\`
 
 Embedded SQLite local engine (Python + uv only, zero external services):
 \`\`\`bash
-uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
+uv tool install cairnmind
 cairnmind init --backend sqlite
 cairnmind project add my-app .
 cairnmind engine install         # install ArcadeDB before migrating (or: cairnmind engine start --docker)

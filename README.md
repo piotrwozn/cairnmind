@@ -15,10 +15,8 @@
 **Try Cairnmind in 15 seconds (Python + `uv` only, zero external services, zero files written in your directory):**
 
 ```bash
-uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
+uvx cairnmind try
 ```
-
-*(Once published to PyPI, bare `uvx cairnmind try` and `uv tool install cairnmind` will work directly; for `v0.13.0`, point `uvx` / `uv tool install` at the release wheel URL above.)*
 
 Works on Linux, macOS, and native Windows using an ephemeral in-memory SQLite store over the bundled [`examples/sample-project`](examples/sample-project/README.md). You can also inspect the snapshot directly with `cairnmind memory show examples/sample-project/.memory/cairnmind`.
 
@@ -46,8 +44,8 @@ Cairnmind runs on Linux, on Windows (natively on Windows 10/11 or inside WSL2 Ub
 **Lightweight local start (embedded SQLite, Python + `uv` only, zero external services):**
 
 ```sh
-uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try
-uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl
+uvx cairnmind try
+uv tool install cairnmind
 cairnmind init --backend sqlite                   # initializes local SQLite WAL + FTS5 store in data_dir/state.db
 cairnmind project add my-app .                    # registers the current repository before generating MCP config
 ```
@@ -181,7 +179,7 @@ Verified against `cairnmind mcp --client external` (stdio JSON-RPC `2025-11-25`,
 
 ## Documentation
 
-Version 0.13.0 is the current stable release, and 1.0.0-rc5 is the current release candidate. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), the [pre-release installation guide](docs/INSTALL.md#pre-releases-release-candidates) and [upgrade notes](docs/UPGRADING.md#pre-releases-and-release-candidates) for `1.0.0-rc5`, and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
+Version 1.0.0 is the current stable release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md), and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
 
 - [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md): what the `1.x` stable contract covers (CLI `--json`, MCP tools, persistent formats, settings, safety rules, deprecation policy, supported matrix and PR enforcement).
 - [docs/RELEASING.md](docs/RELEASING.md) & [docs/RELEASE_CHECKLIST_1_0.md](docs/RELEASE_CHECKLIST_1_0.md): release gate, 7-day RC freeze policy, and full `1.0.0` manual qualification checklist.
@@ -206,3 +204,5 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and re
 ## License
 
 Cairnmind is licensed under the [Apache License 2.0](LICENSE). ArcadeDB is licensed separately under the same license. See [NOTICE](NOTICE).
+
+<!-- mcp-name: io.github.piotrwozn/cairnmind -->
