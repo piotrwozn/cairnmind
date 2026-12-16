@@ -2,6 +2,14 @@
 
 All notable changes are listed here, newest first. Releases up to 0.8.0 were published as DevBrain.
 
+## 1.0.1
+
+### Python 3.15 wheel support and 1.0.0 contract fixtures
+
+- **Prebuilt Python 3.15 wheel support (`uvx cairnmind try`):** Relaxed the `tree-sitter` upper bound in `pyproject.toml` from `<0.26` to `<0.28` (`tree-sitter>=0.24,<0.28`, adding `Python :: 3.14` and `Python :: 3.15` classifiers) so `uvx cairnmind try` and `uv tool install cairnmind` resolve prebuilt `tree-sitter` `0.27.0` `cp315` binary wheels out of the box on Python 3.15 without invoking a C compiler.
+- **Frozen `1.0.0` release contract fixtures:** Captured cross-release store, export, backup, portable snapshot, and published team memory fixtures for `1.0.0` under `tests/fixtures/releases/1.0.0/` via `scripts/build_release_fixtures.py` so every subsequent `1.x` PR verifies lossless upgrades from `1.0.0`.
+- **MCP directory metadata:** Updated `server.json` to `1.0.1` and added PyPI, Official MCP Registry, and Glama MCP Server links in `README.md`.
+
 ## 1.0.0
 
 ### Stable 1.0.0 contract and PyPI release

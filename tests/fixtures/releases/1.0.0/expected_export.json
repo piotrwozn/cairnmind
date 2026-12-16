@@ -1,0 +1,937 @@
+{
+  "backend": "arcadedb",
+  "check_runs": [],
+  "chunks": [
+    {
+      "id": "ea0921c8543c9875ace654180b9314c105ef0c545181d2c47f95fd8156b22ed1",
+      "is_current": true,
+      "line_end": 1,
+      "line_start": 1,
+      "metadata": {
+        "language": "text"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "b029f998-bf46-416c-8fb1-a865c58e0321",
+      "text": "# Fixture App"
+    },
+    {
+      "id": "0fa750cd6c94a9d5b5aa6aa66837a4d9610e356b5efb90c9b003e0d8b62b13bc",
+      "is_current": true,
+      "line_end": 2,
+      "line_start": 1,
+      "metadata": {
+        "language": "python"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "text": "def add(a, b):\n    return a + b"
+    }
+  ],
+  "edges": [
+    {
+      "from_id": "source:b029f998-bf46-416c-8fb1-a865c58e0321",
+      "id": "d37a429c6c734f90cf8a605d8a03538e8d39acef0114072299bc6f5429ff9b01",
+      "is_current": true,
+      "kind": "snapshot_of",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "b029f998-bf46-416c-8fb1-a865c58e0321",
+      "status": "observed",
+      "to_id": "154e827b26504a2f7026ef708a03c042a63adcc28622b55bf8e86e52f982699f"
+    },
+    {
+      "from_id": "source:f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "id": "4eb23b9fbed94e648987659ef27e7b70103e641c7d6bc87b166b03dce72ada39",
+      "is_current": true,
+      "kind": "snapshot_of",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "status": "observed",
+      "to_id": "5cbe2be01744c458fc4b1a9843ed5a48a2d5ada700a058e1e08430269c63c875"
+    },
+    {
+      "from_id": "5cbe2be01744c458fc4b1a9843ed5a48a2d5ada700a058e1e08430269c63c875",
+      "id": "ac0793f3581fdb097ee775f3a53f3bc64c783e9336e0677dc2b3a1bd9b5cc6ac",
+      "is_current": true,
+      "kind": "defines",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "status": "observed",
+      "to_id": "10c2775eb47c4939fb58ee239309fb1af14802cb9d546c91c5e8fe6654fd42a0"
+    },
+    {
+      "from_id": "record:f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+      "id": "52e2858c48099d37caffbd65af958d6fe1d5888df02ddd54101f64be88f9ad10",
+      "is_current": true,
+      "kind": "supported_by",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "status": "observed",
+      "to_id": "source:f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+    },
+    {
+      "from_id": "record:fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "id": "ac1f7ec9790296890250f50f34500e8bf917b3cdba1d88ae6a0334d0a271039e",
+      "is_current": true,
+      "kind": "supported_by",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "0999300c-f04c-4fec-88b3-17ee9142f2de",
+      "status": "observed",
+      "to_id": "source:0999300c-f04c-4fec-88b3-17ee9142f2de"
+    },
+    {
+      "from_id": "record:fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "id": "47fa54ffabf7c28a239b6536ab1d0dc3bf9a9e63a5a8f943a2b02a163a3eeb2c",
+      "is_current": true,
+      "kind": "supported_by",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "status": "observed",
+      "to_id": "source:f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+    },
+    {
+      "from_id": "record:fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "id": "1fd6418ec90d28c2989935e6e48347243399a0e387f31adffd9715c5c936993f",
+      "is_current": true,
+      "kind": "supported_by",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+      "status": "observed",
+      "to_id": "source:74f466a6-203f-49a7-a02c-ba9c86aa1ac4"
+    }
+  ],
+  "embeddings": [],
+  "exported_at": "2026-12-16T14:54:45.989359+00:00",
+  "format_version": 5,
+  "import_cursors": [],
+  "ingestion_inbox": [],
+  "jobs": [
+    {
+      "attempts": 0,
+      "created_at": "2026-12-16T14:54:45.187661+00:00",
+      "dedupe_key": "embed:ea0921c8543c9875ace654180b9314c105ef0c545181d2c47f95fd8156b22ed1",
+      "error": null,
+      "id": "322b2e6d-8df6-4b9e-b61d-8c74f21ddb9b",
+      "job_key": "[\"embed\",\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"embed:ea0921c8543c9875ace654180b9314c105ef0c545181d2c47f95fd8156b22ed1\"]",
+      "kind": "embed",
+      "lease_until": null,
+      "payload": {
+        "chunk_id": "ea0921c8543c9875ace654180b9314c105ef0c545181d2c47f95fd8156b22ed1"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "state": "pending",
+      "updated_at": "2026-12-16T14:54:45.187661+00:00",
+      "worker": null
+    },
+    {
+      "attempts": 0,
+      "created_at": "2026-12-16T14:54:45.193719+00:00",
+      "dedupe_key": "extract:b029f998-bf46-416c-8fb1-a865c58e0321",
+      "error": null,
+      "id": "1416c839-9c4d-49cc-86f6-69e15d1e9116",
+      "job_key": "[\"extract\",\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"extract:b029f998-bf46-416c-8fb1-a865c58e0321\"]",
+      "kind": "extract",
+      "lease_until": null,
+      "payload": {
+        "source_id": "b029f998-bf46-416c-8fb1-a865c58e0321"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "state": "pending",
+      "updated_at": "2026-12-16T14:54:45.193719+00:00",
+      "worker": null
+    },
+    {
+      "attempts": 0,
+      "created_at": "2026-12-16T14:54:45.202856+00:00",
+      "dedupe_key": "embed:0fa750cd6c94a9d5b5aa6aa66837a4d9610e356b5efb90c9b003e0d8b62b13bc",
+      "error": null,
+      "id": "7682c699-2f9e-42ec-9c73-491182b471bb",
+      "job_key": "[\"embed\",\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"embed:0fa750cd6c94a9d5b5aa6aa66837a4d9610e356b5efb90c9b003e0d8b62b13bc\"]",
+      "kind": "embed",
+      "lease_until": null,
+      "payload": {
+        "chunk_id": "0fa750cd6c94a9d5b5aa6aa66837a4d9610e356b5efb90c9b003e0d8b62b13bc"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "state": "pending",
+      "updated_at": "2026-12-16T14:54:45.202856+00:00",
+      "worker": null
+    }
+  ],
+  "journal_events": [
+    {
+      "at": "2026-12-16T14:54:44.847491+00:00",
+      "entity_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "entity_type": "project",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:1",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 1
+    },
+    {
+      "at": "2026-12-16T14:54:44.847491+00:00",
+      "entity_id": "0dd7d9c5-fe80-4c9c-8131-d41dfde521e5",
+      "entity_type": "scope",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:2",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 2
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "0fa750cd6c94a9d5b5aa6aa66837a4d9610e356b5efb90c9b003e0d8b62b13bc",
+      "entity_type": "chunk",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:3",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 3
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "ea0921c8543c9875ace654180b9314c105ef0c545181d2c47f95fd8156b22ed1",
+      "entity_type": "chunk",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:4",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 4
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "1416c839-9c4d-49cc-86f6-69e15d1e9116",
+      "entity_type": "job",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:5",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 5
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "322b2e6d-8df6-4b9e-b61d-8c74f21ddb9b",
+      "entity_type": "job",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:6",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 6
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "7682c699-2f9e-42ec-9c73-491182b471bb",
+      "entity_type": "job",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:7",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 7
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "b029f998-bf46-416c-8fb1-a865c58e0321",
+      "entity_type": "source",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:8",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 8
+    },
+    {
+      "at": "2026-12-16T14:54:45.206360+00:00",
+      "entity_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "entity_type": "source",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:9",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 9
+    },
+    {
+      "at": "2026-12-16T14:54:45.302077+00:00",
+      "entity_id": null,
+      "entity_type": "graph",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:10",
+      "op": "reset",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 10
+    },
+    {
+      "at": "2026-12-16T14:54:45.302077+00:00",
+      "entity_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "entity_type": "project",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:11",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 11
+    },
+    {
+      "at": "2026-12-16T14:54:45.332195+00:00",
+      "entity_id": "0999300c-f04c-4fec-88b3-17ee9142f2de",
+      "entity_type": "source",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:12",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 12
+    },
+    {
+      "at": "2026-12-16T14:54:45.387509+00:00",
+      "entity_id": "47fa54ffabf7c28a239b6536ab1d0dc3bf9a9e63a5a8f943a2b02a163a3eeb2c",
+      "entity_type": "edge",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:13",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 13
+    },
+    {
+      "at": "2026-12-16T14:54:45.387509+00:00",
+      "entity_id": "ac1f7ec9790296890250f50f34500e8bf917b3cdba1d88ae6a0334d0a271039e",
+      "entity_type": "edge",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:14",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 14
+    },
+    {
+      "at": "2026-12-16T14:54:45.387509+00:00",
+      "entity_id": "record:fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "entity_type": "node",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:15",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 15
+    },
+    {
+      "at": "2026-12-16T14:54:45.387509+00:00",
+      "entity_id": "source:0999300c-f04c-4fec-88b3-17ee9142f2de",
+      "entity_type": "node",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:16",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 16
+    },
+    {
+      "at": "2026-12-16T14:54:45.387509+00:00",
+      "entity_id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "entity_type": "record",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:17",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 17
+    },
+    {
+      "at": "2026-12-16T14:54:45.714103+00:00",
+      "entity_id": "1fd6418ec90d28c2989935e6e48347243399a0e387f31adffd9715c5c936993f",
+      "entity_type": "edge",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:18",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 18
+    },
+    {
+      "at": "2026-12-16T14:54:45.714103+00:00",
+      "entity_id": "record:fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "entity_type": "node",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:19",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 19
+    },
+    {
+      "at": "2026-12-16T14:54:45.714103+00:00",
+      "entity_id": "source:74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+      "entity_type": "node",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:20",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 20
+    },
+    {
+      "at": "2026-12-16T14:54:45.714103+00:00",
+      "entity_id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "entity_type": "record",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:21",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 21
+    },
+    {
+      "at": "2026-12-16T14:54:45.714103+00:00",
+      "entity_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+      "entity_type": "source",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:22",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 22
+    },
+    {
+      "at": "2026-12-16T14:54:45.732677+00:00",
+      "entity_id": "52e2858c48099d37caffbd65af958d6fe1d5888df02ddd54101f64be88f9ad10",
+      "entity_type": "edge",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:23",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 23
+    },
+    {
+      "at": "2026-12-16T14:54:45.732677+00:00",
+      "entity_id": "record:f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+      "entity_type": "node",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:24",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 24
+    },
+    {
+      "at": "2026-12-16T14:54:45.732677+00:00",
+      "entity_id": "f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+      "entity_type": "record",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:25",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 25
+    },
+    {
+      "at": "2026-12-16T14:54:45.776582+00:00",
+      "entity_id": null,
+      "entity_type": "memory",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:26",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 26
+    },
+    {
+      "at": "2026-12-16T14:54:45.836968+00:00",
+      "entity_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "entity_type": "project",
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "id": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45:27",
+      "op": "upsert",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "seq": 27
+    }
+  ],
+  "journal_state": [
+    {
+      "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+      "first_seq": 1,
+      "id": "current",
+      "seq": 27,
+      "writer": "aa16f60d155844158d2c73554255b447",
+      "writer_change": "b605159dd85b49f59e020747afad9513"
+    }
+  ],
+  "memory_bindings": [],
+  "memory_imports": [],
+  "memory_settings": [],
+  "memory_snapshots": [
+    {
+      "active_plan_id": null,
+      "ancestors": [],
+      "created_at": "2026-12-16T14:54:45.768549+00:00",
+      "id": "5851747d0c19002103302ce927df0bcd6fd045a80a92d69d699a03a7e15d760e",
+      "journal_cursor": {
+        "epoch": "dc7b6bd4-4d32-4c83-b643-5f4819a13b45",
+        "seq": 25
+      },
+      "manifest_sha": "b5af8aa207c279fe9183056f5acd36bf0a76fc085fe153bfbd1bf3fb1f0b8047",
+      "origin": "local",
+      "parent_id": null,
+      "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/.memory/cairnmind/manifest.json",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "snapshot_id": "96ae6098d72e9e93e94362e9aa6075deb778efd161372290219b925dec5fc398",
+      "state_hash": "a766283b2fa0c6ecf3f176cc2a560f5c4173625f1f8ac9c01b5425dd239bbfce",
+      "worktree": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "154e827b26504a2f7026ef708a03c042a63adcc28622b55bf8e86e52f982699f",
+      "is_current": true,
+      "kind": "file",
+      "label": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/README.md",
+      "metadata": {
+        "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/README.md"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "b029f998-bf46-416c-8fb1-a865c58e0321"
+    },
+    {
+      "id": "source:b029f998-bf46-416c-8fb1-a865c58e0321",
+      "is_current": true,
+      "kind": "source",
+      "label": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/README.md",
+      "metadata": {
+        "source_id": "b029f998-bf46-416c-8fb1-a865c58e0321",
+        "source_kind": "document"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "b029f998-bf46-416c-8fb1-a865c58e0321"
+    },
+    {
+      "id": "5cbe2be01744c458fc4b1a9843ed5a48a2d5ada700a058e1e08430269c63c875",
+      "is_current": true,
+      "kind": "file",
+      "label": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py",
+      "metadata": {
+        "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+    },
+    {
+      "id": "source:f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "is_current": true,
+      "kind": "source",
+      "label": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py",
+      "metadata": {
+        "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+        "source_kind": "code"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+    },
+    {
+      "id": "10c2775eb47c4939fb58ee239309fb1af14802cb9d546c91c5e8fe6654fd42a0",
+      "is_current": true,
+      "kind": "symbol",
+      "label": "add",
+      "metadata": {
+        "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+        "kind": "function",
+        "line_end": 2,
+        "line_start": 1,
+        "name": "add",
+        "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py",
+        "qualified_name": "add"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+    },
+    {
+      "id": "record:fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "is_current": true,
+      "kind": "decision",
+      "label": "Keep portable snapshots backwards compatible across releases.",
+      "metadata": {
+        "confirmation": {
+          "actor_name": "Fixture Builder",
+          "at": "2026-12-16T14:54:45.686841+00:00",
+          "by": "person",
+          "route": "inspector_review",
+          "source_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+          "version": 2
+        },
+        "evidence": "def add(a, b):",
+        "evidence_basis": "observed",
+        "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+        "evidence_latest": "2026-12-16T14:54:45.329700+00:00",
+        "record_id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+        "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+        "status": "confirmed",
+        "symbol_anchor": {
+          "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+          "kind": "function",
+          "norm_version": 1,
+          "path": "src/app.py",
+          "symbol": "add"
+        }
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "0999300c-f04c-4fec-88b3-17ee9142f2de"
+    },
+    {
+      "id": "source:0999300c-f04c-4fec-88b3-17ee9142f2de",
+      "is_current": true,
+      "kind": "source",
+      "label": "workspace://finding/release-1.0.0",
+      "metadata": {
+        "source_id": "0999300c-f04c-4fec-88b3-17ee9142f2de",
+        "source_kind": "manual"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "0999300c-f04c-4fec-88b3-17ee9142f2de"
+    },
+    {
+      "id": "source:74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+      "is_current": true,
+      "kind": "source",
+      "label": "review://b6710df3-45f6-45ee-b1b7-2dab3d7ab5b0",
+      "metadata": {
+        "source_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+        "source_kind": "manual"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4"
+    },
+    {
+      "id": "record:f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+      "is_current": true,
+      "kind": "fact",
+      "label": "src/app.py defines add(a, b).",
+      "metadata": {
+        "evidence": "def add(a, b):",
+        "evidence_basis": "observed",
+        "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+        "evidence_latest": "2026-12-16T14:54:45.197720+00:00",
+        "record_id": "f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+        "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+        "status": "proposed",
+        "symbol_anchor": {
+          "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+          "kind": "function",
+          "norm_version": 1,
+          "path": "src/app.py",
+          "symbol": "add"
+        }
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+    }
+  ],
+  "plan_requests": [],
+  "plan_revisions": [],
+  "plans": [],
+  "project_roots": [
+    {
+      "host": "Mac",
+      "id": "0dd7d9c5-fe80-4c9c-8131-d41dfde521e5",
+      "machine": "d7e60441b4af1fa230274e5848f671859ab5be6f230f7c23298b0555cb7dec89",
+      "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635"
+    }
+  ],
+  "projects": [
+    {
+      "created_at": "2026-12-16T14:54:44.843451+00:00",
+      "graph_edges": 3,
+      "graph_fingerprint": "ac53eeb5d5645c97cd0b9e7d8cfdf6de57ce761a605bc247c1a34985cfdfbff3",
+      "graph_nodes": 5,
+      "id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "name": "fixture-app",
+      "publication_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "root": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo"
+    }
+  ],
+  "record_revisions": [
+    {
+      "id": "fef3ec4a-e153-426b-a9af-fe5b13114186:1",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "record_id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "recorded_at": "2026-12-16T14:54:45.372047+00:00",
+      "snapshot": {
+        "active_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"decision\",\"keep-contract\"]",
+        "content": "Keep portable snapshots backwards compatible across releases.",
+        "created_at": "2026-12-16T14:54:45.368076+00:00",
+        "id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+        "key": "keep-contract",
+        "kind": "decision",
+        "metadata": {
+          "evidence": "def add(a, b):",
+          "evidence_basis": "observed",
+          "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+          "evidence_latest": "2026-12-16T14:54:45.329700+00:00",
+          "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+          "symbol_anchor": {
+            "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+            "kind": "function",
+            "norm_version": 1,
+            "path": "src/app.py",
+            "symbol": "add"
+          }
+        },
+        "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+        "source_ids": [
+          "0999300c-f04c-4fec-88b3-17ee9142f2de",
+          "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+        ],
+        "status": "proposed",
+        "supersedes": null,
+        "updated_at": "2026-12-16T14:54:45.368076+00:00",
+        "version": 1
+      },
+      "version": 1
+    },
+    {
+      "id": "fef3ec4a-e153-426b-a9af-fe5b13114186:2",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "record_id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "recorded_at": "2026-12-16T14:54:45.694565+00:00",
+      "snapshot": {
+        "active_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"decision\",\"keep-contract\"]",
+        "content": "Keep portable snapshots backwards compatible across releases.",
+        "created_at": "2026-12-16T14:54:45.368076+00:00",
+        "id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+        "key": "keep-contract",
+        "kind": "decision",
+        "metadata": {
+          "confirmation": {
+            "actor_name": "Fixture Builder",
+            "at": "2026-12-16T14:54:45.686841+00:00",
+            "by": "person",
+            "route": "inspector_review",
+            "source_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+            "version": 2
+          },
+          "evidence": "def add(a, b):",
+          "evidence_basis": "observed",
+          "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+          "evidence_latest": "2026-12-16T14:54:45.329700+00:00",
+          "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+          "symbol_anchor": {
+            "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+            "kind": "function",
+            "norm_version": 1,
+            "path": "src/app.py",
+            "symbol": "add"
+          }
+        },
+        "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+        "source_ids": [
+          "0999300c-f04c-4fec-88b3-17ee9142f2de",
+          "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+          "74f466a6-203f-49a7-a02c-ba9c86aa1ac4"
+        ],
+        "status": "confirmed",
+        "supersedes": null,
+        "updated_at": "2026-12-16T14:54:45.687988+00:00",
+        "version": 2
+      },
+      "version": 2
+    },
+    {
+      "id": "f1be9933-44ae-4a60-b60d-e29ce4eeac5c:1",
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "record_id": "f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+      "recorded_at": "2026-12-16T14:54:45.726372+00:00",
+      "snapshot": {
+        "active_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"fact\",\"adder-exists\"]",
+        "content": "src/app.py defines add(a, b).",
+        "created_at": "2026-12-16T14:54:45.724963+00:00",
+        "id": "f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+        "key": "adder-exists",
+        "kind": "fact",
+        "metadata": {
+          "evidence": "def add(a, b):",
+          "evidence_basis": "observed",
+          "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+          "evidence_latest": "2026-12-16T14:54:45.197720+00:00",
+          "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+          "symbol_anchor": {
+            "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+            "kind": "function",
+            "norm_version": 1,
+            "path": "src/app.py",
+            "symbol": "add"
+          }
+        },
+        "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+        "source_ids": [
+          "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+        ],
+        "status": "proposed",
+        "supersedes": null,
+        "updated_at": "2026-12-16T14:54:45.724963+00:00",
+        "version": 1
+      },
+      "version": 1
+    }
+  ],
+  "records": [
+    {
+      "active_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"decision\",\"keep-contract\"]",
+      "content": "Keep portable snapshots backwards compatible across releases.",
+      "created_at": "2026-12-16T14:54:45.368076+00:00",
+      "id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+      "key": "keep-contract",
+      "kind": "decision",
+      "metadata": {
+        "confirmation": {
+          "actor_name": "Fixture Builder",
+          "at": "2026-12-16T14:54:45.686841+00:00",
+          "by": "person",
+          "route": "inspector_review",
+          "source_id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+          "version": 2
+        },
+        "evidence": "def add(a, b):",
+        "evidence_basis": "observed",
+        "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+        "evidence_latest": "2026-12-16T14:54:45.329700+00:00",
+        "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+        "symbol_anchor": {
+          "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+          "kind": "function",
+          "norm_version": 1,
+          "path": "src/app.py",
+          "symbol": "add"
+        }
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_ids": [
+        "0999300c-f04c-4fec-88b3-17ee9142f2de",
+        "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+        "74f466a6-203f-49a7-a02c-ba9c86aa1ac4"
+      ],
+      "status": "confirmed",
+      "supersedes": null,
+      "updated_at": "2026-12-16T14:54:45.687988+00:00",
+      "version": 2
+    },
+    {
+      "active_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"fact\",\"adder-exists\"]",
+      "content": "src/app.py defines add(a, b).",
+      "created_at": "2026-12-16T14:54:45.724963+00:00",
+      "id": "f1be9933-44ae-4a60-b60d-e29ce4eeac5c",
+      "key": "adder-exists",
+      "kind": "fact",
+      "metadata": {
+        "evidence": "def add(a, b):",
+        "evidence_basis": "observed",
+        "evidence_earliest": "2026-12-16T14:54:45.197720+00:00",
+        "evidence_latest": "2026-12-16T14:54:45.197720+00:00",
+        "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+        "symbol_anchor": {
+          "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+          "kind": "function",
+          "norm_version": 1,
+          "path": "src/app.py",
+          "symbol": "add"
+        }
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "source_ids": [
+        "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d"
+      ],
+      "status": "proposed",
+      "supersedes": null,
+      "updated_at": "2026-12-16T14:54:45.724963+00:00",
+      "version": 1
+    }
+  ],
+  "resume_acks": [],
+  "resume_packets": [],
+  "session_events": [],
+  "sessions": [],
+  "sources": [
+    {
+      "content": "# Fixture App\n",
+      "created_at": "2026-12-16T14:54:45.179413+00:00",
+      "current_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/README.md\"]",
+      "id": "b029f998-bf46-416c-8fb1-a865c58e0321",
+      "is_current": true,
+      "kind": "document",
+      "metadata": {
+        "analysis": {
+          "calls": [],
+          "errors": [],
+          "imports": [],
+          "language": "text",
+          "symbols": [],
+          "tagged_comments": []
+        },
+        "analysis_version": "syntax-v4:tree-sitter=0.25.2:tree-sitter-python=0.25.0:tree-sitter-javascript=0.25.0:tree-sitter-typescript=0.23.2",
+        "content_hash": "0d871cf0980505077788f103814580ed4318d0ed0d56669a9fc27f7ab858aee1",
+        "git_commit": "6116c321c338c82c194d2cf00ca14d36b0327f68",
+        "language": "text",
+        "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/README.md",
+        "relative_path": "README.md",
+        "root": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+        "snapshot": "working_tree"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "sha256": "0d871cf0980505077788f103814580ed4318d0ed0d56669a9fc27f7ab858aee1",
+      "uri": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/README.md"
+    },
+    {
+      "content": "def add(a, b):\n    return a + b\n",
+      "created_at": "2026-12-16T14:54:45.197720+00:00",
+      "current_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py\"]",
+      "id": "f10ffcd3-3883-4e5e-80ab-46a3214f8a9d",
+      "is_current": true,
+      "kind": "code",
+      "metadata": {
+        "analysis": {
+          "calls": [],
+          "errors": [],
+          "imports": [],
+          "language": "python",
+          "symbols": [
+            {
+              "body_hash": "1f154ca23d9ba61a3fd7a3b0f34864f031c07964148d96e15145e09e116fa924",
+              "kind": "function",
+              "line_end": 2,
+              "line_start": 1,
+              "name": "add",
+              "qualified_name": "add"
+            }
+          ],
+          "tagged_comments": []
+        },
+        "analysis_version": "syntax-v4:tree-sitter=0.25.2:tree-sitter-python=0.25.0:tree-sitter-javascript=0.25.0:tree-sitter-typescript=0.23.2",
+        "content_hash": "ba1a531f581d2e6094e978ed6f7aca7a8d92eeb62c6e7ad73ee692f7f18bc772",
+        "git_commit": "6116c321c338c82c194d2cf00ca14d36b0327f68",
+        "language": "python",
+        "path": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py",
+        "relative_path": "src/app.py",
+        "root": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo",
+        "snapshot": "working_tree"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "sha256": "ba1a531f581d2e6094e978ed6f7aca7a8d92eeb62c6e7ad73ee692f7f18bc772",
+      "uri": "/private/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo/src/app.py"
+    },
+    {
+      "content": "Keep portable snapshots backwards compatible across releases.",
+      "created_at": "2026-12-16T14:54:45.329700+00:00",
+      "current_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"workspace://finding/release-1.0.0\"]",
+      "id": "0999300c-f04c-4fec-88b3-17ee9142f2de",
+      "is_current": true,
+      "kind": "manual",
+      "metadata": {
+        "origin": "workspace_finding",
+        "root": "/var/folders/kz/rkfs0ysx0l53tp0_8jr00qrh0000gn/T/cm-fixture-1.0.0-8ep5yin_/work/repo"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "sha256": "25de9c97a62affbaa95a821b34b15c2404146f940f338ac5592841d6c7c9420b",
+      "uri": "workspace://finding/release-1.0.0"
+    },
+    {
+      "content": "{\"action\":\"confirm\",\"actor\":\"local_user\",\"actor_name\":\"Fixture Builder\",\"at\":\"2026-12-16T14:54:45.659263+00:00\",\"branch\":\"main\",\"commit\":\"6116c321c338c82c194d2cf00ca14d36b0327f68\",\"content_sha256\":\"25de9c97a62affbaa95a821b34b15c2404146f940f338ac5592841d6c7c9420b\",\"evidence_sha256\":\"e4e4a401c3f2692049d645321aa52b342e739b5454699c76ba2a6dd7cd213cb8\",\"identity_sha256\":\"492066a324aa064273c1c62ced1141803d9972ddd23822b4ab3c586931b895ec\",\"previous_status\":\"proposed\",\"previous_version\":1,\"reason\":\"\",\"record_id\":\"fef3ec4a-e153-426b-a9af-fe5b13114186\",\"status\":\"confirmed\"}",
+      "created_at": "2026-12-16T14:54:45.679607+00:00",
+      "current_key": "[\"804372a7-7b7a-413b-b4c8-36ae9cd0e635\",\"review://b6710df3-45f6-45ee-b1b7-2dab3d7ab5b0\"]",
+      "id": "74f466a6-203f-49a7-a02c-ba9c86aa1ac4",
+      "is_current": true,
+      "kind": "manual",
+      "metadata": {
+        "origin": "local_user_review",
+        "record_id": "fef3ec4a-e153-426b-a9af-fe5b13114186",
+        "role": "user"
+      },
+      "project_id": "804372a7-7b7a-413b-b4c8-36ae9cd0e635",
+      "sha256": "c36b84d96a2d3b221fb44d387ad25659f0e29dce06256abce74ccd785f8ad7f8",
+      "uri": "review://b6710df3-45f6-45ee-b1b7-2dab3d7ab5b0"
+    }
+  ],
+  "vector_data": {},
+  "vector_indexes": [],
+  "worktree_states": []
+}

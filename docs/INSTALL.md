@@ -130,9 +130,9 @@ uv tool install cairnmind
 
 ```bash
 mkdir -p ~/src && cd ~/src
-curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.0/cairnmind-1.0.0.tar.gz
-tar -xzf cairnmind-1.0.0.tar.gz
-cd cairnmind-1.0.0
+curl -LO https://github.com/piotrwozn/cairnmind/releases/download/v1.0.1/cairnmind-1.0.1.tar.gz
+tar -xzf cairnmind-1.0.1.tar.gz
+cd cairnmind-1.0.1
 ```
 
 **From source.** Clone the repository to follow the latest `main`:
