@@ -3,7 +3,7 @@
   "name": "io.github.piotrwozn/cairnmind",
   "title": "Cairnmind",
   "description": "Local referee and verified memory for coding agents: verbatim quotes, OCC plans, test gates.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "websiteUrl": "https://cairnmind.dev",
   "repository": {
     "url": "https://github.com/piotrwozn/cairnmind",
@@ -24,7 +24,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "cairnmind",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "runtimeHint": "uvx",
       "packageArguments": [
         {

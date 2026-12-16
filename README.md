@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/piotrwozn/cairnmind/actions/workflows/ci.yml/badge.svg)](https://github.com/piotrwozn/cairnmind/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpiotrwozn%2Fcairnmind%2Fbadges%2Fcoverage.json)](https://github.com/piotrwozn/cairnmind/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+[![PyPI](https://img.shields.io/pypi/v/cairnmind)](https://pypi.org/project/cairnmind/)
+[![Glama MCP Server](https://glama.ai/mcp/servers/piotrwozn/cairnmind/badges/score.svg)](https://glama.ai/mcp/servers/piotrwozn/cairnmind)
 
 **Memory as evidence, not notes. Verified project memory for coding agents.**
 
@@ -179,7 +181,7 @@ Verified against `cairnmind mcp --client external` (stdio JSON-RPC `2025-11-25`,
 
 ## Documentation
 
-Version 1.0.0 is the current stable release. See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md), and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
+Version 1.0.1 is the current stable release (published on [PyPI](https://pypi.org/project/cairnmind/), the [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=cairnmind), and [Glama](https://glama.ai/mcp/servers/piotrwozn/cairnmind)). See [CHANGELOG.md](CHANGELOG.md), [docs/UPGRADING.md](docs/UPGRADING.md), [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md), and the [roadmap issues](https://github.com/piotrwozn/cairnmind/issues?q=is%3Aissue+label%3Aroadmap).
 
 - [docs/STABLE_CONTRACT.md](docs/STABLE_CONTRACT.md): what the `1.x` stable contract covers (CLI `--json`, MCP tools, persistent formats, settings, safety rules, deprecation policy, supported matrix and PR enforcement).
 - [docs/RELEASING.md](docs/RELEASING.md) & [docs/RELEASE_CHECKLIST_1_0.md](docs/RELEASE_CHECKLIST_1_0.md): release gate, 7-day RC freeze policy, and full `1.0.0` manual qualification checklist.
