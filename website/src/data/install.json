@@ -4,13 +4,13 @@
     "id": "try",
     "label": "15-Second Try",
     "badge": "No install · Python 3.12+ & uv",
-    "summary": "Runs an ephemeral in-memory SQLite store over the bundled sample project. Writes nothing into your directory and requires no Java, Docker, or Ollama. Uses the v0.13.0 wheel from GitHub Releases directly via uvx.",
+    "summary": "Runs an ephemeral in-memory SQLite store over the bundled sample project. Writes nothing into your directory and requires no Java, Docker, or Ollama. Runs directly from PyPI via uvx.",
     "commands": [
-      "uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try"
+      "uvx cairnmind try"
     ],
     "localLabel": "Keep locally with embedded SQLite (optional)",
     "localCommands": [
-      "uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl",
+      "uv tool install cairnmind",
       "cairnmind init --backend sqlite",
       "cairnmind project add my-app ."
     ],

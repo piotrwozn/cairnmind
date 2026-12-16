@@ -17,7 +17,7 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
 
 <BaseLayout
   title="Install Cairnmind on Linux, Windows, macOS & Docker"
-  description="Try Cairnmind in 15 seconds via the v0.13.0 wheel, or install on Linux, WSL2, macOS, native Windows PowerShell, Docker, and any MCP client."
+  description="Try Cairnmind 1.0 in 15 seconds with uvx cairnmind try, or install on Linux, WSL2, macOS, native Windows PowerShell, Docker, and any MCP client."
   pathname={pathname}
   jsonLd={jsonLd}
 >
@@ -30,7 +30,7 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
         Install Cairnmind on your platform
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
-        Start in 15 seconds with zero external services using the v0.13.0 release wheel, or install the full pinned ArcadeDB 26.12.1 stack locally with Java 21, Docker, or a remote connect-only server. Platform and workflow commands below are synced against <a href="/docs/install/">Install Guide</a> and repository tests.
+        Start in 15 seconds with zero external services using <code class="code-inline">uvx cairnmind try</code>, or install the full pinned ArcadeDB 26.12.1 stack locally with Java 21, Docker, or a remote connect-only server. Platform and workflow commands below are synced against <a href="/docs/install/">Install Guide</a> and repository tests.
       </p>
       <nav aria-label="Jump to section" class="mt-6 flex flex-wrap gap-2">
         <a href="#try" class="btn-secondary text-xs min-h-[44px]">
@@ -50,7 +50,7 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
       <h2 id="try-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Choose your platform</h2>
       <InstallSwitcher client:visible />
       <p class="mt-3 font-mono text-xs text-[var(--text-muted)] break-words">
-        Requires Python 3.12+. No <code class="code-inline">uv</code>? Use <code class="code-inline">pipx run --spec https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try</code>. For bare PyPI package names after release publishing, or remote/K8s setups, see the <a href="/docs/install/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">full install guide</a>.
+        Requires Python 3.12+. No <code class="code-inline">uv</code>? Use <code class="code-inline">pipx run cairnmind try</code>. For optional extras (<code class="code-inline">cairnmind[all]</code>) or remote/K8s setups, see the <a href="/docs/install/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">full install guide</a>.
       </p>
     </section>
 

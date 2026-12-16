@@ -42,7 +42,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'How can I try Cairnmind without installing Java, Docker, or Ollama?',
     answer:
-      'Run `uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, you can also install the wheel locally, start with `cairnmind init --backend sqlite`, then install ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`) and migrate losslessly later via `cairnmind migrate --to server`.',
+      'Run `uvx cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, install locally with `uv tool install cairnmind`, start with `cairnmind init --backend sqlite`, then install ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`) and migrate losslessly later via `cairnmind migrate --to server`.',
     docHref: '/install/',
     docLabel: 'View all install paths',
   },
@@ -60,7 +60,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Core & Architecture',
     question: 'Which coding assistants and editors work with Cairnmind?',
     answer:
-      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, Antigravity CLI, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise on `main`).',
+      'Cairnmind has first-class managed launchers for Codex CLI, Claude Code (including the optional cairnmind-recorder subagent), GitHub Copilot SDK (via optional `cairnmind[copilot]`), and built-in API agents (OpenAI, Anthropic, Ollama, and OpenAI-compatible servers). For editors and external MCP clients (Cursor, Cline, Windsurf, VS Code, Roo Code, Claude Desktop, Gemini CLI, Zed, Antigravity CLI, and generic stdio clients), `cairnmind mcp generate` writes atomic, backed-up presets with server-enforced `origin_history: unarchived` (`origin_evidence: anchored` when cited against live files or check runs, and `degraded` otherwise).',
     docHref: '/docs/external-clients/',
     docLabel: 'External clients documentation',
   },

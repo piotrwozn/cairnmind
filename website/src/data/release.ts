@@ -11,8 +11,8 @@ import { REPO_META } from '@/lib/repoMeta';
 export const RELEASE = {
   /** Package version read from pyproject.toml at build time. */
   version: REPO_META.version,
-  /** Fallback release date when the GitHub API is unavailable at build time (commit "Release 0.13.0 (#877)"). */
-  dateIso: '2026-12-06T08:32:53Z',
+  /** Fallback release date when the GitHub API is unavailable at build time (commit "Release 1.0.0 (#250)"). */
+  dateIso: '2026-12-16T06:00:00Z',
 
   /**
    * Test cases collected by `pytest --collect-only` (parametrized cases included) on the current HEAD tree.

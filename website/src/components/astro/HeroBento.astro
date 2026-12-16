@@ -12,9 +12,8 @@ const INSTALL_TABS = [
   {
     id: 'try',
     label: '15s Sandbox',
-    command:
-      'uvx --from https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl cairnmind try',
-    note: 'Runs a 15 s SQLite sandbox from the v0.13.0 GitHub release wheel. Zero Git writes.',
+    command: 'uvx cairnmind try',
+    note: 'Runs a 15 s SQLite sandbox from PyPI via uvx. Zero Git writes.',
   },
   {
     id: 'unix',
@@ -33,8 +32,7 @@ const INSTALL_TABS = [
   {
     id: 'sqlite',
     label: 'SQLite',
-    command:
-      'uv tool install https://github.com/piotrwozn/cairnmind/releases/download/v0.13.0/cairnmind-0.13.0-py3-none-any.whl && cairnmind init --backend sqlite',
+    command: 'uv tool install cairnmind && cairnmind init --backend sqlite',
     note: 'Persistent SQLite store in seconds. Migrate to ArcadeDB anytime.',
   },
 ] as const;
