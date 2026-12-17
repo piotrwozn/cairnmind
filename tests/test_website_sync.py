@@ -45,6 +45,25 @@ def test_website_install_commands_match_repo_docs():
     assert missing == [], f"Website install commands drifted from README.md / docs/INSTALL.md: {missing}"
 
 
+def test_install_guide_leads_with_sqlite_quickstart_and_no_stale_versions():
+    install_doc = (ROOT / "docs" / "INSTALL.md").read_text(encoding="utf-8")
+    assert "## Quickstart (SQLite" in install_doc
+    assert "## Advanced / Full Stack" in install_doc
+    assert install_doc.index("## Quickstart (SQLite") < install_doc.index("## Advanced / Full Stack")
+    assert "cairnmind init --backend sqlite" in install_doc
+    assert "uvx cairnmind try" in install_doc
+    assert "cairnmind-0.12.0" not in install_doc
+    assert "cairnmind-0.13.0" not in install_doc
+    assert "uvx --from" not in install_doc
+
+    repo_meta = (WEBSITE / "src" / "lib" / "repoMeta.ts").read_text(encoding="utf-8")
+    assert "'0.13.0'" not in repo_meta
+
+    faq_ts = (WEBSITE / "src" / "data" / "faq.ts").read_text(encoding="utf-8")
+    assert "Stable 1.0, not a preview" in faq_ts
+    assert "**" not in faq_ts, "faq.ts renderInlineCode only parses backticks, not Markdown bold"
+
+
 def test_website_benchmarks_trace_to_evaluation_docs():
     bench = json.loads((WEBSITE / "src" / "data" / "benchmarks.json").read_text(encoding="utf-8"))
     eval_doc = (ROOT / "docs" / "EVALUATION.md").read_text(encoding="utf-8")

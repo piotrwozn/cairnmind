@@ -42,7 +42,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'Setup & Platforms',
     question: 'How can I try Cairnmind without installing Java, Docker, or Ollama?',
     answer:
-      'Run `uvx cairnmind try`. It executes a 15-second sandbox over the bundled examples/sample-project using an ephemeral in-memory SQLite store. It needs only Python 3.12+ and uv, and writes zero files into your working directory. For persistent local projects without Java or Docker, install locally with `uv tool install cairnmind`, start with `cairnmind init --backend sqlite`, then install ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`) and migrate losslessly later via `cairnmind migrate --to server`.',
+      'Run `uvx cairnmind try` for a 15-second ephemeral sandbox over examples/sample-project (writes zero files). For everyday persistent projects without Java, Docker, WSL2, or Ollama, embedded SQLite (`cairnmind init --backend sqlite`, WAL + FTS5, `state.db` schema v6) is the recommended, full Stable 1.0 backend — not a preview. Run `uv tool install cairnmind`, `cairnmind init --backend sqlite`, and `cairnmind project add my-app .`. Only if you later want HNSW vectors or a remote server do you need ArcadeDB (`cairnmind engine install` or `cairnmind engine start --docker`), migrating losslessly via `cairnmind migrate --to server`.',
     docHref: '/install/',
     docLabel: 'View all install paths',
   },
@@ -95,7 +95,7 @@ export const FAQ_ITEMS: FaqItem[] = [
     id: 'stable-contract-1x',
     category: 'Core & Architecture',
     question: 'What does the 1.0 stable contract promise not to break?',
-    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands (including \`try\`, \`init --backend sqlite\`, \`migrate\`, and \`ask --verifier nli\`), exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless ArcadeDB and embedded SQLite (\`state.db\` schema v6) store upgrades and bidirectional migration, opt-in CPU ONNX NLI verification (\`cairnmind[nli]\`), logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars (including \`CAIRNMIND_MODEL_DIR\`), and core safety invariants. Preview surfaces (\`cairnmind ui\` local web Engineer Cockpit) are separated and explicitly documented.`,
+    answer: `Across all 1.x releases, Cairnmind locks documented CLI commands (including \`try\`, \`init --backend sqlite\`, \`migrate\`, and \`ask --verifier nli\`), exit codes, and \`--json\` shapes (${REPO_META.cliContractFixtures} frozen CLI \`--json\` fixtures, plus ${REPO_META.mcpContractFixtures} MCP captures), all 8 MCP tools and the v2 resume packet, lossless embedded SQLite (\`state.db\` schema v6 — full Stable 1.0, not a preview) and ArcadeDB store upgrades and bidirectional migration, opt-in CPU ONNX NLI verification (\`cairnmind[nli]\`), logical backups (\`.cairnmind.json.gz\`), portable snapshots (v1), published team memory (\`FORMAT.json\` v1), external transcript converters, \`config.json\` / \`CAIRNMIND_*\` env vars (including \`CAIRNMIND_MODEL_DIR\`), and core safety invariants. The only preview surface in 1.x is \`cairnmind ui\` (the optional local web Engineer Cockpit).`,
     docHref: '/docs/stable-contract/',
     docLabel: 'Read the full 1.0 Stable Contract',
   },

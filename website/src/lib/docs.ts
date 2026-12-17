@@ -47,7 +47,7 @@ const DOC_REGISTRY: DocMeta[] = [
     slug: 'install',
     sourceRelPath: 'docs/INSTALL.md',
     title: 'Installing Cairnmind',
-    description: 'Step-by-step installation for Linux, WSL2, macOS Apple silicon, native Windows PowerShell, Docker, and optional Ollama models.',
+    description: '60-second embedded SQLite Quickstart (Stable 1.0, no Java or Docker), plus Advanced / Full Stack ArcadeDB 26.12.1, Docker, and optional Ollama setup.',
     group: 'Getting Started',
     order: 10,
   },

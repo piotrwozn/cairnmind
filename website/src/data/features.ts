@@ -273,8 +273,8 @@ export const SUPPORTED_MATRIX = [
   },
   {
     component: 'Database Backends',
-    supported: 'Pinned ArcadeDB 26.12.1 (Java 21 native, Docker image, or remote/K8s connect-only) · Embedded SQLite (WAL + FTS5 + optional sqlite-vec)',
-    notes: 'First-class dual backends behind one StorageBackend contract, with lossless cairnmind migrate.',
+    supported: 'Embedded SQLite (WAL + FTS5 + optional sqlite-vec — default Quickstart, Stable 1.0) · Pinned ArcadeDB 26.12.1 (optional: Java 21 native, Docker, or remote/K8s)',
+    notes: 'Both backends are first-class Stable 1.0 (not preview) behind one StorageBackend contract, with lossless cairnmind migrate.',
   },
   {
     component: 'Local / Remote Models',

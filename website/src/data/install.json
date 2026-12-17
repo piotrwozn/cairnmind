@@ -2,19 +2,20 @@
   "sourceDocs": ["README.md", "docs/INSTALL.md"],
   "quickTry": {
     "id": "try",
-    "label": "15-Second Try",
-    "badge": "No install · Python 3.12+ & uv",
-    "summary": "Runs an ephemeral in-memory SQLite store over the bundled sample project. Writes nothing into your directory and requires no Java, Docker, or Ollama. Runs directly from PyPI via uvx.",
+    "label": "Quickstart (SQLite)",
+    "badge": "Recommended · Stable 1.0 · No Java or Docker",
+    "summary": "Runs on Linux, macOS, and native Windows with Python 3.12+ and uv only — no Java, Docker, WSL2, tmux, or Ollama required. Embedded SQLite (WAL + FTS5) is a full, Stable 1.0 backend (not a preview).",
     "commands": [
       "uvx cairnmind try"
     ],
-    "localLabel": "Keep locally with embedded SQLite (optional)",
+    "localLabel": "Persistent local install — embedded SQLite (Stable 1.0, Linux / macOS / Windows)",
     "localCommands": [
       "uv tool install cairnmind",
       "cairnmind init --backend sqlite",
-      "cairnmind project add my-app ."
+      "cairnmind project add my-app .",
+      "cairnmind install my-app"
     ],
-    "note": "Scale losslessly to the full ArcadeDB engine at any time with cairnmind engine install (or cairnmind engine start --docker), then cairnmind migrate --to server.",
+    "note": "Embedded SQLite is locked under the 1.x Stable Contract. Need HNSW vectors or a remote server later? Scale losslessly to ArcadeDB with cairnmind engine install (or cairnmind engine start --docker), then cairnmind migrate --to server.",
     "sourceDoc": "README.md"
   },
   "platforms": [

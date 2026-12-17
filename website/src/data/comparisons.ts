@@ -70,7 +70,7 @@ export const COMPARISON_PAGES: ComparisonPageData[] = [
       {
         criterion: 'Setup footprint',
         alternative: 'None (plain files in Git).',
-        cairnmind: '15-second `uvx cairnmind try` (ephemeral SQLite sandbox) or full local stack (Python/uv + Java 21 or Docker, with Ollama and tmux optional).',
+        cairnmind: '15-second `uvx cairnmind try` or 60-second persistent embedded SQLite (Stable 1.0, Python/uv only — no Java, Docker, or GPU); optional ArcadeDB + Ollama full stack.',
       },
     ],
     technicalTakeaway:
