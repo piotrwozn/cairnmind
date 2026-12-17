@@ -4,11 +4,11 @@
     "id": "try",
     "label": "Quickstart (SQLite)",
     "badge": "Recommended · Stable 1.0 · No Java or Docker",
-    "summary": "Runs on Linux, macOS, and native Windows with Python 3.12+ and uv only — no Java, Docker, WSL2, tmux, or Ollama required. Embedded SQLite (WAL + FTS5) is a full, Stable 1.0 backend (not a preview).",
+    "summary": "Runs on Linux, macOS, and native Windows with Python 3.12+ and uv only, with no Java, Docker, WSL2, tmux, or Ollama required. Embedded SQLite (WAL + FTS5) is a full, Stable 1.0 backend (not a preview).",
     "commands": [
       "uvx cairnmind try"
     ],
-    "localLabel": "Persistent local install — embedded SQLite (Stable 1.0, Linux / macOS / Windows)",
+    "localLabel": "Persistent local install: embedded SQLite (Stable 1.0, Linux / macOS / Windows)",
     "localCommands": [
       "uv tool install cairnmind",
       "cairnmind init --backend sqlite",

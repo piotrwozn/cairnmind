@@ -1,10 +1,10 @@
 # Installing Cairnmind
 
-Start in **15 seconds** with the zero-file sandbox, or in **60 seconds** with a persistent, fully deterministic **embedded SQLite** store (**Stable 1.0**, not a preview). The default Quickstart runs on Linux, macOS, and native Windows with **Python 3.12+ and `uv` only** — no Java, no Docker, no WSL2, no `tmux`, and no Ollama/GPU required.
+Start in **15 seconds** with the zero-file sandbox, or in **60 seconds** with a persistent, fully deterministic **embedded SQLite** store (**Stable 1.0**, not a preview). The default Quickstart runs on Linux, macOS, and native Windows with **Python 3.12+ and `uv` only**, with no Java, Docker, WSL2, `tmux`, or Ollama/GPU required.
 
-Need HNSW vector search on very large multi-repo graphs, a remote/Kubernetes database, or local LLM Q&A via Ollama? Skip to [Advanced / Full Stack (ArcadeDB 26.12.1, tmux & optional Ollama)](#advanced--full-stack-arcadedb-26121-tmux--optional-ollama) — you can also start on SQLite today and migrate losslessly later.
+Need HNSW vector search on very large multi-repo graphs, a remote/Kubernetes database, or local LLM Q&A via Ollama? Skip to [Advanced / Full Stack (ArcadeDB 26.12.1, tmux & optional Ollama)](#advanced--full-stack-arcadedb-26121-tmux--optional-ollama). You can also start on SQLite today and migrate losslessly later.
 
-## Quickstart (SQLite — recommended)
+## Quickstart (SQLite, recommended)
 
 ### 15-second zero-file sandbox
 
@@ -32,11 +32,11 @@ cairnmind mcp generate --client cursor --write
 cairnmind mcp test-connection
 ```
 
-Embedded SQLite (`WAL + FTS5`, `state.db` schema v6) is a **first-class, Stable 1.0 backend** locked by [STABLE_CONTRACT.md](STABLE_CONTRACT.md) — not a preview. It supports plans, versioned tasks, SHA-256 fingerprint-bound test gates, the 12-language code graph, `pulse`, `brief`, `impact`, full-text passage search, portable snapshots, and optional local vector search (`cairnmind[vec]`). It never changes your Git history or downloads models unless you ask.
+Embedded SQLite (`WAL + FTS5`, `state.db` schema v6) is a **first-class, Stable 1.0 backend** locked by [STABLE_CONTRACT.md](STABLE_CONTRACT.md), not a preview. It supports plans, versioned tasks, SHA-256 fingerprint-bound test gates, the 12-language code graph, `pulse`, `brief`, `impact`, full-text passage search, portable snapshots, and optional local vector search (`cairnmind[vec]`). It never changes your Git history or downloads models unless you ask.
 
 ### Quickstart (SQLite) vs. Advanced / Full Stack (ArcadeDB)
 
-| | Quickstart — Embedded SQLite *(default, Stable 1.0)* | Advanced / Full Stack — ArcadeDB 26.12.1 *(optional)* |
+| | Quickstart: Embedded SQLite *(default, Stable 1.0)* | Advanced / Full Stack: ArcadeDB 26.12.1 *(optional)* |
 | --- | --- | --- |
 | **Setup time** | ~60 seconds | ~10–15 minutes (+ optional model download) |
 | **Requirements** | Python 3.12+ & `uv` only | Python 3.12+, `uv`, and **Java 21 or Docker** (`tmux` optional on POSIX) |
@@ -77,7 +77,7 @@ The installer never changes your Codex or Claude Code configuration, never downl
 | --- | --- | --- |
 | Linux, native Windows 10/11, or Windows WSL2 Ubuntu | Windows 10/11 & Ubuntu 24.04 tested | Native Windows uses PowerShell and stores data in `%LOCALAPPDATA%\cairnmind` |
 | or macOS on Apple silicon | macOS 27 tested | The commands run in Terminal |
-| Java *(ArcadeDB only)* | 21 or newer, or Docker | Only required for the ArcadeDB engine; **not needed** for embedded SQLite (`--backend sqlite`) or remote connect-only ArcadeDB |
+| Java | 21 or newer, or Docker | Only required for the ArcadeDB engine, not needed for embedded SQLite (`--backend sqlite`) or remote connect-only ArcadeDB |
 | tmux | 3.4 or newer, optional (POSIX only) | Only for the POSIX terminal workspace (`cairnmind`); native Windows uses the standalone Textual workspace without tmux |
 | uv | current | Installs Cairnmind with Python 3.12 |
 | Ollama | current, optional | Runs the knowledge agent's local models; without models Cairnmind works in deterministic-only mode |
