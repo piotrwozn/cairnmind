@@ -418,13 +418,16 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         Starts no engine or service and creates no lock or temporary files. Exit codes: 0 for HEALTHY (or DRIFT without --strict), 1 for DRIFT with --strict, 2 for BROKEN integrity or unavailable store.
         """
+        from cairnmind.cli_cmds.cli_human import color_enabled
         from cairnmind.memory.pulse import exit_code_for_pulse, render_pulse, run_pulse
 
         report = run_pulse(ctx.obj, project=project, worktree=worktree)
         if as_json:
             _io.output(report)
         else:
-            typer.echo(render_pulse(report))
+            is_broken = report.get("status") == "broken"
+            stream = sys.stderr if is_broken else sys.stdout
+            typer.echo(render_pulse(report, color=color_enabled(stream)), err=is_broken)
         code = exit_code_for_pulse(report, strict=strict)
         if code:
             raise typer.Exit(code)

@@ -76,8 +76,10 @@ def test_human_error_classification_and_bilingual_messages():
     en_fp = cli_human.format_human_error("Task completion requires fresh machine check evidence: stale", cmd="uv run pytest")
     pl_fp = cli_human.format_human_error("Task completion requires fresh machine check evidence: stale",
                                          language="pl", cmd="uv run pytest")
-    assert "Blocked:" in en_fp and "uv run pytest" in en_fp
-    assert "Zablokowano: kod zmienił się po ostatnim uruchomieniu testów." in pl_fp and "uv run pytest" in pl_fp
+    assert "Blocked: fresh machine check evidence is required" in en_fp and "uv run pytest" in en_fp
+    assert "no passing run yet" in en_fp and "required profile is missing" in en_fp
+    assert "code changed after" not in en_fp
+    assert "Zablokowano: wymagany jest aktualny wynik sprawdzenia maszynowego" in pl_fp and "uv run pytest" in pl_fp
 
     pl_plan = cli_human.format_human_error("Plan version conflict; read the current plan and retry", language="pl")
     assert pl_plan == first_start.MESSAGES[first_start.STALE_PLAN_VERSION]
@@ -108,7 +110,8 @@ def test_cli_stderr_maps_errors_in_tty_and_keeps_exit_codes_consistent(monkeypat
         cli.entrypoint()
     human_err = capsys.readouterr().err
     assert human_exit.value.code == 1
-    assert "Blocked: code changed after the last check run." in human_err
+    assert "Blocked: fresh machine check evidence is required" in human_err
+    assert "code changed after" not in human_err
 
     monkeypatch.setattr("sys.argv", ["cairnmind", "task", "update", "demo", "t1", "done", "--json"])
     with pytest.raises(SystemExit) as json_exit:

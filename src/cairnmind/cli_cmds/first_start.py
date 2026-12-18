@@ -241,7 +241,8 @@ ENGINE_TIMED_OUT = "ArcadeDB startup timed out. See {log}. After fixing the caus
 
 # Actionable human CLI messages mapped from core engine refusals and evidence states (v2 Phase 1).
 FINGERPRINT_MISMATCH = (
-    "Blocked: code changed after the last check run. Run the checks ({cmd}) and try again."
+    "Blocked: fresh machine check evidence is required (code changed, no passing run yet, or a required "
+    "profile is missing). Run the checks ({cmd}) and try again."
 )
 STALE_PLAN_VERSION = (
     "Blocked: the plan was changed by another session. Read the current state before writing."
@@ -489,7 +490,8 @@ MESSAGES[THIS_MAC] = "Ten Mac: {chip}, {gib} GiB pamięci zunifikowanej, współ
 MESSAGES[PROCESS_OFF] = "Brak modeli. Uruchom `cairnmind models pull`, aby przetwarzać pamięć."
 MESSAGES[PROCESS_RESTART] = "Modele włączone. Zrestartuj usługę (`cairnmind stop`, potem start), by ich użyła."
 MESSAGES[FINGERPRINT_MISMATCH] = (
-    "Zablokowano: kod zmienił się po ostatnim uruchomieniu testów. Uruchom testy ({cmd}) i spróbuj ponownie."
+    "Zablokowano: wymagany jest aktualny wynik sprawdzenia maszynowego (kod się zmienił, brak jeszcze "
+    "zaliczonego uruchomienia albo brakuje wymaganego profilu). Uruchom sprawdzenia ({cmd}) i spróbuj ponownie."
 )
 MESSAGES[STALE_PLAN_VERSION] = (
     "Zablokowano: plan został zmieniony przez inną sesję. Odczytaj aktualny stan przed zapisem."
