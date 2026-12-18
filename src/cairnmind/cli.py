@@ -337,7 +337,7 @@ def entrypoint() -> None:
     _io._NOTICES_SHOWN.clear()
     _io._INVOCATION["as_json"] = "--json" in sys.argv[1:]
     try:
-        app()
+        app(windows_expand_args=False)
     except (ValueError, RuntimeError, OSError, ArcadeError, httpx.HTTPError, OllamaUnavailable) as exc:
         from cairnmind.storage.store_writer import StoreNotWriter
         if not (isinstance(exc, StoreNotWriter) and str(exc) in _io._NOTICES_SHOWN):

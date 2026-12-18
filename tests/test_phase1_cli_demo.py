@@ -100,7 +100,7 @@ def test_color_enabled_respects_no_color_dumb_term_and_tty():
 
 
 def test_cli_stderr_maps_errors_in_tty_and_keeps_exit_codes_consistent(monkeypatch, capsys):
-    def boom():
+    def boom(*_args, **_kwargs):
         raise ValueError("Task completion requires fresh machine check evidence: stale")
 
     monkeypatch.setattr(cli, "app", boom)

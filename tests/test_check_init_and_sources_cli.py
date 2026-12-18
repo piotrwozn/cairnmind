@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind.cli_cmds import io as cli_io
 from cairnmind.cli_cmds import plans as plans_cmd
+from cairnmind.cli_cmds import projects as projects_cmd
 from cairnmind.config import Settings
 from cairnmind.memory import check_init as check_init_mod
 from cairnmind.pal import path_spelling
@@ -577,3 +578,102 @@ def test_sources_cli_worktree_scoping_uses_inspector_matches(
     assert data["total"] == 1
     assert [item["id"] for item in data["sources"]] == ["sa"]
     assert "secret-a" not in res.stdout and "secret-b" not in res.stdout
+
+
+def test_entrypoint_preserves_glob_args_without_windows_expansion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Click must not expand glob tokens like `--path src/*.py` via `windows_expand_args`."""
+    monkeypatch.setattr(cli_io, "session_value", lambda name: None)
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    for filename in ("a.py", "b.py", "only_one.py"):
+        (src_dir / filename).write_text("", encoding="utf-8", newline="\n")
+    monkeypatch.chdir(tmp_path)
+
+    rows = [
+        {
+            "id": "s-a",
+            "project_id": "pid-1",
+            "kind": "code",
+            "uri": "file:///repo/src/a.py",
+            "metadata": {"relative_path": "src/a.py"},
+            "sha256": "1",
+            "is_current": True,
+        },
+        {
+            "id": "s-b",
+            "project_id": "pid-1",
+            "kind": "code",
+            "uri": "file:///repo/src/b.py",
+            "metadata": {"relative_path": "src/b.py"},
+            "sha256": "2",
+            "is_current": True,
+        },
+        {
+            "id": "s-only-1",
+            "project_id": "pid-1",
+            "kind": "code",
+            "uri": "file:///repo/src/only_one.py",
+            "metadata": {"relative_path": "src/only_one.py"},
+            "sha256": "3",
+            "is_current": True,
+        },
+        {
+            "id": "s-only-archived",
+            "project_id": "pid-1",
+            "kind": "code",
+            "uri": "file:///repo/src/only_archived.py",
+            "metadata": {"relative_path": "src/only_archived.py"},
+            "sha256": "4",
+            "is_current": False,
+        },
+        {
+            "id": "s-doc",
+            "project_id": "pid-1",
+            "kind": "file",
+            "uri": "file:///repo/README.md",
+            "metadata": {"relative_path": "README.md"},
+            "sha256": "5",
+            "is_current": True,
+        },
+    ]
+    store = _ReadOnlyStore(roots=[tmp_path], sources=rows)
+    monkeypatch.setattr(cli_io, "store_for_read", lambda settings, **kw: store)
+    seen_patterns: list[str] = []
+    real_match = projects_cmd._matches_source_path
+
+    def _spy_match(row: Any, meta: Any, pattern: str, *, icase: bool) -> bool:
+        seen_patterns.append(pattern)
+        return real_match(row, meta, pattern, icase=icase)
+
+    monkeypatch.setattr(projects_cmd, "_matches_source_path", _spy_match)
+    data_dir = str(tmp_path / "data")
+
+    # Multi-file glob token must not expand into extra positional args (exit 2 on Windows).
+    monkeypatch.setattr("sys.argv", ["cairnmind", "--data-dir", data_dir, "sources", "demo", "--path", "src/*.py", "--json"])
+    with pytest.raises(SystemExit) as multi_exit:
+        cli.entrypoint()
+    assert multi_exit.value.code == 0
+    multi_out, multi_err = capsys.readouterr()
+    assert multi_err == ""
+    assert [item["id"] for item in json.loads(multi_out)["sources"]] == [
+        "s-a",
+        "s-b",
+        "s-only-archived",
+        "s-only-1",
+    ]
+    assert seen_patterns and set(seen_patterns) == {"src/*.py"}
+
+    # Single-file glob token must stay literal (not collapse to `src\only_one.py` and miss archived rows).
+    seen_patterns.clear()
+    monkeypatch.setattr(
+        "sys.argv", ["cairnmind", "--data-dir", data_dir, "sources", "demo", "--path", "src/only_*.py", "--json"]
+    )
+    with pytest.raises(SystemExit) as single_exit:
+        cli.entrypoint()
+    assert single_exit.value.code == 0
+    single_out, single_err = capsys.readouterr()
+    assert single_err == ""
+    assert [item["id"] for item in json.loads(single_out)["sources"]] == ["s-only-archived", "s-only-1"]
+    assert seen_patterns and set(seen_patterns) == {"src/only_*.py"}
