@@ -751,7 +751,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             extra = [first_start.DEGRADED_ORIGIN_NOTE] if has_degraded_origin(result) else []
             # brief lists a proposed record for review, except a task or a checkpoint, which it leaves out.
             if result.get("status") == "proposed" and kind not in {"task", "checkpoint"}:
-                return [first_start.REMEMBER_PROPOSED.format(kind=safe_text(kind), project=quoted), *extra]
+                return [first_start.remember_proposed_text().format(kind=safe_text(kind), project=quoted), *extra]
             return [first_start.REMEMBER_STORED.format(status=result.get("status"), kind=safe_text(kind),
                                                        id=result.get("id"), project=quoted), *extra]
         _io._human_or_json(result, as_json, sentences)

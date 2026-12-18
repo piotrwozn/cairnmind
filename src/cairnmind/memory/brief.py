@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cairnmind.cli_cmds.first_start import BRIEF_REVIEW, BRIEF_START
+from cairnmind.cli_cmds.first_start import BRIEF_START, brief_review_text
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.terminal_safe import _line
 from cairnmind.storage.domain_types import MemoryRecord, ProjectRecord, TaskRecord
@@ -258,7 +258,7 @@ def _next(
     """The next step for a person (#287): a first finding for an empty project, a review for waiting ones."""
     if not records:
         return BRIEF_START.format(project=shlex.quote(_line(project["name"], 60)))
-    return BRIEF_REVIEW if _waiting(records) else None
+    return brief_review_text() if _waiting(records) else None
 
 
 def _proposed(records: Sequence[MemoryRecord | Mapping[str, Any]]) -> list[tuple[str, str]]:

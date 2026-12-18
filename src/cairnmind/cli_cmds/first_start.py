@@ -18,6 +18,8 @@ from cairnmind.pal import platform_hints
 from cairnmind.pal.terminal_safe import safe_text
 
 WORKSPACE_NEEDS = "The terminal workspace needs tmux 3.4 or newer."
+WORKSPACE_NEEDS_WINDOWS = ("On native Windows, open the standalone terminal workspace with cairnmind "
+                           "(press 2 for Memory).")
 TMUX_NOT_FOUND = "tmux was not found."
 TMUX_FOUND = "Found {version}."
 TMUX_SILENT = "tmux did not report its version."
@@ -141,6 +143,10 @@ REMEMBER_PROPOSED = ("Stored as a proposed {kind}. Nothing more is needed to go 
                      "cairnmind ask {project} already use it, marked as unconfirmed. A person can confirm or dispute "
                      "it later, only in the memory inspector of the terminal workspace (cairnmind, then Ctrl+B i; "
                      "needs tmux 3.4+): the command line confirms nothing.")
+REMEMBER_PROPOSED_WINDOWS = ("Stored as a proposed {kind}. Nothing more is needed to go on: cairnmind brief "
+                             "{project} and cairnmind ask {project} already use it, marked as unconfirmed. A person "
+                             "can confirm or dispute it later, only in the memory inspector of the standalone "
+                             "terminal workspace (cairnmind, press 2 for Memory): the command line confirms nothing.")
 REMEMBER_STORED = "Stored as {status} ({kind}), record {id}; cairnmind records {project} lists it."
 BRIEF_START = ('Next: nothing is stored for this project yet. cairnmind remember {project} "..." stores a first '
                'finding; a coding session started with cairnmind run {project} claude (or codex) saves '
@@ -148,6 +154,10 @@ BRIEF_START = ('Next: nothing is stored for this project yet. cairnmind remember
 BRIEF_REVIEW = ("Next: nothing more is needed to go on; brief and ask already use proposed findings, marked as "
                 "unconfirmed. A person can confirm or dispute them later, only in the memory inspector of the "
                 "terminal workspace (cairnmind, then Ctrl+B i; needs tmux 3.4+): the command line confirms nothing.")
+BRIEF_REVIEW_WINDOWS = ("Next: nothing more is needed to go on; brief and ask already use proposed findings, marked "
+                        "as unconfirmed. A person can confirm or dispute them later, only in the memory inspector of "
+                        "the standalone terminal workspace (cairnmind, press 2 for Memory): the command line confirms "
+                        "nothing.")
 INSTALL_NO_CLIENT = ("Neither Codex nor Claude Code is installed here, so nothing was written and no client was "
                      "connected. Memory works without a client (cairnmind remember, brief, ask); after installing "
                      "one, run cairnmind install {project} again.")
@@ -256,6 +266,8 @@ SCIP_IMPORT_NEEDS_TREE = ("An index is imported only with a manifest of the hash
 
 MESSAGES = {
     WORKSPACE_NEEDS: "Środowisko terminalowe wymaga tmux 3.4 lub nowszego.",
+    WORKSPACE_NEEDS_WINDOWS: ("Na natywnym Windowsie otwórz samodzielne środowisko terminalowe poleceniem "
+                              "cairnmind (naciśnij 2 dla zakładki Pamięć)."),
     TMUX_NOT_FOUND: "Nie znaleziono tmux.",
     TMUX_FOUND: "Znaleziono {version}.",
     TMUX_SILENT: "tmux nie podał swojej wersji.",
@@ -355,6 +367,11 @@ MESSAGES = {
                         "jako niepotwierdzone. Człowiek może je później potwierdzić lub zakwestionować, tylko w "
                         "inspektorze pamięci środowiska terminalowego (cairnmind, potem Ctrl+B i; wymaga "
                         "tmux 3.4+): wiersz poleceń niczego nie potwierdza."),
+    REMEMBER_PROPOSED_WINDOWS: ("Zapisano jako proponowane ({kind}). Nic więcej nie jest potrzebne, aby pracować "
+                                "dalej: cairnmind brief {project} i cairnmind ask {project} już z tego korzystają, "
+                                "z oznaczeniem jako niepotwierdzone. Człowiek może je później potwierdzić lub "
+                                "zakwestionować, tylko w inspektorze pamięci samodzielnego środowiska terminalowego "
+                                "(cairnmind, naciśnij 2 dla zakładki Pamięć): wiersz poleceń niczego nie potwierdza."),
     BRIEF_START: ('Dalej: dla tego projektu nic jeszcze nie zapisano. cairnmind remember {project} "..." zapisuje '
                   'pierwsze ustalenie; sesja programistyczna uruchomiona przez cairnmind run {project} claude '
                   '(lub codex) zapisuje tu punkty kontrolne, plany i zadania.'),
@@ -362,6 +379,11 @@ MESSAGES = {
                    "proponowanych ustaleń, z oznaczeniem jako niepotwierdzone. Człowiek może je później potwierdzić "
                    "lub zakwestionować, tylko w inspektorze pamięci środowiska terminalowego (cairnmind, potem "
                    "Ctrl+B i; wymaga tmux 3.4+): wiersz poleceń niczego nie potwierdza."),
+    BRIEF_REVIEW_WINDOWS: ("Dalej: nic więcej nie jest potrzebne, aby pracować dalej; brief i ask już korzystają z "
+                           "proponowanych ustaleń, z oznaczeniem jako niepotwierdzone. Człowiek może je później "
+                           "potwierdzić lub zakwestionować, tylko w inspektorze pamięci samodzielnego środowiska "
+                           "terminalowego (cairnmind, naciśnij 2 dla zakładki Pamięć): wiersz poleceń niczego nie "
+                           "potwierdza."),
     INSTALL_NO_CLIENT: ("Nie zainstalowano tu ani Codexa, ani Claude Code, więc niczego nie zapisano i nie połączono "
                         "żadnego klienta. Pamięć działa bez klienta (cairnmind remember, brief, ask); po "
                         "zainstalowaniu jednego z nich uruchom ponownie cairnmind install {project}."),
@@ -522,8 +544,27 @@ def cockpit_status(tmux: dict, language: str = "en") -> str | None:
     return _say(COCKPIT_OTHER, language, code=tmux.get("code") or "unknown")
 
 
-def workspace_refusal(found: dict) -> str:
+def _target_system(system: str | None = None) -> str:
+    return platform_hints.host_system() if system is None else system
+
+
+def remember_proposed_text(system: str | None = None) -> str:
+    """The `remember` hint for a proposed finding, matching this host's workspace."""
+    return REMEMBER_PROPOSED_WINDOWS if _target_system(system) == "windows" else REMEMBER_PROPOSED
+
+
+def brief_review_text(system: str | None = None) -> str:
+    """The `brief` next-step hint for waiting proposed findings, matching this host's workspace."""
+    return BRIEF_REVIEW_WINDOWS if _target_system(system) == "windows" else BRIEF_REVIEW
+
+
+def workspace_refusal(found: dict, *, system: str | None = None) -> str:
     """The one message opening the workspace prints without tmux 3.4+ (found: WorkspaceManager.diagnostics)."""
+    target = _target_system(system)
+    # The check doctor makes: the command is on PATH (integrations._probe_cli).
+    works = WITHOUT_WORKSPACE if any(shutil.which(name) for name in CLIENT_NAMES) else WITHOUT_WORKSPACE_NO_CLIENT
+    if target == "windows":
+        return " ".join((WORKSPACE_NEEDS_WINDOWS, works))
     version = safe_text(_version(found))
     if version:
         state = TMUX_FOUND.format(version=version)
@@ -531,7 +572,5 @@ def workspace_refusal(found: dict) -> str:
         state = TMUX_SILENT
     else:
         state = TMUX_NOT_FOUND
-    hint = platform_hints.hint("tmux_launch").rstrip(".") + "."
-    # The check doctor makes: the command is on PATH (integrations._probe_cli).
-    works = WITHOUT_WORKSPACE if any(shutil.which(name) for name in CLIENT_NAMES) else WITHOUT_WORKSPACE_NO_CLIENT
+    hint = platform_hints.hint("tmux_launch", system=target).rstrip(".") + "."
     return " ".join((WORKSPACE_NEEDS, state, hint, works))
