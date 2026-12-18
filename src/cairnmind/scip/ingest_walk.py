@@ -13,6 +13,7 @@ import pathspec
 
 from cairnmind.memory import project_folders
 from cairnmind.memory.memory_paths import (
+    PROJECT_MCP_FILES,
     is_memory_path,
     is_reserved_below,
     is_reserved_memory,
@@ -42,15 +43,7 @@ def excluded_directory(name: str) -> bool:
 SECRET_NAMES = {".env", ".netrc", ".npmrc", ".pypirc", "credentials", "credentials.json", "id_rsa", "id_ed25519"}
 SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore", ".sqlite", ".sqlite3", ".db"}
 
-_MANAGED_MCP_FILES = frozenset({
-    ".mcp.json",
-    ".cursor/mcp.json",
-    ".vscode/mcp.json",
-    ".roo/mcp.json",
-    ".codex/config.toml",
-    ".gemini/settings.json",
-    ".zed/settings.json",
-})
+_MANAGED_MCP_FILES = PROJECT_MCP_FILES
 _BACKUP_MARKERS = (".cairnmind.bak", ".cairnmind-backup-", ".devbrain-backup-")
 
 MANAGED_FILES = frozenset({"AGENTS.md", "CLAUDE.md", "cairnmind-recorder.md"})  # where `cairnmind install` writes its block; the recorder subagent's body (#376)

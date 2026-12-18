@@ -7,12 +7,14 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 from typer.testing import CliRunner
 
 from cairnmind import cli
 from cairnmind.config import Settings
 from cairnmind.mcp import mcp_presets, mcp_probe
-from cairnmind.scip import ingest
+from cairnmind.memory import memory_paths, scope
+from cairnmind.scip import ingest, ingest_walk
 
 runner = CliRunner()
 
@@ -317,3 +319,205 @@ def test_mcp_probe_enforces_hard_timeout_and_kills_child(tmp_path):
     assert result["ok"] is False
     assert "Timed out" in (result["error"] or "")
     assert result["latency_ms"] < 4000
+
+
+def test_project_mcp_files_single_source_of_truth():
+    assert mcp_presets.PROJECT_MCP_FILES is memory_paths.PROJECT_MCP_FILES
+    assert ingest_walk._MANAGED_MCP_FILES is memory_paths.PROJECT_MCP_FILES
+    assert ingest._MANAGED_MCP_FILES is memory_paths.PROJECT_MCP_FILES
+    expected = frozenset({
+        ".mcp.json",
+        ".cursor/mcp.json",
+        ".vscode/mcp.json",
+        ".roo/mcp.json",
+        ".codex/config.toml",
+        ".gemini/settings.json",
+        ".zed/settings.json",
+    })
+    assert isinstance(memory_paths.PROJECT_MCP_FILES, frozenset)
+    assert expected == memory_paths.PROJECT_MCP_FILES
+    for rel in memory_paths.PROJECT_MCP_FILES:
+        assert scope._MANAGED.match_file(rel), f"scope._MANAGED missed {rel}"
+        assert not scope._MANAGED.match_file(f"nested/{rel}")
+
+
+def test_antigravity_preset_path_generation_and_discovery(tmp_path, settings):
+    assert len(mcp_presets.SUPPORTED_CLIENTS) == 12
+    assert mcp_presets.SUPPORTED_CLIENTS[-2:] == ("antigravity", "generic")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    expected_path = home / ".gemini" / "config" / "mcp_config.json"
+
+    for system in ("linux", "darwin", "win32"):
+        resolved = mcp_presets.config_path_for_client(
+            "antigravity",
+            "user",
+            repo,
+            home=home,
+            env={"APPDATA": str(home / "AppData" / "Roaming")},
+            system=system,
+        )
+        assert resolved == expected_path
+
+    with pytest.raises(ValueError, match="does not have a project-scoped MCP config"):
+        mcp_presets.config_path_for_client("antigravity", "project", repo, home=home)
+
+    preset = mcp_presets.generate_preset("antigravity", settings, repo, write=True, home=home, env={})
+    assert preset["scope"] == "user"
+    assert preset["title"] == "Antigravity"
+    assert preset["root_key"] == "mcpServers"
+    assert preset["format"] == "json"
+    assert preset["path"] == str(expected_path)
+    assert preset["written"] is True
+    assert set(preset.keys()) == {
+        "backup", "changed", "client", "content", "diff", "entry", "format",
+        "path", "root_key", "scope", "server_name", "title", "warnings", "written",
+    }
+    assert expected_path.is_file()
+    assert not (home / ".gemini" / "antigravity" / "mcp_config.json").exists()
+
+    written = json.loads(expected_path.read_text(encoding="utf-8"))
+    srv = written["mcpServers"]["cairnmind"]
+    assert not (mcp_presets.FORBIDDEN_CONSENT_KEYS & set(srv.keys()))
+    assert "--client" in srv["args"] and "external" in srv["args"]
+    assert "--project" in srv["args"] and str(repo.resolve()) in srv["args"]
+
+    discovered = mcp_presets.discover_configured_presets(repo, home=home, env={})
+    agy = [item for item in discovered if item["client"] == "antigravity"]
+    assert len(agy) == 1
+    assert agy[0]["configured"] is True
+    assert agy[0]["scope"] == "user"
+    assert agy[0]["path"] == str(expected_path)
+
+
+def test_antigravity_detection_and_gemini_cli_no_false_positive(tmp_path, monkeypatch):
+    def _detected(repo: Path, home: Path, *, which_map: dict[str, str] | None = None) -> set[str]:
+        mapping = which_map or {}
+        own_module(monkeypatch, mcp_presets, "shutil", which=lambda name, path=None: mapping.get(name))
+        items = mcp_presets.detect_installed_clients(repo, home=home, env={"PATH": ""}, system="linux")
+        return {item["client"] for item in items}
+
+    # Bare .gemini directories must not trigger gemini-cli or antigravity.
+    repo = tmp_path / "r0"
+    home = tmp_path / "h0"
+    (repo / ".gemini").mkdir(parents=True)
+    (home / ".gemini").mkdir(parents=True)
+    assert _detected(repo, home) == set()
+
+    # ~/.gemini/antigravity detects only antigravity (no gemini-cli false positive).
+    home_agy = tmp_path / "h1"
+    (home_agy / ".gemini" / "antigravity").mkdir(parents=True)
+    assert _detected(repo, home_agy) == {"antigravity"}
+
+    # ~/.gemini/config/mcp_config.json detects only antigravity.
+    home_cfg = tmp_path / "h2"
+    cfg = home_cfg / ".gemini" / "config" / "mcp_config.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('{"mcpServers": {}}\n', encoding="utf-8")
+    assert _detected(repo, home_cfg) == {"antigravity"}
+
+    # `agy` binary detects antigravity.
+    home_bin = tmp_path / "h3"
+    home_bin.mkdir()
+    assert _detected(repo, home_bin, which_map={"agy": "/usr/local/bin/agy"}) == {"antigravity"}
+
+    # Each explicit gemini-cli marker detects only gemini-cli.
+    for idx, rel in enumerate((
+        ("repo", ".gemini/settings.json"),
+        ("home", ".gemini/settings.json"),
+        ("home", ".gemini/oauth_creds.json"),
+    )):
+        r = tmp_path / f"rg{idx}"
+        h = tmp_path / f"hg{idx}"
+        r.mkdir()
+        h.mkdir()
+        marker = (r if rel[0] == "repo" else h) / rel[1]
+        marker.parent.mkdir(parents=True)
+        marker.write_text("{}\n", encoding="utf-8")
+        assert _detected(r, h) == {"gemini-cli"}
+
+
+def test_codex_project_external_merge_strips_stale_env_vars(tmp_path, settings):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    codex_cfg = repo / ".codex" / "config.toml"
+
+    # Native project preset includes env_vars.
+    native = mcp_presets.generate_preset("codex", settings, repo, scope="project", write=True)
+    assert native["written"] is True
+    parsed_native = tomllib.loads(codex_cfg.read_text(encoding="utf-8"))
+    assert "env_vars" in parsed_native["mcp_servers"]["cairnmind"]
+
+    # Switching project-scoped Codex preset to --external strips stale env_vars.
+    ext = mcp_presets.generate_preset("codex", settings, repo, scope="project", external=True, write=True)
+    assert ext["written"] is True
+    parsed_ext = tomllib.loads(codex_cfg.read_text(encoding="utf-8"))
+    assert "env_vars" not in parsed_ext["mcp_servers"]["cairnmind"]
+    assert "--client" in parsed_ext["mcp_servers"]["cairnmind"]["args"]
+    assert "external" in parsed_ext["mcp_servers"]["cairnmind"]["args"]
+
+    # Direct merge_toml_document with external=False in project scope preserves existing env_vars.
+    kept = mcp_presets.merge_toml_document(
+        '[mcp_servers.cairnmind]\ncommand = "/usr/bin/cairnmind"\nargs = ["mcp"]\nenv_vars = ["CAIRNMIND_SESSION_ID"]\n',
+        root_key="mcp_servers",
+        server_name="cairnmind",
+        entry={"command": "/usr/bin/cairnmind", "args": ["mcp"]},
+        scope="project",
+        project_root=repo,
+        path=codex_cfg,
+        external=False,
+    )
+    assert tomllib.loads(kept)["mcp_servers"]["cairnmind"]["env_vars"] == ["CAIRNMIND_SESSION_ID"]
+
+
+def test_legacy_devbrain_migration_respects_user_scope_conflict(tmp_path, settings):
+    home = tmp_path / "home"
+    repo_a = tmp_path / "repo-alpha"
+    repo_b = tmp_path / "repo-beta"
+    home.mkdir()
+    repo_a.mkdir()
+    repo_b.mkdir()
+
+    cursor_cfg = home / ".cursor" / "mcp.json"
+    cursor_cfg.parent.mkdir(parents=True)
+    legacy = json.dumps({
+        "mcpServers": {
+            "devbrain": {
+                "command": sys.executable,
+                "args": ["-I", "-m", "devbrain", "mcp", "--client", "external", "--project", str(repo_a.resolve())],
+            }
+        }
+    })
+    cursor_cfg.write_text(legacy, encoding="utf-8")
+
+    # Different project in user scope must fail and leave legacy `devbrain` entry untouched.
+    with pytest.raises(mcp_presets.MultiProjectConflictError, match="cairnmind-repo-beta"):
+        mcp_presets.generate_preset("cursor", settings, repo_b, scope="user", write=True, home=home)
+    assert cursor_cfg.read_text(encoding="utf-8") == legacy
+
+    # Custom server name keeps the legacy entry untouched.
+    named = mcp_presets.generate_preset(
+        "cursor", settings, repo_b, scope="user", server_name="cairnmind-repo-beta", write=True, home=home
+    )
+    assert named["written"] is True
+    after_named = json.loads(cursor_cfg.read_text(encoding="utf-8"))["mcpServers"]
+    assert "devbrain" in after_named and "cairnmind-repo-beta" in after_named
+
+    # Same project migrates `devbrain` -> `cairnmind` without --force.
+    migrated_same = mcp_presets.generate_preset("cursor", settings, repo_a, scope="user", write=True, home=home)
+    assert migrated_same["written"] is True
+    after_same = json.loads(cursor_cfg.read_text(encoding="utf-8"))["mcpServers"]
+    assert "devbrain" not in after_same and "cairnmind" in after_same
+
+    # Reset and confirm force=True allows migrating `devbrain` to a different project.
+    cursor_cfg.write_text(legacy, encoding="utf-8")
+    forced = mcp_presets.generate_preset(
+        "cursor", settings, repo_b, scope="user", write=True, force=True, home=home
+    )
+    assert forced["written"] is True
+    after_forced = json.loads(cursor_cfg.read_text(encoding="utf-8"))["mcpServers"]
+    assert "devbrain" not in after_forced
+    assert str(repo_b.resolve()) in after_forced["cairnmind"]["args"]
