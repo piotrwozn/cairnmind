@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import sys
 from contextlib import suppress
@@ -490,7 +491,8 @@ def _preflight_summary(report: dict, language: str = "en") -> list[str]:
                 continue
             client = entry.get("client", _t(VALUE_UNKNOWN, language))
             path = entry.get("path") or ""
-            short = path.rsplit("/", 2)[-1] if "/" in path else path
+            parts = [p for p in re.split(r"[/\\]+", path) if p]
+            short = parts[-1] if parts else path
             formatted.append(f"{client} ({short})" if short else str(client))
         if formatted:
             items.append(_t(MCP_CLIENTS_SUMMARY, language, clients=", ".join(formatted)))

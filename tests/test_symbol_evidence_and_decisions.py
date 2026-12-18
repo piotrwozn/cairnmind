@@ -448,3 +448,107 @@ def test_cli_scan_diff_is_strictly_readonly_and_enforces_exit_codes(tmp_path, mo
         ["--data-dir", str(tmp_path / "missing-store"), "scan", "demo", "--diff", "HEAD"],
     )
     assert unready.exit_code == 2
+
+
+def test_scan_diff_case_folding_matches_impact_policy(tmp_path, monkeypatch):
+    """`scan_diff` folds candidate paths iff `ignores_case` or `git_ignore_case` is true."""
+    from cairnmind.memory import scan
+
+    root = make_repo(tmp_path / "repo")
+    base_sha = git(root, "rev-parse", "HEAD")
+    store = Store(tmp_path / "memory")
+    pid = store.add_project("demo", root)["id"]
+    index_project(store, pid)
+
+    src = code_source(store, pid, root / "src" / "auth.py")
+    seeded = store.remember(
+        pid,
+        {"kind": "decision", "content": "refresh_token returns :v1", "metadata": {"symbol": "Auth.refresh_token"}},
+        [src["id"]],
+    )
+    anchor = seeded["metadata"]["symbol_anchor"]
+    assert anchor["path"] == "src/auth.py"
+
+    # Section 1: symbol_anchor with differing path casing against a cited lowercase source file.
+    rec_anchor = store.remember(
+        pid,
+        {"kind": "decision", "content": "Mixed-case anchor for refresh_token", "metadata": {}},
+        [src["id"]],
+        symbol_anchor={**anchor, "path": "src/Auth.py"},
+    )
+
+    # Section 2: relates_to edge pointing at a symbol node whose resolved relative path differs in case
+    # (e.g. Git index tracks `src/auth.py` while on-disk / imported node spelling is `src/AUTH.py`).
+    note_src = store.snapshot(pid, "notes://case-check", "Note on `Auth.refresh_token`", "manual")
+    rec_rel = store.remember(
+        pid,
+        {"kind": "fact", "content": "Tracks Auth.refresh_token", "metadata": {"evidence": "`Auth.refresh_token`"}},
+        [note_src["id"]],
+    )
+    upper_node_path = str(root / "src" / "AUTH.py")
+    store.upsert_node({
+        "id": "symbol:case-auth-refresh",
+        "project_id": pid,
+        "kind": "symbol",
+        "label": "Auth.refresh_token",
+        "source_id": note_src["id"],
+        "is_current": True,
+        "metadata": {"path": upper_node_path, "symbol_kind": "method"},
+    })
+    store.upsert_edge({
+        "id": "rel:case-auth-refresh",
+        "project_id": pid,
+        "from_id": f"record:{rec_rel['id']}",
+        "to_id": "symbol:case-auth-refresh",
+        "kind": "relates_to",
+        "source_id": note_src["id"],
+        "status": "proposed",
+        "is_current": True,
+    })
+
+    (root / "src" / "auth.py").write_text(
+        "class Auth:\n"
+        "    def refresh_token(self, token):\n"
+        "        return token + ':v2'\n\n"
+        "    def revoke_token(self, token):\n"
+        "        return None\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    git(root, "commit", "-qam", "change refresh_token")
+
+    orig_local_name = scan._local_name
+
+    def _local_name_preserving_case(*args, **kwargs):
+        if len(args) > 6 and args[6] == upper_node_path:
+            return "src/AUTH.py"
+        return orig_local_name(*args, **kwargs)
+
+    monkeypatch.setattr(scan, "_local_name", _local_name_preserving_case)
+    monkeypatch.setattr(scan, "is_unicode_insensitive", lambda _root: False)
+
+    # Case-sensitive (neither FS nor git ignores case): only exact-case seeded record matches.
+    monkeypatch.setattr(scan, "ignores_case", lambda _root: False)
+    monkeypatch.setattr(scan, "git_ignore_case", lambda _root, default=False: False)
+    sensitive = scan.scan_diff(store, pid, f"{base_sha}..HEAD", worktree=root)
+    assert {r["id"]: r["state"] for r in sensitive["records"]} == {seeded["id"]: "symbol_changed"}
+
+    # Case-insensitive via Git core.ignorecase.
+    monkeypatch.setattr(scan, "ignores_case", lambda _root: False)
+    monkeypatch.setattr(scan, "git_ignore_case", lambda _root, default=False: True)
+    by_git = scan.scan_diff(store, pid, f"{base_sha}..HEAD", worktree=root)
+    assert {r["id"]: r["state"] for r in by_git["records"]} == {
+        seeded["id"]: "symbol_changed",
+        rec_anchor["id"]: "symbol_changed",
+        rec_rel["id"]: "symbol_changed",
+    }
+
+    # Case-insensitive via filesystem.
+    monkeypatch.setattr(scan, "ignores_case", lambda _root: True)
+    monkeypatch.setattr(scan, "git_ignore_case", lambda _root, default=False: False)
+    by_fs = scan.scan_diff(store, pid, f"{base_sha}..HEAD", worktree=root)
+    assert {r["id"]: r["state"] for r in by_fs["records"]} == {
+        seeded["id"]: "symbol_changed",
+        rec_anchor["id"]: "symbol_changed",
+        rec_rel["id"]: "symbol_changed",
+    }

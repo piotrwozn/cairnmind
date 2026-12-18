@@ -221,3 +221,24 @@ def test_mcp_test_connection_waits_by_default_and_accepts_up_to_the_upper_limit(
     assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT))]).exit_code == 0
     assert seen["timeout"] == MCP_PROBE_MAX_TIMEOUT
     assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT) + 1)]).exit_code == 2
+
+
+def test_doctor_attention_preflight_extracts_mcp_basename_cross_os():
+    report = {
+        "mcp_presets": [
+            {"client": "cursor", "configured": True, "path": "/home/alice/.cursor/mcp.json"},
+            {"client": "antigravity", "configured": True, "path": r"C:\Users\alice\.gemini\config\mcp_config.json"},
+            {"client": "vscode", "configured": True, "path": r"C:\Users\alice/.vscode\mcp.json"},
+            {"client": "zed", "configured": True, "path": "settings.json"},
+            {"client": "trailing", "configured": True, "path": r"C:\Users\alice\dir\\"},
+            {"client": "empty", "configured": True, "path": ""},
+            {"client": "slashes", "configured": True, "path": "///"},
+            {"client": "unconfigured", "configured": False, "path": r"C:\ignored\file.json"},
+        ],
+    }
+    rendered = "\n".join(doctor_attention._preflight_summary(report))
+    assert (
+        "cursor (mcp.json), antigravity (mcp_config.json), vscode (mcp.json), "
+        "zed (settings.json), trailing (dir), empty, slashes (///)"
+    ) in rendered
+    assert "unconfigured" not in rendered
