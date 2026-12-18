@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 from cairnmind.memory.check_profile_messages import unknown_profile_message
@@ -48,6 +49,7 @@ from cairnmind.memory.memory_paths import (
     strip_relative_prefix,
 )
 from cairnmind.memory.secret_mask import indexed_note_metadata
+from cairnmind.memory.verification_diagnostics import build_check_diagnostics, diff_manifests
 from cairnmind.pal import kill_log
 from cairnmind.pal.path_spelling import ignores_case, lies_in, relative_path_within
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
@@ -152,12 +154,18 @@ def _entry(root, relative, index_mode, unknowns, inside=None):
     return entry
 
 
-def _manifest(root, patterns, nested=()):
+def _collect_manifest_sources(
+    root, patterns, nested=()
+) -> tuple[dict[str, str], set[str], dict[str, list[str]], list[str]]:
     # ``nested``: the reserved directories of projects registered below this root (#174).
-    unknowns, modes, pathspec = [], {}, git_pathspec(nested, root=root)
+    unknowns: list[str] = []
+    tracked_modes: dict[str, str] = {}
+    extra_sets: dict[str, set[str]] = {}
+    pathspec = git_pathspec(nested, root=root)
 
     def reserved(relative):
         return is_reserved_memory(relative) or is_reserved_below(relative, nested, root=root)
+
     for item in _git(root, "ls-files", "--stage", "-z", *pathspec).split(b"\0"):
         if not item:
             continue
@@ -166,15 +174,16 @@ def _manifest(root, patterns, nested=()):
         relative = os.fsdecode(raw_path)
         if reserved(relative):
             continue
-        modes[relative] = mode
+        tracked_modes[relative] = mode
         if mode == "160000":
             unknowns.append(f"submodule input requires unsupported recursive capture: {relative}")
         if stage != "0":
             unknowns.append(f"unmerged Git input: {relative}")
-    paths = set(modes)
-    paths.update(os.fsdecode(p) for p in _git(root, "ls-files", "--others", "--exclude-standard", "-z",
-                                              *pathspec).split(b"\0")
-                 if p and not reserved(os.fsdecode(p)))
+    untracked_paths = {
+        os.fsdecode(p)
+        for p in _git(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec).split(b"\0")
+        if p and not reserved(os.fsdecode(p))
+    }
     for pattern in patterns:
         # Path's recursive glob does not descend symlink directories.  glob's
         # recursive=True does, including cycles and external trees.
@@ -194,12 +203,18 @@ def _manifest(root, patterns, nested=()):
                 unknowns.append(f"external extra input: {match}")
             elif path.is_dir() and not is_link(path):
                 for child in path.rglob("*"):
-                    if (not _names_git(child.relative_to(root))
-                            and not reserved(child.relative_to(root))
+                    rel_child = child.relative_to(root)
+                    if (not _names_git(rel_child)
+                            and not reserved(rel_child)
                             and (child.is_file() or is_link(child))):
-                        paths.add(child.relative_to(root).as_posix())
+                        extra_sets.setdefault(rel_child.as_posix(), set()).add(pattern)
             else:
-                paths.add(Path(match).as_posix())
+                extra_sets.setdefault(Path(match).as_posix(), set()).add(pattern)
+    extra_matches = {rel: sorted(matched) for rel, matched in sorted(extra_sets.items())}
+    return tracked_modes, untracked_paths, extra_matches, unknowns
+
+
+def _hash_manifest(root, modes, paths, unknowns):
     inside = _inside(root)
     ordered = sorted(paths)
     if len(ordered) >= PARALLEL_HASH_THRESHOLD:
@@ -221,6 +236,14 @@ def _manifest(root, patterns, nested=()):
     else:
         entries = [_entry(root, p, modes.get(p), unknowns, inside) for p in ordered]
     return entries, sorted(set(unknowns))
+
+
+def _manifest(root, patterns, nested=()):
+    modes, untracked, extra_matches, unknowns = _collect_manifest_sources(root, patterns, nested)
+    return _hash_manifest(root, modes, set(modes) | untracked | set(extra_matches), unknowns)
+
+
+_DEFAULT_MANIFEST = _manifest
 
 
 def _porcelain_dirty(root, pathspec, nested=()) -> bool:
@@ -295,11 +318,20 @@ def require_git_tree(root):
     return _require_git_tree_impl(root, git_fn=_git)
 
 
-def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> dict:
+class _CapturedCodeState(NamedTuple):
+    state: dict[str, Any]
+    entries: list[dict[str, Any]] | None
+    capture_change: dict[str, Any] | None
+    sources: tuple[dict[str, str], set[str], dict[str, list[str]]] | None
+
+
+def _capture_code_state_with_manifest(store, project_id, worktree=None, extra_inputs=None) -> _CapturedCodeState:
     root = _root(store, project_id, worktree)
     patterns = _input_patterns(extra_inputs)
-    result = {"status": "unknown", "worktree": str(root), "head": None, "branch": None,
-              "fingerprint": None, "manifest_hash": None, "unknowns": []}
+    result: dict[str, Any] = {
+        "status": "unknown", "worktree": str(root), "head": None, "branch": None,
+        "fingerprint": None, "manifest_hash": None, "unknowns": [],
+    }
     try:
         below = require_git_tree(root)
         nested = nested_reserved(store, root)
@@ -309,22 +341,48 @@ def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> d
         branch = subprocess.run(safe_git_argv(root, "symbolic-ref", "--quiet", "--short", "HEAD"),
                                 capture_output=True, timeout=20, env=safe_git_env()).stdout.decode(
                                     errors="replace").strip() or None
-        first, unknowns = _manifest(root, patterns, nested)
-        second, later_unknowns = _manifest(root, patterns, nested)
+        first, first_unknowns = _manifest(root, patterns, nested)
+        if _manifest is _DEFAULT_MANIFEST:
+            modes, untracked, extra_matches, raw_later = _collect_manifest_sources(root, patterns, nested)
+            all_paths = set(modes) | untracked | set(extra_matches)
+            second, later_unknowns = _hash_manifest(root, modes, all_paths, raw_later)
+            sources: tuple[dict[str, str], set[str], dict[str, list[str]]] | None = (
+                modes, untracked, extra_matches,
+            )
+        else:
+            second, later_unknowns = _manifest(root, patterns, nested)
+            sources = None
+        unknowns = list(first_unknowns)
         later_head = _git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        capture_change = None
         if first != second or head != later_head:
             unknowns.append("worktree changed during code-state capture")
+            capture_change = diff_manifests(first, second, before_head=head, after_head=later_head)
         if below and not second:
             unknowns.append("Git lists no file of the registered root")
-        unknowns = sorted(set(unknowns + later_unknowns))
+        unknowns = sorted(set(unknowns + list(later_unknowns)))
         manifest_hash = _hash(second)
         result.update(head=head, branch=branch, manifest_hash=manifest_hash, unknowns=unknowns,
                       fingerprint=_hash({"head": head, "manifest": manifest_hash, "extra_inputs": patterns}))
         if not unknowns:
             result["status"] = "fresh"
+        return _CapturedCodeState(result, second, capture_change, sources)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         result["unknowns"] = [str(exc)]
-    return result
+        return _CapturedCodeState(result, None, None, None)
+
+
+def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> dict:
+    return _capture_code_state_with_manifest(store, project_id, worktree, extra_inputs).state
+
+
+_DEFAULT_CAPTURE_CODE_STATE = capture_code_state
+
+
+def _capture_for_check(store, project_id, root, extra_inputs) -> _CapturedCodeState:
+    if capture_code_state is _DEFAULT_CAPTURE_CODE_STATE:
+        return _capture_code_state_with_manifest(store, project_id, root, extra_inputs)
+    return _CapturedCodeState(capture_code_state(store, project_id, root, extra_inputs), None, None, None)
 
 
 def task_definition_hash(task: dict) -> str:
@@ -754,7 +812,8 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     run_id, started_at = str(uuid4()), utc_now()
     output_dir = output_root / run_id
     output_dir.mkdir(parents=True, mode=0o700)
-    before = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
+    before_capture = _capture_for_check(store, project_id, root, profile["extra_inputs"])
+    before = _with_git_clean(store, root, before_capture.state)
     profile_text = json_text(profile)
     profile_source = store.snapshot(
         project_id,
@@ -778,7 +837,11 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
 
     outcome, returncode, error, buffers = _execute(profile, root, output_dir, on_start)
     try:
-        run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers, settings=settings)
+        run = _finish_run(
+            store, root, profile, active, outcome, returncode, error, buffers,
+            settings=settings, before_manifest=before_capture.entries,
+            before_capture_change=before_capture.capture_change,
+        )
     except ValueError as exc:
         if (
             not isinstance(exc, _RunReferencesGone)
@@ -796,11 +859,15 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     return run
 
 
-def _finish_run(store, root, profile, active, outcome, returncode, error, buffers, *, settings=None):
+def _finish_run(
+    store, root, profile, active, outcome, returncode, error, buffers,
+    *, settings=None, before_manifest=None, before_capture_change=None,
+):
     project_id, task_id, run_id = active["project_id"], active["task_id"], active["id"]
     before, definition_hash, started_at = active["code_before"], active["task_definition_hash"], active["started_at"]
     profile_id = active["profile_id"]
-    after = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
+    after_capture = _capture_for_check(store, project_id, root, profile["extra_inputs"])
+    after = _with_git_clean(store, root, after_capture.state)
     reasons = []
     if before["status"] != "fresh" or after["status"] != "fresh":
         reasons.append("code state unknown")
@@ -823,6 +890,15 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
             profile["output_limit_bytes"] - rendered_total, settings=settings, truncated=outcome == "output_limit")
         rendered_total += rendered_size
     ended_at = utc_now()
+    diagnostics = build_check_diagnostics(
+        reasons,
+        before,
+        after,
+        before_entries=before_manifest,
+        after_entries=after_capture.entries,
+        before_capture_change=before_capture_change,
+        after_capture_change=after_capture.capture_change,
+    )
     run = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),
            "origin": "local_runner", "profile_id": profile_id, "profile_hash": profile["hash"],
            "task_definition_hash": definition_hash, "profile_source_id": active["profile_source_id"],
@@ -833,6 +909,8 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
            "events": [{"state": "started", "at": started_at}]
                      + ([{"state": "running", "at": active["running_at"]}] if active.get("running_at") else [])
                      + [{"state": outcome, "at": ended_at}]}
+    if diagnostics is not None:
+        run["diagnostics"] = diagnostics
     run = _insert_run(store, run)
     return run
 
