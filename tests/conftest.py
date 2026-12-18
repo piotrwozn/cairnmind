@@ -111,6 +111,7 @@ NO_ARCADE_MODULES = frozenset({
     "test_sqlite_backup_during_writes", "test_sqlite_schema_upgrade",
     "test_sqlite_newer_schema", "test_ui_mock_person_acts",
     "test_repo_checks_toml",
+    "test_verification_scope",
 })
 
 TMUX_MODULES = frozenset({
