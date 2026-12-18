@@ -55,6 +55,7 @@ from cairnmind.pal.path_spelling import ignores_case, lies_in, relative_path_wit
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
+from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, json_text, utc_now
 from cairnmind.storage.storage_query import (
     asc,
@@ -420,7 +421,9 @@ def _config_document(root) -> dict | None:
         raise ValueError("Check profile configuration must stay inside its worktree")
     try:
         return tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Cannot read check profiles: {safe_text(str(exc), limit=200)}") from exc
+    except OSError as exc:
         raise ValueError("Cannot read check profiles") from exc
 
 
@@ -915,6 +918,15 @@ def _finish_run(
     return run
 
 
+_STALE_CAUSE_ORDER = (
+    "profile_changed",
+    "missing_required_profile",
+    "latest_run_failed",
+    "code_changed",
+    "task_definition_changed",
+)
+
+
 def _verification_status(store, reader, task, worktree=None, capture=None, *, gate=None, preflight=None):
     # A display-only caller may pass a memoizing capture; the completion gate never does.
     from cairnmind.memory.memory_egress import ASK, check_run_held
@@ -967,11 +979,23 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
         horizon = horizon_pair[0] if horizon_pair is not None else capture(store, project_id, root, horizon_inputs)
         if horizon["status"] != "fresh":
             return {"status": "unknown", "reasons": horizon["unknowns"], "run_ids": []}
+    local_runs = [r for r in scoped if r.get("origin") == "local_runner"]
+    stale_causes: set[str] = set()
     for profile_id in required or profiles:
         profile = profiles[profile_id]
-        candidates = [r for r in scoped if r.get("profile_id") == profile_id and r.get("origin") == "local_runner"
-                      and r.get("task_definition_hash") == definition and r.get("profile_hash") == profile["hash"]]
+        profile_runs = [r for r in local_runs if r.get("profile_id") == profile_id]
+        candidates = [
+            r for r in profile_runs
+            if r.get("task_definition_hash") == definition and r.get("profile_hash") == profile["hash"]
+        ]
         if not candidates:
+            if not profile_runs:
+                if required:
+                    stale_causes.add("missing_required_profile")
+            elif any(r.get("task_definition_hash") == definition for r in profile_runs):
+                stale_causes.add("profile_changed")
+            else:
+                stale_causes.add("task_definition_changed")
             continue
         current = active_preflight["captures"].get(profile_id) if active_preflight is not None else None
         if current is None:
@@ -990,6 +1014,8 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
             eligible.append(run)
             if not required:
                 break
+        else:
+            stale_causes.add("latest_run_failed" if run is not None else "code_changed")
     found = {r["profile_id"] for r in eligible}
     if eligible and (not required or set(required) <= found):
         if horizon is not None:
@@ -997,7 +1023,12 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
             if after is None or after["status"] != "fresh":
                 return {"status": "unknown", "reasons": (after or horizon)["unknowns"], "run_ids": []}
             if after["fingerprint"] != horizon["fingerprint"]:
-                return {"status": "stale", "reasons": ["inputs changed while checking required evidence"], "run_ids": []}
+                return {
+                    "status": "stale",
+                    "stale_cause": "horizon_changed",
+                    "reasons": ["inputs changed while checking required evidence"],
+                    "run_ids": [],
+                }
         if active_preflight is not None:
             current_profiles = active_preflight["after_profiles"]
         else:
@@ -1006,12 +1037,23 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
             except ValueError:
                 current_profiles = {}
         if any(current_profiles.get(r["profile_id"], {}).get("hash") != r["profile_hash"] for r in eligible):
-            return {"status": "stale", "reasons": ["profile changed while checking evidence"], "run_ids": []}
+            return {
+                "status": "stale",
+                "stale_cause": "profile_changed",
+                "reasons": ["profile changed while checking evidence"],
+                "run_ids": [],
+            }
         return {"status": "fresh", "reasons": [], "run_ids": [r["id"] for r in eligible]}
     if unknowns:
         return {"status": "unknown", "reasons": sorted(set(unknowns)), "run_ids": []}
-    if any(r.get("origin") == "local_runner" for r in scoped):
-        return {"status": "stale", "reasons": ["no successful matching run for current code, profile and task definition"], "run_ids": []}
+    if local_runs:
+        cause = next((name for name in _STALE_CAUSE_ORDER if name in stale_causes), "other")
+        return {
+            "status": "stale",
+            "stale_cause": cause,
+            "reasons": ["no successful matching run for current code, profile and task definition"],
+            "run_ids": [],
+        }
     if any(r.get("origin") == "portable_import" for r in runs):
         return {"status": "reported", "reasons": ["imported machine checks are historical; a new local run is required"],
                 "run_ids": []}

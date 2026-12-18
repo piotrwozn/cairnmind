@@ -448,3 +448,231 @@ def test_collect_manifest_sources_and_capture_dispatch(tmp_path, monkeypatch):
     failed = ver._capture_code_state_with_manifest(store, "p1", root, [])
     assert failed.state["status"] == "unknown" and failed.state["unknowns"] == ["not git"]
     assert failed.entries is None and failed.capture_change is None and failed.sources is None
+
+
+def test_config_document_preserves_sanitized_toml_error_and_keeps_oserror_plain(tmp_path, monkeypatch):
+    import tomllib
+
+    root = tmp_path / "repo"
+    (root / ".cairnmind").mkdir(parents=True)
+    cfg = root / ".cairnmind" / "checks.toml"
+    cfg.write_text("[checks.unit\n", encoding="utf-8")
+    resolved = root.resolve()
+
+    with pytest.raises(ValueError, match=r"^Cannot read check profiles: .+") as exc_info:
+        ver._config_document(resolved)
+    assert isinstance(exc_info.value.__cause__, tomllib.TOMLDecodeError)
+
+    # Control sequences are escaped and detail is bounded to 200 characters plus ellipsis.
+    def raise_ansi(_text):
+        raise tomllib.TOMLDecodeError("bad \x1b[31m" + "x" * 250)
+
+    own_module(monkeypatch, ver, "tomllib", TOMLDecodeError=tomllib.TOMLDecodeError, loads=raise_ansi)
+    with pytest.raises(ValueError) as ansi_exc:
+        ver._config_document(resolved)
+    msg = str(ansi_exc.value)
+    prefix = "Cannot read check profiles: "
+    assert msg.startswith(prefix)
+    detail = msg[len(prefix):]
+    assert "\x1b" not in detail and "\\x1b[31m" in detail
+    assert detail.endswith("…") and len(detail) == 201
+
+    # OSError remains the plain message without a detail suffix.
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
+    with pytest.raises(ValueError, match=r"^Cannot read check profiles$") as os_exc:
+        ver._config_document(resolved)
+    assert isinstance(os_exc.value.__cause__, PermissionError)
+
+
+def test_verification_status_stale_causes_and_non_stale_omission(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    store = _MiniStore(root)
+    monkeypatch.setattr(ver, "_root", lambda s, pid, wt=None: root)
+
+    def make_task(required=None, extra_meta=None):
+        meta = dict(extra_meta or {})
+        if required is not None:
+            meta["required_profiles"] = list(required)
+        return {"id": "t1", "project_id": "p1", "content": "Ship it", "metadata": meta}
+
+    def fresh_state(fp):
+        return {"status": "fresh", "fingerprint": fp, "unknowns": []}
+
+    def make_run(
+        profile_id,
+        defn,
+        phash,
+        fp="fp1",
+        *,
+        run_id="r1",
+        origin="local_runner",
+        passed=True,
+        outcome="completed",
+        returncode=0,
+        after_fp=None,
+        after_status="fresh",
+    ):
+        return {
+            "id": run_id,
+            "worktree": str(root),
+            "origin": origin,
+            "profile_id": profile_id,
+            "task_definition_hash": defn,
+            "profile_hash": phash,
+            "passed": passed,
+            "outcome": outcome,
+            "returncode": returncode,
+            "code_before": {"status": "fresh", "fingerprint": fp},
+            "code_after": {"status": after_status, "fingerprint": fp if after_fp is None else after_fp},
+        }
+
+    profiles_one = {"unit": {"hash": "h-unit", "extra_inputs": []}}
+    profiles_two = {
+        "unit": {"hash": "h-unit", "extra_inputs": []},
+        "lint": {"hash": "h-lint", "extra_inputs": []},
+    }
+
+    def evaluate(runs, *, task=None, profiles=None, after_profiles=None, captures=None, horizons=None):
+        t = task or make_task(["unit"])
+        profs = profiles_one if profiles is None else profiles
+        monkeypatch.setattr(ver, "db_find", lambda *a, **k: list(runs))
+        preflight = {
+            "root": str(root),
+            "profiles": profs,
+            "after_profiles": profs if after_profiles is None else after_profiles,
+            "captures": {name: fresh_state("fp1") for name in profs} if captures is None else captures,
+            "horizons": horizons or {},
+        }
+        return ver._verification_status(store, store, t, root, preflight=preflight)
+
+    t_unit = make_task(["unit"])
+    d_unit = ver.task_definition_hash(t_unit)
+    t_two = make_task(["unit", "lint"])
+    d_two = ver.task_definition_hash(t_two)
+    t_any = make_task([])
+    d_any = ver.task_definition_hash(t_any)
+
+    # Non-stale statuses must omit stale_cause entirely.
+    for non_stale in (
+        evaluate([]),
+        evaluate([make_run("unit", d_unit, "h-unit", origin="custom_tool")]),
+        evaluate([make_run("unit", d_unit, "h-unit")], captures={"unit": {"status": "unknown", "unknowns": ["err"]}}),
+        evaluate([make_run("unit", d_unit, "h-unit", origin="portable_import")]),
+        evaluate([], task=make_task([], {"test_passed": True})),
+        evaluate([make_run("unit", d_unit, "h-unit")]),
+        evaluate(
+            [make_run("unit", "old-def", "h-unit", run_id="r1"), make_run("lint", d_any, "h-lint", run_id="r2")],
+            task=t_any,
+            profiles=profiles_two,
+        ),
+    ):
+        assert non_stale["status"] in {"fresh", "unknown", "reported"}
+        assert "stale_cause" not in non_stale
+
+    seen: set[str] = set()
+
+    # 1. horizon_changed
+    res = evaluate(
+        [make_run("unit", d_two, "h-unit", run_id="r1"), make_run("lint", d_two, "h-lint", run_id="r2")],
+        task=t_two,
+        profiles=profiles_two,
+        horizons={("unit", "lint"): (fresh_state("fp1"), fresh_state("fp2"))},
+    )
+    assert res == {
+        "status": "stale",
+        "stale_cause": "horizon_changed",
+        "reasons": ["inputs changed while checking required evidence"],
+        "run_ids": [],
+    }
+    seen.add(res["stale_cause"])
+
+    # 2a. profile_changed while checking evidence
+    res = evaluate(
+        [make_run("unit", d_unit, "h-unit")],
+        after_profiles={"unit": {"hash": "h-unit-v2", "extra_inputs": []}},
+    )
+    assert res == {
+        "status": "stale",
+        "stale_cause": "profile_changed",
+        "reasons": ["profile changed while checking evidence"],
+        "run_ids": [],
+    }
+    seen.add(res["stale_cause"])
+
+    default_reason = ["no successful matching run for current code, profile and task definition"]
+
+    # 2b. profile_changed from stored local run matching task definition but not profile hash
+    res = evaluate([make_run("unit", d_unit, "h-unit-old")])
+    assert (res["status"], res["stale_cause"], res["reasons"]) == ("stale", "profile_changed", default_reason)
+    seen.add(res["stale_cause"])
+
+    # 3. missing_required_profile (only local_runner counts; portable_import does not)
+    res = evaluate(
+        [make_run("unit", d_two, "h-unit", run_id="r1"), make_run("lint", d_two, "h-lint", run_id="r2", origin="portable_import")],
+        task=t_two,
+        profiles=profiles_two,
+        horizons={("unit", "lint"): (fresh_state("fp1"), fresh_state("fp1"))},
+    )
+    assert (res["status"], res["stale_cause"], res["reasons"]) == ("stale", "missing_required_profile", default_reason)
+    seen.add(res["stale_cause"])
+
+    # 4. latest_run_failed (passed, outcome, bool returncode, and code_after mismatch)
+    for bad_kwargs in (
+        {"passed": False},
+        {"outcome": "failed"},
+        {"returncode": False},
+        {"after_fp": "fp2"},
+        {"after_status": "unknown"},
+    ):
+        res = evaluate([make_run("unit", d_unit, "h-unit", **bad_kwargs)])
+        assert (res["status"], res["stale_cause"], res["reasons"]) == ("stale", "latest_run_failed", default_reason)
+        seen.add(res["stale_cause"])
+
+    # 5. code_changed
+    res = evaluate([make_run("unit", d_unit, "h-unit", fp="fp-old")])
+    assert (res["status"], res["stale_cause"], res["reasons"]) == ("stale", "code_changed", default_reason)
+    seen.add(res["stale_cause"])
+
+    # 6. task_definition_changed
+    res = evaluate([make_run("unit", "old-def", "h-unit")])
+    assert (res["status"], res["stale_cause"], res["reasons"]) == ("stale", "task_definition_changed", default_reason)
+    seen.add(res["stale_cause"])
+
+    # 7. other (local run belongs to a removed profile or no profiles remain declared)
+    for remaining_profiles in ({"lint": {"hash": "h-lint", "extra_inputs": []}}, {}):
+        res = evaluate([make_run("unit", d_any, "h-unit")], task=t_any, profiles=remaining_profiles)
+        assert (res["status"], res["stale_cause"], res["reasons"]) == ("stale", "other", default_reason)
+        seen.add(res["stale_cause"])
+
+    assert seen == {
+        "horizon_changed",
+        "profile_changed",
+        "missing_required_profile",
+        "latest_run_failed",
+        "code_changed",
+        "task_definition_changed",
+        "other",
+    }
+
+
+def test_check_profile_messages_en_pl_round_trip():
+    from cairnmind.memory.check_profile_messages import check_error_text, unknown_profile_message
+    from cairnmind.terminal.terminal_i18n import tr
+
+    none_en = unknown_profile_message("unit", {})
+    assert "This worktree declares no check profiles." in none_en
+    assert ".cairnmind/checks.toml" in none_en and "cairnmind check init" in none_en
+    none_pl = check_error_text("Error: " + none_en, lambda text: tr(text, "pl"))
+    assert none_pl != none_en and ".cairnmind/checks.toml" in none_pl and "cairnmind check init" in none_pl
+    assert check_error_text("Error: " + none_en, lambda text: tr(text, "en")) == none_en
+
+    some_en = unknown_profile_message("nope", {"unit": {}, "lint": {}})
+    assert some_en == "Unknown check profile: nope. This worktree declares: lint, unit. See cairnmind check profiles PROJECT."
+    assert check_error_text(some_en, lambda text: tr(text, "pl")) != some_en
+    mismatched = (
+        "Unknown check profile: nope. This worktree declares: lint. "
+        "Run cairnmind check init to create .cairnmind/checks.toml, or see cairnmind check profiles PROJECT."
+    )
+    assert check_error_text(mismatched, lambda text: tr(text, "pl")) == mismatched

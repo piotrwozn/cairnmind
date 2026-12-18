@@ -455,14 +455,16 @@ def test_an_unknown_check_profile_is_named_with_the_declared_ones():
     assert unknown_profile_message("nope", {"unit": {}, "lint": {}}) == (
         "Unknown check profile: nope. This worktree declares: lint, unit. See cairnmind check profiles PROJECT.")
     assert unknown_profile_message("x\x1b[2J", {}) == (
-        "Unknown check profile: ?. This worktree declares no check profiles. See cairnmind check profiles PROJECT.")
+        "Unknown check profile: ?. This worktree declares no check profiles. "
+        "Run cairnmind check init to create .cairnmind/checks.toml, or see cairnmind check profiles PROJECT.")
 
 
 @pytest.mark.parametrize(("declared", "polish"), [
     ({"unit": {}, "lint": {}}, "Nieznany profil testu: nope. Ten katalog roboczy deklaruje: lint, unit. "
                                "Zobacz cairnmind check profiles PROJECT."),
     ({}, "Nieznany profil testu: nope. Ten katalog roboczy nie deklaruje profili testów. "
-         "Zobacz cairnmind check profiles PROJECT.")])
+         "Uruchom cairnmind check init, aby utworzyć .cairnmind/checks.toml, "
+         "lub zobacz cairnmind check profiles PROJECT.")])
 def test_the_unknown_check_profile_sentence_reads_in_the_panel_language(declared, polish):
     # Review: the sentence the check gives existed in English only.
     from types import SimpleNamespace
