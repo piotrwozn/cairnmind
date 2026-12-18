@@ -117,6 +117,8 @@ NO_ARCADE_MODULES = frozenset({
     "test_check_init_and_sources_cli",
     "test_check_compare",
     "test_check_compare_cli",
+    "test_check_show",
+    "test_check_show_and_task_list_cli",
 })
 
 TMUX_MODULES = frozenset({

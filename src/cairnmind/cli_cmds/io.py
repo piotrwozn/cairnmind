@@ -215,6 +215,7 @@ READ_KINDS = {
     "check profiles": _RESOLVE,
     "check scope": _RESOLVE,
     "check compare": _RESOLVE | {"check", "source", "memory"},
+    "check show": _RESOLVE | {"check", "source", "memory"},
     "memory orphans": _RESOLVE | {"record", "source", "memory"},
     "memory extraction-stats": _RESOLVE | {"record"},
     "memory decisions": _RESOLVE | {"memory"},
@@ -223,6 +224,7 @@ READ_KINDS = {
     "usage": _RESOLVE,
     "proposed": _RESOLVE | {"record", "source", "memory"},
     "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory"},
+    "brief": _RESOLVE | {"record", "plan", "check", "source", "memory"},
     "sources": _RESOLVE | {"source", "memory"},
     "source": _RESOLVE | {"source", "memory"},
 }

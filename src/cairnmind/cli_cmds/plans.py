@@ -28,7 +28,29 @@ def register(apps: dict[str, typer.Typer]) -> None:
     stage_app = apps["stage_app"]
 
     @tasks_app.command("list")
-    def task_list(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None):
+    def task_list(
+        ctx: typer.Context,
+        project: ProjectArg,
+        worktree: Path | None = None,
+        plan: Annotated[
+            str | None,
+            typer.Option("--plan", help="Filter tasks belonging to a plan ID."),
+        ] = None,
+        state: Annotated[
+            str | None,
+            typer.Option(
+                "--state",
+                help="Filter tasks by state: todo, in_progress, needs_test, needs_review, done, or blocked.",
+            ),
+        ] = None,
+    ):
+        if state is not None:
+            from cairnmind.store import TASK_STATES
+            if state not in TASK_STATES:
+                raise typer.BadParameter(
+                    f"Invalid --state; choose one of: {', '.join(sorted(TASK_STATES))}.",
+                    param_hint="--state",
+                )
         from cairnmind.memory.verification import verification_status
         store = _io.store_for_read(ctx.obj)
 
@@ -41,6 +63,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 inspector = Inspector(store)
                 parsed = inspector._scope(pid, scope)
                 tasks = [task for task in tasks if inspector._matches(parsed, task)]
+            if plan is not None or state is not None:
+                filtered = []
+                for task in tasks:
+                    raw_meta = task.get("metadata")
+                    meta = raw_meta if isinstance(raw_meta, dict) else {}
+                    if plan is not None and meta.get("plan_ref") != plan and meta.get("plan_id") != plan:
+                        continue
+                    if state is not None and meta.get("state", "todo") != state:
+                        continue
+                    filtered.append(task)
+                tasks = filtered
             return pid, [{**task, "verification": verification_status(store, task, scope)} for task in tasks]
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["task list"]))
@@ -475,6 +508,58 @@ def register(apps: dict[str, typer.Typer]) -> None:
         if strict and (summary["mismatch"] > 0 or summary["missing_local"] > 0 or summary["unknown"] > 0):
             raise typer.Exit(1)
 
+    @checks_app.command("show")
+    def check_show(
+        ctx: typer.Context,
+        project: ProjectArg,
+        run_id: Annotated[
+            str,
+            typer.Argument(metavar="RUN_ID", help="The check run's id, as `check list` prints it."),
+        ],
+        output: Annotated[
+            bool,
+            typer.Option("--output", help="Include bounded stdout and stderr text."),
+        ] = False,
+        tail: Annotated[
+            int | None,
+            typer.Option(
+                "--tail",
+                min=1,
+                max=5000,
+                help="Show only the last N lines per stream (requires --output).",
+            ),
+        ] = None,
+        worktree: Path | None = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the check run as JSON.")] = False,
+    ):
+        """Show details (and optional bounded output) for one recorded check run. Read-only."""
+        if tail is not None and not output:
+            raise typer.BadParameter("--tail requires --output", param_hint="--tail")
+        from cairnmind.memory.check_show import render_check_run, show_check_run
+
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            pid = _io.resolve_project(store, project)["id"]
+            scope = _io.actor_scope(store, pid, worktree)
+            return pid, show_check_run(
+                store,
+                pid,
+                run_id,
+                worktree=scope,
+                include_output=output,
+                tail=tail,
+            )
+
+        try:
+            result = store.read_consistently(read, _io.READ_KINDS["check show"])
+        except ValueError as exc:
+            _io.refuse(str(exc), 2)
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_check_run(result))
+
     @checks_app.command("run")
     @initialized
     def check_run(ctx: typer.Context, project: ProjectArg, profile: ProfileArg,
@@ -549,6 +634,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
             str,
             typer.Option("--origin", help="Filter by origin: all, local_runner, or portable_import."),
         ] = "all",
+        limit: Annotated[
+            int,
+            typer.Option("--limit", min=1, max=1000, help="Maximum check runs to return (default 100)."),
+        ] = 100,
     ):
         if origin not in {"all", "local_runner", "portable_import"}:
             raise typer.BadParameter(
@@ -583,10 +672,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 "check_runs",
                 check_where,
                 order_by=[desc("ended_at"), asc("id")],
-                limit=101,
+                limit=limit + 1,
             )
-        truncated = len(matched) > 100
-        shown = matched[:100]
+        truncated = len(matched) > limit
+        shown = matched[:limit]
         result: dict[str, Any] = {
             "checks": [{key: value for key, value in row.items() if not key.startswith("@")} for row in shown]
         }
