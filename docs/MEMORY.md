@@ -22,6 +22,10 @@ cairnmind memory import ~/src/my-app/.memory/cairnmind --root ~/src/my-app --dry
 cairnmind memory import ~/src/my-app/.memory/cairnmind --root ~/src/my-app
 ```
 
+### Excluding files with `.cairnmindignore`
+
+Add a `.cairnmindignore` file (at the root or in subdirectories) using `gitwildmatch` syntax (up to 2 MiB per file, 8,192 characters per line) to combine Cairnmind-specific ignore rules with `.gitignore`, `.git/info/exclude` and nested ignore files (`src/cairnmind/scip/ignore_rules.py`). It applies to file indexing, snapshot export, `cairnmind memory audit` and quote self-healing (`quote_healing_apply`), and is **never** read by `verification.py` (so it never weakens `cairnmind check run` gates). Ignored files are excluded from `ask` indexing, and under the default `team` snapshot profile `memory snapshot` blocks export if an existing record still cites a file matched by `.cairnmindignore` (`snapshot_privacy.py:738-742`). Excluding synthetic fixtures such as `examples/sample-project/` is strictly opt-in, never a hardcoded default. See [WORKFLOW.md](WORKFLOW.md#excluding-files-from-indexing-with-cairnmindignore).
+
 ## Reading a snapshot without importing it
 
 To read a snapshot without importing it, use `memory show`. It needs no Java, engine, model or service, and writes nothing. Inside a Cairnmind coding session the running service first confirms that the package belongs to the session's project, as it does for `memory inspect`:

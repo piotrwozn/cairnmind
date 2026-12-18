@@ -120,7 +120,35 @@ Connected clients get `ask`, `remember`, `checkpoint`, `save_plan`, `next_task`,
 }
 ```
 
-Sources must belong to the same project. A conflict requires a fresh read, never an overwrite of newer work. A bound session must have acknowledged the current resume packet first. `save_plan` accepts the same header, steps, idempotency key and versions as the plan-saving API. `checkpoint` records state with the goal, results and next step:
+Sources must belong to the same project. A conflict requires a fresh read, never an overwrite of newer work. A bound session must have acknowledged the current resume packet first. `save_plan` accepts the same header, steps, idempotency key and versions as the plan-saving API.
+
+To transition a gated task to `state: "done"` via MCP `remember`, include the required completion flags and mirror every ID from `acceptance_source_ids` and `review_source_ids` in the top-level `sources` array (`check_run_ids` are check-run IDs rather than source IDs and stay inside `metadata`):
+
+```json
+{
+  "project": "PROJECT_ID",
+  "record": {
+    "id": "TASK_ID",
+    "expected_version": 3,
+    "expected_plan_version": 4,
+    "metadata": {
+      "state": "done",
+      "acceptance_passed": true,
+      "acceptance_source_ids": ["ACCEPTANCE_SOURCE_ID"],
+      "review_passed": true,
+      "review_source_ids": ["REVIEW_SOURCE_ID"],
+      "check_run_ids": ["CHECK_RUN_ID"]
+    }
+  },
+  "sources": ["ACCEPTANCE_SOURCE_ID", "REVIEW_SOURCE_ID"]
+}
+```
+
+Omit fields for gates the task does not declare (`acceptance_*` is required when `acceptance_criteria` is non-empty; `review_*` when `requires_review` is `true`; `check_run_ids` is recommended when `requires_test` is `true` — and lets external MCP writes anchor on a passing run for `origin_evidence: anchored` — while the gate itself checks for fresh `check_runs` directly in the store). `acceptance_passed` and `review_passed` record documented assessments and do not grant human `status: confirmed`.
+
+**Troubleshooting `409 resume_required`:** `save_plan` (or any session-scoped write) can return `409 resume_required` when Git `HEAD` (`code.head`) or the worktree changes concurrently — even if the active plan and active task did not change. That is by design because the resume acknowledgement covers the current worktree state ([CONTRACTS.md](CONTRACTS.md#architecture-taxonomy)). To recover, call `resume_context` again, inspect what changed, call `ack_resume` with the new packet and readback, and retry `save_plan` with the **same** `idempotency_key` (or retry `remember` with the current `expected_version` and `expected_plan_version`).
+
+`checkpoint` records state with the goal, results and next step:
 
 ```bash
 cairnmind checkpoint shop ./resume-point.json
@@ -241,6 +269,17 @@ Put generated caches and build output in `.gitignore` so running a check never c
 - **Python:** `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/`, `.coverage`, `htmlcov/`, `.venv/`. Prefer `python -B` and `uv run --no-sync` in check profiles so Python skips writing `.pyc` files and `uv` does not mutate `uv.lock` or `.venv` during a check.
 - **JS/Node:** `node_modules/`, `dist/`, `build/`, `.next/`, `.turbo/`, `.vite/`, `.cache/`, `.eslintcache`, `coverage/`, `*.tsbuildinfo`.
 - Keep check commands read-only with respect to tracked files: run formatters or code generators as a separate step before `cairnmind check run` (and use `--check` flags in lint/format profiles).
+
+### Excluding files from indexing with `.cairnmindignore`
+
+You can place a `.cairnmindignore` file at the project root (or in subdirectories) to keep selected paths out of indexing and memory operations (`src/cairnmind/scip/ignore_rules.py`). It uses `gitwildmatch` syntax (up to 2 MiB per ignore file and 8,192 characters per line) and is combined with `.gitignore`, nested ignore files, negations (such as `!important.env`) and `.git/info/exclude` via `git check-ignore --stdin -z`; symlinks escaping the project root are rejected and binary files are detected via NUL bytes.
+
+- **Where it applies:** file indexing (`scip/ingest.py`), snapshot export (`memory/snapshot_privacy.py`), `cairnmind memory audit` (`memory/memory_audit.py`), and quote self-healing (`memory/quote_healing_apply.py`), as well as `impact` and workspace/UI path checks sharing `IgnoreMatcher`.
+- **Never read by check gates:** `verification.py` (`_manifest`) does **not** read `.cairnmindignore`. Adding a tracked or non-gitignored file to `.cairnmindignore` keeps it inside the code fingerprint, so `.cairnmindignore` never weakens `cairnmind check run` gates (use `.gitignore` to exclude generated caches from check fingerprints).
+- **Trade-offs and caveats:**
+  - Ignored files are not indexed, so `ask` cannot search or cite them (and extraction does not propose records from them).
+  - Under the default `team` snapshot profile, `memory snapshot` blocks export (`snapshot_privacy.py:738-742`: `Snapshot blocked: referenced files are ignored by .gitignore or .cairnmindignore`) if an existing record still cites a file matched by `.cairnmindignore`.
+  - Excluding synthetic fixtures or sample folders (for example `examples/sample-project/`) is strictly **opt-in** in your own `.cairnmindignore`, never a hardcoded default.
 
 ### Monorepos and honest blind spots
 
