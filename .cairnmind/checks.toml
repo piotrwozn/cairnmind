@@ -1,0 +1,25 @@
+# Named local check profiles for Cairnmind (`cairnmind check run cairnmind <profile>`).
+# Prerequisites: run `uv sync --locked --extra dev` once and ensure `uv` is on PATH.
+# `--no-sync` keeps `uv.lock` and `.venv` untouched during a run so the fingerprint stays stable.
+
+[checks.lint]
+argv = ["uv", "run", "--no-sync", "ruff", "check", "src", "tests", "scripts", "hatch_build.py"]
+cwd = "."
+timeout_seconds = 120
+output_limit_bytes = 2097152
+extra_inputs = []
+
+[checks.unit]
+argv = ["uv", "run", "--no-sync", "python", "-B", "-m", "pytest", "-m", "not arcade and not tmux", "-q"]
+cwd = "."
+timeout_seconds = 600
+output_limit_bytes = 5242880
+extra_inputs = []
+
+# CI also runs `pyright -p pyrightconfig.standard.json` on src/cairnmind/{pal,storage,mcp}.
+[checks.typecheck]
+argv = ["uv", "run", "--no-sync", "pyright"]
+cwd = "."
+timeout_seconds = 300
+output_limit_bytes = 2097152
+extra_inputs = []
