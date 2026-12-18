@@ -57,10 +57,10 @@ function readPackageVersion(): string {
     if (match?.[1]) {
       const version = match[1].trim();
       if (!PRE_RELEASE_RE.test(version)) return version;
-      return readLatestStableChangelogVersion() ?? '0.13.0';
+      return readLatestStableChangelogVersion() ?? '1.0.1';
     }
   } catch {}
-  return '0.13.0';
+  return '1.0.1';
 }
 
 export function sanitizeHeadlineText(text: string): string {

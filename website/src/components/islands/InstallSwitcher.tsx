@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { Check, Copy, Terminal } from 'lucide-react';
+import { Check, ChevronDown, Copy, Terminal } from 'lucide-react';
 import installData from '@/data/install.json';
 
 interface TabItem {
@@ -11,36 +11,35 @@ interface TabItem {
   note?: string;
 }
 
-const TABS: TabItem[] = [
-  {
-    id: installData.quickTry.id,
-    label: installData.quickTry.label,
-    badge: installData.quickTry.badge,
-    summary: installData.quickTry.summary,
-    blocks: [
-      {
-        label: '15-second ephemeral sandbox (zero files written)',
-        commands: installData.quickTry.commands,
-      },
-      {
-        label: installData.quickTry.localLabel,
-        commands: installData.quickTry.localCommands,
-      },
-    ],
-    note: installData.quickTry.note,
-  },
-  ...installData.platforms.map((p) => ({
-    id: p.id,
-    label: p.label,
-    badge: p.badge,
-    summary: p.summary,
-    blocks: [
-      { label: p.prereqLabel, commands: p.prereqCommands },
-      { label: p.installLabel, commands: p.installCommands },
-      { label: p.manualLabel, commands: p.manualCommands },
-    ],
-  })),
-];
+const QUICKSTART: TabItem = {
+  id: installData.quickTry.id,
+  label: installData.quickTry.label,
+  badge: installData.quickTry.badge,
+  summary: installData.quickTry.summary,
+  blocks: [
+    {
+      label: '15-second ephemeral sandbox (zero files written)',
+      commands: installData.quickTry.commands,
+    },
+    {
+      label: installData.quickTry.localLabel,
+      commands: installData.quickTry.localCommands,
+    },
+  ],
+  note: installData.quickTry.note,
+};
+
+const ADVANCED_TABS: TabItem[] = installData.platforms.map((p) => ({
+  id: p.id,
+  label: p.label,
+  badge: p.badge,
+  summary: p.summary,
+  blocks: [
+    { label: p.prereqLabel, commands: p.prereqCommands },
+    { label: p.installLabel, commands: p.installCommands },
+    { label: p.manualLabel, commands: p.manualCommands },
+  ],
+}));
 
 function announceCopied(msg: string) {
   const live = document.getElementById('cm-live-status');
@@ -91,98 +90,145 @@ function CopyCodeBlock({ label, commands }: { label: string; commands: string[] 
 }
 
 export default function InstallSwitcher() {
-  const [activeId, setActiveId] = useState<string>(TABS[0].id);
+  const [activeId, setActiveId] = useState<string>(ADVANCED_TABS[0].id);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const active = TABS.find((t) => t.id === activeId) ?? TABS[0];
+  const active = ADVANCED_TABS.find((t) => t.id === activeId) ?? ADVANCED_TABS[0];
+
+  const selectTab = (idx: number, shouldFocus = false) => {
+    const next = ADVANCED_TABS[idx];
+    if (!next) return;
+    setActiveId(next.id);
+    const el = tabRefs.current[idx];
+    if (el) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (shouldFocus) el.focus();
+    }
+  };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % ADVANCED_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + ADVANCED_TABS.length) % ADVANCED_TABS.length;
     else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = TABS.length - 1;
+    else if (e.key === 'End') nextIdx = ADVANCED_TABS.length - 1;
     if (nextIdx === null) return;
     e.preventDefault();
-    setActiveId(TABS[nextIdx].id);
-    tabRefs.current[nextIdx]?.focus();
+    selectTab(nextIdx, true);
   };
 
   return (
-    <div className="rounded-[8px] border border-white/[0.1] bg-[#0c0c0f] p-5 sm:p-6">
-      <div
-        role="tablist"
-        aria-label="Installation platforms"
-        className="flex flex-wrap gap-5 border-b border-white/[0.08]"
-      >
-        {TABS.map((tab, idx) => {
-          const selected = tab.id === active.id;
-          return (
-            <button
-              key={tab.id}
-              ref={(el) => {
-                tabRefs.current[idx] = el;
-              }}
-              type="button"
-              role="tab"
-              id={`install-tab-${tab.id}`}
-              aria-selected={selected}
-              aria-controls="install-panel"
-              tabIndex={selected ? 0 : -1}
-              onClick={() => setActiveId(tab.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`min-h-[44px] min-w-[44px] sm:min-w-0 sm:min-h-[42px] px-1 py-2 text-xs sm:text-sm cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
-                selected
-                  ? 'border-[#34d399] text-[#fafafa] font-medium'
-                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <div
-        role="tabpanel"
-        id="install-panel"
-        aria-labelledby={`install-tab-${active.id}`}
-        className="mt-5 space-y-4"
-      >
+    <div className="space-y-5">
+      {/* Default Quickstart (embedded SQLite, Stable 1.0) */}
+      <div className="rounded-[8px] border border-[#34d399]/30 bg-[#0c0c0f] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-[var(--text-primary)] max-w-2xl leading-relaxed">{active.summary}</p>
-          <span className="glass-pill">{active.badge}</span>
+          <p className="text-sm text-[var(--text-primary)] max-w-2xl leading-relaxed">{QUICKSTART.summary}</p>
+          <span className="glass-pill border-[#34d399]/30 text-[#34d399]">{QUICKSTART.badge}</span>
         </div>
 
         <div className="grid grid-cols-1 gap-3.5">
-          {active.blocks.map((block) => (
+          {QUICKSTART.blocks.map((block) => (
             <CopyCodeBlock key={block.label} label={block.label} commands={block.commands} />
           ))}
         </div>
 
-        {active.note && (
-          <p className="text-xs font-mono text-[var(--text-muted)]">{active.note}</p>
+        {QUICKSTART.note && (
+          <p className="text-xs font-mono text-[var(--text-muted)]">{QUICKSTART.note}</p>
         )}
       </div>
 
-      <noscript>
-        <div className="mt-6 pt-5 border-t border-[var(--glass-border)] space-y-4">
-          <p className="font-mono text-xs text-[var(--text-muted)]">
-            JavaScript is off, so all platform install commands are shown below:
-          </p>
-          {TABS.slice(1).map((tab) => (
-            <div key={tab.id} className="space-y-2">
-              <p className="text-sm font-semibold text-[var(--text-strong)]">
-                {tab.label} ({tab.badge})
-              </p>
-              {tab.blocks.map((b) => (
-                <pre key={b.label} tabIndex={0} role="region" aria-label={`${tab.label}: ${b.label} commands`} className="code-block">
-                  <code>{b.commands.join('\n')}</code>
-                </pre>
+      {/* Collapsible Advanced / Full Stack (ArcadeDB 26.12.1 + Java/Docker + optional Ollama) */}
+      <details
+        id="advanced-full-stack"
+        className="group rounded-[8px] border border-white/[0.1] bg-[#0c0c0f] overflow-hidden"
+      >
+        <summary className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6 cursor-pointer list-none min-h-[52px] hover:bg-white/[0.02] transition-colors">
+          <div>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-dim)] block">
+              Optional · Advanced / Full Stack
+            </span>
+            <span className="text-sm sm:text-base text-[var(--text-strong)]">
+              ArcadeDB 26.12.1 (Java 21 or Docker), WSL2, tmux &amp; local Ollama models
+            </span>
+          </div>
+          <ChevronDown
+            size={18}
+            aria-hidden="true"
+            className="shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-180"
+          />
+        </summary>
+
+        <div className="px-5 pb-5 sm:px-6 sm:pb-6 pt-2 border-t border-white/[0.08]">
+          <div
+            role="tablist"
+            aria-label="Advanced full-stack installation platforms"
+            className="flex flex-nowrap overflow-x-auto gap-5 border-b border-white/[0.08] scroll-px-2"
+          >
+            {ADVANCED_TABS.map((tab, idx) => {
+              const selected = tab.id === active.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`install-tab-${tab.id}`}
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => selectTab(idx)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[42px] px-1 py-2 text-xs sm:text-sm font-medium cursor-pointer transition-colors bg-transparent border-0 border-b-2 -mb-px rounded-none ${
+                    selected
+                      ? 'border-[#34d399] text-[#fafafa]'
+                      : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="tabpanel"
+            id="install-panel"
+            aria-labelledby={`install-tab-${active.id}`}
+            className="mt-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-[var(--text-primary)] max-w-2xl leading-relaxed">{active.summary}</p>
+              <span className="glass-pill">{active.badge}</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5">
+              {active.blocks.map((block) => (
+                <CopyCodeBlock key={block.label} label={block.label} commands={block.commands} />
               ))}
             </div>
-          ))}
+          </div>
+
+          <noscript>
+            <div className="mt-6 pt-5 border-t border-[var(--glass-border)] space-y-4">
+              <p className="font-mono text-xs text-[var(--text-muted)]">
+                JavaScript is off, so all platform install commands are shown below:
+              </p>
+              {ADVANCED_TABS.map((tab) => (
+                <div key={tab.id} className="space-y-2">
+                  <p className="text-sm font-semibold text-[var(--text-strong)]">
+                    {tab.label} ({tab.badge})
+                  </p>
+                  {tab.blocks.map((b) => (
+                    <pre key={b.label} tabIndex={0} role="region" aria-label={`${tab.label}: ${b.label} commands`} className="code-block">
+                      <code>{b.commands.join('\n')}</code>
+                    </pre>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </noscript>
         </div>
-      </noscript>
+      </details>
     </div>
   );
 }

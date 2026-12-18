@@ -17,7 +17,7 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
 
 <BaseLayout
   title="Install Cairnmind on Linux, Windows, macOS & Docker"
-  description="Try Cairnmind 1.0 in 15 seconds with uvx cairnmind try, or install on Linux, WSL2, macOS, native Windows PowerShell, Docker, and any MCP client."
+  description="Try Cairnmind in 15s with uvx cairnmind try, or install persistently on embedded SQLite (Stable 1.0, no Java or Docker). Optional ArcadeDB guides included."
   pathname={pathname}
   jsonLd={jsonLd}
 >
@@ -30,11 +30,14 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
         Install Cairnmind on your platform
       </h1>
       <p class="mt-4 text-base sm:text-lg text-[var(--text-muted)] leading-relaxed">
-        Start in 15 seconds with zero external services using <code class="code-inline">uvx cairnmind try</code>, or install the full pinned ArcadeDB 26.12.1 stack locally with Java 21, Docker, or a remote connect-only server. Platform and workflow commands below are synced against <a href="/docs/install/">Install Guide</a> and repository tests.
+        Try in 15 seconds with <code class="code-inline">uvx cairnmind try</code>, or install persistently on <strong class="text-[var(--text-strong)] font-medium">embedded SQLite (Stable 1.0)</strong> with Python 3.12+ and <code class="code-inline">uv</code> only, with no Java, Docker, WSL2, or GPU required. Need HNSW vectors, a remote server, or local Ollama models? Expand the optional <a href="#advanced-full-stack">Advanced / Full Stack</a> section below or read the <a href="/docs/install/">Install Guide</a>.
       </p>
       <nav aria-label="Jump to section" class="mt-6 flex flex-wrap gap-2">
         <a href="#try" class="btn-secondary text-xs min-h-[44px]">
-          Platform Switcher
+          Quickstart (SQLite)
+        </a>
+        <a href="#advanced-full-stack" class="btn-secondary text-xs min-h-[44px]">
+          Advanced / Full Stack
         </a>
         <a href="#mcp-presets" class="btn-secondary text-xs min-h-[44px]">
           First Project &amp; MCP Presets
@@ -45,9 +48,9 @@ const jsonLd = [softwareApplicationJsonLd(), breadcrumbListJsonLd(crumbs)];
       </nav>
     </header>
 
-    <!-- Interactive OS switcher + Quick Try -->
+    <!-- Primary SQLite Quickstart + collapsible Advanced / Full Stack platform switcher -->
     <section id="try" class="mt-10" aria-labelledby="try-heading">
-      <h2 id="try-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Choose your platform</h2>
+      <h2 id="try-heading" class="text-2xl sm:text-3xl font-normal tracking-[-0.03em] leading-[1.12] text-[#fafafa] mb-4">Quickstart (embedded SQLite · Stable 1.0)</h2>
       <InstallSwitcher client:visible />
       <p class="mt-3 font-mono text-xs text-[var(--text-muted)] break-words">
         Requires Python 3.12+. No <code class="code-inline">uv</code>? Use <code class="code-inline">pipx run cairnmind try</code>. For optional extras (<code class="code-inline">cairnmind[all]</code>) or remote/K8s setups, see the <a href="/docs/install/" class="inline-flex items-center min-h-[44px] sm:min-h-0 px-1">full install guide</a>.
