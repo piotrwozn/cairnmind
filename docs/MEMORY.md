@@ -63,6 +63,97 @@ A proposed finding stays proposed until you confirm or dispute it, and old ones 
 
 Import keeps the project's identity and does not replace other projects in the database. Re-importing the same state duplicates nothing; diverging changes require conflict resolution. Search indexes are rebuilt locally. Historical `done` states are preserved, but checks carried over from another machine are not local `fresh` evidence. Logins, client configuration and new sessions are set up locally. See [MEMORY_CONTRACTS.md](MEMORY_CONTRACTS.md) for the format contract, limits and restore rules.
 
+## External review and buyer/builder interoperability
+
+Portable snapshots let one team or contractor (the *builder*) hand over project memory — including historical check runs — to an independent reviewer or recipient (the *buyer*) who runs the repository's checks locally or in CI.
+
+### Threat model
+
+An exported snapshot is **historical evidence, not a signed third-party attestation**. Cairnmind does not provide cryptographic signing, Sigstore/Rekor transparency logs, SLSA provenance or TEE attestations. Any `check_run` inside a snapshot is an untrusted claim that the builder recorded on their machine:
+
+- Importing a snapshot always labels its check runs `origin: portable_import` (reported-only; never `fresh`, never unlocking `done`).
+- Reading a snapshot directly without importing treats its check runs as `portable_snapshot` with `claimed_origin` and `verified_locally: false` — never as local runs, even though the snapshot JSON stores the builder's raw `origin: "local_runner"`.
+- Cairnmind never auto-executes commands or check profiles from an imported snapshot. The reviewer independently runs the repository's tracked `.cairnmind/checks.toml` (see [Named check profiles](WORKFLOW.md#named-check-profiles)) and then runs the read-only `cairnmind check compare` command. Comparing runs never upgrades `portable_import` to `local_runner` and never marks a task `done`.
+
+### Two-operator workflow
+
+1. **Builder exports a snapshot** (default `--profile team` omits raw transcripts and stores code quotes by reference):
+
+   ```bash
+   cairnmind memory snapshot my-app --profile team
+   ```
+
+2. **Reviewer validates and inspects the snapshot offline** (no engine, service or import required; default `memory show` output is unchanged):
+
+   ```bash
+   cairnmind memory inspect ~/handoff/.memory/cairnmind
+   cairnmind memory audit ~/handoff/.memory/cairnmind --no-history
+   cairnmind memory show ~/handoff/.memory/cairnmind --checks
+   cairnmind memory show ~/handoff/.memory/cairnmind --kind check_run
+   cairnmind memory show ~/handoff/.memory/cairnmind --kind check_run --sources
+   cairnmind memory show ~/handoff/.memory/cairnmind --kind check_run --json
+   ```
+
+   `--checks` appends each run's verification fields (`origin` labelled `claimed by snapshot; not verified locally`, `head`, `manifest_hash`, `profile_hash`, `task_definition_hash`, `fingerprint`, `returncode`, `outcome`, `passed`, `reasons`, `worktree` and `stdout`/`stderr` SHA-256 hashes). `--kind check_run` omits `Records` and `Plans` to list only historical check runs (rejecting `--status`, since check runs have no status). Adding `--sources` prints bounded, escaped `stdout`/`stderr` text within the shared 60,000-character limit.
+
+3. **Reviewer either compares directly against the snapshot (`--snapshot`) or imports it first:**
+
+   ```bash
+   # Optional: import into a local project (demotes check runs to origin=portable_import)
+   cairnmind memory import ~/handoff/.memory/cairnmind --root ~/src/my-app --dry-run
+   cairnmind memory import ~/handoff/.memory/cairnmind --root ~/src/my-app
+
+   # Inspect local vs. imported runs bound to a worktree
+   cairnmind check list my-app --worktree ~/src/my-app --origin all
+   ```
+
+   (`--origin` accepts `all`, `local_runner` or `portable_import`, and `--worktree` respects `memory_bindings` for imported runs.)
+
+4. **Reviewer runs the tracked check profile locally** on their own checkout (or in CI) and **compares**:
+
+   ```bash
+   cairnmind check run my-app unit --task TASK_ID
+
+   # Compare imported portable_import runs against local_runner runs
+   cairnmind check compare my-app --profile unit --json
+   cairnmind check compare my-app --profile unit --strict
+
+   # Or compare directly against an unimported snapshot directory
+   cairnmind check compare my-app --snapshot ~/handoff/.memory/cairnmind --profile unit --strict
+   ```
+
+   Additional filters: `--task TASK_ID`, `--worktree PATH`, `--exported-run RUN_ID`, `--local-run RUN_ID` and `--limit N` (default `50`, range `1`–`200`). `check compare` is strictly read-only, writes nothing and runs without starting the service.
+
+### What is compared
+
+| Category | Fields | Role |
+| --- | --- | --- |
+| **Core (decide verdict)** | `head`, `manifest_hash`, `profile_hash`, `returncode` | All four must be valid, stable and equal (`match: true`) for `reproduced`. `head` and `manifest_hash` require `status == "fresh"` and identical `code_before`/`code_after` values (and matching `fingerprint`). `profile_hash` must be a non-empty string. `returncode` must be a strict integer (booleans such as `false`/`true` are rejected). |
+| **Secondary (informational)** | `output_sha256` (`stdout`/`stderr`), `task_definition_hash`, `fingerprint`, `profile_id`, `task_id`, `outcome`, `passed`, `started_at`, `ended_at`, `worktree`, `claimed_origin`, `portable_provenance`, `snapshot_id` | Shown for context only; they never flip a verdict between `reproduced` and `mismatch`. Raw `stdout`/`stderr` text is never included in comparison output. |
+
+### Verdicts and exit codes
+
+Each compared pair receives one verdict:
+
+- **`reproduced`**: both sides are valid, stable and `fresh` with distinct provenance (foreign vs. `local_runner`), and all four core fields match. Always check `both_passed` (and `summary.reproduced_both_passed`): it is `true` only when both sides have `passed: true`, `outcome: "completed"` and integer `returncode: 0`. Reproducing a failing run (`returncode: 1`) gives `reproduced` with `both_passed: false` — never a passing check.
+- **`mismatch`**: both sides are valid and stable, and at least one core field differs (`mismatched_fields` plus a `diagnostic` explaining likely causes: `head`-only means a different commit over an identical tree; `manifest_hash` with matching `head` means uncommitted edits, CRLF differences, untracked files or `extra_inputs`; `profile_hash` means a changed check definition; `returncode`-only means an environment difference, flakiness or an irreproducible/untrusted claim).
+- **`unknown`**: either side has a missing or malformed required field (including a boolean `returncode`), `status != "fresh"`, or mid-run drift (`code_before` vs. `code_after`).
+- **`missing_local`**: no matching `local_runner` candidate exists (`local: null`, `both_passed: false`).
+
+Automatic pairing selects the most recent matching `local_runner` run by freshness, identity and timestamp — never by `returncode` — so a newer failing rerun on the same tree and profile is never hidden behind an older passing run. Pass `--local-run RUN_ID` to inspect a specific run explicitly.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Default mode; with `--strict`, `summary.mismatch == 0`, `summary.missing_local == 0` and `summary.unknown == 0` (still verify `reproduced_both_passed` / `compared` when gating on passing tests) |
+| `1` | With `--strict`, at least one pair is `mismatch`, `missing_local` or `unknown` |
+| `2` | Invalid arguments or `--limit`, missing/tampered/unauthorized snapshot, unknown run ID, wrong run origin (for example comparing two `portable_import` runs or passing a `local_runner` as `--exported-run`), or an explicit run outside `--worktree` |
+
+See [Check-run provenance and bounded comparison](MEMORY_CONTRACTS.md#check-run-provenance-and-bounded-comparison) for the full `schema_version: 1` contract.
+
+### Note on `examples/sample-project`
+
+The committed sample snapshot in `examples/sample-project/.memory/cairnmind/` is generated on Linux/WSL2 by `scripts/build_sample_memory.py` inside a temporary neutral Git repository at `/tmp/cairnmind-sample/trail-notes` with `profile="team"`, LF (`\n`) line endings (`core.autocrlf false`), and `.memory/`, `__pycache__/` and `README.md` excluded from the copied tree. Its recorded `head` is that synthetic build-time commit (not this repository's `HEAD`). When you compare it with a local rerun inside your own repository checkout, expect `profile_hash` and `returncode` to match while `head` (and `manifest_hash` if `README.md` or CRLF line endings differ) reports `mismatch`.
+
 ## Self-healing quote references
 
 When importing a portable snapshot into a Git repository whose files have moved or been refactored since the snapshot was taken (or when running `cairnmind memory heal PROJECT`), Cairnmind scans Git diffs and uses tree-sitter AST scope/token analysis plus surrounding context matching to relocate moved quoted blocks automatically:
