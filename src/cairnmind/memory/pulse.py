@@ -1310,7 +1310,7 @@ def _fast_task_fresh(
         if (
             latest.get("passed") is True
             and latest.get("outcome") == "completed"
-            and latest.get("returncode") == 0
+            and type(latest.get("returncode")) is int and latest.get("returncode") == 0
             and before.get("status") == "fresh"
             and after.get("status") == "fresh"
             and before.get("git_clean") is not False

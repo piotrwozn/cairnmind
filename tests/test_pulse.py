@@ -485,3 +485,71 @@ def test_pulse_broken_on_migration_in_progress_marker_and_checkpoint(tmp_path):
 
     clean_report = pulse.run_pulse(store.settings, "demo", store=store)
     assert clean_report["status"] == "healthy"
+
+
+def test_pulse_fast_path_rejects_bool_returncode(tmp_path, monkeypatch):
+    """In Python ``False == 0``; ``pulse`` must reject boolean ``returncode`` on the fast path."""
+    from cairnmind.memory.verification import load_profiles, task_definition_hash
+
+    root = tmp_path / "repo"
+    head = _init_git_repo(root)
+    (root / ".cairnmind").mkdir()
+    (root / ".cairnmind" / "checks.toml").write_text('[checks.unit]\nargv = ["true"]\n', encoding="utf-8")
+
+    monkeypatch.setattr(pulse, "_SMALL_REPO_FILE_LIMIT", 0)
+    monkeypatch.setattr(
+        "cairnmind.memory.verification.capture_code_state",
+        lambda *a, **k: pytest.fail("Expected pulse large-repo fast path"),
+    )
+
+    project = {"id": "p1", "name": "boolrc", "root": str(root.resolve())}
+    src = {
+        "id": "s1",
+        "project_id": "p1",
+        "uri": "manual://1",
+        "kind": "manual",
+        "sha256": "b" * 64,
+        "is_current": True,
+        "metadata": {},
+    }
+    task = {
+        "id": "task-bool",
+        "project_id": "p1",
+        "kind": "task",
+        "status": "proposed",
+        "version": 1,
+        "content": "Reject boolean returncode",
+        "source_ids": ["s1"],
+        "metadata": {"state": "in_progress", "requires_test": True, "required_profiles": ["unit"]},
+    }
+    store = _FakeStore(tmp_path / "memory", project, [root], records=[task], sources=[src])
+    prof = load_profiles(store, "p1", root)["unit"]
+    run = {
+        "id": "run-bool",
+        "project_id": "p1",
+        "task_id": "task-bool",
+        "worktree": str(root.resolve()),
+        "origin": "local_runner",
+        "profile_id": "unit",
+        "profile_hash": prof["hash"],
+        "task_definition_hash": task_definition_hash(task),
+        "passed": True,
+        "outcome": "completed",
+        "returncode": False,
+        "ended_at": "2026-11-27T10:00:00Z",
+        "code_before": {"status": "fresh", "head": head, "fingerprint": "fp1"},
+        "code_after": {"status": "fresh", "head": head, "fingerprint": "fp1"},
+    }
+    store._check_runs.append(run)
+
+    rejected = pulse.run_pulse(store.settings, "boolrc", store=store)
+    assert rejected["status"] != "healthy"
+    assert rejected["stale_test_tasks"] == ["task-bool"]
+    assert rejected["would_block_done"] is True
+
+    # Control: an actual int 0 with the exact same run payload is accepted as fresh.
+    store._check_runs[0] = {**run, "returncode": 0}
+    accepted = pulse.run_pulse(store.settings, "boolrc", store=store)
+    assert accepted["status"] == "healthy"
+    assert accepted["stale_test_tasks"] == []
+    assert accepted["would_block_done"] is False
