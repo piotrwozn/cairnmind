@@ -21,6 +21,47 @@ cairnmind mcp --client external --project /path/to/my-app
 
 Zed takes the same command and arguments as a custom context server in its settings; see Zed's documentation for the current form. On native Windows, point the editor directly at `cairnmind.exe` with `["mcp", "--client", "external", "--project", "my-app"]`. If you run Cairnmind inside WSL instead, an editor on Windows reaches it with `"command": "wsl.exe"` and the arguments `["-d", "Ubuntu", "--", "/home/me/.local/bin/cairnmind", "mcp", ...]`. None of these editors was connected in Cairnmind's own tests, which drive the server with the MCP SDK's client.
 
+## Generating presets and testing connections
+
+Instead of editing client config files by hand, use `cairnmind mcp generate`. It supports 12 presets — `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `vscode`, `cline`, `roo-code`, `codex`, `gemini-cli`, `zed`, `antigravity` and `generic` — in JSON, JSONC or TOML, merging safely without auto-approval flags:
+
+```bash
+cairnmind mcp generate --client cursor --project my-app                # dry-run preview (default)
+cairnmind mcp generate --client cursor --project my-app --write        # atomic write + .cairnmind.bak backup
+cairnmind mcp generate --auto                                          # detect installed clients (preview)
+cairnmind mcp generate --auto --write                                  # write presets for detected clients
+cairnmind mcp generate --client codex --scope project --external --write
+```
+
+- **Dry-run and `--write`:** without `--write`, Cairnmind previews the generated config and diff (printing `Already up to date: <path>` when an existing file needs no change). With `--write`, it writes atomically and keeps a `<file>.cairnmind.bak` backup.
+- **`--auto`:** detects installed clients on `PATH` and standard config locations (`gemini-cli` detection checks `.gemini/settings.json` and `oauth_creds.json` rather than a bare `~/.gemini/` directory, so Antigravity-only installations are not flagged as Gemini CLI).
+- **`--scope project|user`:** selects project-local or user-global configuration for clients that support both.
+- **`--external`:** emits an external (`--client external`) entry even for `claude-code` or `codex` project configs (omitting native session `env_vars` on external/user-scope Codex TOML entries).
+- You can also wire an external preset during project setup with `cairnmind install my-app --mcp-client <name>`.
+
+### Antigravity
+
+Antigravity connects through the standard external stdio MCP bridge (`origin_history: unarchived`; there is no managed `cairnmind run ... antigravity` launcher). Its preset is **user-only** (no project-scoped file), uses JSON under `mcpServers`, and targets `~/.gemini/config/mcp_config.json` (`%USERPROFILE%\.gemini\config\mcp_config.json` on Windows — not `~/.gemini/antigravity/mcp_config.json`). Auto-detection checks the `agy` binary, `~/.gemini/antigravity` and `~/.gemini/config/mcp_config.json`.
+
+```bash
+cairnmind mcp generate --client antigravity --project my-app --write
+```
+
+Because the config file is shared at user scope, pass `--name <key>` (for example `--name cairnmind-my-app`) when registering multiple Cairnmind projects in Antigravity so you do not overwrite another project's entry.
+
+### Testing the stdio handshake (`cairnmind mcp test-connection`)
+
+Verify that a client can complete a live bounded stdio JSON-RPC `initialize` + `tools/list` handshake (failing hard on any non-JSON-RPC bytes on `stdout`):
+
+```bash
+cairnmind mcp test-connection --project my-app
+cairnmind mcp test-connection --client antigravity --project my-app
+cairnmind mcp test-connection --client generic --project my-app --json
+cairnmind mcp test-connection --client codex --external --project my-app
+```
+
+> **Note (`--client` preset vs. `mcp --client external`):** In `cairnmind mcp --client external`, `--client` chooses the **session mode** (`external` vs. `native`) of the server process itself. In `cairnmind mcp test-connection --client <name>`, `--client` expects a **preset name** (such as `cursor`, `antigravity`, `codex` or `generic`). Passing `--client external` or `--client native` to `test-connection` is rejected as an invalid preset; omit `--client` or pass `--client generic` to probe an external stdio server directly, or add `--external` when probing a `codex`/`claude-code` preset without a config file on disk.
+
 ## What the session does
 
 - The first `resume_context` creates the session. Its packet has `"client": "external"`, `"history": "unarchived"` and `"evidence": "degraded"`, with a warning saying so. The ACK works as for any client: until `ack_resume` with the exact packet id, hash and readback, `remember`, `checkpoint` and `save_plan` are refused, and a change of plan, task, decisions or code asks for a new packet and ACK.

@@ -1,6 +1,6 @@
 # Installing Cairnmind
 
-Start in **15 seconds** with the zero-file sandbox, or in **60 seconds** with a persistent, fully deterministic **embedded SQLite** store (**Stable 1.0**, not a preview). The default Quickstart runs on Linux, macOS, and native Windows with **Python 3.12+ and `uv` only**, with no Java, Docker, WSL2, `tmux`, or Ollama/GPU required.
+Start in **15 seconds** with the zero-file sandbox, or in **60 seconds** with a persistent, fully deterministic **embedded SQLite** store (**Stable 1.0**, not a preview). The recommended Quickstart runs on Linux, macOS, and native Windows with **Python 3.12–3.15 and `uv` only**, with no Java, Docker, WSL2, `tmux`, or Ollama/GPU required. Pass `--backend sqlite` explicitly when calling `cairnmind init`: a bare `cairnmind init` on an empty data directory still defaults to ArcadeDB (`resolved_backend()`).
 
 Need HNSW vector search on very large multi-repo graphs, a remote/Kubernetes database, or local LLM Q&A via Ollama? Skip to [Advanced / Full Stack (ArcadeDB 26.12.1, tmux & optional Ollama)](#advanced--full-stack-arcadedb-26121-tmux--optional-ollama). You can also start on SQLite today and migrate losslessly later.
 
@@ -36,11 +36,11 @@ Embedded SQLite (`WAL + FTS5`, `state.db` schema v6) is a **first-class, Stable 
 
 ### Quickstart (SQLite) vs. Advanced / Full Stack (ArcadeDB)
 
-| | Quickstart: Embedded SQLite *(default, Stable 1.0)* | Advanced / Full Stack: ArcadeDB 26.12.1 *(optional)* |
+| | Quickstart: Embedded SQLite *(recommended, Stable 1.0; `--backend sqlite`)* | Advanced / Full Stack: ArcadeDB 26.12.1 *(bare `cairnmind init` default)* |
 | --- | --- | --- |
 | **Setup time** | ~60 seconds | ~10–15 minutes (+ optional model download) |
-| **Requirements** | Python 3.12+ & `uv` only | Python 3.12+, `uv`, and **Java 21 or Docker** (`tmux` optional on POSIX) |
-| **Best for** | Day-to-day local repos on Linux, macOS, and native Windows | HNSW vector indexes, very large/multi-repo graphs, remote/K8s connect-only DB |
+| **Requirements** | Python 3.12–3.15 & `uv` only | Python 3.12–3.15, `uv`, and **Java 21 or Docker** (`tmux` optional on POSIX) |
+| **Best for** | Day-to-day local repos on Linux, macOS, and native Windows | HNSW vector indexes, very large/multi-repo graphs, remote/K8s connect-only DB (also supported on native Windows) |
 | **Migration** | Run `cairnmind engine install` (or `--docker`), then `cairnmind migrate --to server` | Lossless bidirectional `cairnmind migrate` |
 
 To upgrade an existing SQLite installation later without losing records, check runs, or plans:
@@ -58,7 +58,7 @@ To add optional local cited Q&A models via Ollama at any time, jump to [5. Downl
 
 Use this section **only** if you want the full ArcadeDB 26.12.1 engine (native Java 21, Docker, or remote server), the POSIX `tmux` multi-pane terminal workspace, or local Ollama models. It takes about 15 minutes plus any optional model download.
 
-Cairnmind runs on Linux, native Windows 10/11, Windows WSL2 Ubuntu and macOS with Apple silicon (tested on an M3 Pro with macOS 27). On native Windows, run the PowerShell steps below (`scripts/install-windows.ps1`); for WSL2 Ubuntu, follow the WSL2 steps; on a Mac, follow the macOS parts of steps 2 and 4.
+Cairnmind runs on Linux, native Windows 10/11, Windows WSL2 Ubuntu and macOS with Apple silicon (tested on an M3 Pro with macOS 27). Native Windows supports **both** embedded SQLite and the full ArcadeDB 26.12.1 engine (native Java 21 or Docker Desktop), plus the standalone Textual workspace without tmux. On native Windows, run the PowerShell steps below (`scripts/install-windows.ps1`); for WSL2 Ubuntu, follow the WSL2 steps (`scripts/install-wsl.sh`); on a Mac, follow the macOS parts of steps 2 and 4.
 
 ### What gets installed
 
@@ -79,12 +79,14 @@ The installer never changes your Codex or Claude Code configuration, never downl
 | or macOS on Apple silicon | macOS 27 tested | The commands run in Terminal |
 | Java | 21 or newer, or Docker | Only required for the ArcadeDB engine, not needed for embedded SQLite (`--backend sqlite`) or remote connect-only ArcadeDB |
 | tmux | 3.4 or newer, optional (POSIX only) | Only for the POSIX terminal workspace (`cairnmind`); native Windows uses the standalone Textual workspace without tmux |
-| uv | current | Installs Cairnmind with Python 3.12 |
+| uv | current | Installs Cairnmind on Python 3.12–3.15 (`.python-version` and `uv.lock` pin 3.12 for source installs) |
 | Ollama | current, optional | Runs the knowledge agent's local models; without models Cairnmind works in deterministic-only mode |
 | GPU | optional | Default 4B LoRA v3 (`Q4_K_M`) + `qwen3-embedding:0.6b` need roughly 3.3 GB on disk (~5.2 GB peak RAM on large repo Q&A; optional `qwen3.5:9b` needs ~7 GB); on CPU it works, but answers are slower; on an Apple M3 Pro, in one measured 9B run, an extraction call took up to 52 s ([measurement](evaluation/RESULTS.md#extraction-on-apple-silicon-266)) |
 | Terminal | 80 × 24 or larger | The multi-pane Cockpit layout needs 140 × 42 |
 
-### 1. Prepare Windows (skip on Linux and macOS)
+### 1. Prepare Windows (WSL2 only — skip on native Windows, Linux and macOS)
+
+*(This step is for WSL2 only. Native Windows supports both embedded SQLite and full ArcadeDB without WSL2; skip ahead to [Native Windows (PowerShell)](#native-windows-powershell).)*
 
 In PowerShell, install WSL2 with Ubuntu and restart when asked:
 
@@ -221,10 +223,12 @@ Choose one installation method:
   ```bash
   tar -xzf cairnmind-1.0.0rc1.tar.gz
   cd cairnmind-1.0.0rc1
-  bash scripts/install-wsl.sh
+  bash scripts/install-wsl.sh                     # Linux, WSL2, or macOS
+  # On native Windows (PowerShell):
+  # pwsh -File scripts/install-windows.ps1
   ```
 
-- **Directly from the wheel:** pre-release wheels are built with `CAIRNMIND_BUILD_UI=1`, so `cairnmind/ui_dist/` is bundled and Node.js is not required:
+- **Directly from the wheel:** pre-release wheels are built with `CAIRNMIND_BUILD_UI=1`, so `cairnmind/ui_dist/` is bundled and Node.js is not required (Cairnmind supports Python 3.12–3.15; `--python 3.12` pins the runtime matched by `uv.lock`, and bare `cairnmind init` defaults to ArcadeDB — pass `--backend sqlite` for SQLite):
 
   ```bash
   uv tool install --python 3.12 --force ./cairnmind-1.0.0rc1-py3-none-any.whl
@@ -246,20 +250,20 @@ From the directory that contains `pyproject.toml`:
 bash scripts/install-wsl.sh
 ```
 
-The same script installs on macOS, with the bash that macOS ships.
+The same script installs on Linux, WSL2 and macOS (with the bash that macOS ships). On native Windows, run `pwsh -File scripts/install-windows.ps1` (or `powershell -ExecutionPolicy Bypass -File scripts/install-windows.ps1`; see [Native Windows (PowerShell)](#native-windows-powershell)) instead.
 
 The installer:
 
-1. checks Java and tmux versions; without Java 21 it goes on when Docker answers, and without Java 21 and without Docker it stops, names both and says to run it again; without tmux 3.4+ it says the terminal workspace is unavailable and goes on;
+1. checks Java and tmux versions; without Java 21 it goes on when Docker answers, and without Java 21 and without Docker it stops, names both and says to run it again; without tmux 3.4+ it says the terminal workspace is unavailable and goes on (native Windows does not use tmux and runs the standalone Textual workspace instead);
 2. installs Cairnmind as a `uv` tool, with dependency versions pinned by `uv.lock`;
-3. downloads and verifies ArcadeDB, starts the engine and initialises your local memory in `~/.local/share/cairnmind` (or keeps using `~/.local/share/devbrain` if an earlier version created it); with Docker, the ArcadeDB archive is not downloaded; `cairnmind init` downloads Cairnmind's engine image instead;
+3. downloads and verifies ArcadeDB, starts the engine and initialises your local memory in `~/.local/share/cairnmind` on Linux, macOS and WSL2 (or keeps using `~/.local/share/devbrain` if an earlier version created it), and in `%LOCALAPPDATA%\cairnmind` on native Windows; with Docker, the ArcadeDB archive is not downloaded; `cairnmind init` downloads Cairnmind's engine image instead;
 4. runs `cairnmind doctor` and prints its summary: what is required and present, required and missing, optional and off, and the next step. The installer ends with doctor's exit code: 1 when something required is missing.
 
 A run that replaces an installed version says when it stops the running service, and says that nothing is downloaded when the pinned engine is already unpacked.
 
 If the installer prints `Add this directory to PATH`, add that directory to your shell profile and open a new terminal.
 
-The Java it checks is the one the engine runs: on Linux `java` on `PATH`; on macOS the one in `JAVA_HOME` when that has `bin/java`, otherwise the one that `/usr/libexec/java_home -v 21+` finds, otherwise `java` on `PATH`. A `java_executable` set in `config.json` of the data directory comes before all of them.
+The Java it checks is the one the engine runs: on Linux `java` on `PATH`; on macOS an absolute `JAVA_HOME` when that has `bin/java`, otherwise the one that `/usr/libexec/java_home -v 21+` finds (checked by the installer), otherwise `java` on `PATH`; on native Windows an absolute `JAVA_HOME` when that has `bin\java.exe`, otherwise `java` on `PATH`. A `java_executable` set in `config.json` of the data directory comes before all of them.
 
 #### Manual installation
 
@@ -272,7 +276,7 @@ cairnmind init
 cairnmind engine status
 ```
 
-This simpler form lets `uv` resolve dependency versions itself; the installer additionally pins them to `uv.lock`.
+This simpler form lets `uv` resolve dependency versions itself; the installer additionally pins them to `uv.lock`. Cairnmind supports Python 3.12–3.15 (`--python 3.12` pins the `.python-version` / `uv.lock` runtime for source installs). Bare `cairnmind init` initializes ArcadeDB because `resolved_backend()` defaults an empty data directory to `"arcade"`; to initialize SQLite manually instead, skip `cairnmind engine install` and run `cairnmind init --backend sqlite`.
 
 #### Running the database in a container instead
 
@@ -295,7 +299,7 @@ cairnmind doctor
 
 Models are optional. When `cairnmind init` finds no model server, or not both models, it saves `knowledge_agent: disabled` in `config.json` and says so: plans, tasks, checks, `brief`, `impact`, memory and file indexing work as usual, extraction and embedding jobs wait, `cairnmind status` shows `models: not configured (deterministic-only mode)` and how many jobs wait (its `indexing` group counts the embedding jobs, which wait without models, while file indexing itself works), and `cairnmind ask` is a full-text search of the project's memory: it makes no answer (`unavailable`) and lists the passages that match words of the question. `cairnmind models pull` (or `cairnmind models set`) turns the knowledge agent on; restart the service afterwards and the waiting jobs run. To turn it off again, set `knowledge_agent` to `disabled` in `config.json` and restart the service. An installation from before 0.13.0 keeps its models.
 
-`cairnmind doctor` checks Python, Java, tmux, the engine, Ollama and the coding clients, read-only (no logins, downloads or model sessions). It exits 1 when something required is missing (the engine, Java or Docker for it, a store whose writer role was lost or cannot be read, a shell whose commands are refused, an invalid `knowledge_agent`) and 0 otherwise. An installation that only reads a store another one writes is not missing anything: it exits 0, `store_writer.role` is `reader`, and the summary says so and names who writes (a moved or copied data directory of the writer itself is not that: it exits 1); models, tmux and the coding clients never change the exit code. In a terminal it prints a summary: required and present, required and missing, optional and not working (models or a client that are set up but fail), optional and off (without tmux 3.4+ the terminal workspace, without models the local models), and the next step, which names `project add` until a project is registered. `cairnmind doctor --json` prints the full report, which is also what a pipe, a file or a script gets, with the same exit code; it has `projects`, the number of registered projects (`null` when the store cannot be read), and there, without tmux 3.4+ it has `cockpit: unavailable (tmux 3.4+ not found)`, and with no models `knowledge_agent: disabled (deterministic-only mode)`.
+`cairnmind doctor` checks Python, Java, tmux, the engine, Ollama and the coding clients, read-only (no logins, downloads or model sessions). It exits 1 when something required is missing (the engine, Java or Docker for it, a store whose writer role was lost or cannot be read, a shell whose commands are refused, an invalid `knowledge_agent`) and 0 otherwise. An installation that only reads a store another one writes is not missing anything: it exits 0, `store_writer.role` is `reader`, and the summary says so and names who writes (a moved or copied data directory of the writer itself is not that: it exits 1); models, tmux and the coding clients never change the exit code. In a terminal it prints a summary: required and present, required and missing, optional and not working (models or a client that are set up but fail), optional and off (on POSIX without tmux 3.4+ the terminal workspace — native Windows uses the standalone Textual workspace without tmux — and without models the local models), and the next step, which names `project add` until a project is registered. `cairnmind doctor --json` prints the full report, which is also what a pipe, a file or a script gets, with the same exit code; it has `projects`, the number of registered projects (`null` when the store cannot be read), and there, without tmux 3.4+ it has `cockpit: unavailable (tmux 3.4+ not found)`, and with no models `knowledge_agent: disabled (deterministic-only mode)`.
 
 `cairnmind setup` shows, in three lines, where storage runs (and whether this installation writes it), where each memory model runs, where memory text goes, whether the models were evaluated, and what runs on this machine; `--json` prints the structured form. Without a profile it changes no setting of an initialized installation: it ends with the commands that do. Like every command, it first creates a missing `config.json` and saves a database address seen for the first time in `CAIRNMIND_ARCADE_CONNECT_URL`; an empty variable counts as unset. `cairnmind doctor` starts with the same lines as its `topology` key, and `cairnmind status` has it for the running service. A value that comes from a variable (`CAIRNMIND_ARCADE_CONNECT_URL`, `CAIRNMIND_OLLAMA_URL`, `CAIRNMIND_PORT`) names the variable; "config.json" in the report means "not from a variable".
 
@@ -305,7 +309,7 @@ In the workspace, **More → Settings → Storage and models** shows the three l
 
 ### 6. Connect your coding assistants
 
-Install and sign in to the clients you want to use, in the same Ubuntu distribution, with their own installers:
+Install and sign in to the clients you want to use (inside the same Ubuntu distribution for WSL2 only, or directly on Linux, macOS or native Windows) with their own installers:
 
 - [Codex CLI](https://developers.openai.com/codex/cli)
 - [Claude Code](https://code.claude.com/docs/en/setup)
@@ -320,7 +324,7 @@ Each check shows the line of client output that proved it. A client that fails a
 
 `cairnmind doctor --contract --format text` prints the client compatibility checks as one line per client and check, with the output line that confirmed each one or, for a failed check, what was needed and what was found. A check that needs no output shows its requirement in parentheses. Each installed client ends with a `verified_resume` line; the command exits with 1 only when that line is `failed`. A client that is not installed gets a single `installed  missing` line and does not change the exit code. JSON stays the default.
 
-API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall "cairnmind[copilot]"` (or `".[copilot]"` from an unpacked release or source checkout). The other optional extras are `"cairnmind[vec]"` (vectors for the SQLite store), `"cairnmind[nli]"` (`onnxruntime` and `tokenizers` for the opt-in refuse-only local CPU NLI verifier `cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, fine-tuned export `cairnmind/cairnmind-nli-deberta-v3-base-v3` [704 MB FP32 ONNX]; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`), or `"cairnmind[all]"` to install all three (`copilot`, `vec`, and `nli`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
+API agents (OpenAI, Anthropic, OpenAI-compatible endpoints, Ollama) and GitHub Copilot are configured later in the workspace under **Connections**; see [API.md](API.md). GitHub Copilot needs its SDK, which is an optional extra of the package: `uv tool install --python 3.12 --reinstall "cairnmind[copilot]"` (or `".[copilot]"` from an unpacked release or source checkout; Cairnmind supports Python 3.12–3.15, and `--python 3.12` matches the lockfile pin — replace or omit it if installing on 3.13–3.15 with compatible wheels). The other optional extras are `"cairnmind[vec]"` (vectors for the SQLite store), `"cairnmind[nli]"` (`onnxruntime` and `tokenizers` for the opt-in refuse-only local CPU NLI verifier `cairnmind ask --verifier nli`, reading offline local ONNX files from `CAIRNMIND_MODEL_DIR` or `<data_dir>/models/nli/`, fine-tuned export `cairnmind/cairnmind-nli-deberta-v3-base-v3` [704 MB FP32 ONNX]; see `RECOMMENDED_NLI_MODEL` in `src/cairnmind/agents/nli_verifier.py`), or `"cairnmind[all]"` to install all three (`copilot`, `vec`, and `nli`). `cairnmind doctor` names the command when a Copilot connection exists and the SDK is missing.
 
 ### 7. Open your first project
 
@@ -367,7 +371,7 @@ Close editors that use `cairnmind mcp --client external` before this: their next
 
 With the engine in Docker, its image (about 640 MB, pinned by digest) stays in Docker's storage: `cairnmind engine status` names it (`image`); remove it with `docker image rm` and that reference.
 
-This keeps your memory in the data directory that `cairnmind doctor` names ("Memory is kept in ..."). To remove it too, first make a backup with `cairnmind backup ~/cairnmind-backup.cairnmind.json.gz`, then delete the directory. Deleting it cannot be undone.
+This keeps your memory in the data directory that `cairnmind doctor` names ("Memory is kept in ...": `~/.local/share/cairnmind` on Linux, macOS and WSL2, or `%LOCALAPPDATA%\cairnmind` on native Windows). To remove it too, first make a backup with `cairnmind backup ~/cairnmind-backup.cairnmind.json.gz` (on native Windows PowerShell: `cairnmind backup $env:USERPROFILE\cairnmind-backup.cairnmind.json.gz`), then delete the directory. Deleting it cannot be undone.
 
 ## Troubleshooting
 
@@ -379,7 +383,7 @@ This keeps your memory in the data directory that `cairnmind doctor` names ("Mem
 | `Or install Docker and start it; the engine then runs in a container` after `Java not found` | Neither Java 21 nor Docker was found. Install one of them (Docker must be running), then run the installer again. |
 | `Docker is on the path but did not answer` | No Java 21, and `docker` is installed but its daemon does not answer (Docker Desktop stopped, or its WSL integration off). Start Docker and run the installer again, or install Java 21 as above. |
 | `Java not found` or `macOS answers so when no JDK is installed` on macOS | No Java 21 is found. If Homebrew's `openjdk@21` is installed, the installer prints the `sudo ln -sfn ...` line that links it where macOS finds it. |
-| `Version 3.4+ is required` for tmux, or `The terminal workspace needs tmux 3.4 or newer` | Only the terminal workspace needs tmux 3.4+; `cairnmind serve`, `run`, `mcp` and `brief` work without it. Ubuntu 24.04 ships tmux 3.4. On older releases, upgrade Ubuntu or build tmux 3.4. On macOS: `brew upgrade tmux`. |
+| `Version 3.4+ is required` for tmux, or `The terminal workspace needs tmux 3.4 or newer` | Only the POSIX terminal workspace (Linux, WSL2 and macOS) needs tmux 3.4+; on native Windows `cairnmind` opens the standalone Textual workspace without tmux, and `cairnmind serve`, `run`, `mcp` and `brief` work without it everywhere. Ubuntu 24.04 ships tmux 3.4. On older releases, upgrade Ubuntu or build tmux 3.4. On macOS: `brew upgrade tmux`. |
 | `Cannot reach Ollama` | Start `ollama serve`, then run `cairnmind models pull` again. |
 | `Local ArcadeDB is unavailable (ReadTimeout)` after about 30 seconds, while `cairnmind engine status` says the engine runs | Very rarely the engine does not read one request. Nothing is half-written: run the command again. See [STORAGE_AND_MAINTENANCE.md](STORAGE_AND_MAINTENANCE.md#when-the-engine-does-not-read-a-request-558) for backups, restores and indexing. |
 | `cairnmind` exits with code 2 | It needs an interactive terminal. Run it directly in Windows Terminal or another terminal, not through a pipe. |
