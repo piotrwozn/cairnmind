@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind.cli_cmds import first_start
 from cairnmind.memory import integrations
+from cairnmind.pal.process_control import quote_arg
 from cairnmind.scip import ingest
 
 
@@ -97,7 +98,7 @@ def test_a_project_name_with_a_space_is_quoted_in_the_next_step(tmp_path, run, t
     told.clear()
     root = folder(tmp_path, repository=True, commit=True)
     assert run("project", "add", "my app", str(root)).exit_code == 0
-    assert "cairnmind remember 'my app' " in told[-1]
+    assert f"cairnmind remember {quote_arg('my app')} " in told[-1]
 
 
 def test_adding_a_registered_project_says_it_existed(tmp_path, run, told):

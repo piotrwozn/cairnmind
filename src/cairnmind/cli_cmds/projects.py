@@ -125,8 +125,6 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
     def _run_project_add(ctx: typer.Context, name: str | None, root: str | None, clone: str | None,
                          via: str, branch: str | None, fresh: bool, as_json: bool, no_scip: bool = False) -> None:
-        import shlex
-
         from cairnmind.cli_cmds import first_start
         from cairnmind.memory import project_clone
         from cairnmind.memory.brief import _git_out
@@ -215,7 +213,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             scip_info = enqueue_project_scip(store, ctx.obj, project["id"], resolved_root)
         # Said, never silent (#327): whether a removed project came back, or one that keeps its memory did not.
         restored, kept, details = removal.add_outcome(removed, known, project)
-        quoted = shlex.quote(safe_text(chosen_name))
+        quoted = quote_arg(safe_text(chosen_name))
         jobs, waiting_line = _jobs_after_add(ctx.obj, store, project["id"], quoted)
         published = found_memory.get("published_memory")
 
@@ -475,15 +473,28 @@ def register(apps: dict[str, typer.Typer]) -> None:
                        **({"worktree": str(_resolve_cli_path(worktree))} if worktree else {})}))
 
     @app.command()
-    @initialized
-    def brief(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None,
-              as_json: Annotated[bool, typer.Option("--json", help="Print the marked lines as JSON.")] = False):
-        """Show where work stopped: checkpoint, next task, check evidence, commits and proposals. Asks no model."""
+    def brief(
+        ctx: typer.Context,
+        project: Annotated[
+            str | None,
+            typer.Argument(
+                metavar="[PROJECT]",
+                help="The project's name, id or folder. Defaults to the current worktree or directory.",
+            ),
+        ] = None,
+        worktree: Path | None = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the marked lines as JSON.")] = False,
+    ):
+        """Show where work stopped: checkpoint, next task, check evidence, commits and proposals. Read-only; asks no model."""
         from cairnmind.memory.brief import build_brief
-        # Read the store directly, as `tasks list` does: starting the service could start model work.
-        store = _io.store_for(ctx.obj)
-        pid = _io.resolve_project(store, project)["id"]
-        result = build_brief(store, pid, _io.actor_scope(store, pid, worktree))
+        store = _io.store_for_read(ctx.obj)
+        target = project if project is not None else str(_resolve_cli_path(worktree or Path.cwd()))
+
+        def read():
+            pid = _io.resolve_project(store, target)["id"]
+            return pid, build_brief(store, pid, _io.actor_scope(store, pid, worktree))
+
+        result = store.read_consistently(read, _io.READ_KINDS["brief"])
         if as_json:
             _io.output(result)
         else:
@@ -895,11 +906,10 @@ def register(apps: dict[str, typer.Typer]) -> None:
             typer.echo(f"Cairnmind: {first_start.DEGRADED_ORIGIN_NOTE}", err=True)
 
         def sentences():
-            import shlex
-
             from cairnmind.cli_cmds import first_start
+            from cairnmind.pal.process_control import quote_arg
             from cairnmind.pal.terminal_safe import safe_text
-            quoted = shlex.quote(safe_text(project))
+            quoted = quote_arg(safe_text(project))
             extra = [first_start.DEGRADED_ORIGIN_NOTE] if has_degraded_origin(result) else []
             # brief lists a proposed record for review, except a task or a checkpoint, which it leaves out.
             if result.get("status") == "proposed" and kind not in {"task", "checkpoint"}:

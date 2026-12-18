@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shlex
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -54,6 +53,7 @@ from cairnmind.cli_cmds.first_start import (
     cockpit_status,
 )
 from cairnmind.pal import platform_hints
+from cairnmind.pal.process_control import quote_arg
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.engine_docker import DOCKER_ATTENTION
 from cairnmind.storage.graph_duplicates import IN_PROJECT, IN_REMOVED_PROJECT
@@ -443,7 +443,7 @@ def summary(report: dict, language: str = "en") -> list[str]:
             else _t(
                 IN_PROJECT,
                 language,
-                project=shlex.quote(safe_text(row["project"])),
+                project=quote_arg(safe_text(row["project"])),
                 vertices=row.get("vertices", 0),
                 edges=row.get("edges", 0),
             )
