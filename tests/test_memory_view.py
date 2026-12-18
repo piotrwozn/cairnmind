@@ -478,3 +478,214 @@ def test_anchored_external_record_is_distinguished_from_degraded(snapshot):
     assert "  origin: written by an external client's session (history unarchived, evidence anchored)" in anchored_block
     assert "never verified" not in anchored_block
     assert EXTERNAL_LINE in degraded_block
+
+
+def _enrich_checks(manifest, payload):
+    payload["sources"] += [
+        {"id": "out1", "uri": "check://run1/stdout", "kind": "check_output", "sha256": "1" * 64,
+         "content": "2 passed in 0.05s\n", "metadata": {"raw_sha256": "a1" * 32, "stream": "stdout"}},
+        {"id": "err1", "uri": "check://run1/stderr", "kind": "check_output", "sha256": "b1" * 32,
+         "content": "  \n", "metadata": {"stream": "stderr"}},
+        {"id": "out0", "uri": "check://run0/stdout", "kind": "check_output", "sha256": "2" * 64,
+         "content": "FAILED test_retry\n", "metadata": {"raw_sha256": "c0" * 32, "stream": "stdout"}},
+    ]
+    code_ok = {"status": "fresh", "head": "1111111111111111111111111111111111111111",
+               "manifest_hash": "m1" * 32, "fingerprint": "f1" * 32}
+    payload["check_runs"][0].update(
+        worktree="/home/ana/src/shop",
+        started_at="2026-11-01T10:59:00+00:00",
+        profile_hash="p1" * 32,
+        task_definition_hash="td1" + "0" * 61,
+        code_before=dict(code_ok),
+        code_after=dict(code_ok),
+        reasons=[],
+        source_ids={"stdout": "out1", "stderr": "err1"},
+    )
+    payload["check_runs"][1].update(
+        worktree="/home/ana/src/shop",
+        started_at="2026-11-01T08:59:00+00:00",
+        profile_hash="p0" * 32,
+        task_definition_hash="td0" + "0" * 61,
+        code_before={"status": "fresh", "head": "2222" * 10, "manifest_hash": "m0" * 32, "fingerprint": "f0" * 32},
+        code_after={"status": "fresh", "head": "3333" * 10, "manifest_hash": "m0" * 32, "fingerprint": "f2" * 32},
+        reasons=["code changed during check"],
+        source_ids={"stdout": "out0"},
+    )
+    manifest["counts"]["sources"] = len(payload["sources"])
+
+
+def test_default_render_is_byte_identical_with_rich_check_run_metadata(snapshot):
+    manifest, payload = snapshot
+    before = render_snapshot(manifest, payload)
+    _enrich_checks(manifest, payload)
+    manifest["counts"]["sources"] = 2
+    assert render_snapshot(manifest, payload) == before
+    assert render_snapshot(manifest, payload, check_details=False) == before
+
+
+def test_check_details_shows_verification_fields_raw_sha256_and_drift(snapshot):
+    manifest, payload = snapshot
+    _enrich_checks(manifest, payload)
+    text = render_snapshot(manifest, payload, kind="task", check_details=True)
+    assert "        origin: local_runner (claimed by snapshot; not verified locally)" in text
+    assert f"        head: {'1' * 40}" in text
+    assert f"        manifest_hash: {'m1' * 32}" in text
+    assert f"        profile_hash: {'p1' * 32}" in text
+    assert f"        task_definition_hash: td1{'0' * 61}" in text
+    assert f"        fingerprint: {'f1' * 32}" in text
+    assert "        outcome: completed  returncode: 0  passed: true" in text
+    assert f"        stdout raw_sha256: {'a1' * 32}" in text
+    # Falls back to source sha256 when metadata.raw_sha256 is absent, and 'none' when stream is absent.
+    assert f"        stderr raw_sha256: {'b1' * 32}" in text
+    assert "        stderr raw_sha256: none" in text
+    assert f"        head: {'2222' * 10} -> {'3333' * 10} (changed during run)" in text
+    assert "        reasons: code changed during check" in text
+    assert "        worktree: /home/ana/src/shop" in text
+    assert "fresh" not in text.replace("not fresh evidence", "")
+    # Without --sources, check output text is not printed.
+    assert "2 passed in 0.05s" not in text
+
+
+def test_check_details_with_sources_shares_total_text_budget(snapshot, monkeypatch):
+    manifest, payload = snapshot
+    _enrich_checks(manifest, payload)
+    monkeypatch.setattr(memory_view, "TOTAL_TEXT_LIMIT", 120)
+    payload["sources"][0]["content"] = "r" * 100
+    payload["sources"][-3]["content"] = "o" * 80
+    text = render_snapshot(manifest, payload, kind="task", sources_text=True, check_details=True)
+    assert "          | " + "o" * 20 in text and "o" * 21 not in text
+    assert "          (60 more characters left out)" in text
+    assert "empty, not shown" in text
+    assert text.count("Source texts are limited to 120 characters in all; further texts are not shown.") == 1
+
+
+def test_kind_check_run_omits_records_and_plans_sorts_handles_orphans_and_greps(snapshot):
+    manifest, payload = snapshot
+    _enrich_checks(manifest, payload)
+    payload["check_runs"].append({
+        "id": "run0a", "task_id": "missing-task", "profile_id": "lint", "passed": True,
+        "outcome": "completed", "returncode": 0, "ended_at": "2026-11-01T11:00:00+00:00",
+        "origin": "local_runner", "reasons": ["lint note"],
+    })
+    manifest["counts"]["check_runs"] = 3
+    text = render_snapshot(manifest, payload, kind="check_run")
+    assert "Records (" not in text and "Plans (" not in text
+    assert "Historical check runs (3 shown of 3) — claimed by snapshot; not verified locally" in text
+    # Tie on ended_at breaks deterministically to ascending id (run0a before run1), then older run0.
+    assert text.index("  id: run0a  ") < text.index("  id: run1  ") < text.index("  id: run0  ")
+    assert "  id: run0a  task: missing-task (orphan)" in text
+    assert f"  profile_hash: {'p1' * 32}" in text
+    assert "Nothing in this snapshot matches" not in text
+
+    for query in ("lint", "run0a", "missing-task", "1111" * 10, "m1" * 32, "p1" * 32, "completed", "lint note"):
+        matched = render_snapshot(manifest, payload, kind="check_run", grep=query)
+        assert "Historical check runs (0 shown" not in matched, query
+    assert "2 passed in 0.05s" in render_snapshot(
+        manifest, payload, kind="check_run", grep="0.05s", sources_text=True
+    )
+    none_text = render_snapshot(manifest, payload, kind="check_run", grep="no-such-token")
+    assert "Historical check runs (0 shown of 3)" in none_text
+    assert "Nothing in this snapshot matches the filters." in none_text
+
+    # Orphan runs also render under --checks with kind=None, status=None.
+    all_checks = render_snapshot(manifest, payload, check_details=True)
+    assert "Historical check runs (orphan, 1 shown of 1) — claimed by snapshot; not verified locally" in all_checks
+
+    with pytest.raises(ValueError, match="Check runs have no status"):
+        render_snapshot(manifest, payload, kind="check_run", status="confirmed")
+
+
+def test_check_run_bool_returncode_and_escape_safety_in_text_and_json(snapshot, monkeypatch):
+    manifest, payload = snapshot
+    _enrich_checks(manifest, payload)
+    payload["check_runs"][0].update(
+        passed=True,
+        outcome="completed",
+        returncode=False,
+        origin="local_runner\x1b[31m",
+        worktree="/tmp/wt\r\nforged: line",
+        reasons=["bad \u202ereason"],
+    )
+    payload["sources"][-3]["content"] = "ok \x1b[32m\u202e\nforged: output"
+    text = render_snapshot(manifest, payload, kind="check_run", sources_text=True)
+    assert not any(ch in text for ch in "\x1b\r\u202e")
+    assert "\nforged: line" not in text and "\nforged: output" not in text
+    assert "returncode: False  passed: false" in text
+    assert "local_runner\\x1b[31m (claimed by snapshot; not verified locally)" in text
+    assert "\\u202ereason" in text
+
+    monkeypatch.setattr(memory_view, "_load_snapshot", lambda path: (None, None, manifest, payload))
+    data = memory_view.snapshot_data("/fake", kind="check_run", sources_text=True)
+    run1 = next(item for item in data["check_runs"] if item["id"] == "run1")
+    assert run1["returncode"] is False and run1["passed"] is False
+    assert run1["verified_locally"] is False and data["verified_locally"] is False
+    assert run1["claimed_origin"] == "local_runner\x1b[31m"
+    assert run1["output_sha256"] == {"stdout": "a1" * 32, "stderr": "b1" * 32}
+    assert "\\x1b[32m" in run1["outputs"]["stdout"] and run1["outputs"]["stderr"] is None
+
+
+def test_snapshot_data_filters_truncation_and_cli_session_guard(snapshot, monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+
+    from typer.testing import CliRunner
+
+    from cairnmind import cli
+
+    manifest, payload = snapshot
+    _enrich_checks(manifest, payload)
+    payload["sources"][-3]["content"] = "x" * 100
+    monkeypatch.setattr(memory_view, "_load_snapshot", lambda path: (None, None, manifest, payload))
+
+    full = memory_view.snapshot_data("/fake")
+    assert set(full) == {
+        "snapshot_id", "project", "origin_root", "created_at", "verified_locally",
+        "filters", "records", "plans", "check_runs",
+    }
+    assert len(full["check_runs"]) == 2 and "outputs" not in full["check_runs"][0]
+    drifted = next(item for item in full["check_runs"] if item["id"] == "run0")
+    assert drifted["head"] is None and drifted["head_before"] == "2222" * 10 and drifted["head_after"] == "3333" * 10
+    assert memory_view.snapshot_data("/fake", kind="decision")["check_runs"] == []
+    assert memory_view.snapshot_data("/fake", kind="plan")["check_runs"] == []
+    assert len(memory_view.snapshot_data("/fake", kind="task")["check_runs"]) == 2
+    assert memory_view.snapshot_data("/fake", kind="check_run")["records"] == []
+    assert memory_view.snapshot_data("/fake", kind="check_run")["plans"] == []
+
+    monkeypatch.setattr(memory_view, "TOTAL_TEXT_LIMIT", 25)
+    bounded = memory_view.snapshot_data("/fake", kind="check_run", sources_text=True)
+    r1 = next(item for item in bounded["check_runs"] if item["id"] == "run1")
+    r0 = next(item for item in bounded["check_runs"] if item["id"] == "run0")
+    assert r1["outputs"]["stdout"] == "x" * 25 and r1["outputs_truncated"] is True
+    assert r0["outputs"]["stdout"] is None and r0["outputs_truncated"] is True
+    payload["sources"][-1]["content"] = "y" * 30 + "HIDDEN_FAIL\n"
+    # grep in --json --sources does not match text hidden beyond TOTAL_TEXT_LIMIT.
+    assert memory_view.snapshot_data(
+        "/fake", kind="check_run", grep="HIDDEN_FAIL", sources_text=True
+    )["check_runs"] == []
+
+    # CLI --json preserves SESSION_ID POST /memory/inspect authorization and expected_snapshot_id check.
+    calls = []
+    monkeypatch.setenv("CAIRNMIND_SESSION_ID", "sess-1")
+    monkeypatch.setattr(cli, "request", lambda s, m, p, **kw: calls.append((m, p, kw)) or {"snapshot_id": "a" * 64})
+    res = CliRunner().invoke(cli.app, ["memory", "show", str(tmp_path / "pkg"), "--checks", "--json"])
+    assert res.exit_code == 0, res.output or repr(res.exception)
+    assert len(calls) == 1 and calls[0][:2] == ("POST", "/memory/inspect")
+    parsed = json.loads(res.stdout)
+    assert parsed["verified_locally"] is False and parsed["filters"]["checks"] is True
+
+    monkeypatch.setattr(cli, "request", lambda s, m, p, **kw: {"snapshot_id": "0" * 64})
+    swapped = CliRunner().invoke(cli.app, ["memory", "show", str(tmp_path / "pkg"), "--json"])
+    assert swapped.exit_code == 1 and "changed while it was being authorized" in str(swapped.exception)
+
+    # Smoke-test committed sample snapshot offline (no hardcoded profile_hash).
+    monkeypatch.undo()
+    monkeypatch.delenv("CAIRNMIND_SESSION_ID", raising=False)
+    monkeypatch.delenv("DEVBRAIN_SESSION_ID", raising=False)
+    sample = Path(__file__).resolve().parents[1] / "examples" / "sample-project" / ".memory" / "cairnmind"
+    sample_json = CliRunner().invoke(cli.app, ["memory", "show", str(sample), "--kind", "check_run", "--sources", "--json"])
+    assert sample_json.exit_code == 0, sample_json.output or repr(sample_json.exception)
+    sample_data = json.loads(sample_json.stdout)
+    assert sample_data["verified_locally"] is False and len(sample_data["check_runs"]) == 1
+    assert sample_data["check_runs"][0]["output_sha256"]["stderr"]
+    sample_txt = CliRunner().invoke(cli.app, ["memory", "show", str(sample), "--checks"])
+    assert sample_txt.exit_code == 0 and "claimed by snapshot; not verified locally" in sample_txt.output

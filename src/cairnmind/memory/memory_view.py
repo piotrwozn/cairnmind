@@ -13,7 +13,9 @@ from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.store import STATUSES
 
 RECORD_KINDS = ("decision", "constraint", "task", "fact", "question", "preference", "checkpoint")
-SHOW_KINDS = (*RECORD_KINDS, "plan")
+SHOW_KINDS = (*RECORD_KINDS, "plan", "check_run")
+_CHECK_CLAIM = "claimed by snapshot; not verified locally"
+_OUTPUT_STREAMS = ("stdout", "stderr")
 _TASK_CLAIMS = (("test_passed", "test passed"), ("review_passed", "review passed"),
                 ("acceptance_passed", "acceptance passed"))
 
@@ -41,16 +43,63 @@ def _plural(count, noun):
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _check_run(run):
+def _run_passed(run):
     code = run.get("returncode")
     # The same condition as the verifier: a bare "passed" flag is not enough.
-    if run.get("passed") is True and run.get("outcome") == "completed" and type(code) is int and code == 0:
-        result = "passed"
-    else:
-        result = (f"not passed ({_line(run.get('outcome', 'unknown'))}"
-                  + (f", exit {_line(code)})" if code is not None else ")"))
-    return (f"      {_line(run.get('profile_id', '?'))}: {result}, ended {_line(run.get('ended_at', 'unknown'))}, "
+    return run.get("passed") is True and run.get("outcome") == "completed" and type(code) is int and code == 0
+
+
+def _run_result(run):
+    if _run_passed(run):
+        return "passed"
+    code = run.get("returncode")
+    return (f"not passed ({_line(run.get('outcome', 'unknown'))}"
+            + (f", exit {_line(code)})" if code is not None else ")"))
+
+
+def _check_run(run):
+    return (f"      {_line(run.get('profile_id', '?'))}: {_run_result(run)}, "
+            f"ended {_line(run.get('ended_at', 'unknown'))}, "
             f"recorded by {_line(run.get('origin', 'unknown'))}, run {_line(run['id'])}")
+
+
+def _sort_runs(items):
+    ordered = sorted(items, key=lambda r: str(r.get("id") or ""))
+    ordered.sort(key=lambda r: str(r.get("ended_at") or ""), reverse=True)
+    return ordered
+
+
+def _code_field(run, field):
+    before = run.get("code_before") if isinstance(run.get("code_before"), dict) else {}
+    after = run.get("code_after") if isinstance(run.get("code_after"), dict) else {}
+    raw_before, raw_after = before.get(field), after.get(field)
+    b_val = raw_before if _text_id(raw_before) else None
+    a_val = raw_after if _text_id(raw_after) else None
+    return (b_val if b_val == a_val else None), b_val, a_val
+
+
+def _format_code_field(stable, before_val, after_val):
+    if before_val == after_val:
+        return _line(stable) if stable is not None else "unknown"
+    return f"{_line(before_val or 'unknown')} -> {_line(after_val or 'unknown')} (changed during run)"
+
+
+def _output_source_map(run):
+    raw = run.get("source_ids")
+    if not isinstance(raw, dict):
+        return {}
+    return {stream: raw[stream] for stream in _OUTPUT_STREAMS if _text_id(raw.get(stream))}
+
+
+def _output_sha256(run, sources):
+    result = {}
+    mapped = _output_source_map(run)
+    for stream in _OUTPUT_STREAMS:
+        row = sources.get(mapped[stream]) if stream in mapped else None
+        raw_sha = _metadata(row).get("raw_sha256") if row else None
+        sha = row.get("sha256") if row else None
+        result[stream] = raw_sha if _text_id(raw_sha) else (sha if _text_id(sha) else None)
+    return result
 
 
 SOURCE_TEXT_LIMIT = 1200  # characters printed per source
@@ -229,29 +278,158 @@ def _source_lines(ids, sources, left, cache):
     return lines, seen, used, limited
 
 
-def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sources_text=False):
-    """Return the text view of an already validated snapshot."""
+def _validate_filters(kind, status):
     if kind is not None and kind not in SHOW_KINDS:
         raise ValueError(f"Unknown kind {kind!r}; choose one of: {', '.join(SHOW_KINDS)}")
     if status is not None and status not in STATUSES:
         raise ValueError(f"Unknown status {status!r}; choose one of: {', '.join(sorted(STATUSES))}")
     if kind == "plan" and status is not None:
         raise ValueError("Plans have no status; use --status with records only")
+    if kind == "check_run" and status is not None:
+        raise ValueError("Check runs have no status; use --status with records only")
+
+
+def _check_run_grep_fields(run, output_seen=()):
+    values = [run.get("profile_id"), run.get("id"), run.get("task_id"),
+              run.get("profile_hash"), run.get("outcome")]
+    for field in ("head", "manifest_hash"):
+        _, before_val, after_val = _code_field(run, field)
+        values.extend((before_val, after_val))
+    reasons = run.get("reasons")
+    if isinstance(reasons, list):
+        values.extend(reasons)
+    return [*(_line(value) for value in values if value is not None), *output_seen]
+
+
+def _check_run_output_lines(run, sources, left, cache, indent):
+    ids = list(_output_source_map(run).values())
+    if not ids:
+        return [], [], 0, False
+    raw_lines, seen, used, hit = _source_lines(ids, sources, left, cache)
+    if indent:
+        raw_lines = [indent + line for line in raw_lines]
+    return raw_lines, seen, used, hit
+
+
+def _check_run_output_data(run, sources, left, cache):
+    mapped = _output_source_map(run)
+    outputs = {"stdout": None, "stderr": None}
+    used, truncated = 0, False
+    for stream in _OUTPUT_STREAMS:
+        identifier = mapped.get(stream)
+        if not identifier:
+            continue
+        why, whole = _prepared(identifier, sources, cache)
+        if why:
+            continue
+        if left - used <= 0:
+            truncated = True
+            continue
+        allowed = min(SOURCE_TEXT_LIMIT, left - used)
+        kept = _cut(whole, allowed)
+        if not kept:
+            truncated, used = True, left
+            continue
+        if len(kept) < len(whole):
+            truncated = True
+        outputs[stream] = kept
+        used += len(kept)
+    return outputs, used, truncated
+
+
+def _check_run_detail_lines(run, sources, indent, output_lines=()):
+    reasons = run.get("reasons")
+    reason_items = [item for item in reasons if item is not None] if isinstance(reasons, list) else []
+    out_sha = _output_sha256(run, sources)
+    code = run.get("returncode")
+    lines = [
+        f"{indent}origin: {_line(run.get('origin') or 'unknown')} ({_CHECK_CLAIM})",
+        f"{indent}worktree: {_line(run.get('worktree') or 'unknown')}",
+        f"{indent}started: {_line(run.get('started_at') or 'unknown')}  "
+        f"ended: {_line(run.get('ended_at') or 'unknown')}",
+        f"{indent}outcome: {_line(run.get('outcome') or 'unknown')}  "
+        f"returncode: {_line(code if code is not None else 'none')}  "
+        f"passed: {'true' if _run_passed(run) else 'false'}",
+    ]
+    if reason_items:
+        lines.append(f"{indent}reasons: " + "; ".join(_line(item) for item in reason_items))
+    for field in ("head", "manifest_hash"):
+        lines.append(f"{indent}{field}: {_format_code_field(*_code_field(run, field))}")
+    lines += [
+        f"{indent}profile_hash: {_line(run.get('profile_hash') or 'unknown')}",
+        f"{indent}task_definition_hash: {_line(run.get('task_definition_hash') or 'unknown')}",
+        f"{indent}fingerprint: {_format_code_field(*_code_field(run, 'fingerprint'))}",
+        f"{indent}stdout raw_sha256: {_line(out_sha['stdout'] or 'none')}",
+        f"{indent}stderr raw_sha256: {_line(out_sha['stderr'] or 'none')}",
+        *output_lines,
+    ]
+    return lines
+
+
+def _format_standalone_run(run, sources, task_ids, output_lines=()):
+    task_id = run.get("task_id")
+    if not _text_id(task_id):
+        task_label = "unknown (orphan)"
+    elif task_id not in task_ids:
+        task_label = f"{_line(task_id)} (orphan)"
+    else:
+        task_label = _line(task_id)
+    return [
+        "",
+        f"[check_run] {_line(run.get('profile_id', '?'))}: {_run_result(run)}, "
+        f"ended {_line(run.get('ended_at', 'unknown'))}",
+        f"  id: {_line(run.get('id', 'unknown'))}  task: {task_label}",
+        *_check_run_detail_lines(run, sources, "  ", output_lines),
+    ]
+
+
+def _serialize_check_run(run, sources, *, outputs=None, outputs_truncated=False):
+    reasons = run.get("reasons")
+    entry = {
+        "id": run.get("id"),
+        "task_id": run.get("task_id"),
+        "profile_id": run.get("profile_id"),
+        "claimed_origin": run.get("origin"),
+        "verified_locally": False,
+        "head": None,
+        "manifest_hash": None,
+        "profile_hash": run.get("profile_hash"),
+        "task_definition_hash": run.get("task_definition_hash"),
+        "fingerprint": None,
+        "returncode": run.get("returncode"),
+        "outcome": run.get("outcome"),
+        "passed": _run_passed(run),
+        "reasons": list(reasons) if isinstance(reasons, list) else [],
+        "worktree": run.get("worktree"),
+        "started_at": run.get("started_at"),
+        "ended_at": run.get("ended_at"),
+        "output_sha256": _output_sha256(run, sources),
+    }
+    for field in ("head", "manifest_hash", "fingerprint"):
+        stable, before_val, after_val = _code_field(run, field)
+        entry[field] = stable
+        if before_val != after_val:
+            entry[f"{field}_before"] = before_val
+            entry[f"{field}_after"] = after_val
+    if outputs is not None:
+        entry["outputs"] = outputs
+        if outputs_truncated:
+            entry["outputs_truncated"] = True
+    return entry
+
+
+def _select_base(payload, *, kind, status, grep, sources_text, include_task_run_outputs=False):
+    _validate_filters(kind, status)
     needle = grep.casefold() if grep else None
     sources = {row["id"]: row for row in payload["sources"]}
     records = {row["id"]: row for row in payload["records"]}
+    task_ids = {row["id"] for row in records.values() if row.get("kind") == "task"}
     runs = {}
     for run in payload["check_runs"]:
-        runs.setdefault(run["task_id"], []).append(run)
+        runs.setdefault(run.get("task_id"), []).append(run)
 
     def uris(source_ids):
         return [sources[i]["uri"] for i in source_ids if i in sources]
-
-    def listed(source_ids):
-        return ", ".join(_line(sources[i]["uri"]) + _source_mark(sources[i]) for i in source_ids if i in sources)
-
-    def origin(own, source_ids):
-        return _origin_line(own, [sources.get(i) for i in source_ids])
 
     def found(*texts):
         return needle is None or any(needle in str(text).casefold() for text in texts)
@@ -262,7 +440,7 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
     candidates.sort(key=lambda row: order.get(row["kind"], len(order)))
     # Source texts are laid out in the order they will be printed, so that the total bound falls where the
     # reader sees it and --grep can match only text that is on the screen.
-    shown_records, texts, left, limited, escaped = [], {}, TOTAL_TEXT_LIMIT, False, {}
+    shown_records, texts, run_texts, left, limited, escaped = [], {}, {}, TOTAL_TEXT_LIMIT, False, {}
     for row in candidates:
         lines, seen, used, hit = (_source_lines(row["source_ids"], sources, left, escaped) if sources_text
                                   else ([], [], 0, False))
@@ -273,6 +451,55 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
             shown_records.append(row)
             texts[row["id"]] = lines
             left -= used
+            if include_task_run_outputs and sources_text and row["kind"] == "task" and runs.get(row["id"]):
+                for run in _sort_runs(runs[row["id"]]):
+                    r_lines, _, r_used, r_hit = _check_run_output_lines(run, sources, left, escaped, "      ")
+                    limited = limited or r_hit
+                    run_texts[id(run)] = r_lines
+                    left -= r_used
+    shown_plans = [] if kind not in (None, "plan") or status is not None else [
+        row for row in sorted(payload["plans"], key=lambda row: (row["title"], row["id"]))
+        if found(row["title"], row["goal"], *row["constraints"],
+                 *(_first_line(records[step]["content"]) for step in row["step_ids"]), *uris(row["source_ids"]))]
+    return {
+        "sources": sources,
+        "records": records,
+        "task_ids": task_ids,
+        "runs": runs,
+        "uris": uris,
+        "found": found,
+        "shown_records": shown_records,
+        "texts": texts,
+        "run_texts": run_texts,
+        "shown_plans": shown_plans,
+        "left": left,
+        "limited": limited,
+        "escaped": escaped,
+    }
+
+
+def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sources_text=False, check_details=False):
+    """Return the text view of an already validated snapshot."""
+    show_details = bool(check_details) or kind == "check_run"
+    state = _select_base(
+        payload,
+        kind=kind,
+        status=status,
+        grep=grep,
+        sources_text=sources_text,
+        include_task_run_outputs=show_details and kind != "check_run",
+    )
+    sources, records, task_ids = state["sources"], state["records"], state["task_ids"]
+    runs, uris, found = state["runs"], state["uris"], state["found"]
+    shown_records, texts, shown_plans = state["shown_records"], state["texts"], state["shown_plans"]
+    run_texts, left, limited, escaped = state["run_texts"], state["left"], state["limited"], state["escaped"]
+
+    def listed(source_ids):
+        return ", ".join(_line(sources[i]["uri"]) + _source_mark(sources[i]) for i in source_ids if i in sources)
+
+    def origin(own, source_ids):
+        return _origin_line(own, [sources.get(i) for i in source_ids])
+
     replacing = {}
     for row in records.values():
         if _text_id(row.get("supersedes")):
@@ -288,10 +515,32 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
     def named(identifier):
         other = records.get(identifier)
         return _line(identifier) + (f" ({_line(other['key'])})" if other else "")
-    shown_plans = [] if kind not in (None, "plan") or status is not None else [
-        row for row in sorted(payload["plans"], key=lambda row: (row["title"], row["id"]))
-        if found(row["title"], row["goal"], *row["constraints"],
-                 *(_first_line(records[step]["content"]) for step in row["step_ids"]), *uris(row["source_ids"]))]
+
+    all_runs = payload["check_runs"]
+    shown_runs, total_standalone_runs, standalone_orphan = [], 0, False
+    if kind == "check_run":
+        total_standalone_runs = len(all_runs)
+        for run in _sort_runs(all_runs):
+            r_lines, seen, used, hit = (_check_run_output_lines(run, sources, left, escaped, "")
+                                        if sources_text else ([], [], 0, False))
+            limited = limited or hit
+            if found(*_check_run_grep_fields(run, seen)):
+                shown_runs.append(run)
+                run_texts[id(run)] = r_lines
+                left -= used
+    elif show_details and kind is None and status is None:
+        orphans = [run for run in all_runs if not (_text_id(run.get("task_id")) and run["task_id"] in task_ids)]
+        if orphans:
+            standalone_orphan = True
+            total_standalone_runs = len(orphans)
+            for run in _sort_runs(orphans):
+                r_lines, seen, used, hit = (_check_run_output_lines(run, sources, left, escaped, "")
+                                            if sources_text else ([], [], 0, False))
+                limited = limited or hit
+                if found(*_check_run_grep_fields(run, seen)):
+                    shown_runs.append(run)
+                    run_texts[id(run)] = r_lines
+                    left -= used
 
     project, counts = manifest["project"], manifest["counts"]
     out = ["Portable memory snapshot (read-only view; nothing is imported or written)",
@@ -310,7 +559,7 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
     if filters:
         out.append("filters:   " + " ".join(filters))
 
-    if kind != "plan":
+    if kind not in ("plan", "check_run"):
         out += ["", f"Records ({len(shown_records)} shown of {len(records)})"]
     plan_revisions = {r["id"]: r for r in payload.get("plan_revisions") or [] if isinstance(r, dict) and r.get("id")}
     for row in shown_records:
@@ -346,8 +595,18 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
             out.append("  reported by an agent, not verified by this view: " + ", ".join(claims))
         if runs.get(row["id"]):
             out.append("  historical check runs (carried in this snapshot; not fresh evidence for your checkout):")
-            out += [_check_run(run) for run in sorted(runs[row["id"]], key=lambda r: str(r.get("ended_at") or ""),
-                                                      reverse=True)]
+            if show_details:
+                for run in _sort_runs(runs[row["id"]]):
+                    out.append(_check_run(run))
+                    out += _check_run_detail_lines(run, sources, "        ", run_texts.get(id(run), ()))
+            else:
+                out += [_check_run(run) for run in sorted(runs[row["id"]], key=lambda r: str(r.get("ended_at") or ""),
+                                                          reverse=True)]
+
+    if kind == "check_run":
+        out += ["", f"Historical check runs ({len(shown_runs)} shown of {total_standalone_runs}) — {_CHECK_CLAIM}"]
+        for run in shown_runs:
+            out += _format_standalone_run(run, sources, task_ids, run_texts.get(id(run), ()))
 
     if limited:
         out += ["", f"Source texts are limited to {TOTAL_TEXT_LIMIT:,} characters in all; further texts are not shown."]
@@ -370,7 +629,14 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
             out.append(f"  {number}. [{_line(task['metadata'].get('state', 'todo'))}] "
                        f"{_first_line(task['content'])} ({_line(step)})"
                        + _step_mark(task["metadata"], [sources.get(i) for i in task["source_ids"]]))
-    if not shown_records and not shown_plans:
+    if standalone_orphan and (shown_runs or not grep):
+        out += [
+            "",
+            f"Historical check runs (orphan, {len(shown_runs)} shown of {total_standalone_runs}) — {_CHECK_CLAIM}",
+        ]
+        for run in shown_runs:
+            out += _format_standalone_run(run, sources, task_ids, run_texts.get(id(run), ()))
+    if not shown_records and not shown_plans and not shown_runs:
         if filters:
             out += ["", "Nothing in this snapshot matches the filters."]
         elif payload["sources"]:
@@ -380,9 +646,73 @@ def render_snapshot(manifest, payload, *, kind=None, status=None, grep=None, sou
     return "\n".join(out)
 
 
-def show_snapshot(path, *, kind=None, status=None, grep=None, sources_text=False, expected_snapshot_id=None):
-    """Validate the package exactly as ``inspect_snapshot`` does, then render it."""
+def _snapshot_payload_data(manifest, payload, *, kind=None, status=None, grep=None, sources_text=False,
+                           check_details=False):
+    state = _select_base(payload, kind=kind, status=status, grep=grep, sources_text=sources_text)
+    sources, runs, found = state["sources"], state["runs"], state["found"]
+    shown_records, shown_plans = state["shown_records"], state["shown_plans"]
+    left, escaped = state["left"], state["escaped"]
+    all_runs = payload["check_runs"]
+    attached_ids = {id(run) for row in shown_records if row["kind"] == "task" for run in runs.get(row["id"], ())}
+    if kind == "check_run":
+        pool = _sort_runs(all_runs)
+    elif kind == "task" or (kind is None and status is not None):
+        pool = _sort_runs([run for run in all_runs if id(run) in attached_ids])
+    elif kind is None:
+        pool = _sort_runs(all_runs)
+    else:
+        pool = []
+
+    serialized = []
+    for run in pool:
+        outputs, used, truncated = (_check_run_output_data(run, sources, left, escaped)
+                                    if sources_text else (None, 0, False))
+        include = True
+        if grep and (kind == "check_run" or (kind is None and status is None and id(run) not in attached_ids)):
+            seen = [text for text in (outputs or {}).values() if text]
+            include = found(*_check_run_grep_fields(run, seen))
+        if not include:
+            continue
+        left -= used
+        serialized.append(_serialize_check_run(run, sources, outputs=outputs, outputs_truncated=truncated))
+
+    return {
+        "snapshot_id": manifest["snapshot_id"],
+        "project": dict(manifest["project"]),
+        "origin_root": manifest["origin_root"],
+        "created_at": manifest.get("created_at"),
+        "verified_locally": False,
+        "filters": {
+            "kind": kind,
+            "status": status,
+            "grep": grep,
+            "checks": bool(check_details),
+            "sources": bool(sources_text),
+        },
+        "records": [dict(row) for row in shown_records],
+        "plans": [dict(row) for row in shown_plans],
+        "check_runs": serialized,
+    }
+
+
+def _load_authorized(path, expected_snapshot_id=None):
     _, _, manifest, payload = _load_snapshot(path)
     if expected_snapshot_id is not None and manifest["snapshot_id"] != expected_snapshot_id:
         raise ValueError("Memory package changed while it was being authorized")
-    return render_snapshot(manifest, payload, kind=kind, status=status, grep=grep, sources_text=sources_text)
+    return manifest, payload
+
+
+def show_snapshot(path, *, kind=None, status=None, grep=None, sources_text=False, check_details=False,
+                  expected_snapshot_id=None):
+    """Validate the package exactly as ``inspect_snapshot`` does, then render it."""
+    manifest, payload = _load_authorized(path, expected_snapshot_id)
+    return render_snapshot(manifest, payload, kind=kind, status=status, grep=grep, sources_text=sources_text,
+                           check_details=check_details)
+
+
+def snapshot_data(path, *, kind=None, status=None, grep=None, sources_text=False, check_details=False,
+                  expected_snapshot_id=None):
+    """Validate the package exactly as ``inspect_snapshot`` does, then return structured data."""
+    manifest, payload = _load_authorized(path, expected_snapshot_id)
+    return _snapshot_payload_data(manifest, payload, kind=kind, status=status, grep=grep, sources_text=sources_text,
+                                  check_details=check_details)
