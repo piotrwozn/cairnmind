@@ -74,9 +74,9 @@ cairnmind check list shop --task TASK_ID
 
 A check runs in the **current worktree** with the user's permissions. It does not create an isolated, immutable checkout. The terminal UI and MCP show results; a check runs only through `cairnmind check run` with a profile name. **Run next stage** in the workspace runs that same command for the profile mapped to the `test` stage (see [Plan stages](#plan-stages)). There is no MCP tool for arbitrary commands.
 
-An immutable run record binds the profile, the semantic task definition, and code fingerprints taken before and after the run. The fingerprint covers the content of tracked and non-ignored untracked files, file modes, deletions and symlink targets; the 2 MiB indexing limit does not apply. Incomplete or unstable inputs give `unknown` or a result that cannot count as fresh. The before/after comparison is the best available check of the working directory; it cannot detect every transient change reverted during the run, and it does not track external services or the environment.
+An immutable run record binds the profile (`profile_hash`), the semantic task definition (`task_definition_hash`), and [code fingerprints](#the-code-fingerprint) of the whole registered Git worktree root taken before and after the run. The fingerprint covers the raw bytes and modes of tracked and non-ignored untracked files, deletions, symlink targets, and any additive `extra_inputs`; the 2 MiB indexing limit does not apply. Incomplete or unstable inputs give `unknown` and fail closed (`passed: false`). The before/after comparison checks two stable observations of the working directory rather than an isolated checkout; it cannot detect an identical edit reverted between observations, and it does not track external services, toolchains, or environment variables.
 
-Before running checks, make sure generated caches and outputs are ignored, for example `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`, `.coverage` and `htmlcov/`. A new non-ignored file created during a test changes the fingerprint and can make the result stale even with exit code 0. Declare genuinely ignored test inputs through `extra_inputs`.
+Before running checks, make sure generated caches and outputs are ignored, for example `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`, `.coverage`, `htmlcov/`, `node_modules/`, and `dist/`. A new non-ignored file created or a tracked file modified during a check changes the fingerprint and fails the run (`code changed during check`, exit code `1`) even when the underlying command exits `0`; `cairnmind check run` keeps `stdout` as pure JSON and prints bounded remediation hints to `stderr`. Declare genuinely ignored test inputs through `extra_inputs`, and inspect what a profile hashes with `cairnmind check scope` (see [The code fingerprint](#the-code-fingerprint)).
 
 Exit code 0 confirms that the configured command succeeded. It does not prove that every criterion is met, that coverage is sufficient or that a review happened. Completing a task that requires tests needs fresh results for every required profile; review and acceptance have separate evidence requirements.
 
@@ -160,9 +160,96 @@ A check runs in the current worktree. Exit code 0 confirms that the given comman
 
 ## The code fingerprint
 
-The code fingerprint is taken before every write that needs a current acknowledgement, for every question and around every check. It lists the worktree with Git and reads every listed file twice, so its cost grows with the size of the worktree: measured on a local Linux disk, 5,000 files of 4 KB take about 0.2 s and 5,000 files of 100 KB about 0.6 s. The content is always read on purpose. Remembering a file by its size and times would be faster but would miss an edit made through a memory mapping, which changes neither. On a Windows drive mounted in WSL every file operation is slower and the cost has not been measured; keep large generated files out of the worktree or in `.gitignore`.
+The code fingerprint is taken before every write that needs a current acknowledgement, for every question and around every check.
 
-The fingerprint also covers untracked files that are not ignored. Put generated caches and test output in `.gitignore` so that creating them during a check does not count as a change to the input code.
+### Whole-worktree scope vs. symbol-anchored evidence
+
+A check fingerprint hashes the **whole registered Git worktree root** — never just a single test file or an inferred import slice. For each capture it combines:
+
+1. tracked files from `git ls-files --stage -z`;
+2. untracked, non-ignored files from `git ls-files --others --exclude-standard -z`; and
+3. any paths matched by the profile's **strictly additive** `extra_inputs` patterns.
+
+This is deliberately different from [symbol-anchored evidence](#symbol-anchored-evidence) used for memory notes and decisions, which hashes a normalised AST function, class or method body so `ruff format`, `prettier` or moved lines do not flag a note. Check gates do not trace static or dynamic import graphs because dynamic imports, reflection, monkeypatching, configuration files, data fixtures, build scripts and dependency manifests can all alter test behaviour without appearing in a static import edge. Hashing the whole registered root fails closed instead of letting an untracked behaviour change pass.
+
+### Raw bytes and mode (never `mtime` skipping)
+
+For every listed entry, Cairnmind reads the raw file bytes and computes a SHA-256 digest (the 2 MiB indexer limit does not apply), alongside its working-tree permission bits (`mode`) and Git `index_mode` (for in-tree symlinks to regular files, it records the link target plus the target's `sha256` and `mode`; deleted tracked files are recorded as `missing`). The final `fingerprint` is the SHA-256 of the sorted manifest hash (`manifest_hash`), Git `HEAD`, and the profile's sorted, deduplicated `extra_inputs` list.
+
+Every capture reads file contents on purpose: **file size and `mtime` are never used to skip hashing**. Touching a file's timestamp (such as a lockfile) while keeping identical bytes and mode does **not** invalidate a passing run. Conversely, remembering a file by size and timestamps would miss an edit written through a shared memory mapping (which changes neither) or a timestamp reset on a Windows drive mounted in WSL. Internally, `_file_hash` compares `stat()` (`st_dev`, `st_ino`, `st_size`, `st_mtime_ns`, `st_ctime_ns`, `st_mode`) before and after reading a file **only** to detect and reject a mid-read race (`input changed while being read`, turning status to `unknown`), never to skip reading.
+
+Because Git lists the root and every listed file is read twice per observation, cost grows with the size of the worktree: measured on a local Linux disk, 5,000 files of 4 KB take about 0.2 s and 5,000 files of 100 KB about 0.6 s. On a Windows drive mounted in WSL every file operation is slower and the cost has not been measured; keep large generated files out of the worktree or in `.gitignore`. (By contrast, advisory [step scope warnings](#the-files-a-step-means-to-touch) do use size, times and inode to warn cheaply and never block `done`.)
+
+### Profile and task-definition hashes
+
+Alongside the code fingerprint, each check run binds two semantic hashes:
+
+- **`profile_hash`**: SHA-256 of `id`, `argv`, `cwd`, `timeout_seconds`, `output_limit_bytes` and the sorted, deduplicated `extra_inputs` from `.cairnmind/checks.toml`. (Because `.cairnmind/checks.toml` is tracked inside the root, editing it also changes the code fingerprint.)
+- **`task_definition_hash`**: SHA-256 of the task's `content`, `acceptance_criteria`, `depends_on`, `requires_test`, `requires_review`, `required_profiles`, `plan_context_hash` and (when set) `criterion_checks`. Moving a task's progress state (for example `in_progress` to `needs_test`) raises the plan version without changing `task_definition_hash`.
+
+### Additive `extra_inputs` and `unknown` status
+
+`extra_inputs` is **strictly additive**: it adds gitignored files or globs inside the registered root (such as generated fixtures or build artifacts) on top of the Git-listed tree. It **never** narrows or replaces the hashed tree. Patterns must be relative POSIX paths (forward slashes only, no `..`, no absolute paths, no NUL bytes, no `.git` segment and no reserved memory path); recursive globs do not descend into symlinked directories.
+
+Whenever any input cannot be captured cleanly, `status` drops to `unknown` (failing checks and blocking `done`). That includes:
+
+- an `extra_inputs` pattern with no matches (`extra input has no matches`);
+- a symlink whose target resolves outside the registered root, a regular file under a symlinked parent directory outside the root, or a missing/unsupported symlink target (such as a link to a directory);
+- Git submodules (`index_mode` `160000`);
+- unmerged Git index entries (stage other than `0`);
+- unsupported non-regular entries, unreadable files, or a file whose `stat()` changed while being read; and
+- a registered subdirectory root for which Git lists no files (a subdirectory root ignored by Git is refused outright).
+
+### Excluded reserved directories
+
+The fingerprint always excludes:
+
+- `.git` (matched case-insensitively on any path segment, so `.GIT` is excluded too);
+- `.memory/cairnmind`, `.memory/devbrain` and `.memory/cairnmind-published` (also filtered case-insensitively); and
+- the reserved memory directories of any nested registered subprojects below the root.
+
+Other files placed under `.memory/` outside those reserved directories **stay included** in the fingerprint.
+
+### Race detection, shared horizon and failure diagnostics
+
+- **Double capture per observation:** each code-state capture reads `HEAD`, hashes the full manifest twice and re-reads `HEAD`. If the two manifests or `HEAD` differ (`worktree changed during code-state capture`), `status` is `unknown`.
+- **Before/after run comparison:** `cairnmind check run` captures code state before and after executing `argv`. If the fingerprint differs (`code changed during check`), either state is not `fresh` (`code state unknown`), or the profile or task definition changed during the run, the run fails closed (`passed: false`, exit code `1`) even if the command exited `0`.
+- **Shared horizon for multiple `required_profiles`:** when a task requires more than one profile, completion checks also capture a single horizon over the union of their `extra_inputs` before and after inspecting every profile, so all required runs must certify one stable tree (not profile A on tree 1 and profile B on tree 2). If the horizon changes during verification, status becomes `stale` (or `unknown` if unreadable). For each profile, the latest matching attempt on the current fingerprint decides, so a newer failure is not hidden by an older pass.
+- **Bounded `diagnostics` and clean JSON `stdout`:** when a run fails with `code changed during check` or `code state unknown`, the stored run record (and JSON result) attaches a bounded `diagnostics` object — strictly **omitted** on clean runs and unrelated failures. For `code changed during check`, `diagnostics.code_change` diffs the exact pinned `before` and `after` manifests (no unpinned re-scan, and never file contents or secrets): `head_changed`, `head_before`, `head_after`, up to 50 total paths selected deterministically round-robin across `added`, `modified` and `removed` (so bulk untracked writes cannot hide a modified tracked file), `total_added`/`total_modified`/`total_removed`/`total_changed` and `truncated` (or `paths_unavailable: true` when manifests are absent, such as a recovered interrupted run). For `code state unknown`, `diagnostics` includes capped `unknowns_before`/`unknowns_after` (up to 50 entries each, with `*_truncated` when trimmed) and any `capture_change_before`/`capture_change_after` from a mid-capture race. `cairnmind check run` always prints pure valid JSON on `stdout` and writes sanitized remediation hints to `stderr` when a run fails for drift or unknown state.
+
+### Inspecting scope with `cairnmind check scope`
+
+Use the read-only `check scope` command to see exactly what a fingerprint covers without writing to disk or starting the service:
+
+```bash
+cairnmind check scope PROJECT [--profile NAME] [--worktree PATH] [--files] [--limit N] [--path REL] [--json]
+```
+
+By default it prints the registered worktree root, profile and `extra_inputs`, `head`/`branch`/`status`, `manifest_hash`/`fingerprint`, scope summary (`whole_worktree_bytes`), counts (`tracked`, `untracked`, `extra_inputs_matched`, `extra_inputs_only` and `total`, where `tracked + untracked + extra_inputs_only == total`), `excluded_reserved` directories and any `unknowns`. Pass `--files` (with optional `--limit N`, default `100`, range `1`–`10000`) to list sorted included paths and their source tags (`tracked`, `untracked`, `extra_input`), `--path REL` to explain why a single path is included (`tracked`, `untracked`, `extra_input`) or excluded (`outside_root`, `git_dir`, `reserved_memory`, `nested_subproject_reserved`, `missing`, `gitignored`, `directory`, `unknown`), and `--json` for machine-readable output:
+
+```bash
+cairnmind check scope my-app --profile unit
+cairnmind check scope my-app --profile unit --files --limit 20
+cairnmind check scope my-app --profile unit --path dist/bundle.js
+cairnmind check scope my-app --profile unit --json
+```
+
+### Cache hygiene
+
+Put generated caches and build output in `.gitignore` so running a check never creates unignored files mid-run:
+
+- **Python:** `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/`, `.coverage`, `htmlcov/`, `.venv/`. Prefer `python -B` and `uv run --no-sync` in check profiles so Python skips writing `.pyc` files and `uv` does not mutate `uv.lock` or `.venv` during a check.
+- **JS/Node:** `node_modules/`, `dist/`, `build/`, `.next/`, `.turbo/`, `.vite/`, `.cache/`, `.eslintcache`, `coverage/`, `*.tsbuildinfo`.
+- Keep check commands read-only with respect to tracked files: run formatters or code generators as a separate step before `cairnmind check run` (and use `--check` flags in lint/format profiles).
+
+### Monorepos and honest blind spots
+
+- **Unrelated edits in the same root:** editing any tracked or non-ignored file under the registered root — including `README.md` or another package — changes the fingerprint and marks earlier checks `stale`.
+- **Monorepo subdirectories and `HEAD`:** registering a subdirectory (for example `packages/api`) as its own project root scopes `git ls-files` to that subdirectory, so uncommitted edits in sibling directories are ignored by its manifest. However, **`HEAD` is still the repository's `HEAD`**: any commit anywhere in the repository — even one touching only another subdirectory — moves `HEAD` and invalidates the fingerprint.
+- **What is not hashed:**
+  - gitignored files, unless explicitly matched by `extra_inputs`;
+  - external toolchain binaries, interpreter versions, OS libraries, environment variables and external services outside the registered worktree; and
+  - a transient mid-run edit reverted to the exact original bytes and mode between the `before` and `after` observations (and outside each observation's double capture).
 
 ## Where work stopped
 

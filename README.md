@@ -30,14 +30,14 @@ Cairnmind runs as a separate local service that coding assistants connect to. It
 
 - **Verbatim source quotes or `unknown`.** Every `ask` answer must quote the source text verbatim. The service re-checks the quote against the current file and runs a support check before accepting the answer.
 - **Read-before-write resume.** A coding session cannot write to memory until it acknowledges the exact plan and task versions it read.
-- **Fresh machine proof for `done`.** Test-gated tasks require a passing local check run bound to the current code fingerprint. Editing code invalidates earlier runs.
+- **Fresh machine proof for `done`.** Test-gated tasks require a passing local check run bound to the current [code fingerprint](docs/WORKFLOW.md#the-code-fingerprint) of the whole registered Git worktree root (raw file bytes + mode, additive `extra_inputs`). Editing any hashed file invalidates earlier runs.
 - **Portable memory.** Snapshots and published team memory travel with the repository through Git without credentials.
 
 The full architecture taxonomy (`origin_evidence`, resume packets, plan versions, check profiles, guarantees and limits) lives in [docs/CONTRACTS.md](docs/CONTRACTS.md#architecture-taxonomy).
 
 ![Cairnmind demo: a proposed decision and task survive a cold hand-off, then a one-line edit turns fresh test evidence stale.](docs/assets/handoff-demo.gif)
 
-**A decision survives a cold hand-off. A passing test does not survive a code change.** One session reads `DESIGN.md` and saves a proposed decision and a verification task. A fresh session starts cold and recovers the decision, the task and its source quote. Then `cairnmind check run` records `Checks fresh`, and a one-line edit in `checkout.py` turns that evidence `Checks stale` without running the test again.
+**A decision survives a cold hand-off. A passing test does not survive a code change.** One session reads `DESIGN.md` and saves a proposed decision and a verification task. A fresh session starts cold and recovers the decision, the task and its source quote. Then `cairnmind check run` records `Checks fresh`, and a one-line edit in `checkout.py` (or any other tracked or non-ignored file under the whole registered Git worktree root; see [the code fingerprint](docs/WORKFLOW.md#the-code-fingerprint)) turns that evidence `Checks stale` without running the test again.
 
 ## Quick start
 
@@ -138,7 +138,7 @@ Pass `--no-open` to skip opening a browser tab automatically. Each launch prints
 | Who writes it | You, by hand | The model | The model | The model and you, each record tied to a source |
 | Checked against the source | No | Usually no | Usually no | Every cited quote must occur literally in a current source |
 | Works across assistants | Each assistant reads its own file | No | Depends on the plugin | Codex CLI, Claude Code, Copilot, API agents and external MCP clients |
-| "Done" needs proof | No | No | Usually no | Fresh local check run bound to the current code fingerprint |
+| "Done" needs proof | No | No | Usually no | Fresh local check run bound to the [code fingerprint](docs/WORKFLOW.md#the-code-fingerprint) of the whole registered Git worktree root (raw file bytes + mode, additive `extra_inputs`) |
 | Setup | None | None | Usually one command | `uv` + embedded SQLite (or Java 21 / Docker for ArcadeDB); Ollama and `tmux` are optional |
 
 For the complete guarantees-vs-non-guarantees table and known limits, see [docs/CONTRACTS.md](docs/CONTRACTS.md#what-it-guarantees-and-what-it-does-not). Shared team memory works through Git ([Team memory](docs/MEMORY.md#team-memory)).
