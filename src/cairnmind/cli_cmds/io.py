@@ -223,6 +223,7 @@ READ_KINDS = {
     "usage": _RESOLVE,
     "proposed": _RESOLVE | {"record", "source", "memory"},
     "pulse": _RESOLVE | {"record", "plan", "check", "source", "memory"},
+    "sources": _RESOLVE | {"source", "memory"},
     "source": _RESOLVE | {"source", "memory"},
 }
 

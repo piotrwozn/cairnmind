@@ -292,6 +292,61 @@ def register(apps: dict[str, typer.Typer]) -> None:
         else:
             typer.echo(result["text"])
 
+    @checks_app.command("init")
+    def check_init(
+        ctx: typer.Context,
+        project: Annotated[
+            str | None,
+            typer.Argument(
+                metavar="[PROJECT]",
+                help="Registered project name or ID; defaults to the current directory.",
+            ),
+        ] = None,
+        write: Annotated[
+            bool, typer.Option("--write", help="Write .cairnmind/checks.toml (dry-run by default).")
+        ] = False,
+        force: Annotated[
+            bool, typer.Option("--force", help="Overwrite an existing .cairnmind/checks.toml.")
+        ] = False,
+        worktree: Annotated[
+            Path | None,
+            typer.Option("--worktree", help="Target directory, or registered worktree when PROJECT is given."),
+        ] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the check init result as JSON.")] = False,
+    ):
+        """Detect portable check profiles and optionally write .cairnmind/checks.toml. Dry-run by default."""
+        if write and _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot write checks.toml; a person runs this command.")
+        from cairnmind.memory.check_init import init_checks, render_init_checks
+        from cairnmind.pal.path_spelling import canonical_disk_path
+
+        if project is not None:
+            from cairnmind.memory.git_worktree import _root
+            store = _io.store_for_read(ctx.obj)
+
+            def read() -> tuple[str, Path]:
+                pid = _io.resolve_project(store, project)["id"]
+                scope = _io.actor_scope(store, pid, worktree)
+                return pid, _root(store, pid, scope)
+
+            try:
+                target_root = store.read_consistently(read, _io._RESOLVE)
+            except ValueError as exc:
+                _io.refuse(str(exc), 2)
+        elif worktree is not None:
+            target_root = canonical_disk_path(worktree)
+        else:
+            target_root = canonical_disk_path(Path.cwd())
+
+        try:
+            result = init_checks(target_root, write=write, force=force)
+        except ValueError as exc:
+            _io.refuse(str(exc), 2)
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_init_checks(result))
+
     @checks_app.command("profiles")
     def check_profiles(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None):
         from cairnmind.memory.verification import load_profiles
