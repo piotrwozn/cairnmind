@@ -59,7 +59,7 @@ Scale losslessly to ArcadeDB at any time (`cairnmind engine install` or `cairnmi
 **What gets installed:** the `cairnmind` CLI via `uv`, the local ArcadeDB engine (or SQLite store with `--backend sqlite`), and the read-only health check at the end of installation.
 
 ```bash
-bash scripts/install-wsl.sh                    # 1. installs Cairnmind + ArcadeDB and runs the readiness check
+bash scripts/install-wsl.sh                    # 1. installs Cairnmind + ArcadeDB and runs the readiness check (native Windows PowerShell: pwsh -File scripts/install-windows.ps1)
 cairnmind project add my-app ~/src/my-app      # 2. registers your project's folder and indexes its files
 cairnmind remember my-app "Accounts lock after five failed logins."   # 3. stores a first finding, as proposed
 cairnmind brief my-app                         # 4. where work stands: your finding is listed, marked as unconfirmed
@@ -84,16 +84,16 @@ cairnmind run my-app claude       # or codex: starts the client bound to this pr
 
 `cairnmind install` writes only for installed clients: a marked Cairnmind block (`AGENTS.md` for Codex, `CLAUDE.md` for Claude Code), its MCP entry and its hooks (`.mcp.json` and `.claude/settings.local.json` for Claude Code, `.codex/config.toml` and `.codex/hooks.json` for Codex). Cairnmind leaves its own block out of the project's index. Review the files before committing.
 
-Cursor, Cline, Zed and other MCP clients connect via `cairnmind mcp --client external` in an evidence-degraded session: see [docs/EXTERNAL_CLIENTS.md](docs/EXTERNAL_CLIENTS.md).
+Cursor, Cline, Zed and other MCP clients connect via `cairnmind mcp --client external` (`origin_history: unarchived`: self-reported writes stay `origin_evidence: degraded`, while writes anchored in verified live-file quotes or passing `cairnmind check run` records receive `origin_evidence: anchored`; `status: confirmed` remains human-only): see [docs/EXTERNAL_CLIENTS.md](docs/EXTERNAL_CLIENTS.md).
 
 ### Fast health checks and universal MCP presets
 
 - **`cairnmind pulse [PROJECT]`**: read-only consistency micro-audit (< 500 ms) checking code drift, test freshness, `origin_evidence: degraded` records, and `.memory/cairnmind/` snapshot/reference integrity. Supports `--json` and `--strict` (exit `0` healthy / soft drift, `1` drift with `--strict`, `2` broken) for CI and `pre-push` hooks.
-- **`cairnmind mcp generate --client <name> [--write]`** (or `--auto`): generates and safely deep-merges MCP presets for `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `vscode`, `cline`, `roo-code`, `codex`, `gemini-cli`, `zed` and `generic` (JSON, JSONC and TOML), creating `<file>.cairnmind.bak` backups with atomic writes and never adding auto-approval flags.
+- **`cairnmind mcp generate --client <name> [--write]`** (or `--auto`): generates and safely deep-merges MCP presets for `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `vscode`, `cline`, `roo-code`, `codex`, `gemini-cli`, `zed`, `antigravity` and `generic` (JSON, JSONC and TOML), creating `<file>.cairnmind.bak` backups with atomic writes and never adding auto-approval flags.
 - **`cairnmind mcp test-connection`**: verifies a live stdio JSON-RPC `initialize` + `tools/list` handshake and fails hard on any non-JSON-RPC output on `stdout`.
 - **`cairnmind doctor --check-mcp`**: combines storage, Memory Pulse, detected MCP presets, a bounded stdio handshake check (waits up to 15 seconds for the MCP handshake, `initialize` and `tools/list` together), and Docker/WSL/permissions pre-flight diagnostics in one report.
 
-**[Step-by-step installation guide](docs/INSTALL.md)**: preparing Windows and WSL2 (Ubuntu 24.04 is the tested platform for the full ArcadeDB + tmux setup, while macOS and native Windows lightweight mode are also supported), installing from a release, native or Docker engine, connecting assistants, upgrading, uninstalling and troubleshooting. To see what Cairnmind keeps before you install anything, read the [sample project memory](examples/sample-project/README.md) (`examples/sample-project`).
+**[Step-by-step installation guide](docs/INSTALL.md)**: preparing Linux, macOS, native Windows (both embedded SQLite and full ArcadeDB with the standalone Textual workspace; see [Native Windows](docs/INSTALL.md#native-windows-powershell)) and WSL2 (Ubuntu 24.04 is the tested platform for the full ArcadeDB + tmux setup), installing from a release, native or Docker engine, connecting assistants, upgrading, uninstalling and troubleshooting. To see what Cairnmind keeps before you install anything, read the [sample project memory](examples/sample-project/README.md) (`examples/sample-project`).
 
 ## Optional integrations
 
