@@ -74,7 +74,7 @@ You now read the meeting note of 2 March under the storage decision. A source th
 
 What it leaves out even then: the earlier versions of a record. A plan is listed with the addresses of its sources only, but the request that created it is a source too, so its text is printed under each task that cites it.
 
-Searching, asking questions, the workspace and the briefing all need the full installation, where this package can be imported into a project. See the [main README](../../README.md).
+Searching, asking questions, the workspace and the briefing all need the full installation, where this package can be imported into a project. See the [main README](../../README.md). For external review and comparing exported check runs against independent local reruns, see [docs/MEMORY.md](../../docs/MEMORY.md).
 
 ## How the sample was made
 

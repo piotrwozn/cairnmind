@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
-"""Build the memory snapshot of examples/sample-project. For maintainers; needs the database engine.
+"""Build the memory snapshot of examples/sample-project. For maintainers.
 
     uv run --locked python scripts/build_sample_memory.py
+    uv run --locked python scripts/build_sample_memory.py --backend sqlite
+
+Pass ``--backend sqlite`` to build without an ArcadeDB distribution (the default is ``arcade``).
+When running inside WSL2 against a Windows checkout, isolate the Linux virtual environment and cache so
+the Windows ``.venv`` is left untouched::
+
+    UV_PROJECT_ENVIRONMENT=/tmp/cm-wsl-venv UV_CACHE_DIR=/tmp/cm-wsl-uv-cache \\
+        uv run --locked python scripts/build_sample_memory.py --backend sqlite
 
 The snapshot is made by the same code as any other: the store, the plan manager, the check runner
-and `memory snapshot`. Nothing is written by hand, so the package is one that an import accepts.
-It is built under a neutral path, because a snapshot carries the path of its worktree, and with its
-own database engine in a temporary directory, so no installation is touched.
+and `memory snapshot` (with explicit ``profile="team"`` so ``contains_transcripts`` stays false and
+committed code sources are stored as ``git_ref`` references). Nothing is written by hand, so the package
+is one that an import accepts. It is built under a neutral path, because a snapshot carries the path of
+its worktree, and with its own store in a temporary directory, so no installation is touched.
 
 Identifiers and times differ on every run. The committed sample is therefore checked by
 tests/test_sample_memory.py, which reads it with the loader the commands use, and not by its diff.
@@ -14,6 +23,7 @@ All texts below are written for the sample: they are no real project history and
 """
 from __future__ import annotations
 
+import argparse
 import os
 import secrets
 import shutil
@@ -51,6 +61,21 @@ NOTES = {
 }
 
 
+def _normalize_crlf(root: Path) -> None:
+    """Normalize CRLF to LF on copied UTF-8 text files (e.g. when building from a Windows checkout in WSL2)."""
+    for path in root.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        raw = path.read_bytes()
+        if b"\r\n" not in raw or b"\0" in raw:
+            continue
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        path.write_bytes(raw.replace(b"\r\n", b"\n"))
+
+
 def git(*args):
     # Without the builder's own Git configuration: no signing, no hooks, no templates.
     subprocess.run(["git", "-C", str(NEUTRAL), "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
@@ -73,7 +98,10 @@ def build(store, settings) -> Path:
     project = store.add_project("trail-notes", NEUTRAL)["id"]
     notes = {uri: store.snapshot(project, uri, text, "note") for uri, text in NOTES.items()}
     code_path = NEUTRAL / "trail_notes" / "store.py"
-    code = store.snapshot(project, str(code_path), code_path.read_text(), "code", {"path": str(code_path), "root": str(NEUTRAL)})
+    code = store.snapshot(
+        project, str(code_path), code_path.read_text(encoding="utf-8"), "code",
+        {"path": str(code_path), "root": str(NEUTRAL)},
+    )
 
     def note(name):
         return notes[f"note://trail-notes/{name}"]["id"]
@@ -124,11 +152,19 @@ def build(store, settings) -> Path:
     move(first, evidence=[accepted["id"]], state="done", acceptance_passed=True, acceptance_source_ids=[accepted["id"]])
     move(tasks["search"], state="in_progress")
 
-    MemoryManager(store).snapshot(project, worktree=str(NEUTRAL))
+    MemoryManager(store).snapshot(project, worktree=str(NEUTRAL), profile="team")
     return NEUTRAL / ".memory" / "cairnmind"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build the portable memory snapshot for examples/sample-project.")
+    parser.add_argument(
+        "--backend",
+        choices=("arcade", "sqlite"),
+        default="arcade",
+        help="Storage backend for the temporary build store (default: arcade).",
+    )
+    args = parser.parse_args(argv)
     if not sys.platform.startswith("linux"):
         raise SystemExit("Build the sample on Linux or WSL2.")
     from cairnmind.config import Settings
@@ -137,12 +173,16 @@ def main() -> int:
     for name in list(os.environ):
         if name.startswith(("CAIRNMIND_", "DEVBRAIN_")) and not name.endswith(("_HOME", "_ARCADE_DIST")):
             os.environ.pop(name)
-    from cairnmind.storage.engine import install_engine, runtime_dir, start_engine, stop_engine
     from cairnmind.store import Store
 
-    distribution = Path(os.environ.get("CAIRNMIND_ARCADE_DIST") or os.environ.get("DEVBRAIN_ARCADE_DIST") or runtime_dir(user))
-    if not (distribution / "lib").is_dir():
-        raise SystemExit(f"No database engine distribution at {distribution}.")
+    use_arcade = args.backend == "arcade"
+    distribution: Path | None = None
+    if use_arcade:
+        from cairnmind.storage.engine import runtime_dir
+
+        distribution = Path(os.environ.get("CAIRNMIND_ARCADE_DIST") or os.environ.get("DEVBRAIN_ARCADE_DIST") or runtime_dir(user))
+        if not (distribution / "lib").is_dir():
+            raise SystemExit(f"No database engine distribution at {distribution}.")
     try:
         # The path is fixed, so that it can be neutral, and lies where every user may write. It is taken
         # only when nothing is there, and only what this run created is removed afterwards.
@@ -151,19 +191,39 @@ def main() -> int:
         raise SystemExit(f"{NEUTRAL.parent} exists: another build is running, or one was interrupted. "
                          "Look at it, remove it and run again.") from None
     temporary = Path(tempfile.mkdtemp(prefix="cairnmind-sample-build-"))
-    settings = replace(user, data_dir=temporary / "data", arcade_url=f"http://127.0.0.1:{free_port()}", arcade_user="root",
-                       arcade_password=secrets.token_urlsafe(32), arcade_database="cairnmind_sample_" + uuid4().hex,
-                       token=secrets.token_urlsafe(32), port=free_port(), cockpit_port=free_port())
+    settings = replace(
+        user,
+        data_dir=temporary / "data",
+        storage_backend=args.backend,
+        db_path="",
+        arcade_connect_url="",
+        arcade_url=f"http://127.0.0.1:{free_port()}",
+        arcade_user="root",
+        arcade_password=secrets.token_urlsafe(32),
+        arcade_database="cairnmind_sample_" + uuid4().hex,
+        token=secrets.token_urlsafe(32),
+        port=free_port(),
+        cockpit_port=free_port(),
+    )
     failed = True
     try:
         shutil.copytree(SAMPLE, NEUTRAL, ignore=shutil.ignore_patterns(".memory", "__pycache__", "README.md"))
+        _normalize_crlf(NEUTRAL)
         git("init", "-q", "-b", "main")
+        git("config", "core.autocrlf", "false")
         git("add", "-A")
         git("-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "commit", "-qm", "Trail Notes")
         settings.save()
-        install_engine(settings, distribution)
-        start_engine(settings)
-        package = build(Store(settings.data_dir, settings=settings), settings)
+        if distribution is not None:
+            from cairnmind.storage.engine import install_engine, start_engine
+
+            install_engine(settings, distribution)
+            start_engine(settings)
+        store = Store(settings.data_dir, settings=settings)
+        try:
+            package = build(store, settings)
+        finally:
+            store.close()
         target = SAMPLE / ".memory" / "cairnmind"
         # Built whole beside the committed package and put in its place at the end.
         staged = target.with_name("cairnmind.new")
@@ -174,12 +234,15 @@ def main() -> int:
         print(f"written {target}: {sum(1 for item in target.rglob('*') if item.is_file())} files")
         failed = False
     finally:
-        try:
-            stop_engine(settings)  # harmless when the engine never started
-        except Exception as exc:  # noqa: BLE001 - the engine may have gone by itself
-            print(f"The build engine could not be stopped cleanly: {exc}", file=sys.stderr)
+        if use_arcade:
+            try:
+                from cairnmind.storage.engine import stop_engine
+
+                stop_engine(settings)  # harmless when the engine never started
+            except Exception as exc:  # noqa: BLE001 - the engine may have gone by itself
+                print(f"The build engine could not be stopped cleanly: {exc}", file=sys.stderr)
         if failed:
-            print(f"The build failed. Kept for a look: {temporary} (engine log under data/arcade) and {NEUTRAL.parent}. "
+            print(f"The build failed. Kept for a look: {temporary} and {NEUTRAL.parent}. "
                   "Remove both before the next run.", file=sys.stderr)
         else:
             shutil.rmtree(temporary, ignore_errors=True)
