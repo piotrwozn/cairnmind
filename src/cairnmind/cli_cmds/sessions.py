@@ -107,9 +107,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         selected = _io.resolve_project(store, project)
         result = install_integrations(ctx.obj, selected, recorder=True if recorder else False if no_recorder else None,
                                       pre_commit=pre_commit)
-        import shlex
-
         from cairnmind.cli_cmds import first_start
+        from cairnmind.pal.process_control import quote_arg
         from cairnmind.pal.terminal_safe import safe_text
         root = Path(selected["root"]).resolve()
         if mcp_client:
@@ -136,7 +135,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         unconnected = ", ".join(f"{first_start.CLIENT_NAMES.get(client, client)} (not in place: "
                                 f"{', '.join(missing_parts(info))})" for client, info in installed.items()
                                 if missing_parts(info))
-        name = shlex.quote(safe_text(selected["name"]))
+        name = quote_arg(safe_text(selected["name"]))
         if connected:
             lines = [first_start.INSTALL_DONE.format(
                 clients=", ".join(first_start.CLIENT_NAMES.get(str(client), str(client)) for client in connected), files=files,
@@ -199,25 +198,39 @@ def register(apps: dict[str, typer.Typer]) -> None:
         if project is None:
             return canonical_disk_path(Path.cwd())
         candidate = Path(project).expanduser()
-        if candidate.exists() and candidate.is_dir():
+        is_bare = not (
+            candidate.is_absolute()
+            or bool(candidate.drive)
+            or "/" in project
+            or "\\" in project
+            or project.startswith((".", "~"))
+        )
+        if not is_bare and candidate.exists() and candidate.is_dir():
             return canonical_disk_path(candidate)
-        # Try resolving a registered project name/id read-only when the store is available.
+        # Bare names check registered projects before same-named folders (docs/EXTERNAL_CLIENTS.md).
+        store = None
         try:
-            selected = _io.resolve_project(_io.store_for_read(settings), project)
+            store = _io.store_for_read(settings)
+            selected = _io.resolve_project(store, project)
             return canonical_disk_path(selected["root"])
         except Exception as exc:  # noqa: BLE001 - best-effort read-only lookup before path fallback
             _log.debug("Read-only project lookup failed for MCP root %r: %s", project, exc)
-            if candidate.is_absolute() or "/" in project or "\\" in project or project.startswith((".", "~")):
+            if (is_bare and candidate.exists() and candidate.is_dir()) or not is_bare:
                 return canonical_disk_path(candidate)
             raise ValueError(
                 f"Could not resolve project {project!r} as an existing directory or registered project."
             ) from None
+        finally:
+            if store is not None:
+                store.close()
 
     @mcp_app.callback(invoke_without_command=True)
     def mcp(ctx: typer.Context,
             client: Annotated[str, typer.Option("--client", help=(
                 "native: started by the Cairnmind launcher (Codex, Claude Code). external: any other MCP client "
-                "(Cursor, Cline, Zed, ...); its session is evidence-degraded and never verified."))] = "native",
+                "(Cursor, Cline, Zed, ...); its session history is unarchived (origin_history: unarchived), with "
+                "origin_evidence: anchored for verified live-file quotes or passing check runs and degraded "
+                "otherwise."))] = "native",
             project: Annotated[str | None, typer.Option("--project", help=(
                 "With --client external: the project id, name or a path inside it (default: the working directory)."))] = None,
             worktree: Annotated[Path | None, typer.Option("--worktree", help=(

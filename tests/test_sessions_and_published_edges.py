@@ -346,3 +346,123 @@ def test_install_mcp_client_suppresses_install_no_client_when_preset_succeeds(tm
     plain = CliRunner().invoke(cli.app, ["--data-dir", str(data_dir), "install", "demo"])
     assert plain.exit_code == 0, plain.output or repr(plain.exception)
     assert captured == [first_start.INSTALL_NO_CLIENT.format(project="demo")]
+
+
+def test_mcp_project_root_precedence_closes_store_and_help_and_quote_arg(tmp_path, monkeypatch):
+    import sys
+
+    import typer.main
+    from typer.testing import CliRunner
+
+    from cairnmind import cli
+    from cairnmind.cli_cmds import first_start
+    from cairnmind.cli_cmds import io as cli_io
+    from cairnmind.config import Settings
+    from cairnmind.mcp import mcp_presets
+    from cairnmind.memory import integrations
+    from cairnmind.pal.path_spelling import canonical_disk_path
+    from cairnmind.pal.process_control import quote_arg
+
+    for var in ("CAIRNMIND_SESSION_ID", "DEVBRAIN_SESSION_ID"):
+        monkeypatch.delenv(var, raising=False)
+    cwd = tmp_path / "work"
+    local_dir = cwd / "demo"
+    local_dir.mkdir(parents=True)
+    registered_dir = tmp_path / "registered" / "demo"
+    registered_dir.mkdir(parents=True)
+    monkeypatch.chdir(cwd)
+
+    opened: list[int] = []
+    closed: list[int] = []
+    registered = True
+
+    def fake_store_for_read(settings):
+        idx = len(opened)
+        opened.append(idx)
+        return SimpleNamespace(close=lambda: closed.append(idx))
+
+    def fake_resolve(store, name):
+        if registered and name == "demo":
+            return {"id": "p1", "name": "demo", "root": str(registered_dir)}
+        raise ValueError(f"Unknown project: {name}")
+
+    seen_roots: list[str] = []
+    monkeypatch.setattr(cli_io, "store_for_read", fake_store_for_read)
+    monkeypatch.setattr(cli_io, "resolve_project", fake_resolve)
+    monkeypatch.setattr(
+        mcp_presets,
+        "generate_preset",
+        lambda client, settings, root, **kw: seen_roots.append(str(root)) or {
+            "client": client, "scope": "stdout", "path": None, "content": "{}",
+            "diff": "", "changed": False, "written": False, "backup": None, "warnings": [],
+        },
+    )
+    data_dir = str(tmp_path / "mem")
+
+    # 1. Bare name matches both registered project and cwd/demo -> registered project wins; store closed.
+    res = CliRunner().invoke(
+        cli.app, ["--data-dir", data_dir, "mcp", "generate", "--client", "generic", "--project", "demo"]
+    )
+    assert res.exit_code == 0, res.output or repr(res.exception)
+    assert seen_roots[-1] == str(canonical_disk_path(registered_dir))
+    assert opened == [0] and closed == [0]
+
+    # 2. Explicit ./demo prefers cwd/demo without opening the store.
+    res = CliRunner().invoke(
+        cli.app, ["--data-dir", data_dir, "mcp", "generate", "--client", "generic", "--project", "./demo"]
+    )
+    assert res.exit_code == 0, res.output or repr(res.exception)
+    assert seen_roots[-1] == str(canonical_disk_path(local_dir))
+    assert opened == [0] and closed == [0]
+
+    # 3. Windows drive-relative C:demo (same drive as cwd) is explicit path, not bare name.
+    if sys.platform == "win32" and cwd.drive:
+        drive_rel = f"{cwd.drive}demo"
+        res = CliRunner().invoke(
+            cli.app, ["--data-dir", data_dir, "mcp", "generate", "--client", "generic", "--project", drive_rel]
+        )
+        assert res.exit_code == 0, res.output or repr(res.exception)
+        assert seen_roots[-1] == str(canonical_disk_path(local_dir))
+        assert opened == [0] and closed == [0]
+
+    # 4. Unregistered bare name falls back to cwd/demo; store closed.
+    registered = False
+    res = CliRunner().invoke(
+        cli.app, ["--data-dir", data_dir, "mcp", "generate", "--client", "generic", "--project", "demo"]
+    )
+    assert res.exit_code == 0, res.output or repr(res.exception)
+    assert seen_roots[-1] == str(canonical_disk_path(local_dir))
+    assert opened == [0, 1] and closed == [0, 1]
+
+    # 5. Bare name neither registered nor existing dir raises ValueError; store closed.
+    res = CliRunner().invoke(
+        cli.app, ["--data-dir", data_dir, "mcp", "generate", "--client", "generic", "--project", "nope"]
+    )
+    assert res.exit_code == 1 and isinstance(res.exception, ValueError)
+    assert "Could not resolve project 'nope'" in str(res.exception)
+    assert opened == [0, 1, 2] and closed == [0, 1, 2]
+
+    # 6. `mcp --client` help reflects origin_history: unarchived and origin_evidence: anchored.
+    mcp_cmd = typer.main.get_command(cli.app).commands["mcp"]
+    client_opt = next(p for p in mcp_cmd.params if p.name == "client")
+    assert client_opt.help is not None
+    assert "origin_history: unarchived" in client_opt.help
+    assert "origin_evidence: anchored" in client_opt.help
+    assert "degraded otherwise" in client_opt.help
+    assert "evidence-degraded" not in client_opt.help
+
+    # 7. `install` uses cross-OS quote_arg for project names containing spaces.
+    settings = Settings.load(tmp_path / "mem_install", create=True)
+    monkeypatch.setattr(cli_io, "initialize_settings", lambda ctx, **kw: setattr(ctx, "obj", settings) or settings)
+    monkeypatch.setattr(cli_io, "store_for", lambda s, **kw: object())
+    monkeypatch.setattr(cli_io, "resolve_project", lambda s, n: {"id": "p2", "name": "my app", "root": str(local_dir)})
+    monkeypatch.setattr(
+        integrations,
+        "install_integrations",
+        lambda *a, **kw: {"clients": {"codex": {"installed": False}}, "changed": [], "warnings": []},
+    )
+    captured: list[str] = []
+    monkeypatch.setattr(cli_io, "_human_or_json", lambda res, as_json, fn: captured.extend(fn()))
+    inst = CliRunner().invoke(cli.app, ["--data-dir", str(settings.data_dir), "install", "my app"])
+    assert inst.exit_code == 0, inst.output or repr(inst.exception)
+    assert captured == [first_start.INSTALL_NO_CLIENT.format(project=quote_arg("my app"))]
