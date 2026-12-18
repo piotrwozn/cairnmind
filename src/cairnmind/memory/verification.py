@@ -982,7 +982,8 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
         # The latest matching attempt wins; a newer failure must not be hidden
         # by an older success on an otherwise identical tree.
         run = next((r for r in candidates if r.get("code_before", {}).get("fingerprint") == current["fingerprint"]), None)
-        if (run and run.get("passed") is True and run.get("outcome") == "completed" and run.get("returncode") == 0
+        if (run and run.get("passed") is True and run.get("outcome") == "completed"
+                and type(run.get("returncode")) is int and run.get("returncode") == 0
                 and run.get("code_before", {}).get("status") == "fresh"
                 and run.get("code_after", {}).get("status") == "fresh"
                 and run["code_after"].get("fingerprint") == current["fingerprint"]):
@@ -1009,7 +1010,7 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
         return {"status": "fresh", "reasons": [], "run_ids": [r["id"] for r in eligible]}
     if unknowns:
         return {"status": "unknown", "reasons": sorted(set(unknowns)), "run_ids": []}
-    if any(r.get("origin") != "portable_import" for r in scoped):
+    if any(r.get("origin") == "local_runner" for r in scoped):
         return {"status": "stale", "reasons": ["no successful matching run for current code, profile and task definition"], "run_ids": []}
     if any(r.get("origin") == "portable_import" for r in runs):
         return {"status": "reported", "reasons": ["imported machine checks are historical; a new local run is required"],
@@ -1105,7 +1106,8 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None, ga
             return "machine_unknown", None, ("; ".join(current["unknowns"]) or "the code state cannot be read")[:300]
         # The latest run on this exact tree decides, as for the task as a whole.
         run = next((r for r in candidates if r.get("code_before", {}).get("fingerprint") == current["fingerprint"]), None)
-        if (run and run.get("passed") is True and run.get("outcome") == "completed" and run.get("returncode") == 0
+        if (run and run.get("passed") is True and run.get("outcome") == "completed"
+                and type(run.get("returncode")) is int and run.get("returncode") == 0
                 and run.get("code_before", {}).get("status") == "fresh" and run.get("code_after", {}).get("status") == "fresh"
                 and run["code_after"].get("fingerprint") == current["fingerprint"]):
             return "machine_fresh", run["id"], None

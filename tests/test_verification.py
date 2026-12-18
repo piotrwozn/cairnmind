@@ -17,6 +17,7 @@ from cairnmind.config import Settings
 from cairnmind.memory.verification import (
     MAX_OUTPUT_BYTES,
     capture_code_state,
+    criteria_status,
     load_profiles,
     recover_interrupted_runs,
     run_check,
@@ -631,3 +632,61 @@ def test_check_run_diagnostics_for_clean_drift_head_unknown_and_race(workspace, 
     patched_run = run_check(store, settings, project["id"], "clean", record["id"])
     assert patched_run["passed"] is False and "code changed during check" in patched_run["reasons"]
     assert patched_run["diagnostics"]["code_change"]["paths_unavailable"] is True
+
+
+def test_verification_rejects_bool_returncode_in_status_and_criteria(workspace):
+    """In Python ``False == 0``; a stored boolean ``returncode`` must never satisfy fresh verification."""
+    store, project, root, settings = workspace
+    profile(root, name="unit")
+    source = store.snapshot(project["id"], "fixture://bool-rc", "Run unit", "manual")
+    record = store.remember(
+        project["id"],
+        {
+            "kind": "task",
+            "content": "Reject bool returncode",
+            "metadata": {
+                "state": "needs_test",
+                "requires_test": True,
+                "required_profiles": ["unit"],
+                "acceptance_criteria": ["Unit passes"],
+                "criterion_checks": {"Unit passes": "unit"},
+            },
+        },
+        [source["id"]],
+    )
+    run = run_check(store, settings, project["id"], "unit", record["id"])
+    assert run["passed"] is True
+    assert verification_status(store, record)["status"] == "fresh"
+    assert criteria_status(store, record)[0]["status"] == "machine_fresh"
+
+    store.update_where("check_runs", set_fields={"returncode": False}, where={"id": run["id"]})
+    stored = store.find("check_runs", {"id": run["id"]})[0]
+    assert stored["returncode"] is False
+
+    status = verification_status(store, record)
+    assert status["status"] == "stale"
+    assert status["run_ids"] == []
+    assert criteria_status(store, record)[0]["status"] == "machine_stale"
+
+
+def test_verification_unknown_origin_is_not_treated_as_local_stale(workspace):
+    """Only ``origin == 'local_runner'`` counts as a prior local run; unknown origins must not yield ``stale``."""
+    store, project, root, settings = workspace
+    profile(root, name="unit")
+    record = task(store, project, profiles=["unit"])
+    run = run_check(store, settings, project["id"], "unit", record["id"])
+    assert run["passed"] is True
+
+    # Unknown/corrupt origin alone -> unknown (not stale).
+    store.update_where("check_runs", set_fields={"origin": "corrupt_origin"}, where={"id": run["id"]})
+    assert verification_status(store, record)["status"] == "unknown"
+
+    # Unknown origin alongside a portable_import -> reported (not stale).
+    imported = {
+        **{k: v for k, v in run.items() if not k.startswith("@")},
+        "id": str(uuid4()),
+        "origin": "portable_import",
+        "portable_provenance": {"snapshot_id": "snap-1", "original_origin": "local_runner", "origin_root": str(root)},
+    }
+    store.insert_document("check_runs", imported)
+    assert verification_status(store, record)["status"] == "reported"
