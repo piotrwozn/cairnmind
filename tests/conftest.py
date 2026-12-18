@@ -113,6 +113,8 @@ NO_ARCADE_MODULES = frozenset({
     "test_repo_checks_toml",
     "test_verification_scope",
     "test_check_cli",
+    "test_check_compare",
+    "test_check_compare_cli",
 })
 
 TMUX_MODULES = frozenset({
