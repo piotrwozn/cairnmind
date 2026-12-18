@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import as_person
+from conftest import as_person, own_module
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
@@ -157,7 +157,7 @@ def test_the_command_prints_the_list_and_changes_nothing(memory):
     assert lines[first + 2] == "  | Sessions last 30 minutes.\\x1b[31m"
     assert not any(line.startswith("checked:") for line in lines) and "\x1b" not in text.output
     assert f"{records['fact']['id']}  fact  not updated for 45 days" in lines
-    assert lines[-1] == proposed.NEXT_STEP
+    assert lines[-1] == proposed.next_step_text()
     as_json = runner.invoke(cli_app, ["--data-dir", str(store.data_dir), "proposed", "demo", "--days", "100", "--json"])
     assert as_json.exit_code == 0, as_json.output
     assert listed(json.loads(as_json.output)) == [records["elsewhere"]["id"]]
@@ -173,3 +173,26 @@ def test_an_empty_list_says_so_without_a_next_step(memory):
     result = proposed.stale_proposed(store, project["id"], days=1000)
     assert result["items"] == [] and proposed.stale_text(result, "demo") == (
         "Proposed findings in demo not updated for 1000 days or more: 0.")
+
+
+def test_next_step_text_matches_host_platform(monkeypatch):
+    assert proposed.NEXT_STEP == (
+        "Nothing here changes a record. Confirm or dispute each one in the memory inspector (Ctrl+B i, "
+        "view Proposed): open it with Enter, then Confirm or Dispute.")
+    assert proposed.NEXT_STEP_WINDOWS == (
+        "Nothing here changes a record. Confirm or dispute each one in the memory inspector "
+        "(cairnmind, press 2 for Memory, view Proposed): open it with Enter, then Confirm or Dispute.")
+    lowered = proposed.NEXT_STEP_WINDOWS.lower()
+    for forbidden in ("tmux", "ctrl+b", "cairnmind ui"):
+        assert forbidden not in lowered
+    assert proposed.next_step_text("windows") == proposed.NEXT_STEP_WINDOWS
+    for system in ("linux", "darwin", "wsl"):
+        assert proposed.next_step_text(system) == proposed.NEXT_STEP
+    sample = {"days": 30, "total": 1, "truncated": False, "items": [{
+        "id": "r1", "kind": "fact", "age_days": 45, "sources": 1,
+        "evidence_latest": "2026-06-03", "evidence_basis": "observed", "content": "Redis holds the cache.",
+    }]}
+    for system, expected in (("windows", proposed.NEXT_STEP_WINDOWS), ("linux", proposed.NEXT_STEP)):
+        own_module(monkeypatch, proposed, "platform_hints", host_system=lambda *a, _s=system, **k: _s)
+        assert proposed.next_step_text() == expected
+        assert proposed.stale_text(sample, "demo").splitlines()[-1] == expected

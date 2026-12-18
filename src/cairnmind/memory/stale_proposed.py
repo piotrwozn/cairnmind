@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from cairnmind.pal import platform_hints
 from cairnmind.storage.sql import ACT_NOTE_ORIGINS, parse_utc
 from cairnmind.storage.storage_query import asc, db_find, eq, is_in
 
@@ -24,6 +25,15 @@ LEFT_OUT_KINDS = ("checkpoint", "task")
 BASES = ("stated", "observed", "mixed", "unknown")
 NEXT_STEP = ("Nothing here changes a record. Confirm or dispute each one in the memory inspector (Ctrl+B i, "
              "view Proposed): open it with Enter, then Confirm or Dispute.")
+NEXT_STEP_WINDOWS = (
+    "Nothing here changes a record. Confirm or dispute each one in the memory inspector "
+    "(cairnmind, press 2 for Memory, view Proposed): open it with Enter, then Confirm or Dispute.")
+
+
+def next_step_text(system: str | None = None) -> str:
+    """Next-step hint for `cairnmind proposed` for `system` (`platform_hints.SYSTEMS`), defaulting to this host."""
+    key = platform_hints.host_system() if system is None else system
+    return NEXT_STEP_WINDOWS if key == "windows" else NEXT_STEP
 
 
 def valid_days(value) -> int:
@@ -112,5 +122,5 @@ def stale_text(result, project_name) -> str:
     if result["truncated"]:
         lines += ["", f"Only the {len(result['items'])} oldest are shown."]
     if total:
-        lines += ["", NEXT_STEP]
+        lines += ["", next_step_text()]
     return "\n".join(lines)
