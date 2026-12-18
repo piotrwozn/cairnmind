@@ -573,3 +573,90 @@ async def test_interrupt_during_subprocess_startup_cannot_lose_owned_child(execu
             await asyncio.wait_for(task, 3)
     assert not live(pid) and not executor._running and not executor._starting
     assert len(executor.journal.pending_actions()) == 1
+
+
+def test_checks_endpoint_and_query_tool_field_symmetry(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from cairnmind.agents import agent_tools_query
+    from cairnmind.agents.agent_tools_query import _KnowledgeQueryMixin
+    from cairnmind.mcp import service_routes
+    from cairnmind.memory import verification
+
+    settings = Settings.load(tmp_path / "data", create=True)
+    rows = [
+        {
+            "id": "r1",
+            "project_id": "p1",
+            "task_id": "t1",
+            "profile_id": "unit",
+            "profile_source_id": "ps1",
+            "worktree": str(tmp_path),
+            "outcome": "completed",
+            "passed": True,
+            "returncode": 0,
+            "duration_seconds": 1.25,
+            "origin": "local_runner",
+            "source_ids": {},
+            "code_before": {"head": "b" * 40, "manifest_hash": "mb" * 32},
+            "code_after": {"head": "a" * 40, "manifest_hash": "ma" * 32},
+        },
+        {
+            "id": "r2",
+            "project_id": "p1",
+            "task_id": "t1",
+            "profile_id": "unit",
+            "worktree": str(tmp_path),
+            "outcome": "interrupted",
+            "passed": False,
+            "returncode": None,
+            "origin": "portable_import",
+            "source_ids": {},
+            "code_before": {"head": "c" * 40, "manifest_hash": ""},
+            "code_after": {"head": 123, "manifest_hash": None},
+        },
+    ]
+
+    app = FastAPI()
+    ctx = SimpleNamespace(store=object(), settings=settings)
+    service_routes.register_core_routes(app, ctx, [])  # type: ignore[arg-type]
+    monkeypatch.setattr(service_routes, "resolve_project", lambda c, p: {"id": "p1", "name": "demo"})
+    monkeypatch.setattr(service_routes, "enforce_external_project_scope", lambda c, pid, ep: None)
+    monkeypatch.setattr(service_routes, "read_scope", lambda c, pid, wt, sid: None)
+    monkeypatch.setattr(verification, "recover_interrupted_runs", lambda s, st: [])
+    monkeypatch.setattr(service_routes, "db_find", lambda *a, **kw: rows)
+
+    with TestClient(app) as client:
+        data = client.get("/checks", params={"project": "demo"}).json()
+    assert len(data["checks"]) == 2
+    first, second = data["checks"]
+    assert first["duration_seconds"] == 1.25
+    assert first["head"] == "a" * 40 and first["manifest_hash"] == "ma" * 32
+    assert second["head"] == "c" * 40 and second["manifest_hash"] is None
+    for item in data["checks"]:
+        assert "code_before" not in item and "code_after" not in item and "profile_source_id" not in item
+
+    monkeypatch.setattr(service_routes, "db_find", lambda *a, **kw: [])
+    with TestClient(app) as client:
+        assert client.get("/checks", params={"project": "demo"}).json() == {"checks": []}
+
+    # Knowledge query tool _check_status includes origin on each returned run.
+    task = {"id": "t1", "project_id": "p1", "kind": "task", "version": 1, "metadata": {}, "source_ids": []}
+    monkeypatch.setattr(
+        agent_tools_query,
+        "db_find",
+        lambda store, table, where, **kw: [task] if table == "records" else rows,
+    )
+    monkeypatch.setattr(
+        agent_tools_query,
+        "check_scope",
+        lambda store, pid, wt: SimpleNamespace(root=tmp_path, roots=[tmp_path], bindings=(), imported=set()),
+    )
+    monkeypatch.setattr(verification, "verification_status", lambda *a, **kw: {"status": "stale", "run_ids": [], "reasons": []})
+    monkeypatch.setattr(verification, "_root", lambda store, pid, wt: tmp_path)
+    qt = SimpleNamespace(store=object())
+    out = _KnowledgeQueryMixin._check_status(qt, "p1", "t1", {})
+    assert [run["origin"] for run in out["runs"]] == ["local_runner", "portable_import"]
