@@ -213,6 +213,7 @@ READ_KINDS = {
     "plan next": _RESOLVE | {"plan", "record", "check"},
     "plan contract": _RESOLVE | {"plan", "record", "check"},
     "check profiles": _RESOLVE,
+    "check scope": _RESOLVE,
     "memory orphans": _RESOLVE | {"record", "source", "memory"},
     "memory extraction-stats": _RESOLVE | {"record"},
     "memory decisions": _RESOLVE | {"memory"},

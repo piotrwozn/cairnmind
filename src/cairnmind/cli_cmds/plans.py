@@ -303,11 +303,48 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["check profiles"]))
 
+    @checks_app.command("scope")
+    def check_scope(
+        ctx: typer.Context,
+        project: ProjectArg,
+        profile: Annotated[str | None, typer.Option("--profile", help="Check profile name (includes its extra_inputs).")] = None,
+        worktree: Path | None = None,
+        files: Annotated[bool, typer.Option("--files", help="List included relative paths (bounded by --limit).")] = False,
+        limit: Annotated[int, typer.Option("--limit", min=1, max=10000, help="Maximum files listed with --files.")] = 100,
+        path: Annotated[str | None, typer.Option("--path", help="Explain why a single path is included or excluded.")] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the scope report as JSON.")] = False,
+    ):
+        """Show which files a check profile hashes, without running checks or mutating state."""
+        if path is not None and (not path or "\0" in path):
+            raise typer.BadParameter("path must be a non-empty string without NUL bytes", param_hint="--path")
+        from cairnmind.memory.verification_scope import inspect_check_scope, render_check_scope
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            pid = _io.resolve_project(store, project)["id"]
+            scope = _io.actor_scope(store, pid, worktree)
+            return pid, inspect_check_scope(
+                store,
+                pid,
+                profile_id=profile,
+                worktree=scope,
+                include_files=files,
+                limit=limit,
+                inspect_path=path,
+            )
+
+        result = store.read_consistently(read, _io.READ_KINDS["check scope"])
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_check_scope(result))
+
     @checks_app.command("run")
     @initialized
     def check_run(ctx: typer.Context, project: ProjectArg, profile: ProfileArg,
                   task: Annotated[str, typer.Option("--task")], worktree: Path | None = None):
         from cairnmind.memory.verification import run_check
+        from cairnmind.memory.verification_diagnostics import format_check_failure_hints
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
         with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
@@ -315,6 +352,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result = run_check(store, ctx.obj, pid, profile, task, scope)
         _io.output(result)
         if not result.get("passed"):
+            for line in format_check_failure_hints(result, project=project):
+                typer.echo(line, err=True)
             raise typer.Exit(1)
 
     @stage_app.command("next")
