@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind.config import Settings
 from cairnmind.memory import pulse
+from cairnmind.pal.process_control import format_command
 
 runner = CliRunner()
 _LATENCY_SCALE = float(os.environ.get("CAIRNMIND_LATENCY_SCALE") or "1")
@@ -403,7 +404,9 @@ def test_pulse_large_repo_fast_path_skips_full_manifest_capture(tmp_path, monkey
     assert drifted["drift_files"] == ["app.py"]
     assert drifted["stale_test_tasks"] == ["task-14"]
     assert drifted["would_block_done"] is True
-    assert any("cairnmind check run" in action for action in drifted["recommended_actions"])
+    assert drifted["recommended_actions"] == [
+        format_command(["cairnmind", "--data-dir", str(data_dir), "check", "run", "bigmono", "unit", "--task", "task-14"])
+    ]
 
 
 def test_pulse_worktree_isolation(tmp_path):
@@ -485,3 +488,215 @@ def test_pulse_broken_on_migration_in_progress_marker_and_checkpoint(tmp_path):
 
     clean_report = pulse.run_pulse(store.settings, "demo", store=store)
     assert clean_report["status"] == "healthy"
+
+
+def test_pulse_fast_path_rejects_bool_returncode(tmp_path, monkeypatch):
+    """In Python ``False == 0``; ``pulse`` must reject boolean ``returncode`` on the fast path."""
+    from cairnmind.memory.verification import load_profiles, task_definition_hash
+
+    root = tmp_path / "repo"
+    head = _init_git_repo(root)
+    (root / ".cairnmind").mkdir()
+    (root / ".cairnmind" / "checks.toml").write_text('[checks.unit]\nargv = ["true"]\n', encoding="utf-8")
+
+    monkeypatch.setattr(pulse, "_SMALL_REPO_FILE_LIMIT", 0)
+    monkeypatch.setattr(
+        "cairnmind.memory.verification.capture_code_state",
+        lambda *a, **k: pytest.fail("Expected pulse large-repo fast path"),
+    )
+
+    project = {"id": "p1", "name": "boolrc", "root": str(root.resolve())}
+    src = {
+        "id": "s1",
+        "project_id": "p1",
+        "uri": "manual://1",
+        "kind": "manual",
+        "sha256": "b" * 64,
+        "is_current": True,
+        "metadata": {},
+    }
+    task = {
+        "id": "task-bool",
+        "project_id": "p1",
+        "kind": "task",
+        "status": "proposed",
+        "version": 1,
+        "content": "Reject boolean returncode",
+        "source_ids": ["s1"],
+        "metadata": {"state": "in_progress", "requires_test": True, "required_profiles": ["unit"]},
+    }
+    store = _FakeStore(tmp_path / "memory", project, [root], records=[task], sources=[src])
+    prof = load_profiles(store, "p1", root)["unit"]
+    run = {
+        "id": "run-bool",
+        "project_id": "p1",
+        "task_id": "task-bool",
+        "worktree": str(root.resolve()),
+        "origin": "local_runner",
+        "profile_id": "unit",
+        "profile_hash": prof["hash"],
+        "task_definition_hash": task_definition_hash(task),
+        "passed": True,
+        "outcome": "completed",
+        "returncode": False,
+        "ended_at": "2026-11-27T10:00:00Z",
+        "code_before": {"status": "fresh", "head": head, "fingerprint": "fp1"},
+        "code_after": {"status": "fresh", "head": head, "fingerprint": "fp1"},
+    }
+    store._check_runs.append(run)
+
+    rejected = pulse.run_pulse(store.settings, "boolrc", store=store)
+    assert rejected["status"] != "healthy"
+    assert rejected["stale_test_tasks"] == ["task-bool"]
+    assert rejected["would_block_done"] is True
+
+    # Control: an actual int 0 with the exact same run payload is accepted as fresh.
+    store._check_runs[0] = {**run, "returncode": 0}
+    accepted = pulse.run_pulse(store.settings, "boolrc", store=store)
+    assert accepted["status"] == "healthy"
+    assert accepted["stale_test_tasks"] == []
+    assert accepted["would_block_done"] is False
+
+
+def test_pulse_recommended_actions_format_data_dir_and_worktree(tmp_path, monkeypatch):
+    wt_a = tmp_path / "wt a"
+    wt_b = tmp_path / "wt b"
+    _init_git_repo(wt_a)
+    subprocess.run(["git", "-C", str(wt_a), "worktree", "add", "-b", "wt-b", str(wt_b)], check=True, capture_output=True)
+    data_dir = tmp_path / "my data"
+    project = {"id": "p1", "name": "my app", "root": str(wt_a.resolve())}
+    src = {
+        "id": "s-ext",
+        "project_id": "p1",
+        "uri": "external://1",
+        "kind": "manual",
+        "sha256": "a" * 64,
+        "is_current": True,
+        "metadata": {"origin_client": "external", "origin_evidence": "degraded"},
+    }
+    degraded = {
+        "id": "f1",
+        "project_id": "p1",
+        "kind": "fact",
+        "status": "proposed",
+        "version": 1,
+        "content": "External fact",
+        "source_ids": ["s-ext"],
+        "metadata": {"origin_client": "external", "origin_evidence": "degraded"},
+    }
+    task = {
+        "id": "t1",
+        "project_id": "p1",
+        "kind": "task",
+        "status": "proposed",
+        "version": 1,
+        "content": "Needs checks",
+        "source_ids": ["s-ext"],
+        "metadata": {"state": "in_progress", "requires_test": True},
+    }
+    # Secondary worktree without checks.toml + degraded entity: check run & orphans get --worktree and --data-dir.
+    store = _FakeStore(data_dir, project, [wt_a, wt_b], records=[degraded, task], sources=[src])
+    rep_b = pulse.run_pulse(store.settings, "my app", worktree=wt_b, store=store)
+    expected_cfg = format_command([
+        "cairnmind", "--data-dir", str(data_dir), "check", "run", "my app", "<profile>", "--task", "t1",
+        "--worktree", str(wt_b.resolve()),
+    ])
+    expected_orphans = format_command([
+        "cairnmind", "--data-dir", str(data_dir), "memory", "orphans", "my app",
+        "--worktree", str(wt_b.resolve()),
+    ])
+    assert rep_b["recommended_actions"] == [
+        f"Configure a test profile in .cairnmind/checks.toml and run `{expected_cfg}`",
+        expected_orphans,
+    ]
+    # Primary worktree with drift only & explicit worktree: `index` never gets --worktree (not supported).
+    (wt_a / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+    store_drift = _FakeStore(data_dir, project, [wt_a, wt_b])
+    rep_a = pulse.run_pulse(store_drift.settings, "my app", worktree=wt_a, store=store_drift)
+    assert rep_a["recommended_actions"] == [
+        format_command(["cairnmind", "--data-dir", str(data_dir), "index", "my app"]),
+    ]
+    # Default data_dir & omitted worktree on primary root: neither --data-dir nor --worktree is emitted.
+    monkeypatch.setattr(pulse, "default_data_dir", lambda environ=None: data_dir)
+    rep_default = pulse.run_pulse(store.settings, "my app", store=store)
+    expected_default_orphans = format_command(["cairnmind", "memory", "orphans", "my app"])
+    assert expected_default_orphans in rep_default["recommended_actions"]
+    assert all("--data-dir" not in a and "--worktree" not in a for a in rep_default["recommended_actions"])
+
+
+def test_pulse_render_truncation_markers_for_all_lists():
+    base = {"status": "broken", "latency_ms": 5, "git_available": True}
+    exact = {
+        **base,
+        "drift_files": [f"d{i}.py" for i in range(10)],
+        "stale_test_tasks": [f"t{i}" for i in range(10)],
+        "degraded_entities": [f"e{i}" for i in range(10)],
+        "broken_refs": [f"r{i}" for i in range(10)],
+        "integrity_errors": [f"err{i}" for i in range(5)],
+        "recommended_actions": [f"act{i}" for i in range(5)],
+    }
+    assert "more)" not in pulse.render_pulse(exact, color=False)
+
+    overflow = {
+        **base,
+        "drift_files": [f"d{i}.py" for i in range(12)],
+        "stale_test_tasks": [f"t{i}" for i in range(13)],
+        "degraded_entities": [f"e{i}" for i in range(14)],
+        "broken_refs": [f"r{i}" for i in range(15)],
+        "integrity_errors": [f"err{i}" for i in range(7)],
+        "recommended_actions": [f"act{i}" for i in range(8)],
+    }
+    text = pulse.render_pulse(overflow, color=False)
+    assert "drift files:" in text and "d9.py (+2 more)" in text
+    assert "stale test tasks:" in text and "t9 (+3 more)" in text
+    assert "degraded entities:" in text and "e9 (+4 more)" in text
+    assert "  ... (+5 more)" in text
+    assert "  ... (+2 more)" in text
+    assert "    ... (+3 more)" in text
+
+
+def test_pulse_cli_routes_broken_to_stderr_and_uses_stream_color(tmp_path, monkeypatch):
+    import sys
+
+    from cairnmind.cli_cmds import cli_human
+
+    seen_streams: list[str] = []
+
+    def fake_color(stream=None, environ=None):
+        seen_streams.append("stderr" if stream is sys.stderr else "stdout" if stream is sys.stdout else "other")
+        return False
+
+    monkeypatch.setattr(cli_human, "color_enabled", fake_color)
+    missing = tmp_path / "missing" / "memory"
+    broken_res = runner.invoke(cli.app, ["--data-dir", str(missing), "pulse"])
+    assert broken_res.exit_code == 2
+    assert broken_res.stdout == ""
+    assert "PULSE: BROKEN" in broken_res.stderr
+    assert "--data-dir" in broken_res.stderr
+    assert seen_streams[-1] == "stderr"
+
+    broken_json = runner.invoke(cli.app, ["--data-dir", str(missing), "pulse", "--json"])
+    assert broken_json.exit_code == 2
+    assert json.loads(broken_json.stdout)["status"] == "broken"
+    assert broken_json.stderr == ""
+
+    healthy_report = {
+        "status": "healthy", "latency_ms": 1, "drift_files": [], "stale_test_tasks": [],
+        "degraded_entities": [], "broken_refs": [], "integrity_errors": [], "git_available": True,
+    }
+    monkeypatch.setattr(pulse, "run_pulse", lambda *a, **k: healthy_report)
+    seen_streams.clear()
+    ok_res = runner.invoke(cli.app, ["--data-dir", str(missing), "pulse"])
+    assert ok_res.exit_code == 0
+    assert "PULSE: HEALTHY" in ok_res.stdout
+    assert ok_res.stderr == ""
+    assert seen_streams[-1] == "stdout"
+
+    drift_report = {**healthy_report, "status": "drift", "drift_files": ["a.py"]}
+    monkeypatch.setattr(pulse, "run_pulse", lambda *a, **k: drift_report)
+    seen_streams.clear()
+    drift_res = runner.invoke(cli.app, ["--data-dir", str(missing), "pulse", "--strict"])
+    assert drift_res.exit_code == 1
+    assert "PULSE: DRIFT" in drift_res.stdout
+    assert drift_res.stderr == ""
+    assert seen_streams[-1] == "stdout"

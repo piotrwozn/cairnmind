@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from cairnmind import cli
 from cairnmind.cli_cmds import first_start
 from cairnmind.memory import integrations
+from cairnmind.pal.process_control import quote_arg
 from cairnmind.scip import ingest
 
 
@@ -97,7 +98,7 @@ def test_a_project_name_with_a_space_is_quoted_in_the_next_step(tmp_path, run, t
     told.clear()
     root = folder(tmp_path, repository=True, commit=True)
     assert run("project", "add", "my app", str(root)).exit_code == 0
-    assert "cairnmind remember 'my app' " in told[-1]
+    assert f"cairnmind remember {quote_arg('my app')} " in told[-1]
 
 
 def test_adding_a_registered_project_says_it_existed(tmp_path, run, told):
@@ -121,7 +122,7 @@ def test_remember_says_a_proposed_finding_needs_nothing_more_and_a_confirmed_one
     told.clear()
     proposed = run("remember", "my-app", "Accounts lock after five failed logins.")
     assert json.loads(proposed.stdout)["status"] == "proposed"
-    assert told == [first_start.REMEMBER_PROPOSED.format(kind="fact", project="my-app")]
+    assert told == [first_start.remember_proposed_text().format(kind="fact", project="my-app")]
     told.clear()
     # #214: the command line confirms nothing; --confirmed is refused and stores nothing, so no sentence is said.
     refused = run("remember", "my-app", "Reviews are required", "--kind", "constraint", "--confirmed")
@@ -278,7 +279,8 @@ def test_the_brief_of_an_empty_project_says_how_to_start_and_of_a_proposal_how_i
     run("remember", "my-app", "Accounts lock after five failed logins.")
     shown = run("brief", "my-app")
     assert "1 proposed finding waiting for review" in shown.output
-    assert shown.output.splitlines()[-1] == first_start.BRIEF_REVIEW
+    review = first_start.brief_review_text()
+    assert shown.output.splitlines()[-1] == review
     payload = json.loads(run("brief", "my-app", "--json").output)
-    assert payload["next"] == first_start.BRIEF_REVIEW
-    assert not any(line["text"] == first_start.BRIEF_REVIEW for line in payload["lines"])  # the marked lines are as before
+    assert payload["next"] == review
+    assert not any(line["text"] == review for line in payload["lines"])  # the marked lines are as before

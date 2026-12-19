@@ -83,7 +83,10 @@ def test_pulse_arcade_end_to_end_read_only_and_sub_500ms(tmp_path, monkeypatch):
     assert "app.py" in data2["drift_files"]
     assert task["id"] in data2["stale_test_tasks"]
     assert data2["would_block_done"] is True
-    assert any("cairnmind check run" in a for a in data2["recommended_actions"])
+    assert any(
+        a.startswith("cairnmind ") and "--data-dir" in a and "check run demo unit" in a
+        for a in data2["recommended_actions"]
+    )
 
     # Verify read-only: no lock or temporary files were created in data_dir.
     after_files = sorted(str(p.relative_to(store.data_dir)) for p in store.data_dir.rglob("*") if p.is_file())

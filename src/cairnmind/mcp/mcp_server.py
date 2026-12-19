@@ -770,7 +770,12 @@ def create_server(settings: Settings, service: ServiceClient | None = None, *,
         project: Annotated[str, Field(description="Registered project ID, name, or repository path.")],
         plan: Annotated[
             dict[str, Any],
-            Field(description="Plan header object (title, summary, optional existing id, and metadata)."),
+            Field(
+                description=(
+                    "Plan header object (title, optional goal, constraints list of nonempty strings, "
+                    "and optional existing id)."
+                )
+            ),
         ],
         steps: Annotated[
             list[dict[str, Any]],

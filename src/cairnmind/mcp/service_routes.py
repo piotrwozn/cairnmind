@@ -1497,8 +1497,26 @@ def register_core_routes(app: FastAPI, ctx: ServiceContext, auth: list[Any]) -> 
             else:
                 hidden_run_ids = set()
 
+            def _code_str(row: CheckRunRecord | Mapping[str, Any], field: str) -> str | None:
+                for side in ("code_after", "code_before"):
+                    block = row.get(side)
+                    if isinstance(block, Mapping):
+                        value = block.get(field)
+                        if isinstance(value, str) and value:
+                            return value
+                return None
+
             out_fields = tuple(f for f in fields if f != "profile_source_id")
-            result: dict[str, Any] = {"checks": [{key: row.get(key) for key in out_fields if key in row} for row in rows]}
+            result: dict[str, Any] = {
+                "checks": [
+                    {
+                        **{key: row.get(key) for key in out_fields if key in row},
+                        "head": _code_str(row, "head"),
+                        "manifest_hash": _code_str(row, "manifest_hash"),
+                    }
+                    for row in rows
+                ]
+            }
             if task is not None:
                 verif = verification_status(ctx.store, task, scope, gate=gate)
                 if hidden_run_ids:

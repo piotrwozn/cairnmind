@@ -120,3 +120,16 @@ def test_run_does_not_eagerly_start_service_before_tool_call(tmp_path, monkeypat
     mcp_server.run(settings, external={"project": "demo", "worktree": None})
     mcp_server.run(settings)
     assert events == [("serve", "stdio"), ("serve", "stdio")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external", [None, {"project": "demo", "worktree": None}])
+async def test_save_plan_plan_description_matches_plan_manager_fields(tmp_path, external):
+    server = create_server(Settings(data_dir=tmp_path), FakeService(), external=external)
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    plan_desc = tools["save_plan"].inputSchema["properties"]["plan"]["description"]
+    assert plan_desc == (
+        "Plan header object (title, optional goal, constraints list of nonempty strings, "
+        "and optional existing id)."
+    )
+    assert "summary" not in plan_desc and "metadata" not in plan_desc

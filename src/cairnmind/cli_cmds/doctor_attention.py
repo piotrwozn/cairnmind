@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import shlex
+import re
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -53,6 +53,7 @@ from cairnmind.cli_cmds.first_start import (
     cockpit_status,
 )
 from cairnmind.pal import platform_hints
+from cairnmind.pal.process_control import quote_arg
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.engine_docker import DOCKER_ATTENTION
 from cairnmind.storage.graph_duplicates import IN_PROJECT, IN_REMOVED_PROJECT
@@ -442,7 +443,7 @@ def summary(report: dict, language: str = "en") -> list[str]:
             else _t(
                 IN_PROJECT,
                 language,
-                project=shlex.quote(safe_text(row["project"])),
+                project=quote_arg(safe_text(row["project"])),
                 vertices=row.get("vertices", 0),
                 edges=row.get("edges", 0),
             )
@@ -490,7 +491,8 @@ def _preflight_summary(report: dict, language: str = "en") -> list[str]:
                 continue
             client = entry.get("client", _t(VALUE_UNKNOWN, language))
             path = entry.get("path") or ""
-            short = path.rsplit("/", 2)[-1] if "/" in path else path
+            parts = [p for p in re.split(r"[/\\]+", path) if p]
+            short = parts[-1] if parts else path
             formatted.append(f"{client} ({short})" if short else str(client))
         if formatted:
             items.append(_t(MCP_CLIENTS_SUMMARY, language, clients=", ".join(formatted)))

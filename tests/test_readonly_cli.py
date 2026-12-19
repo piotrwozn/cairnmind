@@ -29,6 +29,7 @@ READ_COMMANDS = [
     ["check", "profiles", "demo"],
     ["memory", "orphans", "demo"],
     ["memory", "extraction-stats", "demo"],
+    ["brief", "demo"],
     ["impact", "demo", "--since", "HEAD"],
     ["usage", "demo"],
     ["store", "size"],
@@ -37,7 +38,6 @@ READ_COMMANDS = [
 
 # Commands that read but may write, or whose behaviour the owner kept: they prepare the store as before.
 PREPARING_COMMANDS = [
-    ["brief", "demo"],
     ["check", "list", "demo"],
     ["plan", "contract", "demo", "--write", "0123456789ab"],
     ["export", "export.json"],

@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from cairnmind.memory.confirmation import MARK, confirmation_of, import_mark
+from cairnmind.pal import platform_hints
 from cairnmind.storage.sql import utc_now
 
 PACKAGE = "backup"
@@ -30,6 +31,13 @@ RESTORED_WITHOUT_WORKSPACE = (
     "{kinds} accepted transcript record kind(s) were withdrawn. The person confirms again in the inspector of the "
     "workspace what still holds. To keep the person's confirmations instead, open the workspace (`cairnmind`; it "
     "needs tmux 3.4 or newer), stop the service (`cairnmind stop`) and run the same restore again.")
+RESTORED_WITHOUT_WORKSPACE_WINDOWS = (
+    "Restored without the person's workspace: no open standalone workspace of this installation answered with its "
+    "key (it is closed or its private Named Pipe is unavailable). Nothing in the backup counts as a person's act "
+    "here: {confirmations} confirmed record(s) are kept as confirmed only by the backup's claim, not verified here, "
+    "and {kinds} accepted transcript record kind(s) were withdrawn. The person confirms again in the inspector of "
+    "the workspace what still holds. To keep the person's confirmations instead, open the standalone workspace "
+    "(`cairnmind`), stop the service (`cairnmind stop`) and run the same restore again.")
 RESTORED_NOTHING_TO_KEEP = (
     "Restored without the person's workspace: the backup held no record confirmed by a person or before the rule and "
     "no accepted transcript record kind, so nothing was turned into a claim or withdrawn.")
@@ -78,6 +86,14 @@ MESSAGES = {
         "tutaj zweryfikowane: {confirmations}. Wycofane zaakceptowane rodzaje rekordów transkrypcji: {kinds}. Osoba "
         "ponownie potwierdza w inspektorze środowiska to, co nadal obowiązuje. Aby zamiast tego zachować "
         "potwierdzenia osoby, otwórz środowisko (`cairnmind`; wymaga tmux 3.4 lub nowszego), zatrzymaj usługę "
+        "(`cairnmind stop`) i uruchom to samo przywracanie jeszcze raz."),
+    RESTORED_WITHOUT_WORKSPACE_WINDOWS: (
+        "Przywrócono bez środowiska osoby: żadne otwarte samodzielne środowisko tej instalacji nie odpowiedziało "
+        "swoim kluczem (jest zamknięte lub jego prywatny potok nazwany Named Pipe jest niedostępny). Nic z kopii "
+        "zapasowej nie liczy się tutaj jako czynność osoby. Ustalenia, które pozostają potwierdzone tylko według "
+        "kopii zapasowej i nie są tutaj zweryfikowane: {confirmations}. Wycofane zaakceptowane rodzaje rekordów "
+        "transkrypcji: {kinds}. Osoba ponownie potwierdza w inspektorze środowiska to, co nadal obowiązuje. Aby "
+        "zamiast tego zachować potwierdzenia osoby, otwórz samodzielne środowisko (`cairnmind`), zatrzymaj usługę "
         "(`cairnmind stop`) i uruchom to samo przywracanie jeszcze raz."),
     RESTORED_NOTHING_TO_KEEP: (
         "Przywrócono bez środowiska osoby: kopia zapasowa nie zawierała rekordu potwierdzonego przez osobę ani przed "
@@ -135,11 +151,15 @@ def _with_mark(record, mark):
     return {**record, "metadata": {**metadata, MARK: mark}}
 
 
-def notice_item(proof: str, claims: BackupClaims) -> tuple[str, dict]:
+def notice_item(proof: str, claims: BackupClaims, *, system: str | None = None) -> tuple[str, dict[str, int]]:
     """The sentence said when a restore kept no person's act, as (template, values) for either language."""
-    template = RESTORED_WITH_AN_OLD_WORKSPACE if proof == "no_key" else RESTORED_WITHOUT_WORKSPACE
     if not (claims.confirmations or claims.record_kinds or claims.revisions):
         template = RESTORED_NOTHING_TO_KEEP  # nothing to keep: a redo would change nothing
+    elif proof == "no_key":
+        template = RESTORED_WITH_AN_OLD_WORKSPACE
+    else:
+        key = platform_hints.host_system() if system is None else system
+        template = RESTORED_WITHOUT_WORKSPACE_WINDOWS if key == "windows" else RESTORED_WITHOUT_WORKSPACE
     return template, {"confirmations": claims.confirmations, "kinds": claims.record_kinds}
 
 

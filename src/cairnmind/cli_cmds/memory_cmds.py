@@ -92,11 +92,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
                                          "shown for tasks; with --sources also in the source texts shown.")] = None,
                     sources: Annotated[bool, typer.Option(
                         "--sources", help="Print the text of each record's sources, up to 1,200 characters each and 60,000 "
-                                          "in all. A source that supports several records is printed under each.")] = False):
+                                          "in all. A source that supports several records is printed under each.")] = False,
+                    checks: Annotated[bool, typer.Option(
+                        "--checks", help="Include detailed historical check-run verification fields and output SHA-256 "
+                                         "hashes (claimed by snapshot; not verified locally). With --sources, also print "
+                                         "bounded output text.")] = False,
+                    as_json: Annotated[bool, typer.Option(
+                        "--json", help="Print the snapshot view as structured JSON.")] = False):
         """Read a snapshot's records and plans as text. Writes nothing; outside a coding session needs no engine or service.
 
         Tasks show their acceptance criteria and the check each is linked to; a record that replaced another, or was replaced, names it."""
-        from cairnmind.memory.memory_view import show_snapshot
+        from cairnmind.memory.memory_view import show_snapshot, snapshot_data
         # Preserve symlink components for the package validator to reject them.
         selected = str(path.expanduser().absolute())
         expected = None
@@ -104,8 +110,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
             # A coding session may read only its own project's memory; the service decides.
             expected = _io.request(ctx.obj, "POST", "/memory/inspect", start_service=False,
                                json={"path": selected})["snapshot_id"]
-        typer.echo(show_snapshot(selected, kind=kind, status=status, grep=grep, sources_text=sources,
-                                 expected_snapshot_id=expected))
+        if as_json:
+            _io.output(snapshot_data(selected, kind=kind, status=status, grep=grep, sources_text=sources,
+                                     check_details=checks, expected_snapshot_id=expected))
+        else:
+            typer.echo(show_snapshot(selected, kind=kind, status=status, grep=grep, sources_text=sources,
+                                     check_details=checks, expected_snapshot_id=expected))
 
     @memory_app.command("decisions")
     def memory_decisions(

@@ -29,6 +29,15 @@ from cairnmind.pal.url_paths import safe_path_segment
 _log = logging.getLogger(__name__)
 
 
+def _supported_clients_list() -> str:
+    """Format `SUPPORTED_CLIENTS` for CLI help and error text without importing presets eagerly."""
+    from cairnmind.mcp.mcp_presets import SUPPORTED_CLIENTS
+
+    if len(SUPPORTED_CLIENTS) <= 1:
+        return "".join(SUPPORTED_CLIENTS)
+    return ", ".join(SUPPORTED_CLIENTS[:-1]) + f" or {SUPPORTED_CLIENTS[-1]}"
+
+
 def register(apps: dict[str, typer.Typer]) -> None:
     app = apps["app"]
     sessions_app = apps["sessions_app"]
@@ -98,9 +107,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         selected = _io.resolve_project(store, project)
         result = install_integrations(ctx.obj, selected, recorder=True if recorder else False if no_recorder else None,
                                       pre_commit=pre_commit)
-        import shlex
-
         from cairnmind.cli_cmds import first_start
+        from cairnmind.pal.process_control import quote_arg
         from cairnmind.pal.terminal_safe import safe_text
         root = Path(selected["root"]).resolve()
         if mcp_client:
@@ -127,7 +135,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
         unconnected = ", ".join(f"{first_start.CLIENT_NAMES.get(client, client)} (not in place: "
                                 f"{', '.join(missing_parts(info))})" for client, info in installed.items()
                                 if missing_parts(info))
-        name = shlex.quote(safe_text(selected["name"]))
+        name = quote_arg(safe_text(selected["name"]))
         if connected:
             lines = [first_start.INSTALL_DONE.format(
                 clients=", ".join(first_start.CLIENT_NAMES.get(str(client), str(client)) for client in connected), files=files,
@@ -136,6 +144,14 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 lines.append(first_start.INSTALL_ALSO.format(clients=unconnected))
         elif unconnected:
             lines = [first_start.INSTALL_NOT_CONNECTED.format(files=files, clients=unconnected)]
+        elif result.get("mcp_presets"):
+            preset_clients = ", ".join(
+                safe_text(str(item.get("client"))) for item in result["mcp_presets"] if item.get("client")
+            )
+            lines = [
+                f"Configured external MCP preset(s): {preset_clients}. "
+                f"Written: {files}; review the files before committing."
+            ]
         else:
             lines = [first_start.INSTALL_NO_CLIENT.format(project=name)]
         # With no client installed the warnings are the two "not installed" lines, which INSTALL_NO_CLIENT says once.
@@ -182,25 +198,39 @@ def register(apps: dict[str, typer.Typer]) -> None:
         if project is None:
             return canonical_disk_path(Path.cwd())
         candidate = Path(project).expanduser()
-        if candidate.exists() and candidate.is_dir():
+        is_bare = not (
+            candidate.is_absolute()
+            or bool(candidate.drive)
+            or "/" in project
+            or "\\" in project
+            or project.startswith((".", "~"))
+        )
+        if not is_bare and candidate.exists() and candidate.is_dir():
             return canonical_disk_path(candidate)
-        # Try resolving a registered project name/id read-only when the store is available.
+        # Bare names check registered projects before same-named folders (docs/EXTERNAL_CLIENTS.md).
+        store = None
         try:
-            selected = _io.resolve_project(_io.store_for_read(settings), project)
+            store = _io.store_for_read(settings)
+            selected = _io.resolve_project(store, project)
             return canonical_disk_path(selected["root"])
         except Exception as exc:  # noqa: BLE001 - best-effort read-only lookup before path fallback
             _log.debug("Read-only project lookup failed for MCP root %r: %s", project, exc)
-            if candidate.is_absolute() or "/" in project or "\\" in project or project.startswith((".", "~")):
+            if (is_bare and candidate.exists() and candidate.is_dir()) or not is_bare:
                 return canonical_disk_path(candidate)
             raise ValueError(
                 f"Could not resolve project {project!r} as an existing directory or registered project."
             ) from None
+        finally:
+            if store is not None:
+                store.close()
 
     @mcp_app.callback(invoke_without_command=True)
     def mcp(ctx: typer.Context,
             client: Annotated[str, typer.Option("--client", help=(
                 "native: started by the Cairnmind launcher (Codex, Claude Code). external: any other MCP client "
-                "(Cursor, Cline, Zed, ...); its session is evidence-degraded and never verified."))] = "native",
+                "(Cursor, Cline, Zed, ...); its session history is unarchived (origin_history: unarchived), with "
+                "origin_evidence: anchored for verified live-file quotes or passing check runs and degraded "
+                "otherwise."))] = "native",
             project: Annotated[str | None, typer.Option("--project", help=(
                 "With --client external: the project id, name or a path inside it (default: the working directory)."))] = None,
             worktree: Annotated[Path | None, typer.Option("--worktree", help=(
@@ -227,7 +257,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             str | None,
             typer.Option(
                 "--client",
-                help="Target MCP client: claude-code, claude-desktop, cursor, windsurf, vscode, cline, roo-code, codex, gemini-cli, zed or generic.",
+                help=f"Target MCP client: {_supported_clients_list()}.",
             ),
         ] = None,
         auto: Annotated[
@@ -387,9 +417,12 @@ def register(apps: dict[str, typer.Typer]) -> None:
             backup_note = f" (backup: {safe_text(preset['backup'])})" if preset.get("backup") else ""
             typer.echo(f"{status_word} {safe_text(preset['client'])} preset at {safe_text(preset['path'])}{backup_note}")
             return
-        # Dry-run preview: print diff when file exists and differs, otherwise print full generated config.
-        if preset.get("path") and Path(preset["path"]).exists() and preset.get("diff"):
-            typer.echo(safe_text(preset["diff"].rstrip("\n")))
+        # Dry-run preview: print diff when file exists and differs, note when unchanged, otherwise full generated config.
+        if preset.get("path") and Path(preset["path"]).exists():
+            if preset.get("diff"):
+                typer.echo(safe_text(preset["diff"].rstrip("\n")))
+            else:
+                typer.echo(f"Already up to date: {safe_text(preset['path'])}")
         else:
             typer.echo(safe_text(preset["content"].rstrip("\n")))
 
@@ -400,7 +433,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             str | None,
             typer.Option(
                 "--client",
-                help="Optional client preset whose command and env should be probed (e.g. cursor, vscode, codex).",
+                help=f"Optional client preset whose command and env should be probed ({_supported_clients_list()}).",
             ),
         ] = None,
         scope: Annotated[
@@ -419,6 +452,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
             str,
             typer.Option("--name", help="Server key name when reading an existing client preset file (default: cairnmind)."),
         ] = "cairnmind",
+        external: Annotated[
+            bool,
+            typer.Option(
+                "--external",
+                help="Probe an external (--client external) preset entry when no config file exists for --client.",
+            ),
+        ] = False,
         timeout: Annotated[
             float,
             typer.Option("--timeout", min=0.5, max=MCP_PROBE_MAX_TIMEOUT, help="Hard timeout in seconds for the JSON-RPC handshake."),
@@ -456,7 +496,15 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         if client is not None:
             if client not in CLIENT_SPECS:
-                raise typer.BadParameter(f"Unsupported MCP client: {client!r}")
+                supported = _supported_clients_list()
+                if client in {"external", "native"}:
+                    raise typer.BadParameter(
+                        f"Unsupported MCP client: {client!r}. "
+                        f"`cairnmind mcp --client {client}` selects the MCP session mode, whereas "
+                        "`cairnmind mcp test-connection --client` expects a preset name "
+                        f"({supported}). Omit --client or pass --client generic to probe an external stdio server."
+                    )
+                raise typer.BadParameter(f"Unsupported MCP client: {client!r}. Supported: {supported}.")
             if scope is not None and scope not in ("project", "user"):
                 raise typer.BadParameter("--scope must be 'project' or 'user'")
             spec = CLIENT_SPECS[client]
@@ -490,7 +538,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
                     source_label = str(path)
             if loaded_entry is None:
                 loaded_entry, _ = build_server_entry(
-                    client, ctx.obj, project_root, scope=resolved_scope, worktree=worktree
+                    client, ctx.obj, project_root, scope=resolved_scope, worktree=worktree, external=external
                 )
                 cmd_field = loaded_entry.get("command")
                 if isinstance(cmd_field, dict):

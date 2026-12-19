@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ def _init_checked_repo(root: Path) -> None:
     _git(root, "config", "user.email", "tester@example.invalid")
     (root / "app.py").write_text("X = 1\n", encoding="utf-8", newline="\n")
     (root / ".cairnmind").mkdir(parents=True, exist_ok=True)
-    checks_toml = '[checks.unit]\nargv = ["python3", "-c", "print(\'ok\')"]\n'
+    checks_toml = f'[checks.unit]\nargv = [{json.dumps(sys.executable)}, "-c", "print(\'ok\')"]\n'
     (root / ".cairnmind" / "checks.toml").write_text(checks_toml, encoding="utf-8", newline="\n")
     _git(root, "add", ".")
     _git(root, "commit", "-qm", "init")

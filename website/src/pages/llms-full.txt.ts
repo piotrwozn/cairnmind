@@ -73,7 +73,7 @@ Historical 0.13.0 9B gate (6 Dec 2026, Apple M3 Pro, \`qwen3.5:9b\` + \`qwen3-em
 - First \`memory snapshot\` of 10,000 records: ${RELEASE.snapshot10k.before} -> ${RELEASE.snapshot10k.after} (${RELEASE.snapshot10k.speedup}, ${RELEASE.snapshot10k.issue}, ${RELEASE.snapshot10k.environment}).
 - Knowledge service resident memory over a long session: ${RELEASE.serviceMemory.before} -> ${RELEASE.serviceMemory.after} (${RELEASE.serviceMemory.issue}).
 - First indexing pass after one file changes: ${RELEASE.oneFileReindex.before} -> ${RELEASE.oneFileReindex.after} (${RELEASE.oneFileReindex.environment}, ${RELEASE.oneFileReindex.issue}).
-- Symbol-anchored evidence: ${RELEASE.symbolAnchoring.reductionPct} fewer stale flags than file-level tracking (${RELEASE.symbolAnchoring.symbolEvaluations} vs ${RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations across ${RELEASE.symbolAnchoring.commits} commits, ${RELEASE.symbolAnchoring.issue}). Note: ruff/prettier formatting and moved lines keep decisions anchored, while any code edit still marks test checks stale.
+- Symbol-anchored evidence: ${RELEASE.symbolAnchoring.reductionPct} fewer stale flags than whole-file tracking for memory notes and decisions (${RELEASE.symbolAnchoring.symbolEvaluations} vs ${RELEASE.symbolAnchoring.fileLevelEvaluations} evaluations across ${RELEASE.symbolAnchoring.commits} commits, ${RELEASE.symbolAnchoring.issue}). Note: AST symbol-level tracking keeps notes and decisions anchored across ruff/prettier formatting and moved lines, whereas test check gates hash the whole registered Git worktree root (raw file bytes + mode, not a traced import graph), so editing any hashed file still marks checks stale.
 
 ## 1.0 Stable Contract Summary
 

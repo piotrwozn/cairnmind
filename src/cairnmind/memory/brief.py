@@ -9,15 +9,15 @@ they come last, after a ``|``.
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cairnmind.cli_cmds.first_start import BRIEF_REVIEW, BRIEF_START
+from cairnmind.cli_cmds.first_start import BRIEF_START, brief_review_text
 from cairnmind.pal.path_spelling import canonical_disk_path
+from cairnmind.pal.process_control import quote_arg
 from cairnmind.pal.terminal_safe import _line
 from cairnmind.storage.domain_types import MemoryRecord, ProjectRecord, TaskRecord
 from cairnmind.storage.storage_query import db_find
@@ -210,7 +210,12 @@ def _verification(
     lines = []
     for task in active[:6]:
         status = verification_status(store, task, root, capture=capture)
-        reason = f" ({_line(status['reasons'][0], 100)})" if status.get("reasons") else ""
+        reasons = status.get("reasons") or []
+        if reasons:
+            extra = f" (+{len(reasons) - 1} more)" if len(reasons) > 1 else ""
+            reason = f" ({_line(reasons[0], 100)}{extra})"
+        else:
+            reason = ""
         # "reported" is a claim carried from an agent or another machine, never a measurement.
         basis = "reported" if status["status"] == "reported" else "machine"
         state = _line((task.get("metadata") or {}).get("state", "todo"), 20)
@@ -257,8 +262,8 @@ def _next(
 ) -> str | None:
     """The next step for a person (#287): a first finding for an empty project, a review for waiting ones."""
     if not records:
-        return BRIEF_START.format(project=shlex.quote(_line(project["name"], 60)))
-    return BRIEF_REVIEW if _waiting(records) else None
+        return BRIEF_START.format(project=quote_arg(_line(project["name"], 60)))
+    return brief_review_text() if _waiting(records) else None
 
 
 def _proposed(records: Sequence[MemoryRecord | Mapping[str, Any]]) -> list[tuple[str, str]]:

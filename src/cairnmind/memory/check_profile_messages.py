@@ -11,16 +11,22 @@ import re
 UNKNOWN = ("Unknown check profile: {profile}. This worktree declares: {declared}. "
            "See cairnmind check profiles PROJECT.")
 UNKNOWN_NONE = ("Unknown check profile: {profile}. This worktree declares no check profiles. "
-                "See cairnmind check profiles PROJECT.")
+                "Run cairnmind check init to create .cairnmind/checks.toml, "
+                "or see cairnmind check profiles PROJECT.")
 MESSAGES = {
     UNKNOWN: "Nieznany profil testu: {profile}. Ten katalog roboczy deklaruje: {declared}. "
              "Zobacz cairnmind check profiles PROJECT.",
     UNKNOWN_NONE: "Nieznany profil testu: {profile}. Ten katalog roboczy nie deklaruje profili testów. "
-                  "Zobacz cairnmind check profiles PROJECT.",
+                  "Uruchom cairnmind check init, aby utworzyć .cairnmind/checks.toml, "
+                  "lub zobacz cairnmind check profiles PROJECT.",
 }
 _NAME = r"(?:[A-Za-z0-9._-]{1,64}|\?)"
-_PATTERN = re.compile(r"Unknown check profile: (" + _NAME + r")\. This worktree declares(?:: (" + _NAME
-                      + r"(?:, " + _NAME + r"){0,9})| no check profiles)\. See cairnmind check profiles PROJECT\.")
+_PATTERN = re.compile(
+    r"Unknown check profile: (" + _NAME + r")\. This worktree declares(?:: (" + _NAME
+    + r"(?:, " + _NAME + r"){0,9})\. See"
+    + r"| no check profiles\. Run cairnmind check init to create \.cairnmind/checks\.toml, or see"
+    + r") cairnmind check profiles PROJECT\."
+)
 
 
 def name(value) -> str:

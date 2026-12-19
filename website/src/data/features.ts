@@ -39,7 +39,7 @@ export const FEATURE_PILLARS: FeaturePillar[] = [
       {
         name: 'Quote self-healing & symbol-anchored evidence',
         detail:
-          'Tracks source lines across refactors using Git diffs, AST symbol context, and SHA-256 validation. Records anchored to a function, class or method survive ruff/prettier formatting and moved lines (94.7% fewer stale flags than file-level tracking), plus opt-in repository decisions from DECISION: / INVARIANT: / WHY: code comments, docs/adr/*.md, or Git trailers, always saved as proposed.',
+          'Tracks source lines across refactors using Git diffs, AST symbol context, and SHA-256 validation. Memory notes and decisions anchored to a function, class or method survive ruff/prettier formatting and moved lines (94.7% fewer stale flags than whole-file note tracking; check gates separately fingerprint the whole registered Git worktree root by raw file bytes + mode, not a traced import graph), plus opt-in repository decisions from DECISION: / INVARIANT: / WHY: code comments, docs/adr/*.md, or Git trailers, always saved as proposed.',
         command: 'cairnmind memory heal-audit my-app',
       },
     ],

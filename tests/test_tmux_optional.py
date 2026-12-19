@@ -303,7 +303,7 @@ def test_mcp_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
 def test_brief_works_without_tmux(monkeypatch, tmp_path, data, tmux, state):
     from cairnmind.memory import brief
     tmux(state)
-    monkeypatch.setattr(cli, "store_for", lambda settings, **kw: FakeStore(tmp_path))
+    monkeypatch.setattr(cli, "store_for_read", lambda settings: FakeStore(tmp_path))
     monkeypatch.setattr(brief, "build_brief", lambda *a, **k: {"text": "Where work stopped."})
     result = _invoke(data, "brief", "demo")
     assert result.exit_code == 0 and result.output.strip() == "Where work stopped.", result.output

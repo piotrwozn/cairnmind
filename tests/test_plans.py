@@ -258,3 +258,105 @@ def test_cross_plan_task_injection_and_external_dangling_dependencies_are_reject
         manager.save(project["id"], {"id": first["plan"]["id"]}, [], "remove-all",
                      expected_version=1, task_versions=versions(first))
     assert manager.get(project["id"], first["plan"]["id"])["tasks"] == first["tasks"]
+
+
+def test_task_done_reports_all_missing_gates_and_unreferenced_sources(store, project):
+    pid = project["id"]
+    base_src = store.snapshot(pid, "manual://task", "Task spec")["id"]
+    acc_src = store.snapshot(pid, "manual://acceptance", "Accepted")["id"]
+    rev_src = store.snapshot(pid, "manual://review", "Reviewed")["id"]
+
+    # Single missing gate preserves the legacy prefix and adds the sources hint.
+    acc_only = store.remember(
+        pid,
+        {"kind": "task", "content": "Acc only", "metadata": {"acceptance_criteria": ["Works"]}},
+        [base_src],
+    )
+    with pytest.raises(ValueError) as exc_single:
+        store.remember(pid, {"id": acc_only["id"], "expected_version": acc_only["version"], "metadata": {"state": "done"}}, [base_src])
+    assert str(exc_single.value) == (
+        "Task completion requires acceptance_passed=true and acceptance_source_ids; include those IDs in sources as well"
+    )
+
+    # Single unreferenced source ID preserves the exact legacy message.
+    with pytest.raises(ValueError) as exc_ref_single:
+        store.remember(
+            pid,
+            {
+                "id": acc_only["id"],
+                "expected_version": acc_only["version"],
+                "metadata": {"state": "done", "acceptance_passed": True, "acceptance_source_ids": [acc_src]},
+            },
+            [base_src],
+        )
+    assert str(exc_ref_single.value) == "acceptance_source_ids must reference this record's source IDs"
+
+    # Both gates missing simultaneously are reported in one error.
+    both = store.remember(
+        pid,
+        {
+            "kind": "task",
+            "content": "Both gates",
+            "metadata": {"acceptance_criteria": ["Works"], "requires_review": True},
+        },
+        [base_src],
+    )
+    with pytest.raises(ValueError) as exc_both:
+        store.remember(pid, {"id": both["id"], "expected_version": both["version"], "metadata": {"state": "done"}}, [base_src])
+    assert str(exc_both.value) == (
+        "Task completion requires acceptance_passed=true and acceptance_source_ids "
+        "and review_passed=true and review_source_ids; include those IDs in sources as well"
+    )
+
+    # One gate missing + one gate unreferenced are both reported together.
+    with pytest.raises(ValueError) as exc_mixed:
+        store.remember(
+            pid,
+            {
+                "id": both["id"],
+                "expected_version": both["version"],
+                "metadata": {"state": "done", "acceptance_passed": True, "acceptance_source_ids": [acc_src]},
+            },
+            [base_src],
+        )
+    assert str(exc_mixed.value) == (
+        "Task completion requires review_passed=true and review_source_ids; include those IDs in sources as well; "
+        "acceptance_source_ids must reference this record's source IDs"
+    )
+
+    # Both gates unreferenced are reported together.
+    with pytest.raises(ValueError) as exc_refs_both:
+        store.remember(
+            pid,
+            {
+                "id": both["id"],
+                "expected_version": both["version"],
+                "metadata": {
+                    "state": "done",
+                    "acceptance_passed": True,
+                    "acceptance_source_ids": [acc_src],
+                    "review_passed": True,
+                    "review_source_ids": [rev_src],
+                },
+            },
+            [base_src],
+        )
+    assert str(exc_refs_both.value) == "acceptance_source_ids, review_source_ids must reference this record's source IDs"
+
+    # Both gates satisfied with IDs mirrored in sources succeeds.
+    done = store.remember(
+        pid,
+        {
+            "id": both["id"],
+            "expected_version": both["version"],
+            "metadata": {
+                "state": "done",
+                "acceptance_passed": True,
+                "acceptance_source_ids": [acc_src],
+                "review_passed": True,
+                "review_source_ids": [rev_src],
+            },
+        },
+        [base_src, acc_src, rev_src],
+    )
+    assert done["metadata"]["state"] == "done"

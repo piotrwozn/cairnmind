@@ -662,7 +662,7 @@ class _KnowledgeQueryMixin:
         for row in visible_rows[:5]:
             run = public_metadata(row, (
                 "id", "profile_id", "outcome", "returncode", "passed", "started_at", "ended_at",
-                "task_definition_hash", "profile_hash",
+                "task_definition_hash", "profile_hash", "origin",
             ), budget=1000)
             run["source_ids"] = {key: value for key, value in row.get("source_ids", {}).items()
                                  if key in {"stdout", "stderr"} and isinstance(value, str)}

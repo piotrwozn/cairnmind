@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 from cairnmind.memory.check_profile_messages import unknown_profile_message
@@ -48,11 +49,13 @@ from cairnmind.memory.memory_paths import (
     strip_relative_prefix,
 )
 from cairnmind.memory.secret_mask import indexed_note_metadata
+from cairnmind.memory.verification_diagnostics import build_check_diagnostics, diff_manifests
 from cairnmind.pal import kill_log
 from cairnmind.pal.path_spelling import ignores_case, lies_in, relative_path_within
 from cairnmind.pal.private_files import atomic_replace, fsync_directory, is_link, make_private, open_no_follow
 from cairnmind.pal.process_control import ProcessJob, job_popen_kwargs, terminate_group
 from cairnmind.pal.process_identity import start as process_start
+from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.storage.sql import clean_row, json_text, utc_now
 from cairnmind.storage.storage_query import (
     asc,
@@ -152,12 +155,18 @@ def _entry(root, relative, index_mode, unknowns, inside=None):
     return entry
 
 
-def _manifest(root, patterns, nested=()):
+def _collect_manifest_sources(
+    root, patterns, nested=()
+) -> tuple[dict[str, str], set[str], dict[str, list[str]], list[str]]:
     # ``nested``: the reserved directories of projects registered below this root (#174).
-    unknowns, modes, pathspec = [], {}, git_pathspec(nested, root=root)
+    unknowns: list[str] = []
+    tracked_modes: dict[str, str] = {}
+    extra_sets: dict[str, set[str]] = {}
+    pathspec = git_pathspec(nested, root=root)
 
     def reserved(relative):
         return is_reserved_memory(relative) or is_reserved_below(relative, nested, root=root)
+
     for item in _git(root, "ls-files", "--stage", "-z", *pathspec).split(b"\0"):
         if not item:
             continue
@@ -166,15 +175,16 @@ def _manifest(root, patterns, nested=()):
         relative = os.fsdecode(raw_path)
         if reserved(relative):
             continue
-        modes[relative] = mode
+        tracked_modes[relative] = mode
         if mode == "160000":
             unknowns.append(f"submodule input requires unsupported recursive capture: {relative}")
         if stage != "0":
             unknowns.append(f"unmerged Git input: {relative}")
-    paths = set(modes)
-    paths.update(os.fsdecode(p) for p in _git(root, "ls-files", "--others", "--exclude-standard", "-z",
-                                              *pathspec).split(b"\0")
-                 if p and not reserved(os.fsdecode(p)))
+    untracked_paths = {
+        os.fsdecode(p)
+        for p in _git(root, "ls-files", "--others", "--exclude-standard", "-z", *pathspec).split(b"\0")
+        if p and not reserved(os.fsdecode(p))
+    }
     for pattern in patterns:
         # Path's recursive glob does not descend symlink directories.  glob's
         # recursive=True does, including cycles and external trees.
@@ -194,12 +204,18 @@ def _manifest(root, patterns, nested=()):
                 unknowns.append(f"external extra input: {match}")
             elif path.is_dir() and not is_link(path):
                 for child in path.rglob("*"):
-                    if (not _names_git(child.relative_to(root))
-                            and not reserved(child.relative_to(root))
+                    rel_child = child.relative_to(root)
+                    if (not _names_git(rel_child)
+                            and not reserved(rel_child)
                             and (child.is_file() or is_link(child))):
-                        paths.add(child.relative_to(root).as_posix())
+                        extra_sets.setdefault(rel_child.as_posix(), set()).add(pattern)
             else:
-                paths.add(Path(match).as_posix())
+                extra_sets.setdefault(Path(match).as_posix(), set()).add(pattern)
+    extra_matches = {rel: sorted(matched) for rel, matched in sorted(extra_sets.items())}
+    return tracked_modes, untracked_paths, extra_matches, unknowns
+
+
+def _hash_manifest(root, modes, paths, unknowns):
     inside = _inside(root)
     ordered = sorted(paths)
     if len(ordered) >= PARALLEL_HASH_THRESHOLD:
@@ -221,6 +237,14 @@ def _manifest(root, patterns, nested=()):
     else:
         entries = [_entry(root, p, modes.get(p), unknowns, inside) for p in ordered]
     return entries, sorted(set(unknowns))
+
+
+def _manifest(root, patterns, nested=()):
+    modes, untracked, extra_matches, unknowns = _collect_manifest_sources(root, patterns, nested)
+    return _hash_manifest(root, modes, set(modes) | untracked | set(extra_matches), unknowns)
+
+
+_DEFAULT_MANIFEST = _manifest
 
 
 def _porcelain_dirty(root, pathspec, nested=()) -> bool:
@@ -295,11 +319,20 @@ def require_git_tree(root):
     return _require_git_tree_impl(root, git_fn=_git)
 
 
-def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> dict:
+class _CapturedCodeState(NamedTuple):
+    state: dict[str, Any]
+    entries: list[dict[str, Any]] | None
+    capture_change: dict[str, Any] | None
+    sources: tuple[dict[str, str], set[str], dict[str, list[str]]] | None
+
+
+def _capture_code_state_with_manifest(store, project_id, worktree=None, extra_inputs=None) -> _CapturedCodeState:
     root = _root(store, project_id, worktree)
     patterns = _input_patterns(extra_inputs)
-    result = {"status": "unknown", "worktree": str(root), "head": None, "branch": None,
-              "fingerprint": None, "manifest_hash": None, "unknowns": []}
+    result: dict[str, Any] = {
+        "status": "unknown", "worktree": str(root), "head": None, "branch": None,
+        "fingerprint": None, "manifest_hash": None, "unknowns": [],
+    }
     try:
         below = require_git_tree(root)
         nested = nested_reserved(store, root)
@@ -309,22 +342,48 @@ def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> d
         branch = subprocess.run(safe_git_argv(root, "symbolic-ref", "--quiet", "--short", "HEAD"),
                                 capture_output=True, timeout=20, env=safe_git_env()).stdout.decode(
                                     errors="replace").strip() or None
-        first, unknowns = _manifest(root, patterns, nested)
-        second, later_unknowns = _manifest(root, patterns, nested)
+        first, first_unknowns = _manifest(root, patterns, nested)
+        if _manifest is _DEFAULT_MANIFEST:
+            modes, untracked, extra_matches, raw_later = _collect_manifest_sources(root, patterns, nested)
+            all_paths = set(modes) | untracked | set(extra_matches)
+            second, later_unknowns = _hash_manifest(root, modes, all_paths, raw_later)
+            sources: tuple[dict[str, str], set[str], dict[str, list[str]]] | None = (
+                modes, untracked, extra_matches,
+            )
+        else:
+            second, later_unknowns = _manifest(root, patterns, nested)
+            sources = None
+        unknowns = list(first_unknowns)
         later_head = _git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        capture_change = None
         if first != second or head != later_head:
             unknowns.append("worktree changed during code-state capture")
+            capture_change = diff_manifests(first, second, before_head=head, after_head=later_head)
         if below and not second:
             unknowns.append("Git lists no file of the registered root")
-        unknowns = sorted(set(unknowns + later_unknowns))
+        unknowns = sorted(set(unknowns + list(later_unknowns)))
         manifest_hash = _hash(second)
         result.update(head=head, branch=branch, manifest_hash=manifest_hash, unknowns=unknowns,
                       fingerprint=_hash({"head": head, "manifest": manifest_hash, "extra_inputs": patterns}))
         if not unknowns:
             result["status"] = "fresh"
+        return _CapturedCodeState(result, second, capture_change, sources)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         result["unknowns"] = [str(exc)]
-    return result
+        return _CapturedCodeState(result, None, None, None)
+
+
+def capture_code_state(store, project_id, worktree=None, extra_inputs=None) -> dict:
+    return _capture_code_state_with_manifest(store, project_id, worktree, extra_inputs).state
+
+
+_DEFAULT_CAPTURE_CODE_STATE = capture_code_state
+
+
+def _capture_for_check(store, project_id, root, extra_inputs) -> _CapturedCodeState:
+    if capture_code_state is _DEFAULT_CAPTURE_CODE_STATE:
+        return _capture_code_state_with_manifest(store, project_id, root, extra_inputs)
+    return _CapturedCodeState(capture_code_state(store, project_id, root, extra_inputs), None, None, None)
 
 
 def task_definition_hash(task: dict) -> str:
@@ -362,7 +421,9 @@ def _config_document(root) -> dict | None:
         raise ValueError("Check profile configuration must stay inside its worktree")
     try:
         return tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Cannot read check profiles: {safe_text(str(exc), limit=200)}") from exc
+    except OSError as exc:
         raise ValueError("Cannot read check profiles") from exc
 
 
@@ -754,7 +815,8 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     run_id, started_at = str(uuid4()), utc_now()
     output_dir = output_root / run_id
     output_dir.mkdir(parents=True, mode=0o700)
-    before = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
+    before_capture = _capture_for_check(store, project_id, root, profile["extra_inputs"])
+    before = _with_git_clean(store, root, before_capture.state)
     profile_text = json_text(profile)
     profile_source = store.snapshot(
         project_id,
@@ -778,7 +840,11 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
 
     outcome, returncode, error, buffers = _execute(profile, root, output_dir, on_start)
     try:
-        run = _finish_run(store, root, profile, active, outcome, returncode, error, buffers, settings=settings)
+        run = _finish_run(
+            store, root, profile, active, outcome, returncode, error, buffers,
+            settings=settings, before_manifest=before_capture.entries,
+            before_capture_change=before_capture.capture_change,
+        )
     except ValueError as exc:
         if (
             not isinstance(exc, _RunReferencesGone)
@@ -796,11 +862,15 @@ def run_check(store, settings, project_id, profile_id, task_id, worktree=None) -
     return run
 
 
-def _finish_run(store, root, profile, active, outcome, returncode, error, buffers, *, settings=None):
+def _finish_run(
+    store, root, profile, active, outcome, returncode, error, buffers,
+    *, settings=None, before_manifest=None, before_capture_change=None,
+):
     project_id, task_id, run_id = active["project_id"], active["task_id"], active["id"]
     before, definition_hash, started_at = active["code_before"], active["task_definition_hash"], active["started_at"]
     profile_id = active["profile_id"]
-    after = _with_git_clean(store, root, capture_code_state(store, project_id, root, profile["extra_inputs"]))
+    after_capture = _capture_for_check(store, project_id, root, profile["extra_inputs"])
+    after = _with_git_clean(store, root, after_capture.state)
     reasons = []
     if before["status"] != "fresh" or after["status"] != "fresh":
         reasons.append("code state unknown")
@@ -823,6 +893,15 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
             profile["output_limit_bytes"] - rendered_total, settings=settings, truncated=outcome == "output_limit")
         rendered_total += rendered_size
     ended_at = utc_now()
+    diagnostics = build_check_diagnostics(
+        reasons,
+        before,
+        after,
+        before_entries=before_manifest,
+        after_entries=after_capture.entries,
+        before_capture_change=before_capture_change,
+        after_capture_change=after_capture.capture_change,
+    )
     run = {"id": run_id, "project_id": project_id, "task_id": task_id, "worktree": str(root),
            "origin": "local_runner", "profile_id": profile_id, "profile_hash": profile["hash"],
            "task_definition_hash": definition_hash, "profile_source_id": active["profile_source_id"],
@@ -833,8 +912,19 @@ def _finish_run(store, root, profile, active, outcome, returncode, error, buffer
            "events": [{"state": "started", "at": started_at}]
                      + ([{"state": "running", "at": active["running_at"]}] if active.get("running_at") else [])
                      + [{"state": outcome, "at": ended_at}]}
+    if diagnostics is not None:
+        run["diagnostics"] = diagnostics
     run = _insert_run(store, run)
     return run
+
+
+_STALE_CAUSE_ORDER = (
+    "profile_changed",
+    "missing_required_profile",
+    "latest_run_failed",
+    "code_changed",
+    "task_definition_changed",
+)
 
 
 def _verification_status(store, reader, task, worktree=None, capture=None, *, gate=None, preflight=None):
@@ -889,11 +979,23 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
         horizon = horizon_pair[0] if horizon_pair is not None else capture(store, project_id, root, horizon_inputs)
         if horizon["status"] != "fresh":
             return {"status": "unknown", "reasons": horizon["unknowns"], "run_ids": []}
+    local_runs = [r for r in scoped if r.get("origin") == "local_runner"]
+    stale_causes: set[str] = set()
     for profile_id in required or profiles:
         profile = profiles[profile_id]
-        candidates = [r for r in scoped if r.get("profile_id") == profile_id and r.get("origin") == "local_runner"
-                      and r.get("task_definition_hash") == definition and r.get("profile_hash") == profile["hash"]]
+        profile_runs = [r for r in local_runs if r.get("profile_id") == profile_id]
+        candidates = [
+            r for r in profile_runs
+            if r.get("task_definition_hash") == definition and r.get("profile_hash") == profile["hash"]
+        ]
         if not candidates:
+            if not profile_runs:
+                if required:
+                    stale_causes.add("missing_required_profile")
+            elif any(r.get("task_definition_hash") == definition for r in profile_runs):
+                stale_causes.add("profile_changed")
+            else:
+                stale_causes.add("task_definition_changed")
             continue
         current = active_preflight["captures"].get(profile_id) if active_preflight is not None else None
         if current is None:
@@ -904,13 +1006,16 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
         # The latest matching attempt wins; a newer failure must not be hidden
         # by an older success on an otherwise identical tree.
         run = next((r for r in candidates if r.get("code_before", {}).get("fingerprint") == current["fingerprint"]), None)
-        if (run and run.get("passed") is True and run.get("outcome") == "completed" and run.get("returncode") == 0
+        if (run and run.get("passed") is True and run.get("outcome") == "completed"
+                and type(run.get("returncode")) is int and run.get("returncode") == 0
                 and run.get("code_before", {}).get("status") == "fresh"
                 and run.get("code_after", {}).get("status") == "fresh"
                 and run["code_after"].get("fingerprint") == current["fingerprint"]):
             eligible.append(run)
             if not required:
                 break
+        else:
+            stale_causes.add("latest_run_failed" if run is not None else "code_changed")
     found = {r["profile_id"] for r in eligible}
     if eligible and (not required or set(required) <= found):
         if horizon is not None:
@@ -918,7 +1023,12 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
             if after is None or after["status"] != "fresh":
                 return {"status": "unknown", "reasons": (after or horizon)["unknowns"], "run_ids": []}
             if after["fingerprint"] != horizon["fingerprint"]:
-                return {"status": "stale", "reasons": ["inputs changed while checking required evidence"], "run_ids": []}
+                return {
+                    "status": "stale",
+                    "stale_cause": "horizon_changed",
+                    "reasons": ["inputs changed while checking required evidence"],
+                    "run_ids": [],
+                }
         if active_preflight is not None:
             current_profiles = active_preflight["after_profiles"]
         else:
@@ -927,12 +1037,23 @@ def _verification_status(store, reader, task, worktree=None, capture=None, *, ga
             except ValueError:
                 current_profiles = {}
         if any(current_profiles.get(r["profile_id"], {}).get("hash") != r["profile_hash"] for r in eligible):
-            return {"status": "stale", "reasons": ["profile changed while checking evidence"], "run_ids": []}
+            return {
+                "status": "stale",
+                "stale_cause": "profile_changed",
+                "reasons": ["profile changed while checking evidence"],
+                "run_ids": [],
+            }
         return {"status": "fresh", "reasons": [], "run_ids": [r["id"] for r in eligible]}
     if unknowns:
         return {"status": "unknown", "reasons": sorted(set(unknowns)), "run_ids": []}
-    if any(r.get("origin") != "portable_import" for r in scoped):
-        return {"status": "stale", "reasons": ["no successful matching run for current code, profile and task definition"], "run_ids": []}
+    if local_runs:
+        cause = next((name for name in _STALE_CAUSE_ORDER if name in stale_causes), "other")
+        return {
+            "status": "stale",
+            "stale_cause": cause,
+            "reasons": ["no successful matching run for current code, profile and task definition"],
+            "run_ids": [],
+        }
     if any(r.get("origin") == "portable_import" for r in runs):
         return {"status": "reported", "reasons": ["imported machine checks are historical; a new local run is required"],
                 "run_ids": []}
@@ -1027,7 +1148,8 @@ def criteria_status(store, task, worktree=None, *, capture=None, reader=None, ga
             return "machine_unknown", None, ("; ".join(current["unknowns"]) or "the code state cannot be read")[:300]
         # The latest run on this exact tree decides, as for the task as a whole.
         run = next((r for r in candidates if r.get("code_before", {}).get("fingerprint") == current["fingerprint"]), None)
-        if (run and run.get("passed") is True and run.get("outcome") == "completed" and run.get("returncode") == 0
+        if (run and run.get("passed") is True and run.get("outcome") == "completed"
+                and type(run.get("returncode")) is int and run.get("returncode") == 0
                 and run.get("code_before", {}).get("status") == "fresh" and run.get("code_after", {}).get("status") == "fresh"
                 and run["code_after"].get("fingerprint") == current["fingerprint"]):
             return "machine_fresh", run["id"], None

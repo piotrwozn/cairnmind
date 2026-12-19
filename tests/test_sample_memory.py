@@ -4,9 +4,11 @@ No engine, model or service is used: these tests are what a reader with only Pyt
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shlex
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,8 +17,11 @@ from conftest import own_package
 from typer.testing import CliRunner
 
 from cairnmind import cli
-from cairnmind.memory.memory import inspect_snapshot
+from cairnmind.memory.memory import _load_snapshot, inspect_snapshot
+from cairnmind.memory.memory_audit import audit_memory
+from cairnmind.memory.memory_paths import source_expected_sha256
 from cairnmind.memory.memory_view import show_snapshot
+from cairnmind.storage.sql import json_text
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SAMPLE = REPOSITORY / "examples" / "sample-project"
@@ -92,10 +97,46 @@ def test_the_sample_names_no_machine_and_holds_only_what_its_manifest_lists():
 
 
 def test_the_code_the_sample_points_at_is_the_code_in_the_repository():
-    code = (SAMPLE / "trail_notes" / "store.py").read_text(encoding="utf-8")
+    code_lf = (SAMPLE / "trail_notes" / "store.py").read_bytes().replace(b"\r\n", b"\n")
+    expected_sha = hashlib.sha256(code_lf).hexdigest()
     objects = [json.loads(path.read_text(encoding="utf-8")) for path in (PACKAGE / "objects").glob("*.json")]
     stored = [row for row in _rows(objects) if row.get("uri") == f"{NEUTRAL}/trail_notes/store.py"]
-    assert stored and stored[0]["content"] == code, "run scripts/build_sample_memory.py after changing the sample's code"
+    assert stored, "run scripts/build_sample_memory.py after changing the sample's code"
+    assert stored[0].get("evidence_type") == "git_ref" and stored[0].get("content") == ""
+    assert source_expected_sha256(stored[0]) == expected_sha, (
+        "run scripts/build_sample_memory.py after changing the sample's code"
+    )
+    for rel in ("checks/notes_check.py", "trail_notes/__init__.py"):
+        assert (SAMPLE / rel).read_text(encoding="utf-8").strip(), rel
+
+
+def test_the_sample_check_profile_and_audit_match_the_repository():
+    raw_profile = tomllib.loads((SAMPLE / ".cairnmind" / "checks.toml").read_text(encoding="utf-8"))["checks"]["unit"]
+    expected_profile = {
+        "id": "unit",
+        "argv": raw_profile["argv"],
+        "cwd": raw_profile.get("cwd", "."),
+        "timeout_seconds": raw_profile.get("timeout_seconds", 600),
+        "output_limit_bytes": raw_profile.get("output_limit_bytes", 10_485_760),
+        "extra_inputs": sorted(raw_profile.get("extra_inputs", [])),
+    }
+    expected_hash = hashlib.sha256(json_text(expected_profile).encode("utf-8")).hexdigest()
+    _, _, manifest, payload = _load_snapshot(PACKAGE)
+    assert manifest.get("profile") == "team" and manifest.get("contains_transcripts") is False
+    assert len(payload["check_runs"]) == 1
+    run = payload["check_runs"][0]
+    assert run["profile_hash"] == expected_hash, (
+        "run scripts/build_sample_memory.py after changing examples/sample-project/.cairnmind/checks.toml"
+    )
+    profile_uri = f"check://{run['id']}/profile"
+    sources = {row["uri"]: row for row in payload["sources"]}
+    assert profile_uri in sources
+    recorded_profile = json.loads(sources[profile_uri]["content"])
+    for key in ("id", "argv", "cwd", "timeout_seconds", "output_limit_bytes", "extra_inputs"):
+        assert recorded_profile[key] == expected_profile[key]
+    assert recorded_profile["hash"] == expected_hash
+    audit = audit_memory(PACKAGE, check_history=False)
+    assert audit["status"] == "passed" and audit["findings"] == [], audit
 
 
 def _rows(objects):

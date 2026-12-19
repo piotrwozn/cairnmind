@@ -286,7 +286,8 @@ def test_cli_brief_reads_the_store_directly_and_starts_no_service(workspace, mon
     monkeypatch.delenv("DEVBRAIN_SESSION_ID", raising=False)
     monkeypatch.setattr(cli, "ensure_service", lambda *a, **k: pytest.fail("brief started the service"))
     monkeypatch.setattr(cli, "request", lambda *a, **k: pytest.fail("brief called the service"))
-    monkeypatch.setattr(cli, "store_for", lambda _: store)
+    monkeypatch.setattr(cli, "store_for", lambda *a, **k: pytest.fail("brief opened the writable store"))
+    monkeypatch.setattr(cli, "store_for_read", lambda _: store)
     runner = CliRunner()
     shown = runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "brief", "demo"])
     assert shown.exit_code == 0, shown.output or repr(shown.exception)
@@ -305,10 +306,69 @@ def test_cli_brief_inside_a_session_is_limited_to_that_session(workspace, tmp_pa
     other = store.add_project("other", repository(tmp_path / "other"))
     session = SessionManager(store, settings).prepare(project["id"], "codex", timeout=0)["session_id"]
     monkeypatch.setenv("DEVBRAIN_SESSION_ID", session)
-    monkeypatch.setattr(cli, "store_for", lambda _: store)
+    monkeypatch.setattr(cli, "store_for_read", lambda _: store)
     runner = CliRunner()
     own = runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "brief", "demo"])
     assert own.exit_code == 0 and own.output.splitlines()[0] == f"Brief for demo in {root}"
     foreign = runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "brief", other["id"]])
     assert foreign.exit_code == 1 and "differs from the session" in str(foreign.exception)
     assert "Brief for" not in foreign.output
+
+
+def test_brief_verification_appends_more_count_for_multiple_reasons_and_quotes_next(monkeypatch):
+    from cairnmind.pal import process_control
+
+    task = {"id": "t1", "content": "Ship it", "metadata": {"state": "needs_test"}}
+    long_first = "r" * 120
+    cases = [
+        ([], "Checks fresh, task state needs_test | task: Ship it"),
+        (["only one"], "Checks stale (only one), task state needs_test | task: Ship it"),
+        (["first", "second"], "Checks stale (first (+1 more)), task state needs_test | task: Ship it"),
+        (
+            [long_first, "second", "third"],
+            f"Checks stale ({'r' * 99}… (+2 more)), task state needs_test | task: Ship it",
+        ),
+    ]
+    for reasons, expected in cases:
+        status = {"status": "fresh" if not reasons else "stale", "reasons": reasons}
+        monkeypatch.setattr(verification, "verification_status", lambda *a, _s=status, **k: _s)
+        assert brief_module._verification(object(), [task], "/repo") == [("machine", expected)]
+
+    monkeypatch.setattr(process_control, "IS_WINDOWS", True)
+    assert 'cairnmind remember "my app" ' in (brief_module._next({"name": "my app"}, []) or "")
+    monkeypatch.setattr(process_control, "IS_WINDOWS", False)
+    assert "cairnmind remember 'my app' " in (brief_module._next({"name": "my app"}, []) or "")
+
+
+def test_cli_brief_defaults_project_to_cwd_or_worktree_and_uses_read_only_store(workspace, tmp_path, monkeypatch):
+    from cairnmind.cli_cmds import io as cli_io
+
+    store, _project, root, settings = workspace
+    monkeypatch.delenv("CAIRNMIND_SESSION_ID", raising=False)
+    monkeypatch.delenv("DEVBRAIN_SESSION_ID", raising=False)
+    monkeypatch.setattr(cli, "store_for", lambda *a, **k: pytest.fail("brief opened the writable store"))
+
+    recorded_kinds = []
+    real_rc = store.read_consistently
+
+    def spy_rc(read, kinds):
+        recorded_kinds.append(kinds)
+        return real_rc(read, kinds)
+
+    monkeypatch.setattr(store, "read_consistently", spy_rc)
+    opened = []
+    monkeypatch.setattr(cli, "store_for_read", lambda s: opened.append(s) or store)
+
+    runner = CliRunner()
+    monkeypatch.chdir(root)
+    from_cwd = runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "brief", "--json"])
+    assert from_cwd.exit_code == 0, from_cwd.output or repr(from_cwd.exception)
+    assert json.loads(from_cwd.output)["project"]["name"] == "demo"
+
+    monkeypatch.chdir(tmp_path)
+    from_wt = runner.invoke(cli.app, ["--data-dir", str(settings.data_dir), "brief", "--worktree", str(root), "--json"])
+    assert from_wt.exit_code == 0, from_wt.output or repr(from_wt.exception)
+    assert json.loads(from_wt.output)["project"]["name"] == "demo"
+
+    assert len(opened) == 2
+    assert recorded_kinds == [cli_io.READ_KINDS["brief"], cli_io.READ_KINDS["brief"]]

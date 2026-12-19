@@ -327,6 +327,82 @@ def test_every_new_sentence_has_polish():
         assert first_start.MESSAGES[english] != english, name
 
 
+def test_windows_workspace_hints_point_to_standalone_tui_in_en_and_pl(monkeypatch, tmp_path):
+    from contract_store_fixture import normalize_contract_payload
+
+    from cairnmind.memory import brief as brief_module
+    from cairnmind.terminal.terminal_i18n import tr
+
+    for name in ("WORKSPACE_NEEDS_WINDOWS", "REMEMBER_PROPOSED_WINDOWS", "BRIEF_REVIEW_WINDOWS"):
+        en = getattr(first_start, name)
+        pl = first_start.MESSAGES[en]
+        assert pl != en and tr(en, "pl") == pl, name
+        for text in (en, pl):
+            low = text.lower()
+            assert "cairnmind" in low and "2" in text
+            for forbidden in ("tmux", "ctrl+b", "cairnmind ui", "--confirmed"):
+                assert forbidden not in low, (name, forbidden)
+
+    for en in (first_start.REMEMBER_PROPOSED_WINDOWS, first_start.BRIEF_REVIEW_WINDOWS):
+        assert "only in the memory inspector" in en and "the command line confirms nothing" in en
+        assert "standalone" in en and "Memory" in en
+        pl = first_start.MESSAGES[en]
+        assert "tylko w inspektorze pamięci" in pl and "wiersz poleceń niczego nie potwierdza" in pl
+        assert "Pamięć" in pl
+
+    assert "my-app" in first_start.REMEMBER_PROPOSED_WINDOWS.format(kind="fact", project="my-app")
+    assert "my-app" in first_start.MESSAGES[first_start.REMEMBER_PROPOSED_WINDOWS].format(
+        kind="fact", project="my-app"
+    )
+
+    assert first_start.remember_proposed_text("windows") == first_start.REMEMBER_PROPOSED_WINDOWS
+    assert first_start.brief_review_text("windows") == first_start.BRIEF_REVIEW_WINDOWS
+    for posix in ("linux", "wsl", "darwin"):
+        assert first_start.remember_proposed_text(posix) == first_start.REMEMBER_PROPOSED
+        assert first_start.brief_review_text(posix) == first_start.BRIEF_REVIEW
+
+    own_module(monkeypatch, first_start, "platform_hints", host_system=lambda: "windows")
+    assert first_start.remember_proposed_text() == first_start.REMEMBER_PROPOSED_WINDOWS
+    assert first_start.brief_review_text() == first_start.BRIEF_REVIEW_WINDOWS
+    assert brief_module._next({"name": "demo"}, [{"status": "proposed", "kind": "fact"}]) == (
+        first_start.BRIEF_REVIEW_WINDOWS
+    )
+    own_module(monkeypatch, first_start, "platform_hints", host_system=lambda: "linux")
+    assert first_start.remember_proposed_text() == first_start.REMEMBER_PROPOSED
+    assert first_start.brief_review_text() == first_start.BRIEF_REVIEW
+    assert brief_module._next({"name": "demo"}, [{"status": "proposed", "kind": "fact"}]) == (
+        first_start.BRIEF_REVIEW
+    )
+
+    found = {"available": False, "code": "tmux_missing"}
+    own_module(monkeypatch, first_start, "shutil", which=lambda name, *a, **k: None)
+    win_no_client = first_start.workspace_refusal(found, system="windows")
+    assert win_no_client == f"{first_start.WORKSPACE_NEEDS_WINDOWS} {first_start.WITHOUT_WORKSPACE_NO_CLIENT}"
+    assert "tmux" not in win_no_client.lower()
+    own_module(monkeypatch, first_start, "shutil", which=lambda name, *a, **k: "/bin/codex")
+    win_client = first_start.workspace_refusal(found, system="windows")
+    assert win_client == f"{first_start.WORKSPACE_NEEDS_WINDOWS} {first_start.WITHOUT_WORKSPACE}"
+    assert first_start.workspace_refusal(found, system="linux").startswith(first_start.WORKSPACE_NEEDS)
+
+    fake_env = {
+        "tmp_path": tmp_path,
+        "data_dir": tmp_path / "data",
+        "repo": tmp_path / "repo",
+        "converter": tmp_path / "conv.py",
+        "foreign_log": tmp_path / "log.acme",
+        "settings": Settings.load(tmp_path / "data"),
+    }
+    assert normalize_contract_payload(
+        {"next": first_start.BRIEF_REVIEW_WINDOWS}, fake_env, command_name="brief"
+    ) == {"next": first_start.BRIEF_REVIEW}
+    assert normalize_contract_payload(
+        {"next": first_start.BRIEF_REVIEW}, fake_env, command_name="brief"
+    ) == {"next": first_start.BRIEF_REVIEW}
+    assert normalize_contract_payload(
+        {"next": first_start.BRIEF_REVIEW_WINDOWS}, fake_env, command_name="status"
+    ) == {"next": first_start.BRIEF_REVIEW_WINDOWS}
+
+
 # --- install writes nothing for an absent client, and the managed block is not indexed -------------------------------
 
 def test_install_writes_nothing_for_a_client_that_is_not_installed(monkeypatch, tmp_path):

@@ -28,7 +28,29 @@ def register(apps: dict[str, typer.Typer]) -> None:
     stage_app = apps["stage_app"]
 
     @tasks_app.command("list")
-    def task_list(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None):
+    def task_list(
+        ctx: typer.Context,
+        project: ProjectArg,
+        worktree: Path | None = None,
+        plan: Annotated[
+            str | None,
+            typer.Option("--plan", help="Filter tasks belonging to a plan ID."),
+        ] = None,
+        state: Annotated[
+            str | None,
+            typer.Option(
+                "--state",
+                help="Filter tasks by state: todo, in_progress, needs_test, needs_review, done, or blocked.",
+            ),
+        ] = None,
+    ):
+        if state is not None:
+            from cairnmind.store import TASK_STATES
+            if state not in TASK_STATES:
+                raise typer.BadParameter(
+                    f"Invalid --state; choose one of: {', '.join(sorted(TASK_STATES))}.",
+                    param_hint="--state",
+                )
         from cairnmind.memory.verification import verification_status
         store = _io.store_for_read(ctx.obj)
 
@@ -41,6 +63,17 @@ def register(apps: dict[str, typer.Typer]) -> None:
                 inspector = Inspector(store)
                 parsed = inspector._scope(pid, scope)
                 tasks = [task for task in tasks if inspector._matches(parsed, task)]
+            if plan is not None or state is not None:
+                filtered = []
+                for task in tasks:
+                    raw_meta = task.get("metadata")
+                    meta = raw_meta if isinstance(raw_meta, dict) else {}
+                    if plan is not None and meta.get("plan_ref") != plan and meta.get("plan_id") != plan:
+                        continue
+                    if state is not None and meta.get("state", "todo") != state:
+                        continue
+                    filtered.append(task)
+                tasks = filtered
             return pid, [{**task, "verification": verification_status(store, task, scope)} for task in tasks]
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["task list"]))
@@ -292,6 +325,61 @@ def register(apps: dict[str, typer.Typer]) -> None:
         else:
             typer.echo(result["text"])
 
+    @checks_app.command("init")
+    def check_init(
+        ctx: typer.Context,
+        project: Annotated[
+            str | None,
+            typer.Argument(
+                metavar="[PROJECT]",
+                help="Registered project name or ID; defaults to the current directory.",
+            ),
+        ] = None,
+        write: Annotated[
+            bool, typer.Option("--write", help="Write .cairnmind/checks.toml (dry-run by default).")
+        ] = False,
+        force: Annotated[
+            bool, typer.Option("--force", help="Overwrite an existing .cairnmind/checks.toml.")
+        ] = False,
+        worktree: Annotated[
+            Path | None,
+            typer.Option("--worktree", help="Target directory, or registered worktree when PROJECT is given."),
+        ] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the check init result as JSON.")] = False,
+    ):
+        """Detect portable check profiles and optionally write .cairnmind/checks.toml. Dry-run by default."""
+        if write and _io.session_value("SESSION_ID"):
+            raise typer.BadParameter("A model session cannot write checks.toml; a person runs this command.")
+        from cairnmind.memory.check_init import init_checks, render_init_checks
+        from cairnmind.pal.path_spelling import canonical_disk_path
+
+        if project is not None:
+            from cairnmind.memory.git_worktree import _root
+            store = _io.store_for_read(ctx.obj)
+
+            def read() -> tuple[str, Path]:
+                pid = _io.resolve_project(store, project)["id"]
+                scope = _io.actor_scope(store, pid, worktree)
+                return pid, _root(store, pid, scope)
+
+            try:
+                target_root = store.read_consistently(read, _io._RESOLVE)
+            except ValueError as exc:
+                _io.refuse(str(exc), 2)
+        elif worktree is not None:
+            target_root = canonical_disk_path(worktree)
+        else:
+            target_root = canonical_disk_path(Path.cwd())
+
+        try:
+            result = init_checks(target_root, write=write, force=force)
+        except ValueError as exc:
+            _io.refuse(str(exc), 2)
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_init_checks(result))
+
     @checks_app.command("profiles")
     def check_profiles(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None):
         from cairnmind.memory.verification import load_profiles
@@ -303,11 +391,181 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["check profiles"]))
 
+    @checks_app.command("scope")
+    def check_scope(
+        ctx: typer.Context,
+        project: ProjectArg,
+        profile: Annotated[str | None, typer.Option("--profile", help="Check profile name (includes its extra_inputs).")] = None,
+        worktree: Path | None = None,
+        files: Annotated[bool, typer.Option("--files", help="List included relative paths (bounded by --limit).")] = False,
+        limit: Annotated[int, typer.Option("--limit", min=1, max=10000, help="Maximum files listed with --files.")] = 100,
+        path: Annotated[str | None, typer.Option("--path", help="Explain why a single path is included or excluded.")] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the scope report as JSON.")] = False,
+    ):
+        """Show which files a check profile hashes, without running checks or mutating state."""
+        if path is not None and (not path or "\0" in path):
+            raise typer.BadParameter("path must be a non-empty string without NUL bytes", param_hint="--path")
+        from cairnmind.memory.verification_scope import inspect_check_scope, render_check_scope
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            pid = _io.resolve_project(store, project)["id"]
+            scope = _io.actor_scope(store, pid, worktree)
+            return pid, inspect_check_scope(
+                store,
+                pid,
+                profile_id=profile,
+                worktree=scope,
+                include_files=files,
+                limit=limit,
+                inspect_path=path,
+            )
+
+        result = store.read_consistently(read, _io.READ_KINDS["check scope"])
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_check_scope(result))
+
+    @checks_app.command("compare")
+    def check_compare(
+        ctx: typer.Context,
+        project: ProjectArg,
+        task: Annotated[str | None, typer.Option("--task", help="Filter runs by task ID.")] = None,
+        profile: Annotated[str | None, typer.Option("--profile", help="Filter runs by check profile name.")] = None,
+        worktree: Annotated[
+            Path | None, typer.Option("--worktree", help="Registered worktree path to scope the comparison.")
+        ] = None,
+        snapshot: Annotated[
+            Path | None,
+            typer.Option("--snapshot", help="Compare against a portable snapshot folder instead of imported runs."),
+        ] = None,
+        exported_run: Annotated[
+            str | None, typer.Option("--exported-run", help="Explicit exported or snapshot check run ID to compare.")
+        ] = None,
+        local_run: Annotated[
+            str | None, typer.Option("--local-run", help="Explicit local_runner check run ID to pair against.")
+        ] = None,
+        limit: Annotated[
+            int, typer.Option("--limit", min=1, max=200, help="Maximum exported check runs to compare.")
+        ] = 50,
+        strict: Annotated[
+            bool,
+            typer.Option("--strict", help="Exit 1 if any compared run is mismatch, unknown, or missing_local."),
+        ] = False,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the comparison report as JSON.")] = False,
+    ):
+        """Compare exported or snapshot check runs against independent local_runner reruns. Read-only."""
+        from cairnmind.memory.check_compare import compare_checks, render_check_comparison
+
+        selected_snapshot: str | None = None
+        expected_snapshot_id: str | None = None
+        try:
+            session_active = bool(_io.session_value("SESSION_ID"))
+            if snapshot is not None:
+                # Preserve symlink components for the package validator to reject them.
+                selected_snapshot = str(snapshot.expanduser().absolute())
+                if session_active:
+                    # A coding session may read only its own project's memory; the service decides.
+                    inspected = _io.request(
+                        ctx.obj, "POST", "/memory/inspect", start_service=False, json={"path": selected_snapshot}
+                    )
+                    raw_snap_id = inspected.get("snapshot_id") if isinstance(inspected, dict) else None
+                    if not isinstance(raw_snap_id, str) or not raw_snap_id:
+                        _io.refuse("Service returned no snapshot_id when authorizing snapshot")
+                    expected_snapshot_id = raw_snap_id
+        except ValueError as exc:
+            _io.refuse(str(exc))
+
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            pid = _io.resolve_project(store, project)["id"]
+            scope = _io.actor_scope(store, pid, worktree)
+            return pid, compare_checks(
+                store,
+                pid,
+                worktree=scope,
+                task_id=task,
+                profile_id=profile,
+                snapshot=selected_snapshot,
+                exported_run_id=exported_run,
+                local_run_id=local_run,
+                limit=limit,
+                expected_snapshot_id=expected_snapshot_id,
+                expected_snapshot_project_id=pid if (session_active and selected_snapshot is not None) else None,
+            )
+
+        try:
+            result = store.read_consistently(read, _io.READ_KINDS["check compare"])
+        except ValueError as exc:
+            _io.refuse(str(exc))
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_check_comparison(result))
+        summary = result["summary"]
+        if strict and (summary["mismatch"] > 0 or summary["missing_local"] > 0 or summary["unknown"] > 0):
+            raise typer.Exit(1)
+
+    @checks_app.command("show")
+    def check_show(
+        ctx: typer.Context,
+        project: ProjectArg,
+        run_id: Annotated[
+            str,
+            typer.Argument(metavar="RUN_ID", help="The check run's id, as `check list` prints it."),
+        ],
+        output: Annotated[
+            bool,
+            typer.Option("--output", help="Include bounded stdout and stderr text."),
+        ] = False,
+        tail: Annotated[
+            int | None,
+            typer.Option(
+                "--tail",
+                min=1,
+                max=5000,
+                help="Show only the last N lines per stream (requires --output).",
+            ),
+        ] = None,
+        worktree: Path | None = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the check run as JSON.")] = False,
+    ):
+        """Show details (and optional bounded output) for one recorded check run. Read-only."""
+        if tail is not None and not output:
+            raise typer.BadParameter("--tail requires --output", param_hint="--tail")
+        from cairnmind.memory.check_show import render_check_run, show_check_run
+
+        store = _io.store_for_read(ctx.obj)
+
+        def read():
+            pid = _io.resolve_project(store, project)["id"]
+            scope = _io.actor_scope(store, pid, worktree)
+            return pid, show_check_run(
+                store,
+                pid,
+                run_id,
+                worktree=scope,
+                include_output=output,
+                tail=tail,
+            )
+
+        try:
+            result = store.read_consistently(read, _io.READ_KINDS["check show"])
+        except ValueError as exc:
+            _io.refuse(str(exc), 2)
+        if as_json:
+            _io.output(result)
+        else:
+            typer.echo(render_check_run(result))
+
     @checks_app.command("run")
     @initialized
     def check_run(ctx: typer.Context, project: ProjectArg, profile: ProfileArg,
                   task: Annotated[str, typer.Option("--task")], worktree: Path | None = None):
         from cairnmind.memory.verification import run_check
+        from cairnmind.memory.verification_diagnostics import format_check_failure_hints
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
         with _io.actor_write(store, ctx.obj, pid, worktree) as scope:
@@ -315,6 +573,8 @@ def register(apps: dict[str, typer.Typer]) -> None:
         result = run_check(store, ctx.obj, pid, profile, task, scope)
         _io.output(result)
         if not result.get("passed"):
+            for line in format_check_failure_hints(result, project=project):
+                typer.echo(line, err=True)
             raise typer.Exit(1)
 
     @stage_app.command("next")
@@ -365,28 +625,62 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
     @checks_app.command("list")
     @initialized
-    def check_list(ctx: typer.Context, project: ProjectArg,
-                   task: Annotated[str | None, typer.Option("--task")] = None,
-                   worktree: Path | None = None):
+    def check_list(
+        ctx: typer.Context,
+        project: ProjectArg,
+        task: Annotated[str | None, typer.Option("--task")] = None,
+        worktree: Path | None = None,
+        origin: Annotated[
+            str,
+            typer.Option("--origin", help="Filter by origin: all, local_runner, or portable_import."),
+        ] = "all",
+        limit: Annotated[
+            int,
+            typer.Option("--limit", min=1, max=1000, help="Maximum check runs to return (default 100)."),
+        ] = 100,
+    ):
+        if origin not in {"all", "local_runner", "portable_import"}:
+            raise typer.BadParameter(
+                "Invalid --origin; choose one of: all, local_runner, portable_import.",
+                param_hint="--origin",
+            )
         from cairnmind.memory.verification import recover_interrupted_runs, verification_status
         store = _io.store_for(ctx.obj)
         pid = _io.resolve_project(store, project)["id"]
         scope = _io.actor_scope(store, pid, worktree)
         recover_interrupted_runs(store, ctx.obj)
         from cairnmind.storage.storage_query import asc, db_find, db_find_one, desc
-        check_where = {"project_id": pid}
+        check_where: dict[str, Any] = {"project_id": pid}
         if task:
             check_where["task_id"] = task
-        if scope:
-            check_where["worktree"] = scope
-        rows = db_find(
-            store,
-            "check_runs",
-            check_where,
-            order_by=[desc("ended_at"), asc("id")],
-            limit=100,
-        )
-        result: dict[str, Any] = {"checks": [{key: value for key, value in row.items() if not key.startswith("@")} for row in rows]}
+        if origin != "all":
+            check_where["origin"] = origin
+        if scope is not None:
+            from cairnmind.memory.check_compare import run_matches_worktree
+            from cairnmind.memory.memory_paths import memory_bindings
+            rows = db_find(
+                store,
+                "check_runs",
+                check_where,
+                order_by=[desc("ended_at"), asc("id")],
+            )
+            bindings = memory_bindings(store, pid)
+            matched = [row for row in rows if run_matches_worktree(row, scope, bindings)]
+        else:
+            matched = db_find(
+                store,
+                "check_runs",
+                check_where,
+                order_by=[desc("ended_at"), asc("id")],
+                limit=limit + 1,
+            )
+        truncated = len(matched) > limit
+        shown = matched[:limit]
+        result: dict[str, Any] = {
+            "checks": [{key: value for key, value in row.items() if not key.startswith("@")} for row in shown]
+        }
+        if truncated:
+            result["truncated"] = True
         if task:
             record = db_find_one(store, "records", {"id": task, "project_id": pid, "kind": "task"})
             if record is not None and scope is not None:

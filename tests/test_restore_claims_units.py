@@ -1,9 +1,11 @@
 """A restore without the person's workspace keeps no person's act of the backup (#214, restore_claims)."""
 from __future__ import annotations
 
+import string
 from pathlib import Path
 
 import pytest
+from conftest import own_module
 from test_person_proof import KEY, fake_tmux, settings, workspace_socket  # noqa: F401 (fixtures)
 
 from cairnmind.memory import record_kinds
@@ -169,7 +171,11 @@ def test_restore_proof_with_a_real_socket_and_a_fake_tmux(tmp_path, settings, wo
 def test_the_restore_sentences_have_polish():
     claims = BackupClaims(FILE, AT)
     claims.confirmations, claims.record_kinds = 2, 1
-    for sentence in (restore_claims.RESTORED_WITHOUT_WORKSPACE, restore_claims.RESTORED_WITH_AN_OLD_WORKSPACE):
+    for sentence in (
+        restore_claims.RESTORED_WITHOUT_WORKSPACE,
+        restore_claims.RESTORED_WITHOUT_WORKSPACE_WINDOWS,
+        restore_claims.RESTORED_WITH_AN_OLD_WORKSPACE,
+    ):
         assert sentence in restore_claims.MESSAGES and CATALOG[sentence] == restore_claims.MESSAGES[sentence]
         polish = tr(sentence, "pl", confirmations=2, kinds=1)
         assert polish != tr(sentence, "en", confirmations=2, kinds=1) and "{" not in polish
@@ -180,7 +186,7 @@ def test_the_restore_sentences_have_polish():
     assert "cairnmind workspace stop" in old and "2 confirmed" in old and "1 accepted" in old
     for proof in ("unavailable", "key"):
         assert "cairnmind workspace stop" not in restore_claims.restore_notice(proof, claims)
-    assert "tmux 3.4" in restore_claims.restore_notice("unavailable", claims)
+    assert "tmux 3.4" in restore_claims.notice_item("unavailable", claims, system="linux")[0]
     # With nothing to keep, no redo is advised (it could change nothing), in both languages.
     empty = BackupClaims(FILE, AT)
     for proof in ("unavailable", "no_key"):
@@ -191,8 +197,41 @@ def test_the_restore_sentences_have_polish():
     revised = BackupClaims(FILE, AT)
     revised.turn("record_revisions", {"snapshot": record(mark=PERSON)})
     assert revised.revisions == 1 and revised.confirmations == revised.record_kinds == 0
-    assert restore_claims.notice_item("unavailable", revised)[0] == restore_claims.RESTORED_WITHOUT_WORKSPACE
+    assert restore_claims.notice_item("unavailable", revised, system="linux")[0] == restore_claims.RESTORED_WITHOUT_WORKSPACE
+    assert restore_claims.notice_item("unavailable", revised, system="windows")[0] == (
+        restore_claims.RESTORED_WITHOUT_WORKSPACE_WINDOWS)
     # Confirmed records that already carry an import mark are no person's act: nothing to keep, and the sentence says so.
     imported = BackupClaims(FILE, AT)
     imported.turn("records", record(mark=import_mark("memory", "pkg", [], AT, 3)))
     assert restore_claims.notice_item("unavailable", imported)[0] == restore_claims.RESTORED_NOTHING_TO_KEEP
+
+
+def test_restore_notice_uses_windows_standalone_named_pipe_wording(monkeypatch):
+    claims = BackupClaims(FILE, AT)
+    claims.confirmations, claims.record_kinds = 2, 1
+    win_en = restore_claims.RESTORED_WITHOUT_WORKSPACE_WINDOWS
+    win_pl = restore_claims.MESSAGES[win_en]
+    for text in (win_en, win_pl):
+        fields = sorted(field for _, field, _, _ in string.Formatter().parse(text) if field)
+        assert fields == ["confirmations", "kinds"]
+        assert "Named Pipe" in text and "`cairnmind`" in text and "`cairnmind stop`" in text
+        lowered = text.lower()
+        for forbidden in ("tmux", "tmux_executable", "socket", "gniazd", "ctrl+b", "cairnmind ui"):
+            assert forbidden not in lowered
+    assert "private socket" in restore_claims.RESTORED_WITHOUT_WORKSPACE
+    assert "tmux 3.4 or newer" in restore_claims.RESTORED_WITHOUT_WORKSPACE
+    assert restore_claims.notice_item("unavailable", claims, system="windows") == (
+        win_en, {"confirmations": 2, "kinds": 1})
+    for system in ("linux", "darwin", "wsl"):
+        assert restore_claims.notice_item("unavailable", claims, system=system)[0] == (
+            restore_claims.RESTORED_WITHOUT_WORKSPACE)
+    assert restore_claims.notice_item("no_key", claims, system="windows")[0] == (
+        restore_claims.RESTORED_WITH_AN_OLD_WORKSPACE)
+    assert restore_claims.notice_item("unavailable", BackupClaims(FILE, AT), system="windows")[0] == (
+        restore_claims.RESTORED_NOTHING_TO_KEEP)
+    own_module(monkeypatch, restore_claims, "platform_hints", host_system=lambda *a, **k: "windows")
+    win_notice = restore_claims.restore_notice("unavailable", claims)
+    assert "Named Pipe" in win_notice and "standalone workspace" in win_notice
+    assert "2 confirmed" in win_notice and "1 accepted" in win_notice and "run the same restore again" in win_notice
+    own_module(monkeypatch, restore_claims, "platform_hints", host_system=lambda *a, **k: "linux")
+    assert "tmux 3.4" in restore_claims.restore_notice("unavailable", claims)

@@ -17,6 +17,7 @@ import uvicorn
 from typer.testing import CliRunner
 
 from cairnmind import __version__, cli
+from cairnmind.cli_cmds.first_start import BRIEF_REVIEW, BRIEF_REVIEW_WINDOWS
 from cairnmind.config import Settings
 from cairnmind.memory.importers import add_importer
 from cairnmind.memory.memory import MemoryManager
@@ -437,6 +438,8 @@ def normalize_contract_payload(value: Any, env: dict[str, Any], *, command_name:
             if command_name == "store_size" and path == ("text",):
                 out = re.sub(r" +[0-9]+(?:\.[0-9]+)? (?:B|KiB|MiB|GiB|TiB)\b", " <SIZE>", out)
                 out = re.sub(r"Measured in [0-9.]+ s\.", "Measured in <SEC> s.", out)
+            if command_name == "brief" and path == ("next",) and out == BRIEF_REVIEW_WINDOWS:
+                return BRIEF_REVIEW
             if command_name == "brief" and path == ("text",):
                 repo_str = str(env["repo"])
                 repo_posix = repo_str.replace("\\", "/")

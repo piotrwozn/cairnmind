@@ -331,7 +331,7 @@ def test_load_profiles_still_raises_the_errors_it_raised_before(tmp_path, monkey
     assert load_profiles(store, pid) == {}
     (root / ".cairnmind").mkdir()
     (root / ".cairnmind" / "checks.toml").write_text("[checks.unit\n")
-    with pytest.raises(ValueError, match="^Cannot read check profiles$") as parse_error:
+    with pytest.raises(ValueError, match=r"^Cannot read check profiles: .+") as parse_error:
         load_profiles(store, pid)
     assert type(parse_error.value.__cause__).__name__ == "TOMLDecodeError"
     (root / ".cairnmind" / "checks.toml").write_text('[checks.unit]\nargv = ["true"]\n')

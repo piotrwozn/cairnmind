@@ -14,7 +14,6 @@ import json
 import logging
 import os
 import posixpath
-import shlex
 import sqlite3
 import stat
 import subprocess
@@ -28,7 +27,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import unquote
 
-from cairnmind.config import Settings
+from cairnmind.config import Settings, default_data_dir
 from cairnmind.memory.evidence import evidence_states, third_party_origin
 from cairnmind.memory.memory_paths import (
     MEMORY_DIRECTORIES,
@@ -58,6 +57,7 @@ from cairnmind.pal.path_spelling import (
     same_path,
 )
 from cairnmind.pal.private_files import is_link, open_no_follow
+from cairnmind.pal.process_control import format_command
 from cairnmind.pal.terminal_safe import safe_text
 from cairnmind.scip.ignore_rules import escapes_root
 from cairnmind.storage.arcade import ArcadeError
@@ -1122,6 +1122,22 @@ def _check_file_drift(
     return sorted(drift_files), dirty_git_files, sorted(set(broken_refs)), divergence
 
 
+def _data_dir_args(settings: Settings) -> tuple[str, ...]:
+    """Return ``('--data-dir', dir)`` when ``settings.data_dir`` differs from the plain-shell default."""
+    data_dir = settings.data_dir
+    if data_dir is None or same_path(data_dir, default_data_dir(environ={})):
+        return ()
+    return ("--data-dir", str(data_dir))
+
+
+def _pulse_command(
+    data_dir_args: tuple[str, ...],
+    parts: list[str],
+    worktree_args: tuple[str, ...] = (),
+) -> str:
+    return format_command(["cairnmind", *data_dir_args, *parts, *worktree_args])
+
+
 def _check_test_freshness(
     store: Store,
     project: dict[str, Any],
@@ -1131,6 +1147,9 @@ def _check_test_freshness(
     git: dict[str, Any],
     dirty_git_files: list[str],
     nested: tuple[Path, ...],
+    *,
+    data_dir_args: tuple[str, ...] = (),
+    worktree_args: tuple[str, ...] = (),
 ) -> tuple[list[str], bool, list[str], list[str], list[str]]:
     """Verify active/closing tasks have fresh test results matching current code.
 
@@ -1221,10 +1240,12 @@ def _check_test_freshness(
             if requires_test:
                 stale_tasks.append(task["id"])
                 would_block_done = True
-                actions.append(
-                    f"Configure a test profile in .cairnmind/checks.toml and run "
-                    f"`cairnmind check run {shlex.quote(project_label)} <profile> --task {task['id']}`"
+                cmd = _pulse_command(
+                    data_dir_args,
+                    ["check", "run", project_label, "<profile>", "--task", task["id"]],
+                    worktree_args,
                 )
+                actions.append(f"Configure a test profile in .cairnmind/checks.toml and run `{cmd}`")
             continue
 
         candidate_profiles = required_profiles or list(profiles.keys())
@@ -1257,7 +1278,11 @@ def _check_test_freshness(
             for prof in target_profiles:
                 if prof in profiles:
                     actions.append(
-                        f"cairnmind check run {shlex.quote(project_label)} {shlex.quote(prof)} --task {task['id']}"
+                        _pulse_command(
+                            data_dir_args,
+                            ["check", "run", project_label, prof, "--task", task["id"]],
+                            worktree_args,
+                        )
                     )
                 else:
                     actions.append(
@@ -1310,7 +1335,7 @@ def _fast_task_fresh(
         if (
             latest.get("passed") is True
             and latest.get("outcome") == "completed"
-            and latest.get("returncode") == 0
+            and type(latest.get("returncode")) is int and latest.get("returncode") == 0
             and before.get("status") == "fresh"
             and after.get("status") == "fresh"
             and before.get("git_clean") is not False
@@ -1684,12 +1709,14 @@ def run_pulse(
             error_msg, broken_ref, action = issue
             return broken([error_msg], broken_refs=[broken_ref], actions=[action])
 
+    data_dir_args = _data_dir_args(settings)
     owns_store = store is None
     if store is None:
         try:
             store = Store.open_readonly(settings)
         except (StoreNotReady, ArcadeError, OSError, ValueError) as exc:
-            return broken([str(exc)], actions=["Run `cairnmind doctor` to inspect storage readiness"])
+            doctor_cmd = _pulse_command(data_dir_args, ["doctor"])
+            return broken([str(exc)], actions=[f"Run `{doctor_cmd}` to inspect storage readiness"])
 
     try:
         from cairnmind.cli import READ_KINDS
@@ -1705,11 +1732,26 @@ def run_pulse(
             nested = nested_reserved(store, root)
             git = _git_snapshot(root, nested)
 
+            primary_root = selected.get("root")
+            needs_worktree = worktree is not None or not (
+                isinstance(primary_root, str) and primary_root and same_path(root, primary_root)
+            )
+            worktree_args = ("--worktree", str(root)) if needs_worktree else ()
+
             drift_files, dirty_git_files, db_broken_refs, divergence = _check_file_drift(
                 store, pid, root, git, active_records, active_plan, nested
             )
             stale_tasks, would_block_done, test_actions, warnings, check_errors = _check_test_freshness(
-                store, selected, root, tasks, active_plan, git, dirty_git_files, nested
+                store,
+                selected,
+                root,
+                tasks,
+                active_plan,
+                git,
+                dirty_git_files,
+                nested,
+                data_dir_args=data_dir_args,
+                worktree_args=worktree_args,
             )
             degraded_entities, degraded_details = _check_degraded(store, pid, active_records, active_plan)
             snap_broken_refs, lock_errors = _check_snapshot_and_locks(
@@ -1721,12 +1763,12 @@ def run_pulse(
             recommended = list(test_actions)
             if drift_files and not test_actions:
                 proj_label = selected.get("name") or pid
-                recommended.append(f"cairnmind index {shlex.quote(proj_label)}")
+                recommended.append(_pulse_command(data_dir_args, ["index", proj_label]))
             if degraded_entities:
                 proj_label = selected.get("name") or pid
-                recommended.append(f"cairnmind memory orphans {shlex.quote(proj_label)}")
+                recommended.append(_pulse_command(data_dir_args, ["memory", "orphans", proj_label], worktree_args))
             if all_broken_refs or all_integrity_errors:
-                recommended.append("cairnmind doctor")
+                recommended.append(_pulse_command(data_dir_args, ["doctor"]))
 
             has_broken = bool(all_broken_refs or all_integrity_errors)
             has_drift = bool(
@@ -1831,13 +1873,21 @@ def render_pulse(report: dict[str, Any], *, color: bool | None = None) -> str:
         more = f" (+{len(drift) - 10} more)" if len(drift) > 10 else ""
         lines.append(f"  drift files: {shown}{more}")
     if stale:
-        lines.append(f"  stale test tasks: {', '.join(safe_text(t, limit=80) for t in stale[:10])}")
+        shown = ", ".join(safe_text(t, limit=80) for t in stale[:10])
+        more = f" (+{len(stale) - 10} more)" if len(stale) > 10 else ""
+        lines.append(f"  stale test tasks: {shown}{more}")
     if degraded:
-        lines.append(f"  degraded entities: {', '.join(safe_text(e, limit=80) for e in degraded[:10])}")
+        shown = ", ".join(safe_text(e, limit=80) for e in degraded[:10])
+        more = f" (+{len(degraded) - 10} more)" if len(degraded) > 10 else ""
+        lines.append(f"  degraded entities: {shown}{more}")
     for ref in broken_refs[:10]:
         lines.append(f"  broken ref: {safe_text(ref, limit=160)}")
+    if len(broken_refs) > 10:
+        lines.append(f"  ... (+{len(broken_refs) - 10} more)")
     for err in errors[:5]:
         lines.append(f"  integrity error: {safe_text(err, limit=240)}")
+    if len(errors) > 5:
+        lines.append(f"  ... (+{len(errors) - 5} more)")
     if not report.get("git_available") and status != "BROKEN":
         lines.append("  note: git_available=false (using file mtime/size + SHA-256 fallback)")
     for warning in report.get("warnings") or []:
@@ -1847,4 +1897,6 @@ def render_pulse(report: dict[str, Any], *, color: bool | None = None) -> str:
         lines.append("  next:")
         for action in actions[:5]:
             lines.append(f"    {safe_text(action, limit=240)}")
+        if len(actions) > 5:
+            lines.append(f"    ... (+{len(actions) - 5} more)")
     return "\n".join(lines)

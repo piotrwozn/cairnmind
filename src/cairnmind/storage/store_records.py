@@ -396,16 +396,26 @@ class _StoreRecordsMixin:
             return
         if unfinished:
             raise ValueError("Task cannot be done while dependencies are unfinished")
+        missing_gates: list[str] = []
+        missing_refs: list[str] = []
         for needed, flag, field in (
             (bool(criteria), "acceptance_passed", "acceptance_source_ids"),
             (metadata["requires_review"], "review_passed", "review_source_ids"),
         ):
-            if needed:
-                evidence = metadata.get(field)
-                if metadata.get(flag) is not True or not isinstance(evidence, list) or not evidence:
-                    raise ValueError(f"Task completion requires {flag}=true and {field}")
-                if not all(isinstance(x, str) and x in sources for x in evidence):
-                    raise ValueError(f"{field} must reference this record's source IDs")
+            if not needed:
+                continue
+            evidence = metadata.get(field)
+            if metadata.get(flag) is not True or not isinstance(evidence, list) or not evidence:
+                missing_gates.append(f"{flag}=true and {field}")
+            elif not all(isinstance(x, str) and x in sources for x in evidence):
+                missing_refs.append(field)
+        if missing_gates:
+            base = f"Task completion requires {' and '.join(missing_gates)}; include those IDs in sources as well"
+            if missing_refs:
+                base += f"; {', '.join(missing_refs)} must reference this record's source IDs"
+            raise ValueError(base)
+        if missing_refs:
+            raise ValueError(f"{', '.join(missing_refs)} must reference this record's source IDs")
 
     def _derive_symbol_anchor(
         self,

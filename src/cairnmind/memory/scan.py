@@ -45,8 +45,8 @@ from cairnmind.memory.symbol_anchor import (
     posix_path,
     validate_symbol_anchor,
 )
-from cairnmind.pal.path_spelling import canonical_disk_path, same_path
-from cairnmind.scip.ignore_rules import is_unicode_insensitive
+from cairnmind.pal.path_spelling import canonical_disk_path, ignores_case, same_path
+from cairnmind.scip.ignore_rules import git_ignore_case, is_unicode_insensitive
 from cairnmind.scip.parsing import analyze_code
 from cairnmind.storage.storage_query import db_find, eq, is_in
 
@@ -118,11 +118,36 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
     else:
         changed = _diff_commits(root, base_commit, target_commit, nested)
     norm_nfc = is_unicode_insensitive(root)
-    changed_by_key: dict[str, str] = (
-        {unicodedata.normalize("NFC", k): k for k in changed}
-        if norm_nfc
-        else {k: k for k in changed}
-    )
+    fold_case = ignores_case(root) or git_ignore_case(root, default=ignores_case(root))
+    changed_by_nfc: dict[str, str] = {}
+    changed_by_folded: dict[str, str] = {}
+    if norm_nfc or fold_case:
+        for ck in sorted(changed):
+            nfc_ck = unicodedata.normalize("NFC", ck) if norm_nfc else ck
+            if norm_nfc:
+                changed_by_nfc.setdefault(nfc_ck, ck)
+            if fold_case:
+                changed_by_folded.setdefault(nfc_ck.casefold(), ck)
+
+    def _resolve_changed_key(raw_name: Any) -> str | None:
+        if not isinstance(raw_name, str) or not raw_name:
+            return None
+        if raw_name in changed:
+            return raw_name
+        nfc_name = unicodedata.normalize("NFC", raw_name) if norm_nfc else raw_name
+        if norm_nfc:
+            hit = changed_by_nfc.get(nfc_name)
+            if hit is not None:
+                return hit
+        if fold_case:
+            return changed_by_folded.get(nfc_name.casefold())
+        return None
+
+    def _paths_match(rel: str | None, expected: str) -> bool:
+        if rel is None:
+            return False
+        norm_rel = unicodedata.normalize("NFC", rel) if norm_nfc else rel
+        return norm_rel == expected or (fold_case and norm_rel.casefold() == expected.casefold())
 
     roots = {
         canonical_disk_path(row["path"])
@@ -252,10 +277,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         )
         if file_cited:
             resolved_rels = [(s, _cited_source_local_rel(record, s)) for s in file_cited]
-            has_exact_match = any(
-                (unicodedata.normalize("NFC", rel) if (norm_nfc and rel is not None) else rel) == norm_path
-                for _, rel in resolved_rels
-            )
+            has_exact_match = any(_paths_match(rel, norm_path) for _, rel in resolved_rels)
             has_code_cited = any(s.get("kind") in ("code", "file") for s in file_cited)
             has_doc_in_root = (not has_code_cited) and any(rel is not None for _, rel in resolved_rels)
             if not (has_exact_match or has_doc_in_root):
@@ -264,7 +286,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
             local_targets = {canonical_disk_path(loc) for _, loc in all_b}
             if not any(same_path(loc, root) for loc in local_targets):
                 continue
-        changed_key = changed_by_key.get(norm_path)
+        changed_key = _resolve_changed_key(path)
         if changed_key is None:
             continue
         entry = changed[changed_key]
@@ -417,8 +439,7 @@ def scan_diff(store, project_id: str, diff_rev: str, worktree=None) -> dict[str,
         name = local_name(raw_npath, imported=is_imp, meta_root=node_meta.get("root"))
         if not isinstance(name, str):
             continue
-        norm_name = unicodedata.normalize("NFC", name) if norm_nfc else name
-        changed_key = changed_by_key.get(norm_name)
+        changed_key = _resolve_changed_key(name)
         if changed_key is None:
             continue
         sym_label = str(node.get("label") or "")

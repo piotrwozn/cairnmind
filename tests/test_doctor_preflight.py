@@ -221,3 +221,47 @@ def test_mcp_test_connection_waits_by_default_and_accepts_up_to_the_upper_limit(
     assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT))]).exit_code == 0
     assert seen["timeout"] == MCP_PROBE_MAX_TIMEOUT
     assert runner.invoke(cli.app, [*base, "--timeout", str(int(MCP_PROBE_MAX_TIMEOUT) + 1)]).exit_code == 2
+
+
+def test_doctor_attention_preflight_extracts_mcp_basename_cross_os():
+    report = {
+        "mcp_presets": [
+            {"client": "cursor", "configured": True, "path": "/home/alice/.cursor/mcp.json"},
+            {"client": "antigravity", "configured": True, "path": r"C:\Users\alice\.gemini\config\mcp_config.json"},
+            {"client": "vscode", "configured": True, "path": r"C:\Users\alice/.vscode\mcp.json"},
+            {"client": "zed", "configured": True, "path": "settings.json"},
+            {"client": "trailing", "configured": True, "path": r"C:\Users\alice\dir\\"},
+            {"client": "empty", "configured": True, "path": ""},
+            {"client": "slashes", "configured": True, "path": "///"},
+            {"client": "unconfigured", "configured": False, "path": r"C:\ignored\file.json"},
+        ],
+    }
+    rendered = "\n".join(doctor_attention._preflight_summary(report))
+    assert (
+        "cursor (mcp.json), antigravity (mcp_config.json), vscode (mcp.json), "
+        "zed (settings.json), trailing (dir), empty, slashes (///)"
+    ) in rendered
+    assert "unconfigured" not in rendered
+
+
+def test_doctor_attention_quotes_duplicate_graph_project_with_quote_arg(monkeypatch):
+    from cairnmind.pal import process_control
+
+    report = {
+        "data_dir": "/tmp/cm",
+        "required_present": ["store"],
+        "required_missing": [],
+        "optional_broken": [],
+        "optional_off": [],
+        "optional_on": [],
+        "notes": [],
+        "projects": 1,
+        "graphs_stored_twice": [{"project": "my app", "vertices": 2, "edges": 1}],
+    }
+    monkeypatch.setattr(process_control, "IS_WINDOWS", True)
+    win_text = "\n".join(doctor_attention.summary(report))
+    assert 'cairnmind index "my app"' in win_text and "cairnmind index 'my app'" not in win_text
+
+    monkeypatch.setattr(process_control, "IS_WINDOWS", False)
+    posix_text = "\n".join(doctor_attention.summary(report))
+    assert "cairnmind index 'my app'" in posix_text

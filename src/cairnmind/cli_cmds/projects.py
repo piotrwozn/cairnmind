@@ -1,11 +1,14 @@
 """CLI commands for projects, indexing, asking, brief, impact, scan, usage, records, remember, jobs."""
 from __future__ import annotations
 
+import json
 import sys
 import uuid
+from collections.abc import Mapping
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -41,6 +44,53 @@ def _resolve_cli_path(path: Path, *, strict: bool = False) -> Path:
     except RuntimeError as exc:
         raise ValueError(f"Invalid path: {_io._shortened(str(path))} ({_io._shortened(str(exc))})") from None
 
+
+def _source_metadata(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    raw = row.get("metadata")
+    if isinstance(raw, Mapping):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        if isinstance(parsed, Mapping):
+            return parsed
+    return {}
+
+
+def _source_display_path(meta: Mapping[str, Any]) -> str | None:
+    rel = meta.get("relative_path")
+    if isinstance(rel, str) and rel:
+        return rel
+    raw_path = meta.get("path")
+    if isinstance(raw_path, str) and raw_path:
+        return raw_path
+    return None
+
+
+def _matches_source_path(row: Mapping[str, Any], meta: Mapping[str, Any], pattern: str, *, icase: bool) -> bool:
+    needle = pattern.replace("\\", "/")
+    if icase:
+        needle = needle.casefold()
+    has_glob = any(ch in needle for ch in "*?[")
+    for raw in (meta.get("relative_path"), meta.get("path"), row.get("uri")):
+        if not isinstance(raw, str) or not raw:
+            continue
+        candidate = raw.replace("\\", "/")
+        if icase:
+            candidate = candidate.casefold()
+        if needle in candidate or (has_glob and fnmatchcase(candidate, needle)):
+            return True
+    return False
+
+
+def _matches_source_grep(row: Mapping[str, Any], meta: Mapping[str, Any], needle: str) -> bool:
+    for raw in (row.get("uri"), meta.get("path"), meta.get("relative_path"), row.get("content")):
+        if isinstance(raw, str) and needle in raw.casefold():
+            return True
+    return False
+
 _CLONE_OPT = Annotated[str | None, typer.Option(
     "--clone", help="Clone a Git repository (owner/repo, HTTPS or SSH URL) before registering.")]
 
@@ -75,8 +125,6 @@ def register(apps: dict[str, typer.Typer]) -> None:
 
     def _run_project_add(ctx: typer.Context, name: str | None, root: str | None, clone: str | None,
                          via: str, branch: str | None, fresh: bool, as_json: bool, no_scip: bool = False) -> None:
-        import shlex
-
         from cairnmind.cli_cmds import first_start
         from cairnmind.memory import project_clone
         from cairnmind.memory.brief import _git_out
@@ -165,7 +213,7 @@ def register(apps: dict[str, typer.Typer]) -> None:
             scip_info = enqueue_project_scip(store, ctx.obj, project["id"], resolved_root)
         # Said, never silent (#327): whether a removed project came back, or one that keeps its memory did not.
         restored, kept, details = removal.add_outcome(removed, known, project)
-        quoted = shlex.quote(safe_text(chosen_name))
+        quoted = quote_arg(safe_text(chosen_name))
         jobs, waiting_line = _jobs_after_add(ctx.obj, store, project["id"], quoted)
         published = found_memory.get("published_memory")
 
@@ -425,15 +473,28 @@ def register(apps: dict[str, typer.Typer]) -> None:
                        **({"worktree": str(_resolve_cli_path(worktree))} if worktree else {})}))
 
     @app.command()
-    @initialized
-    def brief(ctx: typer.Context, project: ProjectArg, worktree: Path | None = None,
-              as_json: Annotated[bool, typer.Option("--json", help="Print the marked lines as JSON.")] = False):
-        """Show where work stopped: checkpoint, next task, check evidence, commits and proposals. Asks no model."""
+    def brief(
+        ctx: typer.Context,
+        project: Annotated[
+            str | None,
+            typer.Argument(
+                metavar="[PROJECT]",
+                help="The project's name, id or folder. Defaults to the current worktree or directory.",
+            ),
+        ] = None,
+        worktree: Path | None = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the marked lines as JSON.")] = False,
+    ):
+        """Show where work stopped: checkpoint, next task, check evidence, commits and proposals. Read-only; asks no model."""
         from cairnmind.memory.brief import build_brief
-        # Read the store directly, as `tasks list` does: starting the service could start model work.
-        store = _io.store_for(ctx.obj)
-        pid = _io.resolve_project(store, project)["id"]
-        result = build_brief(store, pid, _io.actor_scope(store, pid, worktree))
+        store = _io.store_for_read(ctx.obj)
+        target = project if project is not None else str(_resolve_cli_path(worktree or Path.cwd()))
+
+        def read():
+            pid = _io.resolve_project(store, target)["id"]
+            return pid, build_brief(store, pid, _io.actor_scope(store, pid, worktree))
+
+        result = store.read_consistently(read, _io.READ_KINDS["brief"])
         if as_json:
             _io.output(result)
         else:
@@ -675,8 +736,13 @@ def register(apps: dict[str, typer.Typer]) -> None:
             typer.echo(result["text"])
 
     @app.command()
-    def source(ctx: typer.Context, source_id: SourceIdArg):
+    def source(
+        ctx: typer.Context,
+        source_id: SourceIdArg,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the stored source as JSON (the default).")] = False,
+    ):
         """Read the stored snapshot of a source, even when the original no longer exists."""
+        del as_json
         store = _io.store_for_read(ctx.obj)
 
         def read():
@@ -696,6 +762,103 @@ def register(apps: dict[str, typer.Typer]) -> None:
             return selected["id"], row
 
         _io.output(store.read_consistently(read, _io.READ_KINDS["source"]))
+
+    @app.command("sources")
+    def sources(
+        ctx: typer.Context,
+        project: ProjectArg,
+        kind: Annotated[
+            str | None, typer.Option("--kind", help="Filter sources by kind (e.g. code, file, manual).")
+        ] = None,
+        path: Annotated[
+            str | None, typer.Option("--path", help="Filter by POSIX substring or glob against path or URI.")
+        ] = None,
+        grep: Annotated[
+            str | None,
+            typer.Option("--grep", help="Case-insensitive substring match against URI, path, or stored content."),
+        ] = None,
+        current_only: Annotated[
+            bool, typer.Option("--current-only", help="Only include current source snapshots.")
+        ] = False,
+        limit: Annotated[int, typer.Option("--limit", min=1, max=500, help="Maximum sources to return.")] = 50,
+        worktree: Annotated[
+            Path | None, typer.Option("--worktree", help="Registered worktree path to scope the listing.")
+        ] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="Print the matching sources as JSON.")] = False,
+    ):
+        """List stored source metadata for a project. Read-only; never emits raw source content."""
+        from cairnmind.memory.memory_paths import source_expected_sha256
+        from cairnmind.pal.path_spelling import ignores_case
+        from cairnmind.pal.terminal_safe import safe_text
+        from cairnmind.storage.storage_query import db_find
+
+        store = _io.store_for_read(ctx.obj)
+
+        def read() -> tuple[str, dict[str, Any]]:
+            selected = _io.resolve_project(store, project)
+            pid = selected["id"]
+            scope = _io.actor_scope(store, pid, worktree)
+            where: dict[str, Any] = {"project_id": pid}
+            if kind is not None:
+                where["kind"] = kind
+            if current_only:
+                where["is_current"] = True
+            use_grep = bool(grep)
+            columns: tuple[str, ...] = ("id", "kind", "uri", "metadata", "sha256", "is_current")
+            if use_grep:
+                columns = (*columns, "content")
+            rows = db_find(store, "sources", where, columns=columns)
+            if scope is not None:
+                from cairnmind.terminal.inspector import Inspector
+                inspector = Inspector(store)
+                parsed = inspector._scope(pid, scope)
+                rows = [row for row in rows if inspector._matches(parsed, row, source=True)]
+            root_ref = scope or selected.get("root")
+            icase = ignores_case(Path(root_ref)) if path and root_ref else False
+            grep_needle = grep.casefold() if use_grep and grep is not None else ""
+            matched: list[dict[str, Any]] = []
+            for row in sorted(rows, key=lambda item: (str(item.get("uri") or ""), str(item.get("id") or ""))):
+                meta = _source_metadata(row)
+                if path and not _matches_source_path(row, meta, path, icase=icase):
+                    continue
+                if use_grep and not _matches_source_grep(row, meta, grep_needle):
+                    continue
+                matched.append({
+                    "id": row["id"],
+                    "kind": row.get("kind"),
+                    "uri": row.get("uri"),
+                    "path": _source_display_path(meta),
+                    "sha256": source_expected_sha256(row),
+                    "is_current": bool(row.get("is_current", False)),
+                })
+            total = len(matched)
+            return pid, {
+                "project": {"id": pid, "name": selected["name"]},
+                "worktree": str(scope) if scope else None,
+                "total": total,
+                "limit": limit,
+                "truncated": total > limit,
+                "sources": matched[:limit],
+            }
+
+        result = store.read_consistently(read, _io.READ_KINDS["sources"])
+        if as_json:
+            _io.output(result)
+            return
+        items = result["sources"]
+        if not items:
+            typer.echo(f"No matching sources for {safe_text(result['project']['name'])}.")
+            return
+        for item in items:
+            status = "current" if item["is_current"] else "archived"
+            label = item["path"] or item["uri"] or ""
+            sha_short = str(item["sha256"])[:12] if item["sha256"] else "-"
+            line = (
+                f"{item['id']}  [{item['kind'] or '-'}]  {status}  {sha_short}  {label}"
+            )
+            typer.echo(safe_text(line).replace("\n", "\\n").replace("\t", " "))
+        if result["truncated"]:
+            typer.echo(f"(+{result['total'] - len(items)} more)")
 
     @app.command()
     @initialized
@@ -743,15 +906,14 @@ def register(apps: dict[str, typer.Typer]) -> None:
             typer.echo(f"Cairnmind: {first_start.DEGRADED_ORIGIN_NOTE}", err=True)
 
         def sentences():
-            import shlex
-
             from cairnmind.cli_cmds import first_start
+            from cairnmind.pal.process_control import quote_arg
             from cairnmind.pal.terminal_safe import safe_text
-            quoted = shlex.quote(safe_text(project))
+            quoted = quote_arg(safe_text(project))
             extra = [first_start.DEGRADED_ORIGIN_NOTE] if has_degraded_origin(result) else []
             # brief lists a proposed record for review, except a task or a checkpoint, which it leaves out.
             if result.get("status") == "proposed" and kind not in {"task", "checkpoint"}:
-                return [first_start.REMEMBER_PROPOSED.format(kind=safe_text(kind), project=quoted), *extra]
+                return [first_start.remember_proposed_text().format(kind=safe_text(kind), project=quoted), *extra]
             return [first_start.REMEMBER_STORED.format(status=result.get("status"), kind=safe_text(kind),
                                                        id=result.get("id"), project=quoted), *extra]
         _io._human_or_json(result, as_json, sentences)

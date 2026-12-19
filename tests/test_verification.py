@@ -17,6 +17,7 @@ from cairnmind.config import Settings
 from cairnmind.memory.verification import (
     MAX_OUTPUT_BYTES,
     capture_code_state,
+    criteria_status,
     load_profiles,
     recover_interrupted_runs,
     run_check,
@@ -513,3 +514,179 @@ def test_deleted_project_recovery_cleans_own_logs_without_killing_or_deleting_us
     assert store.find("check_runs") == []
     assert recover_interrupted_runs(store, settings) == []
     Store._validated_backup(store.backup(tmp_path / "after-recovery.devbrain.json.gz"))
+
+
+def test_check_run_diagnostics_for_clean_drift_head_unknown_and_race(workspace, monkeypatch):
+    import cairnmind.memory.verification as verification
+
+    store, project, root, settings = workspace
+    (root / "old.txt").write_text("SECRET_OLD_CONTENT\n", encoding="utf-8")
+    git(root, "add", "old.txt")
+    git(root, "commit", "-qm", "add old")
+    record = task(store, project)
+
+    # 1. Clean passing run omits diagnostics and keeps full manifests out of active.json.
+    profile(root, name="clean")
+    seen_active = {}
+    original_insert = verification._insert_run
+
+    def capture_active(st, run):
+        active_file = settings.data_dir / "checks" / run["id"] / "active.json"
+        seen_active.update(json.loads(active_file.read_text(encoding="utf-8")))
+        return original_insert(st, run)
+
+    monkeypatch.setattr(verification, "_insert_run", capture_active)
+    clean_run = run_check(store, settings, project["id"], "clean", record["id"])
+    monkeypatch.setattr(verification, "_insert_run", original_insert)
+    assert clean_run["passed"] is True and "diagnostics" not in clean_run
+    assert not any(k in seen_active for k in ("manifest", "before_manifest", "entries", "diagnostics"))
+
+    # 2. Unrelated non-zero failure without drift omits diagnostics.
+    profile(root, "raise SystemExit(2)\n", name="fail")
+    fail_run = run_check(store, settings, project["id"], "fail", record["id"])
+    assert fail_run["passed"] is False and "diagnostics" not in fail_run
+
+    # 3. Mid-run add/modify/remove records exact bounded diagnostics without file contents.
+    # Unlinking an untracked file removes it from the manifest; unlinking a tracked file without
+    # `git rm` keeps its index entry with kind="missing", so diff_manifests reports it as modified.
+    (root / "temp_old.txt").write_text("SECRET_TEMP_OLD\n", encoding="utf-8")
+    profile(
+        root,
+        "from pathlib import Path\n"
+        "Path('generated.tmp').write_text('SECRET_NEW_CONTENT', encoding='utf-8')\n"
+        "Path('app.py').write_text('SECRET_MOD_CONTENT', encoding='utf-8')\n"
+        "Path('old.txt').unlink()\n"
+        "Path('temp_old.txt').unlink()\n",
+        name="drift",
+    )
+    drift_run = run_check(store, settings, project["id"], "drift", record["id"])
+    assert drift_run["returncode"] == 0 and drift_run["passed"] is False
+    assert "code changed during check" in drift_run["reasons"]
+    cc = drift_run["diagnostics"]["code_change"]
+    assert cc["head_changed"] is False and "paths_unavailable" not in cc
+    assert cc["added"] == ["generated.tmp"]
+    assert cc["modified"] == ["app.py", "old.txt"]
+    assert cc["removed"] == ["temp_old.txt"]
+    assert cc["total_added"] == 1 and cc["total_modified"] == 2 and cc["total_removed"] == 1
+    assert cc["total_changed"] == 4 and cc["truncated"] is False
+    serialized = json.dumps(drift_run["diagnostics"])
+    assert "SECRET_NEW_CONTENT" not in serialized and "SECRET_MOD_CONTENT" not in serialized
+    assert "SECRET_OLD_CONTENT" not in serialized and "SECRET_TEMP_OLD" not in serialized
+    persisted = store.find("check_runs", {"id": drift_run["id"]})[0]
+    assert persisted["diagnostics"]["code_change"] == cc
+    (root / "generated.tmp").unlink()
+    (root / "app.py").write_text("value = 1\n", encoding="utf-8")
+
+    # 4. Mid-run HEAD move records head_changed=True with before/after commits.
+    old_head = git(root, "rev-parse", "HEAD").decode("ascii").strip()
+    profile(
+        root,
+        "import subprocess\n"
+        "subprocess.run(['git', 'commit', '--allow-empty', '-qm', 'moved'], check=True)\n",
+        name="move_head",
+    )
+    head_run = run_check(store, settings, project["id"], "move_head", record["id"])
+    new_head = git(root, "rev-parse", "HEAD").decode("ascii").strip()
+    assert head_run["passed"] is False and "code changed during check" in head_run["reasons"]
+    hcc = head_run["diagnostics"]["code_change"]
+    assert hcc["head_changed"] is True and hcc["head_before"] == old_head and hcc["head_after"] == new_head
+    assert hcc["total_changed"] == 0 and hcc["truncated"] is False
+
+    # 5. Unmatched extra_inputs populates diagnostics.unknowns_before and unknowns_after.
+    profile(root, name="missing_extra", extra_inputs=["ignored/does-not-exist-*"])
+    unk_run = run_check(store, settings, project["id"], "missing_extra", record["id"])
+    assert unk_run["passed"] is False and "code state unknown" in unk_run["reasons"]
+    assert any("ignored/does-not-exist-*" in u for u in unk_run["diagnostics"]["unknowns_before"])
+    assert any("ignored/does-not-exist-*" in u for u in unk_run["diagnostics"]["unknowns_after"])
+    assert "code_change" not in unk_run["diagnostics"]
+
+    # 6. Mid-capture race during before capture populates capture_change_before.
+    orig_manifest = verification._manifest
+    manifest_calls = 0
+
+    def race_manifest(*args):
+        nonlocal manifest_calls
+        out = orig_manifest(*args)
+        manifest_calls += 1
+        if manifest_calls == 1:
+            (root / "app.py").write_text("value = 99\n", encoding="utf-8")
+        return out
+
+    monkeypatch.setattr(verification, "_manifest", race_manifest)
+    race_run = run_check(store, settings, project["id"], "clean", record["id"])
+    monkeypatch.setattr(verification, "_manifest", orig_manifest)
+    assert race_run["passed"] is False and "code state unknown" in race_run["reasons"]
+    assert race_run["diagnostics"]["capture_change_before"]["modified"] == ["app.py"]
+
+    # 7. Monkeypatched capture_code_state triggers paths_unavailable=True on drift.
+    orig_capture = verification.capture_code_state
+    cap_calls = 0
+
+    def patched_capture(*args, **kwargs):
+        nonlocal cap_calls
+        res = orig_capture(*args, **kwargs)
+        cap_calls += 1
+        return {**res, "fingerprint": f"fp-{cap_calls}"}
+
+    monkeypatch.setattr(verification, "capture_code_state", patched_capture)
+    patched_run = run_check(store, settings, project["id"], "clean", record["id"])
+    assert patched_run["passed"] is False and "code changed during check" in patched_run["reasons"]
+    assert patched_run["diagnostics"]["code_change"]["paths_unavailable"] is True
+
+
+def test_verification_rejects_bool_returncode_in_status_and_criteria(workspace):
+    """In Python ``False == 0``; a stored boolean ``returncode`` must never satisfy fresh verification."""
+    store, project, root, settings = workspace
+    profile(root, name="unit")
+    source = store.snapshot(project["id"], "fixture://bool-rc", "Run unit", "manual")
+    record = store.remember(
+        project["id"],
+        {
+            "kind": "task",
+            "content": "Reject bool returncode",
+            "metadata": {
+                "state": "needs_test",
+                "requires_test": True,
+                "required_profiles": ["unit"],
+                "acceptance_criteria": ["Unit passes"],
+                "criterion_checks": {"Unit passes": "unit"},
+            },
+        },
+        [source["id"]],
+    )
+    run = run_check(store, settings, project["id"], "unit", record["id"])
+    assert run["passed"] is True
+    assert verification_status(store, record)["status"] == "fresh"
+    assert criteria_status(store, record)[0]["status"] == "machine_fresh"
+
+    store.update_where("check_runs", set_fields={"returncode": False}, where={"id": run["id"]})
+    stored = store.find("check_runs", {"id": run["id"]})[0]
+    assert stored["returncode"] is False
+
+    status = verification_status(store, record)
+    assert status["status"] == "stale"
+    assert status["run_ids"] == []
+    assert criteria_status(store, record)[0]["status"] == "machine_stale"
+
+
+def test_verification_unknown_origin_is_not_treated_as_local_stale(workspace):
+    """Only ``origin == 'local_runner'`` counts as a prior local run; unknown origins must not yield ``stale``."""
+    store, project, root, settings = workspace
+    profile(root, name="unit")
+    record = task(store, project, profiles=["unit"])
+    run = run_check(store, settings, project["id"], "unit", record["id"])
+    assert run["passed"] is True
+
+    # Unknown/corrupt origin alone -> unknown (not stale).
+    store.update_where("check_runs", set_fields={"origin": "corrupt_origin"}, where={"id": run["id"]})
+    assert verification_status(store, record)["status"] == "unknown"
+
+    # Unknown origin alongside a portable_import -> reported (not stale).
+    imported = {
+        **{k: v for k, v in run.items() if not k.startswith("@")},
+        "id": str(uuid4()),
+        "origin": "portable_import",
+        "portable_provenance": {"snapshot_id": "snap-1", "original_origin": "local_runner", "origin_root": str(root)},
+    }
+    store.insert_document("check_runs", imported)
+    assert verification_status(store, record)["status"] == "reported"

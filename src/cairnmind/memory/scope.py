@@ -42,6 +42,7 @@ from typing import Any, TypeGuard
 
 import pathspec
 
+from cairnmind.memory.memory_paths import PROJECT_MCP_FILES
 from cairnmind.pal.path_spelling import canonical_disk_path
 from cairnmind.pal.private_files import ensure_private_dir, write_durable_private
 from cairnmind.storage.arcade import ArcadeError
@@ -56,10 +57,18 @@ _RACY_NS = 2_000_000_000
 _WAIT_SECONDS = 5
 # Written by Cairnmind itself, some of them on every launch: never somebody's drift.
 _MANAGED = pathspec.GitIgnoreSpec.from_lines([
-    "/.cairnmind/", "/.devbrain/", "/.mcp.json", "/.cursor/mcp.json", "/.vscode/mcp.json", "/.roo/mcp.json",
-    "/.codex/config.toml", "/.codex/hooks.json", "/.gemini/settings.json", "/.zed/settings.json",
-    "/.claude/settings.local.json", "/.claude/agents/cairnmind-recorder.md", "/AGENTS.md", "/CLAUDE.md",
-    "*.cairnmind.bak", "*.cairnmind-backup-*", "*.devbrain-backup-*"])
+    "/.cairnmind/",
+    "/.devbrain/",
+    *(f"/{path}" for path in sorted(PROJECT_MCP_FILES)),
+    "/.codex/hooks.json",
+    "/.claude/settings.local.json",
+    "/.claude/agents/cairnmind-recorder.md",
+    "/AGENTS.md",
+    "/CLAUDE.md",
+    "*.cairnmind.bak",
+    "*.cairnmind-backup-*",
+    "*.devbrain-backup-*",
+])
 
 
 def _shown(value, limit: int = 200) -> str:

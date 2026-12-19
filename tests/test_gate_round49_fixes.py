@@ -1,7 +1,9 @@
 """Release-gate Round 49 regression tests (#834)."""
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -125,7 +127,7 @@ def test_validate_completion_captures_code_state_outside_transaction(
     repo = tmp_path / "repo"
     _init_repo(repo, {"app.py": "X = 1\n"})
     (repo / ".cairnmind").mkdir(parents=True, exist_ok=True)
-    checks_toml = '[checks.unit]\nargv = ["python3", "-c", "print(\'ok\')"]\n'
+    checks_toml = f'[checks.unit]\nargv = [{json.dumps(sys.executable)}, "-c", "print(\'ok\')"]\n'
     (repo / ".cairnmind" / "checks.toml").write_text(checks_toml, encoding="utf-8", newline="\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "add check")
@@ -264,7 +266,7 @@ def test_refused_unacked_session_completing_requires_test_task_hashes_nothing(
     repo = tmp_path / "repo"
     _init_repo(repo, {"app.py": "X = 1\n"})
     (repo / ".cairnmind").mkdir(parents=True, exist_ok=True)
-    checks_toml = '[checks.unit]\nargv = ["python3", "-c", "print(\'ok\')"]\n'
+    checks_toml = f'[checks.unit]\nargv = [{json.dumps(sys.executable)}, "-c", "print(\'ok\')"]\n'
     (repo / ".cairnmind" / "checks.toml").write_text(checks_toml, encoding="utf-8", newline="\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-qm", "add check")

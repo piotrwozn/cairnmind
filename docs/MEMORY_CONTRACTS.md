@@ -79,6 +79,126 @@ Text chunks are rebuilt from archived source views during import; semantic
 embeddings and current-code analysis rebuild locally. Original paths remain
 provenance, with local scope bindings kept separately.
 
+## Check-run provenance and bounded comparison
+
+### `portable_provenance` on import and re-export
+
+When `MemoryManager.import_snapshot` imports a `check_runs` row (`memory.py`):
+
+- If a `check_runs` row with the same `id` already exists in the local store, it
+  is left untouched so a genuine local run retains its local authority when
+  memory returns to its original machine.
+- Otherwise, the importer records `portable_provenance` on the stored row and
+  rewrites `origin` to `"portable_import"`:
+
+  ```json
+  {
+    "snapshot_id": "<manifest snapshot_id>",
+    "original_origin": "<row origin from snapshot, or \"unknown\">",
+    "origin_root": "<manifest origin_root>"
+  }
+  ```
+
+- During snapshot normalization and re-export (`_logical` for `check_runs` in
+  `memory.py`), `portable_provenance` is removed from the logical row, and if
+  `origin` is `"portable_import"` with a mapping `portable_provenance`,
+  `origin` is restored to `portable_provenance.original_origin` (defaulting to
+  `"unknown"`). The `cairnmind-portable-memory` format stays version 1. A
+  downstream reader still treats any run loaded from that re-exported snapshot
+  as unverified (`portable_snapshot` on direct inspection/comparison, or
+  `portable_import` again upon import).
+
+### Bounded `check compare` contract (`schema_version: 1`)
+
+`cairnmind check compare` (`check_compare.py`) provides a read-only,
+deterministic comparison between foreign check evidence and independent local
+runs. It never mutates the store or disk, never executes commands or imported
+profiles, never upgrades `portable_import` to `local_runner`, and never unlocks
+`done`. Exported snapshots remain historical claims rather than cryptographic
+or TEE attestations (carried verbatim in the response's `attestation_note`).
+
+- **Strict provenance separation (fail-closed):**
+  - Exported side (`mode: "imported"`): only store `check_runs` rows with
+    `origin == "portable_import"`.
+  - Exported side (`mode: "snapshot"`): `check_runs` from a snapshot validated
+    by `_load_snapshot` (the same validator as `memory inspect`; the CLI passes
+    `expanduser().absolute()` without `.resolve()` so symlink escapes are
+    rejected). Every snapshot run is classified as
+    `source_kind: "portable_snapshot"` with its raw `origin` preserved only as
+    untrusted `claimed_origin` — never treated as a local run.
+  - Local side: strictly store `check_runs` rows with `origin == "local_runner"`.
+  - Explicit `--exported-run` must belong to the exported side (in `imported`
+    mode, `origin == "portable_import"`) and explicit `--local-run` must have
+    `origin == "local_runner"`; passing the wrong origin, an unknown ID or a
+    store run outside the selected worktree scope raises `ValueError` (CLI exit
+    `2`). Comparing two `portable_import` runs is refused.
+- **Worktree scope and `memory_bindings` precedence:** `run_matches_worktree`
+  (shared with `check list --worktree`) checks non-`portable_import` runs with
+  `same_path(run.worktree, scope)`. For `portable_import` runs, it resolves
+  `origin_root` (`portable_provenance.origin_root` or `run.worktree`) and
+  checks explicit `memory_bindings` first: if any `(origin, local)` binding
+  matches (`origin_relative_parts(origin_root, origin) == ()`), it requires
+  `same_path(local, scope)` with **no** fallback to raw `run.worktree` (so a
+  foreign run from colliding path `w1` imported into `w2` cannot leak into
+  local `w1`). Only when no binding matches does it fall back to an absolute
+  `run.worktree`. In `snapshot` mode, only local `local_runner` runs are
+  filtered by local scope.
+- **Four core fields:** each entry in `comparisons[].fields` covers `head`,
+  `manifest_hash`, `profile_hash` and `returncode` as
+  `{"exported": ..., "local": ..., "match": bool | null, "reason": str}`:
+  1. `head`: requires `code_before` and `code_after` mappings with
+     `status == "fresh"`, non-empty string `head`, identical before/after `head`,
+     and identical non-empty string `fingerprint`.
+  2. `manifest_hash`: same `fresh`, non-empty string, before/after stability
+     requirement on `manifest_hash` and `fingerprint`.
+  3. `profile_hash`: non-empty string on both sides.
+  4. `returncode`: strict integer (`type(v) is int`), rejecting booleans.
+  - Secondary metadata (including `output_sha256` per stream, read from
+    `sources.metadata.raw_sha256` or `sources.sha256` without ever emitting raw
+    `stdout`/`stderr` text) is informational only and never flips `reproduced`
+    and `mismatch`.
+- **Verdicts:**
+  - `reproduced`: both sides valid and stable `fresh` with distinct provenance,
+    and all four core fields `match: true`. Includes `both_passed: bool`
+    (`passed is True`, `outcome == "completed"` and `type(returncode) is int and returncode == 0`
+    on both sides).
+  - `mismatch`: both sides valid and stable (no `null` core `match`), at least
+    one core field `match: false`; includes sorted `mismatched_fields` and
+    `diagnostic`.
+  - `unknown`: missing/malformed required field, `status != "fresh"`, or
+    before/after drift on `head`, `manifest_hash` or `fingerprint`.
+  - `missing_local`: no matching local `local_runner` candidate (`local: null`,
+    `both_passed: false`).
+- **Deterministic pairing and bounds:** exported runs are sorted by `ended_at`
+  descending, then `id` ascending, and sliced to `limit` (integer `1`–`200`,
+  default `50`), reporting `total_exported` and `truncated`. Automatic pairing
+  matches local `local_runner` runs with the same `profile_id` and ranks by
+  freshness/stability, same-project `task_id` match, `task_definition_hash`
+  match, count of matching identity fields (`head`, `manifest_hash`,
+  `profile_hash`), `ended_at` descending and `id` ascending — deliberately
+  excluding `returncode` and all-four-match from the score so a newer failing
+  rerun is never hidden behind an older passing run.
+- **Top-level JSON envelope:** `schema_version` (`1`), `project`
+  (`{"id", "name"}`), `worktree`, `mode` (`"imported"` or `"snapshot"`),
+  `snapshot`, `attestation_note`, `limit`, `total_exported`, `truncated`,
+  `summary` (`compared`, `reproduced`, `reproduced_both_passed`, `mismatch`,
+  `unknown`, `missing_local`, `unmatched_local`) and `comparisons`.
+- **Coding-session (`SESSION_ID`) snapshot authorization:** when `check compare`
+  is invoked with `--snapshot` inside an active coding session (`SESSION_ID`
+  set), the CLI first calls `POST /memory/inspect` (`start_service=False`) for
+  the un-resolved path to obtain `expected_snapshot_id` and binds
+  `expected_snapshot_project_id` to the resolved project's `id`. If the package
+  changes before reading (`snapshot_id` mismatch) or belongs to a different
+  project, comparison is refused (`ValueError`, exit `2`). Outside a coding
+  session, `--snapshot` may compare a snapshot of another project (such as
+  `examples/sample-project`) offline without contacting the service.
+- **Consistent reads and strict exit codes:** the CLI reads via
+  `store_for_read` and `store.read_consistently` using
+  `READ_KINDS["check compare"] = _RESOLVE | {"check", "source", "memory"}`. It
+  exits `0` by default; with `--strict`, it exits `1` when
+  `mismatch > 0`, `missing_local > 0` or `unknown > 0` (else `0`); invalid
+  usage or contract refusals exit `2`.
+
 ## Self-healing quote references
 
 When a portable snapshot is imported into a Git checkout (`MemoryManager.import_snapshot` with
